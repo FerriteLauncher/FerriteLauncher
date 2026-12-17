@@ -25,6 +25,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-meta"
+version = "0.1.0"
+dependencies = [
+ "mcl-rules",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-paths"
 version = "0.1.0"
 

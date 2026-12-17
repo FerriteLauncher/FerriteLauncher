@@ -1,0 +1,19 @@
+{
+  "assetIndex": {"id": "1.8", "sha1": "aaaa", "size": 1, "totalSize": 2, "url": "https://launchermeta.mojang.com/v1/packages/aaaa/1.8.json"},
+  "assets": "1.8",
+  "downloads": {"client": {"sha1": "bbbb", "size": 2, "url": "https://launcher.mojang.com/v1/objects/bbbb/client.jar"}},
+  "id": "1.8.9",
+  "javaVersion": {"component": "jre-legacy", "majorVersion": 8},
+  "libraries": [
+    {"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209",
+     "downloads": {"classifiers": {
+        "natives-linux": {"path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-linux.jar", "sha1": "1111", "size": 5, "url": "https://libraries.minecraft.net/x-natives-linux.jar"},
+        "natives-windows": {"path": "w.jar", "sha1": "2222", "size": 5, "url": "https://libraries.minecraft.net/w.jar"}}},
+     "extract": {"exclude": ["META-INF/"]},
+     "natives": {"linux": "natives-linux", "osx": "natives-osx", "windows": "natives-windows"}},
+    {"name": "tv.twitch:twitch-platform:6.5:natives-${arch}", "natives": {"windows": "natives-windows-${arch}"}, "rules": [{"action": "allow"}, {"action": "disallow", "os": {"name": "linux"}}]}
+  ],
+  "mainClass": "net.minecraft.client.main.Main",
+  "minecraftArguments": "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userProperties ${user_properties} --userType ${user_type}",
+  "type": "release"
+}

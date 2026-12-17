@@ -1,0 +1,7 @@
+{"latest": {"release": "1.21.1", "snapshot": "24w33a"},
+ "versions": [
+  {"id": "24w33a", "type": "snapshot", "url": "https://x/24w33a.json", "time": "t", "releaseTime": "t", "sha1": "s1", "complianceLevel": 1},
+  {"id": "1.21.1", "type": "release", "url": "https://x/1.21.1.json", "time": "t", "releaseTime": "t", "sha1": "s2", "complianceLevel": 1},
+  {"id": "b1.7.3", "type": "old_beta", "url": "https://x/b1.7.3.json", "time": "t", "releaseTime": "t", "sha1": "s3", "complianceLevel": 0},
+  {"id": "weird", "type": "experiment", "url": "https://x/weird.json", "time": "t", "releaseTime": "t"}
+ ]}
