@@ -680,8 +680,11 @@ dependencies = [
  "mcl-java",
  "mcl-launch-args",
  "mcl-launcher",
+ "mcl-loader-installer",
+ "mcl-loaders",
  "mcl-paths",
  "mcl-process",
+ "mcl-processors",
 ]
 
 [[package]]

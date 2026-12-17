@@ -6,6 +6,9 @@ use std::sync::Mutex;
 use mcl_download::Progress;
 use mcl_install::{InstallEvent, Stage};
 use mcl_launcher::LaunchEvent;
+use mcl_loader_installer::LoaderInstallEvent;
+use mcl_loaders::LoaderEvent;
+use mcl_processors::ProcessorEvent;
 
 pub struct Printer {
     tty: bool,
@@ -24,6 +27,7 @@ impl Printer {
     pub fn launch(&self, e: &LaunchEvent) {
         match e {
             LaunchEvent::Install(e) => self.install(e),
+            LaunchEvent::Loader(e) => self.loader(e),
             LaunchEvent::RuntimeDownload(component, p) => {
                 self.progress(&format!("Java runtime {component}"), p)
             }
@@ -51,6 +55,48 @@ impl Printer {
             InstallEvent::Progress(stage, p) => self.progress(stage_name(*stage), p),
             InstallEvent::StageFinished(_) => {}
             InstallEvent::Warning(w) => {
+                self.end_line();
+                eprintln!("warning: {w}");
+            }
+        }
+    }
+
+    pub fn loader(&self, e: &LoaderEvent) {
+        match e {
+            LoaderEvent::Selected {
+                kind,
+                version,
+                minecraft,
+            } => {
+                self.end_line();
+                eprintln!("Installing {kind} {version} for Minecraft {minecraft}...");
+            }
+            LoaderEvent::InstallerDownload(p) => self.progress("installer", p),
+            LoaderEvent::Installer(LoaderInstallEvent::Extracted(n)) if *n > 0 => {
+                self.end_line();
+                eprintln!("  extracted {n} file(s) bundled in the installer");
+            }
+            LoaderEvent::Installer(LoaderInstallEvent::Extracted(_)) => {}
+            LoaderEvent::Installer(LoaderInstallEvent::Download(p)) => {
+                self.progress("installer libraries", p)
+            }
+            LoaderEvent::Installer(LoaderInstallEvent::Processor(p)) => match p {
+                ProcessorEvent::Started {
+                    index,
+                    total,
+                    main_class,
+                } => {
+                    self.end_line();
+                    eprintln!("  installer step {}/{total}: {main_class}", index + 1);
+                }
+                ProcessorEvent::Skipped { index, total } => {
+                    self.end_line();
+                    eprintln!("  installer step {}/{total}: already done", index + 1);
+                }
+                // Processor output is noisy; it is included in errors.
+                ProcessorEvent::Output(_) | ProcessorEvent::Finished { .. } => {}
+            },
+            LoaderEvent::Warning(w) => {
                 self.end_line();
                 eprintln!("warning: {w}");
             }

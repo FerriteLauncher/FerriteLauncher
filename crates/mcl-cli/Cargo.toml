@@ -20,5 +20,8 @@ mcl-java.workspace = true
 mcl-paths.workspace = true
 mcl-launch-args.workspace = true
 mcl-process.workspace = true
+mcl-loaders.workspace = true
+mcl-loader-installer.workspace = true
+mcl-processors.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }

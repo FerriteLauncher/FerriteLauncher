@@ -13,7 +13,7 @@ use mcl_accounts::Account;
 use mcl_download::CancelToken;
 use mcl_install::{ManifestSource, VersionType};
 use mcl_launch_args::QuickPlay;
-use mcl_launcher::{JavaChoice, LaunchEvent, Launcher, LauncherConfig};
+use mcl_launcher::{JavaChoice, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest};
 use mcl_process::Stream;
 
 #[derive(Parser)]
@@ -39,6 +39,12 @@ struct Global {
     /// Java runtime index URL (for mirrors).
     #[arg(long, global = true, env = "MCL_RUNTIME_INDEX_URL")]
     runtime_index_url: Option<String>,
+    /// Fabric metadata service URL (for mirrors).
+    #[arg(long, global = true, env = "MCL_FABRIC_META_URL")]
+    fabric_meta_url: Option<String>,
+    /// NeoForge maven repository URL (for mirrors).
+    #[arg(long, global = true, env = "MCL_NEOFORGE_MAVEN_URL")]
+    neoforge_maven_url: Option<String>,
     /// Parallel downloads.
     #[arg(long, global = true, default_value_t = 16)]
     concurrency: usize,
@@ -56,7 +62,16 @@ enum Command {
         installed: bool,
     },
     /// Download everything a version needs without starting it.
-    Install { version: String },
+    Install {
+        version: String,
+        #[command(flatten)]
+        loader: LoaderArgs,
+    },
+    /// List or install mod loaders (Fabric, NeoForge).
+    Loader {
+        #[command(subcommand)]
+        action: LoaderAction,
+    },
     /// Install (if needed) and start a version.
     Launch(Box<LaunchArgs>),
     /// Sign in with a Microsoft account (device code flow).
@@ -86,10 +101,58 @@ enum AccountsAction {
     Remove { account: String },
 }
 
+#[derive(Args, Clone)]
+struct LoaderArgs {
+    /// Install this mod loader on top of the Minecraft version.
+    #[arg(long, value_parser = parse_kind)]
+    loader: Option<LoaderKind>,
+    /// Mod loader version (default: newest stable for the Minecraft version).
+    #[arg(long, requires = "loader")]
+    loader_version: Option<String>,
+}
+
+impl LoaderArgs {
+    fn get(&self) -> Option<(LoaderKind, Option<String>)> {
+        self.loader.map(|k| (k, self.loader_version.clone()))
+    }
+}
+
+fn parse_kind(s: &str) -> Result<LoaderKind, String> {
+    s.parse()
+}
+
+#[derive(Subcommand)]
+enum LoaderAction {
+    /// List loader versions, newest first.
+    List {
+        #[arg(value_parser = parse_kind)]
+        loader: LoaderKind,
+        /// Only versions for this Minecraft version.
+        #[arg(long)]
+        game: Option<String>,
+        /// Include unstable (beta) versions.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Install a loader and print the version id to launch.
+    Install {
+        #[arg(value_parser = parse_kind)]
+        loader: LoaderKind,
+        /// Minecraft version (optional for NeoForge with --loader-version).
+        minecraft: Option<String>,
+        /// Loader version (default: newest stable).
+        #[arg(long)]
+        loader_version: Option<String>,
+    },
+}
+
 #[derive(Args)]
 struct LaunchArgs {
-    /// Version id, or `latest-release` / `latest-snapshot`.
+    /// Version id, or `latest-release` / `latest-snapshot`. With
+    /// `--loader`, the Minecraft version to install the loader for.
     version: String,
+    #[command(flatten)]
+    loader: LoaderArgs,
     /// Play offline under this name (no sign-in).
     #[arg(long, conflicts_with = "account")]
     offline: Option<String>,
@@ -158,6 +221,12 @@ fn config(global: &Global) -> Result<LauncherConfig> {
     if let Some(u) = &global.runtime_index_url {
         c.runtime_index_url = u.clone();
     }
+    if let Some(u) = &global.fabric_meta_url {
+        c.loader_endpoints.fabric_meta_url = u.clone();
+    }
+    if let Some(u) = &global.neoforge_maven_url {
+        c.loader_endpoints.neoforge_maven_url = u.clone();
+    }
     c.concurrency = global.concurrency;
     Ok(c)
 }
@@ -167,15 +236,28 @@ fn run() -> Result<()> {
     let mut cfg = config(&cli.global)?;
     match cli.command {
         Command::Versions { all, installed } => versions(&Launcher::new(cfg), all, installed),
-        Command::Install { version } => {
+        Command::Install { version, loader } => {
             let launcher = Launcher::new(cfg);
             let progress = progress::Printer::new();
-            let installed = launcher.installer().install(
-                &version,
-                &launcher.game_dir(),
-                &CancelToken::new(),
-                &|e| progress.install(&e),
-            )?;
+            let cancel = CancelToken::new();
+            let version = match loader.get() {
+                Some((kind, loader_version)) => launcher.install_loader(
+                    &LoaderRequest {
+                        kind,
+                        minecraft: Some(version),
+                        version: loader_version,
+                    },
+                    &cancel,
+                    &|e| progress.launch(&e),
+                )?,
+                None => version,
+            };
+            let installed =
+                launcher
+                    .installer()
+                    .install(&version, &launcher.game_dir(), &cancel, &|e| {
+                        progress.install(&e)
+                    })?;
             progress.finish();
             println!(
                 "Installed {} (needs Java {})",
@@ -188,6 +270,7 @@ fn run() -> Result<()> {
             apply_launch_args(&mut cfg, &args);
             launch(Launcher::new(cfg), *args)
         }
+        Command::Loader { action } => loader(&Launcher::new(cfg), action),
         Command::Login { client_id } => login(&Launcher::new(cfg), &client_id),
         Command::Accounts { action } => {
             accounts(&Launcher::new(cfg), action.unwrap_or(AccountsAction::List))
@@ -238,6 +321,72 @@ fn versions(launcher: &Launcher, all: bool, installed: bool) -> Result<()> {
     Ok(())
 }
 
+fn loader(launcher: &Launcher, action: LoaderAction) -> Result<()> {
+    let loaders = launcher.loaders();
+    match action {
+        LoaderAction::List { loader, game, all } => {
+            let versions: Vec<(String, String, bool)> = match loader {
+                LoaderKind::Fabric => {
+                    let fabric = loaders.fabric();
+                    let list = match &game {
+                        Some(g) => fabric.loaders_for(g)?,
+                        None => fabric.loader_versions()?,
+                    };
+                    list.into_iter()
+                        .map(|l| (l.version, game.clone().unwrap_or_default(), l.stable))
+                        .collect()
+                }
+                LoaderKind::NeoForge => {
+                    let neo = loaders.neoforge();
+                    let list = match &game {
+                        Some(g) => neo.versions_for(g)?,
+                        None => neo.versions()?,
+                    };
+                    list.into_iter()
+                        .map(|v| (v.version, v.minecraft.unwrap_or_default(), v.stable))
+                        .collect()
+                }
+            };
+            let mut shown = 0;
+            for (version, minecraft, stable) in versions {
+                if !all && !stable {
+                    continue;
+                }
+                let note = if stable { "" } else { " (beta)" };
+                if minecraft.is_empty() {
+                    println!("{version}{note}");
+                } else {
+                    println!("{version:<24} minecraft {minecraft}{note}");
+                }
+                shown += 1;
+            }
+            if shown == 0 {
+                eprintln!("No {loader} versions found (try --all).");
+            }
+            Ok(())
+        }
+        LoaderAction::Install {
+            loader,
+            minecraft,
+            loader_version,
+        } => {
+            let progress = progress::Printer::new();
+            let id = launcher.install_loader(
+                &LoaderRequest {
+                    kind: loader,
+                    minecraft,
+                    version: loader_version,
+                },
+                &CancelToken::new(),
+                &|e| progress.launch(&e),
+            )?;
+            progress.finish();
+            println!("Installed {id}; start it with `mcl launch {id}`");
+            Ok(())
+        }
+    }
+}
+
 fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
     cfg.game_dir = a.game_dir.clone();
     if let Some(j) = &a.java {
@@ -278,7 +427,12 @@ fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
 
     let progress = progress::Printer::new();
     let on_event = |e: LaunchEvent| progress.launch(&e);
-    let prepared = launcher.prepare(&args.version, &CancelToken::new(), &on_event)?;
+    let prepared = launcher.prepare_with_loader(
+        &args.version,
+        args.loader.get(),
+        &CancelToken::new(),
+        &on_event,
+    )?;
     progress.finish();
 
     if args.dry_run {
