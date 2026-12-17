@@ -128,7 +128,8 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(config: LauncherConfig) -> Self {
-        let client = Client::default_with_user_agent(&format!("{LAUNCHER_NAME}/{LAUNCHER_VERSION}"));
+        let client =
+            Client::default_with_user_agent(&format!("{LAUNCHER_NAME}/{LAUNCHER_VERSION}"));
         Self::with_client(config, client)
     }
 
@@ -187,9 +188,11 @@ impl Launcher {
         cancel: &CancelToken,
         on_event: &(dyn Fn(LaunchEvent) + Sync),
     ) -> Result<Prepared, LauncherError> {
-        let installed = self.installer().install(version, &self.game_dir(), cancel, &|e| {
-            on_event(LaunchEvent::Install(e))
-        })?;
+        let installed = self
+            .installer()
+            .install(version, &self.game_dir(), cancel, &|e| {
+                on_event(LaunchEvent::Install(e))
+            })?;
         if cancel.is_cancelled() {
             return Err(LauncherError::Cancelled);
         }
@@ -245,7 +248,11 @@ impl Launcher {
     }
 
     /// Build the process description without starting it.
-    pub fn command(&self, prepared: &Prepared, session: &Session) -> Result<LaunchSpec, LauncherError> {
+    pub fn command(
+        &self,
+        prepared: &Prepared,
+        session: &Session,
+    ) -> Result<LaunchSpec, LauncherError> {
         let installed = &prepared.installed;
         let mut extra_jvm = Vec::new();
         if let Some(mb) = self.config.max_memory_mb {
@@ -315,7 +322,10 @@ impl Launcher {
 
     /// A usable session for `account`, refreshing Microsoft tokens when
     /// they have expired. Returns the account to store if it changed.
-    pub fn session_for(&self, account: &Account) -> Result<(Session, Option<Account>), LauncherError> {
+    pub fn session_for(
+        &self,
+        account: &Account,
+    ) -> Result<(Session, Option<Account>), LauncherError> {
         match account {
             Account::Offline { name } => Ok((mcl_auth::offline(name)?, None)),
             Account::Microsoft {
@@ -329,7 +339,9 @@ impl Launcher {
                 let Some(refresh_token) = refresh_token else {
                     return Err(AuthError::Expired.into());
                 };
-                let login = self.microsoft_auth(client_id).login_with_refresh_token(refresh_token)?;
+                let login = self
+                    .microsoft_auth(client_id)
+                    .login_with_refresh_token(refresh_token)?;
                 let updated = Account::Microsoft {
                     session: login.session.clone(),
                     refresh_token: login.refresh_token,

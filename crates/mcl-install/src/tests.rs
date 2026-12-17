@@ -50,7 +50,11 @@ fn world() -> World {
     t.route("http://m/b.jar", 200, lib);
     t.route("http://m/log.xml", 200, log);
     t.route("http://m/index.json", 200, index);
-    t.route(&format!("http://res/{}/{object_hash}", &object_hash[..2]), 200, object);
+    t.route(
+        &format!("http://res/{}/{object_hash}", &object_hash[..2]),
+        200,
+        object,
+    );
     World {
         transport: t,
         endpoints: Endpoints {
@@ -76,15 +80,25 @@ fn installs_and_reinstalls_offline() {
     let dir = tempfile::tempdir().unwrap();
     let layout = Layout::new(dir.path().join("root"));
     let game = dir.path().join("game");
-    let installer = Installer::new(Client::new(w.transport.clone()), layout.clone(), w.endpoints.clone(), linux());
+    let installer = Installer::new(
+        Client::new(w.transport.clone()),
+        layout.clone(),
+        w.endpoints.clone(),
+        linux(),
+    );
 
     let events = Mutex::new(Vec::new());
     let installed = installer
-        .install("latest-release", &game, &CancelToken::new(), &|e| events.lock().unwrap().push(e))
+        .install("latest-release", &game, &CancelToken::new(), &|e| {
+            events.lock().unwrap().push(e)
+        })
         .unwrap();
     assert_eq!(installed.version.id, "1.0");
     assert_eq!(installed.java_major(), 21);
-    assert_eq!(installed.classpath(), vec![layout.library("a/b/1/b-1.jar"), layout.version_jar("1.0")]);
+    assert_eq!(
+        installed.classpath(),
+        vec![layout.library("a/b/1/b-1.jar"), layout.version_jar("1.0")]
+    );
     assert!(layout.version_jar("1.0").is_file());
     assert!(installed.logging_config.as_ref().unwrap().is_file());
     let events = events.into_inner().unwrap();
@@ -109,9 +123,17 @@ fn installs_and_reinstalls_offline() {
 fn unknown_version_fails() {
     let w = world();
     let dir = tempfile::tempdir().unwrap();
-    let installer = Installer::new(Client::new(w.transport), Layout::new(dir.path()), w.endpoints, linux());
+    let installer = Installer::new(
+        Client::new(w.transport),
+        Layout::new(dir.path()),
+        w.endpoints,
+        linux(),
+    );
     let err = installer
         .install("9.9", dir.path(), &CancelToken::new(), &|_| {})
         .unwrap_err();
-    assert!(matches!(err, InstallError::Versions(VersionsError::UnknownVersion(_))));
+    assert!(matches!(
+        err,
+        InstallError::Versions(VersionsError::UnknownVersion(_))
+    ));
 }

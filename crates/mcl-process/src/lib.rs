@@ -102,7 +102,11 @@ pub fn spawn(spec: &LaunchSpec, on_line: Arc<LineHandler>) -> Result<GameProcess
     Ok(GameProcess { child, readers })
 }
 
-fn forward(source: impl Read + Send + 'static, stream: Stream, on_line: Arc<LineHandler>) -> JoinHandle<()> {
+fn forward(
+    source: impl Read + Send + 'static,
+    stream: Stream,
+    on_line: Arc<LineHandler>,
+) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(source);
         let mut buf = Vec::new();
@@ -136,14 +140,22 @@ mod tests {
             working_dir: dir.clone(),
             env: vec![],
         };
-        let p = spawn(&spec, Arc::new(move |s, l| sink.lock().unwrap().push((s, l.to_owned())))).unwrap();
+        let p = spawn(
+            &spec,
+            Arc::new(move |s, l| sink.lock().unwrap().push((s, l.to_owned()))),
+        )
+        .unwrap();
         let status = p.wait().unwrap();
         assert_eq!(status.code(), Some(3));
         let lines = lines.lock().unwrap();
         assert!(lines.contains(&(Stream::Stdout, "out".into())));
         assert!(lines.contains(&(Stream::Stderr, "err".into())));
         let canonical = std::fs::canonicalize(&dir).unwrap();
-        assert!(lines.iter().any(|(_, l)| std::path::Path::new(l) == canonical));
+        assert!(
+            lines
+                .iter()
+                .any(|(_, l)| std::path::Path::new(l) == canonical)
+        );
     }
 
     #[test]
@@ -154,6 +166,9 @@ mod tests {
             working_dir: std::env::temp_dir(),
             env: vec![],
         };
-        assert!(matches!(spawn(&spec, Arc::new(|_, _| {})), Err(ProcessError::Spawn { .. })));
+        assert!(matches!(
+            spawn(&spec, Arc::new(|_, _| {})),
+            Err(ProcessError::Spawn { .. })
+        ));
     }
 }

@@ -143,7 +143,12 @@ pub fn build(
     // Legacy versions have no feature-gated arguments, so add them here.
     if version.minecraft_arguments.is_some() && version.arguments.is_none() {
         if let Some((w, h)) = ctx.resolution {
-            game.extend(["--width".into(), w.to_string(), "--height".into(), h.to_string()]);
+            game.extend([
+                "--width".into(),
+                w.to_string(),
+                "--height".into(),
+                h.to_string(),
+            ]);
         }
         if ctx.demo {
             game.push("--demo".into());
@@ -151,7 +156,11 @@ pub fn build(
     }
     game.extend(ctx.extra_game_args.iter().cloned());
 
-    Ok(LaunchArgs { jvm, main_class, game })
+    Ok(LaunchArgs {
+        jvm,
+        main_class,
+        game,
+    })
 }
 
 fn feature_environment(base: &Environment, ctx: &LaunchContext) -> Environment {
@@ -193,7 +202,11 @@ fn default_jvm_args(os: OsName) -> Vec<&'static str> {
     v
 }
 
-fn variables(version: &VersionJson, ctx: &LaunchContext, env: &Environment) -> HashMap<&'static str, String> {
+fn variables(
+    version: &VersionJson,
+    ctx: &LaunchContext,
+    env: &Environment,
+) -> HashMap<&'static str, String> {
     let path = |p: &PathBuf| p.to_string_lossy().into_owned();
     let sep = classpath_separator(env.os);
     let classpath = ctx
@@ -205,20 +218,30 @@ fn variables(version: &VersionJson, ctx: &LaunchContext, env: &Environment) -> H
     let p = &ctx.player;
     let (w, h) = ctx.resolution.unwrap_or((854, 480));
     let qp = |want: fn(&QuickPlay) -> Option<&String>| {
-        ctx.quick_play.as_ref().and_then(want).cloned().unwrap_or_default()
+        ctx.quick_play
+            .as_ref()
+            .and_then(want)
+            .cloned()
+            .unwrap_or_default()
     };
 
     let mut m = HashMap::new();
     m.insert("auth_player_name", p.name.clone());
     m.insert("auth_uuid", p.uuid.clone());
     m.insert("auth_access_token", p.access_token.clone());
-    m.insert("auth_session", format!("token:{}:{}", p.access_token, p.uuid));
+    m.insert(
+        "auth_session",
+        format!("token:{}:{}", p.access_token, p.uuid),
+    );
     m.insert("auth_xuid", p.xuid.clone());
     m.insert("clientid", p.client_id.clone());
     m.insert("user_type", p.user_type.clone());
     m.insert("user_properties", "{}".to_owned());
     m.insert("version_name", version.id.clone());
-    m.insert("version_type", version.kind.clone().unwrap_or_else(|| "release".into()));
+    m.insert(
+        "version_type",
+        version.kind.clone().unwrap_or_else(|| "release".into()),
+    );
     m.insert("game_directory", path(&ctx.game_dir));
     m.insert("assets_root", path(&ctx.assets_root));
     m.insert("game_assets", path(&ctx.game_assets));
@@ -237,20 +260,42 @@ fn variables(version: &VersionJson, ctx: &LaunchContext, env: &Environment) -> H
     m.insert("quickPlayPath", String::new());
     m.insert(
         "quickPlaySingleplayer",
-        qp(|q| if let QuickPlay::Singleplayer(s) = q { Some(s) } else { None }),
+        qp(|q| {
+            if let QuickPlay::Singleplayer(s) = q {
+                Some(s)
+            } else {
+                None
+            }
+        }),
     );
     m.insert(
         "quickPlayMultiplayer",
-        qp(|q| if let QuickPlay::Multiplayer(s) = q { Some(s) } else { None }),
+        qp(|q| {
+            if let QuickPlay::Multiplayer(s) = q {
+                Some(s)
+            } else {
+                None
+            }
+        }),
     );
     m.insert(
         "quickPlayRealms",
-        qp(|q| if let QuickPlay::Realms(s) = q { Some(s) } else { None }),
+        qp(|q| {
+            if let QuickPlay::Realms(s) = q {
+                Some(s)
+            } else {
+                None
+            }
+        }),
     );
     m
 }
 
-fn expand(args: &[Argument], env: &Environment, vars: &HashMap<&'static str, String>) -> Vec<String> {
+fn expand(
+    args: &[Argument],
+    env: &Environment,
+    vars: &HashMap<&'static str, String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for arg in args {
         match arg {
@@ -366,7 +411,17 @@ mod tests {
             ]
         );
         assert_eq!(a.main_class, "net.minecraft.client.main.Main");
-        assert_eq!(a.game, ["--username", "Steve", "--assetIndex", "17", "--accessToken", "SECRET"]);
+        assert_eq!(
+            a.game,
+            [
+                "--username",
+                "Steve",
+                "--assetIndex",
+                "17",
+                "--accessToken",
+                "SECRET"
+            ]
+        );
         assert!(!a.redacted("SECRET").iter().any(|s| s.contains("SECRET")));
     }
 
@@ -380,7 +435,14 @@ mod tests {
         let tail: Vec<_> = a.game[6..].to_vec();
         assert_eq!(
             tail,
-            ["--width", "1280", "--height", "720", "--quickPlayMultiplayer", "example.org"]
+            [
+                "--width",
+                "1280",
+                "--height",
+                "720",
+                "--quickPlayMultiplayer",
+                "example.org"
+            ]
         );
         let w = build(&modern(), &c, &env(OsName::Windows)).unwrap();
         assert!(w.jvm.contains(&"/r/a.jar;/r/client.jar".to_owned()));
@@ -401,8 +463,18 @@ mod tests {
         assert_eq!(
             a.game,
             [
-                "--username", "Steve", "--session", "token:SECRET:0123", "--assetsDir",
-                "/r/assets/virtual/legacy", "--userProperties", "{}", "--width", "800", "--height", "600"
+                "--username",
+                "Steve",
+                "--session",
+                "token:SECRET:0123",
+                "--assetsDir",
+                "/r/assets/virtual/legacy",
+                "--userProperties",
+                "{}",
+                "--width",
+                "800",
+                "--height",
+                "600"
             ]
         );
     }
@@ -410,9 +482,15 @@ mod tests {
     #[test]
     fn missing_pieces() {
         let v: VersionJson = serde_json::from_str(r#"{"id":"x"}"#).unwrap();
-        assert_eq!(build(&v, &ctx(), &env(OsName::Linux)), Err(ArgsError::NoMainClass("x".into())));
+        assert_eq!(
+            build(&v, &ctx(), &env(OsName::Linux)),
+            Err(ArgsError::NoMainClass("x".into()))
+        );
         let v: VersionJson = serde_json::from_str(r#"{"id":"x","mainClass":"M"}"#).unwrap();
-        assert_eq!(build(&v, &ctx(), &env(OsName::Linux)), Err(ArgsError::NoGameArguments("x".into())));
+        assert_eq!(
+            build(&v, &ctx(), &env(OsName::Linux)),
+            Err(ArgsError::NoGameArguments("x".into()))
+        );
     }
 
     #[test]

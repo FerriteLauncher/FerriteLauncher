@@ -148,7 +148,11 @@ pub fn join_relative(base: &Path, relative: &str) -> PathBuf {
 }
 
 fn data_dir() -> Option<PathBuf> {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     if cfg!(target_os = "windows") {
         env("APPDATA")
     } else if cfg!(target_os = "macos") {
@@ -180,7 +184,13 @@ mod tests {
     #[test]
     fn version_paths() {
         let l = Layout::new("/r");
-        assert_eq!(l.version_json("1.21"), PathBuf::from("/r/versions/1.21/1.21.json"));
-        assert_eq!(l.version_jar("1.21"), PathBuf::from("/r/versions/1.21/1.21.jar"));
+        assert_eq!(
+            l.version_json("1.21"),
+            PathBuf::from("/r/versions/1.21/1.21.json")
+        );
+        assert_eq!(
+            l.version_jar("1.21"),
+            PathBuf::from("/r/versions/1.21/1.21.jar")
+        );
     }
 }

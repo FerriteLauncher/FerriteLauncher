@@ -72,10 +72,13 @@ pub fn plan(
         if !mcl_rules::is_allowed(lib.rules.as_deref().unwrap_or(&[]), env) {
             continue;
         }
-        let coord: Coordinate = lib.name.parse().map_err(|source| LibraryError::Coordinate {
-            name: lib.name.clone(),
-            source,
-        })?;
+        let coord: Coordinate = lib
+            .name
+            .parse()
+            .map_err(|source| LibraryError::Coordinate {
+                name: lib.name.clone(),
+                source,
+            })?;
         if !seen_keys.insert(coord.key()) {
             continue;
         }
@@ -130,7 +133,11 @@ pub fn plan(
                     add_file(&mut plan, &download, &path);
                     plan.natives.push(NativeArchive {
                         path,
-                        exclude: lib.extract.as_ref().map(|e| e.exclude.clone()).unwrap_or_default(),
+                        exclude: lib
+                            .extract
+                            .as_ref()
+                            .map(|e| e.exclude.clone())
+                            .unwrap_or_default(),
                     });
                 }
             }
@@ -177,7 +184,11 @@ pub fn extract_natives(archives: &[NativeArchive], dest: &Path) -> Result<usize,
                 continue;
             }
             let name = entry.name().to_owned();
-            if archive.exclude.iter().any(|prefix| name.starts_with(prefix.as_str())) {
+            if archive
+                .exclude
+                .iter()
+                .any(|prefix| name.starts_with(prefix.as_str()))
+            {
                 continue;
             }
             // Refuse entries that would escape the destination.
@@ -235,7 +246,12 @@ mod tests {
         assert_eq!(p.downloads.len(), 2);
         assert!(p.natives.is_empty());
         let p = plan(&l, &env(OsName::Windows), &layout, REPO).unwrap();
-        assert_eq!(p.classpath, vec![PathBuf::from("/r/libraries/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar")]);
+        assert_eq!(
+            p.classpath,
+            vec![PathBuf::from(
+                "/r/libraries/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar"
+            )]
+        );
     }
 
     #[test]
@@ -273,7 +289,10 @@ mod tests {
         let p = plan(&l, &env(OsName::Linux), &Layout::new("/r"), REPO).unwrap();
         assert_eq!(p.classpath.len(), 2);
         assert_eq!(p.downloads.len(), 1);
-        assert_eq!(p.downloads[0].url, "https://maven.fabricmc.net/org/ow2/asm/asm/9.7/asm-9.7.jar");
+        assert_eq!(
+            p.downloads[0].url,
+            "https://maven.fabricmc.net/org/ow2/asm/asm/9.7/asm-9.7.jar"
+        );
         assert_eq!(p.local_only, vec![PathBuf::from("/r/libraries/gen.jar")]);
     }
 
@@ -296,7 +315,10 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
         fs::write(out.join("stale.so"), b"old").unwrap();
         let n = extract_natives(
-            &[NativeArchive { path: jar, exclude: vec!["META-INF/".into()] }],
+            &[NativeArchive {
+                path: jar,
+                exclude: vec!["META-INF/".into()],
+            }],
             &out,
         )
         .unwrap();

@@ -205,7 +205,8 @@ mod tests {
     fn repo() -> (Arc<MemoryTransport>, VersionRepository, tempfile::TempDir) {
         let t = Arc::new(MemoryTransport::new());
         let dir = tempfile::tempdir().unwrap();
-        let repo = VersionRepository::new(Client::new(t.clone()), Layout::new(dir.path()), MANIFEST);
+        let repo =
+            VersionRepository::new(Client::new(t.clone()), Layout::new(dir.path()), MANIFEST);
         (t, repo, dir)
     }
 
@@ -221,7 +222,11 @@ mod tests {
     fn manifest_falls_back_to_cache() {
         let (t, repo, _dir) = repo();
         let body = br#"{"id":"1.0","mainClass":"M"}"#;
-        t.route(MANIFEST, 200, manifest_with("1.0", "http://meta/1.0.json", body));
+        t.route(
+            MANIFEST,
+            200,
+            manifest_with("1.0", "http://meta/1.0.json", body),
+        );
         let (_, src) = repo.manifest().unwrap();
         assert_eq!(src, ManifestSource::Remote);
         t.route(MANIFEST, 500, Vec::new());
@@ -240,7 +245,11 @@ mod tests {
     fn loads_verifies_and_caches() {
         let (t, repo, _dir) = repo();
         let body = br#"{"id":"1.0","mainClass":"M"}"#;
-        t.route(MANIFEST, 200, manifest_with("1.0", "http://meta/1.0.json", body));
+        t.route(
+            MANIFEST,
+            200,
+            manifest_with("1.0", "http://meta/1.0.json", body),
+        );
         t.route("http://meta/1.0.json", 200, body.to_vec());
         let (m, _) = repo.manifest().unwrap();
         let v = repo.load("1.0", Some(&m)).unwrap();
@@ -256,10 +265,17 @@ mod tests {
     #[test]
     fn rejects_bad_checksum() {
         let (t, repo, _dir) = repo();
-        t.route(MANIFEST, 200, manifest_with("1.0", "http://meta/1.0.json", b"expected"));
+        t.route(
+            MANIFEST,
+            200,
+            manifest_with("1.0", "http://meta/1.0.json", b"expected"),
+        );
         t.route("http://meta/1.0.json", 200, br#"{"id":"1.0"}"#.to_vec());
         let (m, _) = repo.manifest().unwrap();
-        assert!(matches!(repo.load("1.0", Some(&m)), Err(VersionsError::Checksum { .. })));
+        assert!(matches!(
+            repo.load("1.0", Some(&m)),
+            Err(VersionsError::Checksum { .. })
+        ));
     }
 
     #[test]
@@ -271,9 +287,18 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, serde_json::to_vec(&v).unwrap()).unwrap();
         };
-        write("base", json!({"id":"base","mainClass":"Base","assets":"a","libraries":[{"name":"g:base:1"}]}));
-        write("mid", json!({"id":"mid","inheritsFrom":"base","libraries":[{"name":"g:mid:1"}]}));
-        write("top", json!({"id":"top","inheritsFrom":"mid","mainClass":"Top","libraries":[{"name":"g:top:1"}]}));
+        write(
+            "base",
+            json!({"id":"base","mainClass":"Base","assets":"a","libraries":[{"name":"g:base:1"}]}),
+        );
+        write(
+            "mid",
+            json!({"id":"mid","inheritsFrom":"base","libraries":[{"name":"g:mid:1"}]}),
+        );
+        write(
+            "top",
+            json!({"id":"top","inheritsFrom":"mid","mainClass":"Top","libraries":[{"name":"g:top:1"}]}),
+        );
         let r = repo.resolve("top", None).unwrap();
         assert_eq!(r.chain, ["top", "mid", "base"]);
         assert_eq!(r.json.main_class.as_deref(), Some("Top"));
@@ -292,6 +317,9 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, format!(r#"{{"id":"{id}","inheritsFrom":"{parent}"}}"#)).unwrap();
         }
-        assert!(matches!(repo.resolve("a", None), Err(VersionsError::InheritanceTooDeep(_))));
+        assert!(matches!(
+            repo.resolve("a", None),
+            Err(VersionsError::InheritanceTooDeep(_))
+        ));
     }
 }

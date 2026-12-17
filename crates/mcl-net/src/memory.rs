@@ -7,9 +7,11 @@ use std::sync::Mutex;
 use crate::{NetError, Request, Response, Transport};
 
 /// Serves canned responses by URL and records every request.
+type Routes = HashMap<String, Vec<(u16, Vec<u8>)>>;
+
 #[derive(Default)]
 pub struct MemoryTransport {
-    routes: Mutex<HashMap<String, Vec<(u16, Vec<u8>)>>>,
+    routes: Mutex<Routes>,
     requests: Mutex<Vec<Request>>,
 }
 
@@ -29,7 +31,10 @@ impl MemoryTransport {
     /// Answer `url` with each response in turn; the last one repeats.
     pub fn route_sequence(&self, url: &str, responses: Vec<(u16, Vec<u8>)>) {
         assert!(!responses.is_empty());
-        self.routes.lock().unwrap().insert(url.to_owned(), responses);
+        self.routes
+            .lock()
+            .unwrap()
+            .insert(url.to_owned(), responses);
     }
 
     pub fn requests(&self) -> Vec<Request> {
@@ -83,14 +88,21 @@ mod tests {
         let c = Client::new(t.clone());
         let v: serde_json::Value = c.get_json("http://a/x").unwrap();
         assert_eq!(v["k"], 1);
-        assert!(matches!(c.get_bytes("http://a/missing"), Err(NetError::Status { status: 404, .. })));
+        assert!(matches!(
+            c.get_bytes("http://a/missing"),
+            Err(NetError::Status { status: 404, .. })
+        ));
         assert_eq!(t.request_count("http://a/x"), 1);
     }
 
     #[test]
     fn json_response_keeps_error_status() {
         let t = Arc::new(MemoryTransport::new());
-        t.route("http://a/p", 400, b"{\"error\":\"authorization_pending\"}".to_vec());
+        t.route(
+            "http://a/p",
+            400,
+            b"{\"error\":\"authorization_pending\"}".to_vec(),
+        );
         let c = Client::new(t);
         let r = c
             .send_json(Request::post("http://a/p", Body::Form(vec![])))

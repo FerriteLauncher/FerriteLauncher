@@ -106,7 +106,8 @@ pub fn probe(executable: &Path) -> Result<JavaInstall, JavaError> {
         .cloned()
         .or_else(|| version_from_banner(&text))
         .ok_or_else(|| JavaError::UnknownVersion(executable.to_path_buf()))?;
-    let major = parse_major(&version).ok_or_else(|| JavaError::UnknownVersion(executable.to_path_buf()))?;
+    let major =
+        parse_major(&version).ok_or_else(|| JavaError::UnknownVersion(executable.to_path_buf()))?;
     Ok(JavaInstall {
         executable: executable.to_path_buf(),
         version,
@@ -131,8 +132,15 @@ fn exe_name() -> &'static str {
 pub fn executable_in_home(home: &Path) -> Option<PathBuf> {
     [
         home.join("bin").join(exe_name()),
-        home.join("Contents").join("Home").join("bin").join(exe_name()),
-        home.join("jre.bundle").join("Contents").join("Home").join("bin").join(exe_name()),
+        home.join("Contents")
+            .join("Home")
+            .join("bin")
+            .join(exe_name()),
+        home.join("jre.bundle")
+            .join("Contents")
+            .join("Home")
+            .join("bin")
+            .join(exe_name()),
     ]
     .into_iter()
     .find(|p| p.is_file())
@@ -141,9 +149,21 @@ pub fn executable_in_home(home: &Path) -> Option<PathBuf> {
 /// Well-known directories that contain one Java home per subdirectory.
 fn well_known_parents() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
     if cfg!(target_os = "linux") {
-        dirs.extend(["/usr/lib/jvm", "/usr/lib64/jvm", "/usr/java", "/opt/java", "/opt/jdk", "/opt"].map(PathBuf::from));
+        dirs.extend(
+            [
+                "/usr/lib/jvm",
+                "/usr/lib64/jvm",
+                "/usr/java",
+                "/opt/java",
+                "/opt/jdk",
+                "/opt",
+            ]
+            .map(PathBuf::from),
+        );
     }
     if cfg!(target_os = "macos") {
         dirs.push("/Library/Java/JavaVirtualMachines".into());
@@ -155,7 +175,14 @@ fn well_known_parents() -> Vec<PathBuf> {
     if cfg!(windows) {
         for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
             if let Some(pf) = std::env::var_os(var).map(PathBuf::from) {
-                for vendor in ["Java", "Eclipse Adoptium", "Microsoft", "Zulu", "Amazon Corretto", "BellSoft"] {
+                for vendor in [
+                    "Java",
+                    "Eclipse Adoptium",
+                    "Microsoft",
+                    "Zulu",
+                    "Amazon Corretto",
+                    "BellSoft",
+                ] {
                     dirs.push(pf.join(vendor));
                 }
             }
@@ -187,7 +214,9 @@ pub fn candidates(extra_parents: &[PathBuf]) -> Vec<PathBuf> {
         }
     }
     for parent in extra_parents.iter().cloned().chain(well_known_parents()) {
-        let Ok(entries) = std::fs::read_dir(&parent) else { continue };
+        let Ok(entries) = std::fs::read_dir(&parent) else {
+            continue;
+        };
         for entry in entries.flatten() {
             if let Some(exe) = executable_in_home(&entry.path()) {
                 out.push(exe);

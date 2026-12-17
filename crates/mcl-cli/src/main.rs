@@ -1,0 +1,390 @@
+//! `mcl`: command line front end. It only parses arguments and prints;
+//! all launcher logic lives in `mcl-launcher`.
+
+mod progress;
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser, Subcommand};
+use mcl_accounts::Account;
+use mcl_download::CancelToken;
+use mcl_install::{ManifestSource, VersionType};
+use mcl_launch_args::QuickPlay;
+use mcl_launcher::{JavaChoice, LaunchEvent, Launcher, LauncherConfig};
+use mcl_process::Stream;
+
+#[derive(Parser)]
+#[command(name = "mcl", version, about = "Minecraft: Java Edition launcher")]
+struct Cli {
+    #[command(flatten)]
+    global: Global,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args)]
+struct Global {
+    /// Launcher data directory (versions, libraries, assets, runtimes).
+    #[arg(long, global = true, env = "MCL_ROOT")]
+    root: Option<PathBuf>,
+    /// Version manifest URL (for mirrors).
+    #[arg(long, global = true, env = "MCL_MANIFEST_URL")]
+    manifest_url: Option<String>,
+    /// Asset objects base URL (for mirrors).
+    #[arg(long, global = true, env = "MCL_ASSETS_URL")]
+    assets_url: Option<String>,
+    /// Java runtime index URL (for mirrors).
+    #[arg(long, global = true, env = "MCL_RUNTIME_INDEX_URL")]
+    runtime_index_url: Option<String>,
+    /// Parallel downloads.
+    #[arg(long, global = true, default_value_t = 16)]
+    concurrency: usize,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List available versions.
+    Versions {
+        /// Include snapshots and old alpha/beta versions.
+        #[arg(long)]
+        all: bool,
+        /// Only versions installed locally.
+        #[arg(long)]
+        installed: bool,
+    },
+    /// Download everything a version needs without starting it.
+    Install { version: String },
+    /// Install (if needed) and start a version.
+    Launch(Box<LaunchArgs>),
+    /// Sign in with a Microsoft account (device code flow).
+    Login {
+        /// Azure application (client) id approved for the Minecraft API.
+        #[arg(long, env = "MCL_CLIENT_ID")]
+        client_id: String,
+    },
+    /// Manage stored accounts.
+    Accounts {
+        #[command(subcommand)]
+        action: Option<AccountsAction>,
+    },
+    /// List Java runtimes found on this machine.
+    Java,
+}
+
+#[derive(Subcommand)]
+enum AccountsAction {
+    /// List accounts (default).
+    List,
+    /// Add an offline account.
+    AddOffline { name: String },
+    /// Make an account the default.
+    Select { account: String },
+    /// Remove an account.
+    Remove { account: String },
+}
+
+#[derive(Args)]
+struct LaunchArgs {
+    /// Version id, or `latest-release` / `latest-snapshot`.
+    version: String,
+    /// Play offline under this name (no sign-in).
+    #[arg(long, conflicts_with = "account")]
+    offline: Option<String>,
+    /// Stored account (name or id); defaults to the selected one.
+    #[arg(long)]
+    account: Option<String>,
+    /// Game directory (saves, options, mods).
+    #[arg(long)]
+    game_dir: Option<PathBuf>,
+    /// Use this java executable.
+    #[arg(long)]
+    java: Option<PathBuf>,
+    /// Never download a Java runtime.
+    #[arg(long)]
+    no_runtime_download: bool,
+    /// Maximum heap in MiB.
+    #[arg(long)]
+    memory: Option<u32>,
+    #[arg(long, requires = "height")]
+    width: Option<u32>,
+    #[arg(long, requires = "width")]
+    height: Option<u32>,
+    /// Start in demo mode.
+    #[arg(long)]
+    demo: bool,
+    /// Join this server on start (1.20+).
+    #[arg(long, conflicts_with = "world")]
+    server: Option<String>,
+    /// Open this singleplayer world on start (1.20+).
+    #[arg(long)]
+    world: Option<String>,
+    /// Extra JVM argument (repeatable).
+    #[arg(long = "jvm-arg", allow_hyphen_values = true)]
+    jvm_args: Vec<String>,
+    /// Print the command instead of starting the game.
+    #[arg(long)]
+    dry_run: bool,
+    /// Do not forward the game's output.
+    #[arg(long)]
+    quiet: bool,
+    /// Extra game arguments after `--`.
+    #[arg(last = true)]
+    game_args: Vec<String>,
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn config(global: &Global) -> Result<LauncherConfig> {
+    let root = match &global.root {
+        Some(r) => r.clone(),
+        None => mcl_paths::Layout::default_root()
+            .context("cannot determine a data directory; pass --root")?,
+    };
+    let mut c = LauncherConfig::new(root);
+    if let Some(u) = &global.manifest_url {
+        c.endpoints.manifest_url = u.clone();
+    }
+    if let Some(u) = &global.assets_url {
+        c.endpoints.assets_base_url = u.clone();
+    }
+    if let Some(u) = &global.runtime_index_url {
+        c.runtime_index_url = u.clone();
+    }
+    c.concurrency = global.concurrency;
+    Ok(c)
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    let mut cfg = config(&cli.global)?;
+    match cli.command {
+        Command::Versions { all, installed } => versions(&Launcher::new(cfg), all, installed),
+        Command::Install { version } => {
+            let launcher = Launcher::new(cfg);
+            let progress = progress::Printer::new();
+            let installed = launcher.installer().install(
+                &version,
+                &launcher.game_dir(),
+                &CancelToken::new(),
+                &|e| progress.install(&e),
+            )?;
+            progress.finish();
+            println!(
+                "Installed {} (needs Java {})",
+                installed.version.id,
+                installed.java_major()
+            );
+            Ok(())
+        }
+        Command::Launch(args) => {
+            apply_launch_args(&mut cfg, &args);
+            launch(Launcher::new(cfg), *args)
+        }
+        Command::Login { client_id } => login(&Launcher::new(cfg), &client_id),
+        Command::Accounts { action } => {
+            accounts(&Launcher::new(cfg), action.unwrap_or(AccountsAction::List))
+        }
+        Command::Java => {
+            let found = mcl_java::discover(&[]);
+            if found.is_empty() {
+                println!("No Java runtime found.");
+            }
+            for j in found {
+                println!(
+                    "Java {:<3} {:<14} {:<8} {}",
+                    j.major,
+                    j.version,
+                    j.arch.as_deref().unwrap_or("?"),
+                    j.executable.display()
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn versions(launcher: &Launcher, all: bool, installed: bool) -> Result<()> {
+    let installer = launcher.installer();
+    let local = installer.installed_versions();
+    if installed {
+        for id in local {
+            println!("{id}");
+        }
+        return Ok(());
+    }
+    let (manifest, source) = installer.manifest()?;
+    if source == ManifestSource::Cache {
+        eprintln!("(offline: showing the cached version list)");
+    }
+    println!(
+        "latest release: {}  latest snapshot: {}",
+        manifest.latest.release, manifest.latest.snapshot
+    );
+    for v in &manifest.versions {
+        if !all && v.kind != VersionType::Release {
+            continue;
+        }
+        let mark = if local.contains(&v.id) { "*" } else { " " };
+        println!("{mark} {:<24} {}", v.id, v.kind.as_str());
+    }
+    Ok(())
+}
+
+fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
+    cfg.game_dir = a.game_dir.clone();
+    if let Some(j) = &a.java {
+        cfg.java = JavaChoice::Path(j.clone());
+    }
+    cfg.download_runtime = !a.no_runtime_download;
+    cfg.max_memory_mb = a.memory;
+    cfg.resolution = a.width.zip(a.height);
+    cfg.demo = a.demo;
+    cfg.quick_play = match (&a.server, &a.world) {
+        (Some(s), _) => Some(QuickPlay::Multiplayer(s.clone())),
+        (_, Some(w)) => Some(QuickPlay::Singleplayer(w.clone())),
+        _ => None,
+    };
+    cfg.extra_jvm_args = a.jvm_args.clone();
+    cfg.extra_game_args = a.game_args.clone();
+}
+
+fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
+    // Resolve the player first so a bad account fails before downloads.
+    let session = match &args.offline {
+        Some(name) => mcl_auth::offline(name)?,
+        None => {
+            let mut accounts = launcher.load_accounts()?;
+            let Some(account) = accounts.find(args.account.as_deref()).cloned() else {
+                bail!(
+                    "no account; run `mcl login`, `mcl accounts add-offline <name>`, or pass --offline <name>"
+                );
+            };
+            let (session, updated) = launcher.session_for(&account)?;
+            if let Some(updated) = updated {
+                accounts.upsert(updated);
+                launcher.save_accounts(&accounts)?;
+            }
+            session
+        }
+    };
+
+    let progress = progress::Printer::new();
+    let on_event = |e: LaunchEvent| progress.launch(&e);
+    let prepared = launcher.prepare(&args.version, &CancelToken::new(), &on_event)?;
+    progress.finish();
+
+    if args.dry_run {
+        let spec = launcher.command(&prepared, &session)?;
+        for (i, a) in mcl_launcher::redact(&spec, &session.access_token)
+            .iter()
+            .enumerate()
+        {
+            println!("{}{a}", if i == 0 { "" } else { "  " });
+        }
+        return Ok(());
+    }
+
+    let quiet = args.quiet;
+    let game = launcher.launch(
+        &prepared,
+        &session,
+        &on_event,
+        Arc::new(move |stream, line| {
+            if quiet {
+                return;
+            }
+            match stream {
+                Stream::Stdout => println!("{line}"),
+                Stream::Stderr => eprintln!("{line}"),
+            }
+        }),
+    )?;
+    eprintln!(
+        "Started {} as {} (pid {})",
+        prepared.installed.version.id,
+        session.name,
+        game.id()
+    );
+    let status = game.wait()?;
+    eprintln!("Game exited with {status}");
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
+}
+
+fn login(launcher: &Launcher, client_id: &str) -> Result<()> {
+    let auth = launcher.microsoft_auth(client_id);
+    let code = auth.start_device_code()?;
+    eprintln!();
+    eprintln!(
+        "To sign in, open {} and enter the code {}",
+        code.verification_uri, code.user_code
+    );
+    eprintln!("Waiting for you to finish signing in...");
+    std::io::stderr().flush().ok();
+    let msa = auth.poll_until_done(&code)?;
+    let login = auth.login_minecraft(&msa)?;
+    let mut accounts = launcher.load_accounts()?;
+    let name = login.session.name.clone();
+    accounts.upsert(Account::Microsoft {
+        session: login.session,
+        refresh_token: login.refresh_token,
+        client_id: client_id.to_owned(),
+    });
+    launcher.save_accounts(&accounts)?;
+    println!("Signed in as {name}.");
+    Ok(())
+}
+
+fn accounts(launcher: &Launcher, action: AccountsAction) -> Result<()> {
+    let mut accounts = launcher.load_accounts()?;
+    match action {
+        AccountsAction::List => {
+            if accounts.accounts.is_empty() {
+                println!("No accounts.");
+            }
+            for a in &accounts.accounts {
+                let selected = accounts.selected.as_deref() == Some(&a.id());
+                let kind = match a {
+                    Account::Offline { .. } => "offline",
+                    Account::Microsoft { .. } => "microsoft",
+                };
+                println!(
+                    "{} {:<16} {:<9} {}",
+                    if selected { "*" } else { " " },
+                    a.name(),
+                    kind,
+                    a.id()
+                );
+            }
+            return Ok(());
+        }
+        AccountsAction::AddOffline { name } => {
+            mcl_auth::offline(&name)?;
+            accounts.upsert(Account::Offline { name });
+        }
+        AccountsAction::Select { account } => {
+            let id = accounts
+                .find(Some(&account))
+                .map(Account::id)
+                .with_context(|| format!("no account {account:?}"))?;
+            accounts.selected = Some(id);
+        }
+        AccountsAction::Remove { account } => {
+            accounts
+                .remove(&account)
+                .with_context(|| format!("no account {account:?}"))?;
+        }
+    }
+    launcher.save_accounts(&accounts)?;
+    Ok(())
+}

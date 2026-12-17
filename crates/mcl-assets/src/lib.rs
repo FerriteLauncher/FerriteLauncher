@@ -208,7 +208,10 @@ mod tests {
 
         let legacy = AssetIndex::from_slice(&index_json(true, false)).unwrap();
         let loc = materialize(&legacy, "legacy", &layout, &game).unwrap();
-        assert_eq!(fs::read(loc.game_assets.join("sounds/a.ogg")).unwrap(), b"sound");
+        assert_eq!(
+            fs::read(loc.game_assets.join("sounds/a.ogg")).unwrap(),
+            b"sound"
+        );
 
         let pre16 = AssetIndex::from_slice(&index_json(false, true)).unwrap();
         let loc = materialize(&pre16, "pre-1.6", &layout, &game).unwrap();

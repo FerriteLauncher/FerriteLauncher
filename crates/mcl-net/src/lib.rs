@@ -145,10 +145,11 @@ impl Client {
     pub fn get_bytes(&self, url: &str) -> Result<Vec<u8>, NetError> {
         let mut body = self.open(url)?;
         let mut buf = Vec::new();
-        body.read_to_end(&mut buf).map_err(|source| NetError::Read {
-            url: url.to_owned(),
-            source,
-        })?;
+        body.read_to_end(&mut buf)
+            .map_err(|source| NetError::Read {
+                url: url.to_owned(),
+                source,
+            })?;
         Ok(buf)
     }
 
@@ -237,7 +238,9 @@ impl Transport for UreqTransport {
                 }
                 match request.body {
                     Body::Empty => b.send_empty(),
-                    Body::Json(bytes) => b.header("Content-Type", "application/json").send(&bytes[..]),
+                    Body::Json(bytes) => b
+                        .header("Content-Type", "application/json")
+                        .send(&bytes[..]),
                     Body::Form(fields) => b.send_form(fields),
                 }
             }

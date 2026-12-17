@@ -65,7 +65,10 @@ impl Coordinate {
     /// File name, e.g. `lwjgl-3.3.3-natives-linux.jar`.
     pub fn file_name(&self) -> String {
         match &self.classifier {
-            Some(c) => format!("{}-{}-{}.{}", self.artifact, self.version, c, self.extension),
+            Some(c) => format!(
+                "{}-{}-{}.{}",
+                self.artifact, self.version, c, self.extension
+            ),
             None => format!("{}-{}.{}", self.artifact, self.version, self.extension),
         }
     }
@@ -114,8 +117,13 @@ mod tests {
 
     #[test]
     fn classifier_and_extension() {
-        let c: Coordinate = "net.minecraftforge:forge:1.0:universal@zip".parse().unwrap();
-        assert_eq!(c.path(), "net/minecraftforge/forge/1.0/forge-1.0-universal.zip");
+        let c: Coordinate = "net.minecraftforge:forge:1.0:universal@zip"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            c.path(),
+            "net/minecraftforge/forge/1.0/forge-1.0-universal.zip"
+        );
         assert_eq!(c.to_string(), "net.minecraftforge:forge:1.0:universal@zip");
         assert_eq!(c.key(), "net.minecraftforge:forge:universal");
     }

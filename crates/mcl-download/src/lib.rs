@@ -91,7 +91,13 @@ pub struct Failure {
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} -> {}: {}", self.url, self.dest.display(), self.message)
+        write!(
+            f,
+            "{} -> {}: {}",
+            self.url,
+            self.dest.display(),
+            self.message
+        )
     }
 }
 
@@ -310,7 +316,8 @@ impl Downloader {
         let part = part_path(&task.dest);
         let result = (|| {
             let mut body = self.client.open(&task.url).map_err(|e| e.to_string())?;
-            let mut file = File::create(&part).map_err(|e| format!("create {}: {e}", part.display()))?;
+            let mut file =
+                File::create(&part).map_err(|e| format!("create {}: {e}", part.display()))?;
             let mut hasher = sha1_smol::Sha1::new();
             let mut written: u64 = 0;
             let mut buf = vec![0u8; 64 * 1024];
@@ -322,7 +329,8 @@ impl Downloader {
                 if n == 0 {
                     break;
                 }
-                file.write_all(&buf[..n]).map_err(|e| format!("write: {e}"))?;
+                file.write_all(&buf[..n])
+                    .map_err(|e| format!("write: {e}"))?;
                 hasher.update(&buf[..n]);
                 written += n as u64;
                 on_bytes(n as u64);
@@ -396,7 +404,13 @@ mod tests {
         let task = DownloadTask::new("u/a", dir.path().join("x/a.txt"))
             .sha1(Some(bytes_sha1(b"hello")))
             .size(Some(5));
-        let report = d.run(vec![task.clone(), task.clone()], &CancelToken::new(), &|_| {}).unwrap();
+        let report = d
+            .run(
+                vec![task.clone(), task.clone()],
+                &CancelToken::new(),
+                &|_| {},
+            )
+            .unwrap();
         assert_eq!(report.downloaded, 1);
         assert_eq!(fs::read(&task.dest).unwrap(), b"hello");
 
@@ -411,7 +425,9 @@ mod tests {
         let (t, d, dir) = setup();
         t.route("u/b", 200, b"evil".to_vec());
         let task = DownloadTask::new("u/b", dir.path().join("b")).sha1(Some(bytes_sha1(b"good")));
-        let err = d.run(vec![task.clone()], &CancelToken::new(), &|_| {}).unwrap_err();
+        let err = d
+            .run(vec![task.clone()], &CancelToken::new(), &|_| {})
+            .unwrap_err();
         assert!(matches!(err, DownloadError::Failed(ref f) if f.len() == 1));
         assert!(!task.dest.exists());
         assert!(!part_path(&task.dest).exists());
@@ -424,7 +440,8 @@ mod tests {
         let (t, d, dir) = setup();
         t.route_sequence("u/c", vec![(503, vec![]), (200, b"ok".to_vec())]);
         let task = DownloadTask::new("u/c", dir.path().join("c"));
-        d.run(vec![task.clone()], &CancelToken::new(), &|_| {}).unwrap();
+        d.run(vec![task.clone()], &CancelToken::new(), &|_| {})
+            .unwrap();
         assert_eq!(fs::read(&task.dest).unwrap(), b"ok");
     }
 
@@ -447,7 +464,11 @@ mod tests {
         let cancel = CancelToken::new();
         cancel.cancel();
         let err = d
-            .run(vec![DownloadTask::new("u/e", dir.path().join("e"))], &cancel, &|_| {})
+            .run(
+                vec![DownloadTask::new("u/e", dir.path().join("e"))],
+                &cancel,
+                &|_| {},
+            )
             .unwrap_err();
         assert!(matches!(err, DownloadError::Cancelled));
     }
@@ -462,8 +483,10 @@ mod tests {
             tasks.push(DownloadTask::new(url, dir.path().join(i.to_string())).size(Some(10)));
         }
         let last = Mutex::new(Progress::default());
-        d.run(tasks, &CancelToken::new(), &|p| *last.lock().unwrap() = p.clone())
-            .unwrap();
+        d.run(tasks, &CancelToken::new(), &|p| {
+            *last.lock().unwrap() = p.clone()
+        })
+        .unwrap();
         let last = last.into_inner().unwrap();
         assert_eq!(last.finished_files, 20);
         assert_eq!(last.total_bytes, 200);

@@ -1,7 +1,11 @@
 use mcl_meta::{Argument, ArgumentValue, VersionJson, VersionManifest, VersionType};
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
 }
 
 #[test]
@@ -26,7 +30,10 @@ fn parses_modern_version() {
         .game
         .iter()
         .find_map(|a| match a {
-            Argument::Conditional { value: ArgumentValue::Many(v), .. } => Some(v.clone()),
+            Argument::Conditional {
+                value: ArgumentValue::Many(v),
+                ..
+            } => Some(v.clone()),
             _ => None,
         })
         .unwrap();
@@ -42,7 +49,10 @@ fn parses_legacy_version() {
     assert!(v.minecraft_arguments.is_some());
     let natives = v.libraries[0].natives.as_ref().unwrap();
     assert_eq!(natives["linux"], "natives-linux");
-    assert_eq!(v.libraries[0].extract.as_ref().unwrap().exclude, ["META-INF/"]);
+    assert_eq!(
+        v.libraries[0].extract.as_ref().unwrap().exclude,
+        ["META-INF/"]
+    );
 }
 
 #[test]
@@ -58,7 +68,10 @@ fn merges_child_onto_parent() {
         Some("net.fabricmc.loader.impl.launch.knot.KnotClient")
     );
     assert_eq!(merged.libraries.len(), parent_libs + 1);
-    assert_eq!(merged.libraries[0].name, "net.fabricmc:fabric-loader:0.16.0");
+    assert_eq!(
+        merged.libraries[0].name,
+        "net.fabricmc:fabric-loader:0.16.0"
+    );
     assert_eq!(merged.jar_version(), "1.21.1");
     assert_eq!(merged.asset_index_id(), Some("17"));
     let jvm = &merged.arguments.as_ref().unwrap().jvm;

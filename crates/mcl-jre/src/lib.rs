@@ -133,7 +133,9 @@ impl RuntimeProvisioner {
     }
 
     fn platform(&self) -> Result<&str, JreError> {
-        self.platform.as_deref().ok_or(JreError::UnsupportedPlatform)
+        self.platform
+            .as_deref()
+            .ok_or(JreError::UnsupportedPlatform)
     }
 
     pub fn runtime_dir(&self, component: &str) -> Result<PathBuf, JreError> {
@@ -189,22 +191,33 @@ impl RuntimeProvisioner {
             let target = join_relative(&dir, path);
             match file {
                 RuntimeFile::Directory => {
-                    fs::create_dir_all(&target).map_err(|source| JreError::Io { path: target.clone(), source })?;
+                    fs::create_dir_all(&target).map_err(|source| JreError::Io {
+                        path: target.clone(),
+                        source,
+                    })?;
                 }
-                RuntimeFile::File { executable, downloads } => tasks.push(
+                RuntimeFile::File {
+                    executable,
+                    downloads,
+                } => tasks.push(
                     DownloadTask::new(downloads.raw.url.clone(), target)
                         .sha1(Some(downloads.raw.sha1.clone()))
                         .size(Some(downloads.raw.size))
                         .executable(*executable),
                 ),
-                RuntimeFile::Link { target: link_target } => links.push((target, link_target.clone())),
+                RuntimeFile::Link {
+                    target: link_target,
+                } => links.push((target, link_target.clone())),
             }
         }
         downloader.run(tasks, cancel, on_progress)?;
         for (path, target) in links {
             create_link(&path, &target)?;
         }
-        fs::write(&marker, stamp).map_err(|source| JreError::Io { path: marker.clone(), source })?;
+        fs::write(&marker, stamp).map_err(|source| JreError::Io {
+            path: marker.clone(),
+            source,
+        })?;
         mcl_java::executable_in_home(&dir).ok_or(JreError::NoExecutable(dir))
     }
 }
@@ -215,7 +228,10 @@ fn create_link(path: &Path, target: &str) -> Result<(), JreError> {
     if target.starts_with('/') {
         return Ok(());
     }
-    let io_err = |source| JreError::Io { path: path.to_path_buf(), source };
+    let io_err = |source| JreError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(io_err)?;
     }
@@ -259,12 +275,18 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let client = Client::new(t.clone());
-        let p = RuntimeProvisioner::new(client.clone(), Layout::new(dir.path()), "http://r/all.json")
-            .with_platform("test-platform");
+        let p =
+            RuntimeProvisioner::new(client.clone(), Layout::new(dir.path()), "http://r/all.json")
+                .with_platform("test-platform");
         assert!(p.installed("java-runtime-delta").is_none());
         let downloader = Downloader::new(client);
         let exe = p
-            .ensure("java-runtime-delta", &downloader, &CancelToken::new(), &|_| {})
+            .ensure(
+                "java-runtime-delta",
+                &downloader,
+                &CancelToken::new(),
+                &|_| {},
+            )
             .unwrap();
         assert!(exe.ends_with("bin/java"));
         assert_eq!(p.installed("java-runtime-delta"), Some(exe.clone()));
@@ -274,12 +296,22 @@ mod tests {
             assert_ne!(fs::metadata(&exe).unwrap().permissions().mode() & 0o111, 0);
         }
         // Second call: only the index is fetched again.
-        p.ensure("java-runtime-delta", &Downloader::new(Client::new(t.clone())), &CancelToken::new(), &|_| {})
-            .unwrap();
+        p.ensure(
+            "java-runtime-delta",
+            &Downloader::new(Client::new(t.clone())),
+            &CancelToken::new(),
+            &|_| {},
+        )
+        .unwrap();
         assert_eq!(t.request_count("http://r/manifest.json"), 1);
 
         assert!(matches!(
-            p.ensure("jre-legacy", &Downloader::new(Client::new(t)), &CancelToken::new(), &|_| {}),
+            p.ensure(
+                "jre-legacy",
+                &Downloader::new(Client::new(t)),
+                &CancelToken::new(),
+                &|_| {}
+            ),
             Err(JreError::UnknownComponent { .. })
         ));
     }

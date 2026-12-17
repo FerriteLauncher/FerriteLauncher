@@ -24,7 +24,8 @@ use serde_json::{Value, json};
 
 use crate::{Session, UserType, now_unix};
 
-pub const DEVICE_CODE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
+pub const DEVICE_CODE_URL: &str =
+    "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
 pub const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 pub const XBL_URL: &str = "https://user.auth.xboxlive.com/user/authenticate";
 pub const XSTS_URL: &str = "https://xsts.auth.xboxlive.com/xsts/authorize";
@@ -43,7 +44,10 @@ pub enum AuthError {
         detail: String,
     },
     #[error("unexpected response from {step}: missing {field}")]
-    Malformed { step: &'static str, field: &'static str },
+    Malformed {
+        step: &'static str,
+        field: &'static str,
+    },
     #[error("the sign-in code expired before it was used")]
     Expired,
     #[error("sign-in was declined")]
@@ -58,7 +62,9 @@ pub enum AuthError {
     Xsts(u64),
     #[error("this account does not own Minecraft: Java Edition")]
     NotOwned,
-    #[error("Minecraft services rejected this application; the client id may not be approved for the Minecraft API")]
+    #[error(
+        "Minecraft services rejected this application; the client id may not be approved for the Minecraft API"
+    )]
     AppNotApproved,
 }
 
@@ -142,7 +148,10 @@ impl MicrosoftAuth {
         let r = self.client.send_json(Request::post(
             TOKEN_URL,
             Body::Form(vec![
-                ("grant_type".into(), "urn:ietf:params:oauth:grant-type:device_code".into()),
+                (
+                    "grant_type".into(),
+                    "urn:ietf:params:oauth:grant-type:device_code".into(),
+                ),
                 ("client_id".into(), self.client_id.clone()),
                 ("device_code".into(), code.device_code.clone()),
             ]),
@@ -224,7 +233,7 @@ impl MicrosoftAuth {
             return Err(match code {
                 2148916233 => AuthError::NoXboxAccount,
                 2148916235 => AuthError::XboxRegionBlocked,
-                2148916236 | 2148916237 | 2148916238 => AuthError::ChildAccount,
+                2148916236..=2148916238 => AuthError::ChildAccount,
                 other => AuthError::Xsts(other),
             });
         }
@@ -249,7 +258,10 @@ impl MicrosoftAuth {
         }
         let mc = expect_ok("Minecraft login", mc)?;
         let access_token = str_field(&mc, "access_token", "Minecraft login")?.to_owned();
-        let expires_in = mc.get("expires_in").and_then(Value::as_u64).unwrap_or(86_400);
+        let expires_in = mc
+            .get("expires_in")
+            .and_then(Value::as_u64)
+            .unwrap_or(86_400);
 
         // 5. Profile.
         let profile = self.client.send_json(
@@ -276,7 +288,10 @@ impl MicrosoftAuth {
     }
 
     /// Sign in again from a stored refresh token.
-    pub fn login_with_refresh_token(&self, refresh_token: &str) -> Result<MicrosoftLogin, AuthError> {
+    pub fn login_with_refresh_token(
+        &self,
+        refresh_token: &str,
+    ) -> Result<MicrosoftLogin, AuthError> {
         let msa = self.refresh(refresh_token)?;
         let mut login = self.login_minecraft(&msa)?;
         // Microsoft may or may not rotate the refresh token.
@@ -286,10 +301,18 @@ impl MicrosoftAuth {
         Ok(login)
     }
 
-    fn post_json(&self, _step: &'static str, url: &str, body: Value) -> Result<JsonResponse, AuthError> {
+    fn post_json(
+        &self,
+        _step: &'static str,
+        url: &str,
+        body: Value,
+    ) -> Result<JsonResponse, AuthError> {
         Ok(self.client.send_json(
-            Request::post(url, Body::Json(serde_json::to_vec(&body).expect("serializable")))
-                .header("Accept", "application/json"),
+            Request::post(
+                url,
+                Body::Json(serde_json::to_vec(&body).expect("serializable")),
+            )
+            .header("Accept", "application/json"),
         )?)
     }
 }
@@ -318,7 +341,11 @@ fn http_error(step: &'static str, r: &JsonResponse) -> AuthError {
     }
 }
 
-fn str_field<'a>(v: &'a Value, field: &'static str, step: &'static str) -> Result<&'a str, AuthError> {
+fn str_field<'a>(
+    v: &'a Value,
+    field: &'static str,
+    step: &'static str,
+) -> Result<&'a str, AuthError> {
     v.get(field)
         .and_then(Value::as_str)
         .ok_or(AuthError::Malformed { step, field })
@@ -327,7 +354,10 @@ fn str_field<'a>(v: &'a Value, field: &'static str, step: &'static str) -> Resul
 fn parse_msa_token(v: Value) -> Result<MsaToken, AuthError> {
     Ok(MsaToken {
         access_token: str_field(&v, "access_token", "token request")?.to_owned(),
-        refresh_token: v.get("refresh_token").and_then(Value::as_str).map(str::to_owned),
+        refresh_token: v
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         expires_in: v.get("expires_in").and_then(Value::as_u64).unwrap_or(3600),
     })
 }
@@ -360,13 +390,22 @@ mod tests {
     }
 
     fn mc_token() -> String {
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"xuid":"2535"}"#);
+        let payload =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"xuid":"2535"}"#);
         format!("h.{payload}.s")
     }
 
     fn route_xbox_chain(t: &MemoryTransport) {
-        t.route(XBL_URL, 200, br#"{"Token":"xbl","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec());
-        t.route(XSTS_URL, 200, br#"{"Token":"xsts","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec());
+        t.route(
+            XBL_URL,
+            200,
+            br#"{"Token":"xbl","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec(),
+        );
+        t.route(
+            XSTS_URL,
+            200,
+            br#"{"Token":"xsts","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec(),
+        );
         t.route(
             MC_LOGIN_URL,
             200,
@@ -392,7 +431,10 @@ mod tests {
             vec![
                 (400, br#"{"error":"authorization_pending"}"#.to_vec()),
                 (400, br#"{"error":"slow_down"}"#.to_vec()),
-                (200, br#"{"access_token":"msa","refresh_token":"rt","expires_in":3600}"#.to_vec()),
+                (
+                    200,
+                    br#"{"access_token":"msa","refresh_token":"rt","expires_in":3600}"#.to_vec(),
+                ),
             ],
         );
         route_xbox_chain(&t);
@@ -419,10 +461,21 @@ mod tests {
     #[test]
     fn maps_errors() {
         let (t, a) = auth();
-        let msa = MsaToken { access_token: "m".into(), refresh_token: None, expires_in: 1 };
-        t.route(XBL_URL, 200, br#"{"Token":"xbl","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec());
+        let msa = MsaToken {
+            access_token: "m".into(),
+            refresh_token: None,
+            expires_in: 1,
+        };
+        t.route(
+            XBL_URL,
+            200,
+            br#"{"Token":"xbl","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec(),
+        );
         t.route(XSTS_URL, 401, br#"{"XErr":2148916238}"#.to_vec());
-        assert!(matches!(a.login_minecraft(&msa), Err(AuthError::ChildAccount)));
+        assert!(matches!(
+            a.login_minecraft(&msa),
+            Err(AuthError::ChildAccount)
+        ));
 
         route_xbox_chain(&t);
         t.route(MC_PROFILE_URL, 404, b"{}".to_vec());
@@ -443,7 +496,11 @@ mod tests {
     #[test]
     fn refresh_keeps_old_token_if_not_rotated() {
         let (t, a) = auth();
-        t.route(TOKEN_URL, 200, br#"{"access_token":"msa","expires_in":3600}"#.to_vec());
+        t.route(
+            TOKEN_URL,
+            200,
+            br#"{"access_token":"msa","expires_in":3600}"#.to_vec(),
+        );
         route_xbox_chain(&t);
         let login = a.login_with_refresh_token("old").unwrap();
         assert_eq!(login.refresh_token.as_deref(), Some("old"));

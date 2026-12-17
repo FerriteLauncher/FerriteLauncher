@@ -23,6 +23,9 @@ use mcl_paths::Layout;
 use mcl_rules::Environment;
 use mcl_versions::{VersionRepository, VersionsError};
 
+pub use mcl_meta::{VersionManifest as Manifest, VersionType};
+pub use mcl_versions::ManifestSource;
+
 /// Remote endpoints; override them to use a mirror.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoints {
@@ -114,7 +117,10 @@ impl InstalledVersion {
 
     /// Required Java major version (8 when unspecified, as for old versions).
     pub fn java_major(&self) -> u32 {
-        self.version.java_version.as_ref().map_or(8, |j| j.major_version)
+        self.version
+            .java_version
+            .as_ref()
+            .map_or(8, |j| j.major_version)
     }
 
     pub fn java_component(&self) -> &str {
@@ -154,11 +160,17 @@ impl Installer {
     }
 
     fn repository(&self) -> VersionRepository {
-        VersionRepository::new(self.client.clone(), self.layout.clone(), self.endpoints.manifest_url.clone())
+        VersionRepository::new(
+            self.client.clone(),
+            self.layout.clone(),
+            self.endpoints.manifest_url.clone(),
+        )
     }
 
     /// The version manifest (remote, or cached when offline).
-    pub fn manifest(&self) -> Result<(VersionManifest, mcl_versions::ManifestSource), VersionsError> {
+    pub fn manifest(
+        &self,
+    ) -> Result<(VersionManifest, mcl_versions::ManifestSource), VersionsError> {
         self.repository().manifest()
     }
 
@@ -185,7 +197,9 @@ impl Installer {
         let manifest = match repo.manifest() {
             Ok((m, mcl_versions::ManifestSource::Remote)) => Some(m),
             Ok((m, mcl_versions::ManifestSource::Cache)) => {
-                on_event(InstallEvent::Warning("using the cached version manifest (offline?)".into()));
+                on_event(InstallEvent::Warning(
+                    "using the cached version manifest (offline?)".into(),
+                ));
                 Some(m)
             }
             Err(e) => {
@@ -196,7 +210,10 @@ impl Installer {
             }
         };
         on_event(InstallEvent::StageFinished(Stage::Manifest));
-        let id = manifest.as_ref().map_or(id, |m| m.resolve_alias(id)).to_owned();
+        let id = manifest
+            .as_ref()
+            .map_or(id, |m| m.resolve_alias(id))
+            .to_owned();
 
         on_event(InstallEvent::StageStarted(Stage::Version));
         let resolved = repo.resolve(&id, manifest.as_ref())?;
@@ -238,7 +255,9 @@ impl Installer {
                 path
             });
         self.downloader()
-            .run(tasks, cancel, &|p| on_event(InstallEvent::Progress(Stage::Libraries, p.clone())))
+            .run(tasks, cancel, &|p| {
+                on_event(InstallEvent::Progress(Stage::Libraries, p.clone()))
+            })
             .map_err(|e| InstallError::Download(Stage::Libraries, e))?;
         if let Some(missing) = libraries.local_only.iter().find(|p| !p.is_file()) {
             return Err(InstallError::MissingLocalFile(missing.clone()));
@@ -255,7 +274,9 @@ impl Installer {
                 Ok(i) => i,
                 Err(e) => match mcl_assets::load_local_index(&self.layout, &index_id) {
                     Ok(i) => {
-                        on_event(InstallEvent::Warning(format!("using local asset index: {e}")));
+                        on_event(InstallEvent::Warning(format!(
+                            "using local asset index: {e}"
+                        )));
                         i
                     }
                     Err(_) => return Err(e.into()),
@@ -263,9 +284,12 @@ impl Installer {
             },
             None => mcl_assets::load_local_index(&self.layout, &index_id)?,
         };
-        let asset_tasks = mcl_assets::plan_downloads(&index, &self.layout, &self.endpoints.assets_base_url);
+        let asset_tasks =
+            mcl_assets::plan_downloads(&index, &self.layout, &self.endpoints.assets_base_url);
         self.downloader()
-            .run(asset_tasks, cancel, &|p| on_event(InstallEvent::Progress(Stage::Assets, p.clone())))
+            .run(asset_tasks, cancel, &|p| {
+                on_event(InstallEvent::Progress(Stage::Assets, p.clone()))
+            })
             .map_err(|e| InstallError::Download(Stage::Assets, e))?;
         let assets = mcl_assets::materialize(&index, &index_id, &self.layout, game_dir)?;
         on_event(InstallEvent::StageFinished(Stage::Assets));

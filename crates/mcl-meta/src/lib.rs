@@ -16,8 +16,7 @@ pub use version::{
 };
 
 /// Default URL of the version manifest.
-pub const MANIFEST_URL: &str =
-    "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 /// Default base URL for asset objects.
 pub const ASSETS_BASE_URL: &str = "https://resources.download.minecraft.net/";
 /// Default maven repository for libraries without explicit download info.

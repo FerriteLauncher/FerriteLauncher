@@ -177,7 +177,9 @@ mod tests {
         let path = dir.path().join("accounts.json");
         let mut a = Accounts::load(&path).unwrap();
         assert!(a.find(None).is_none());
-        a.upsert(Account::Offline { name: "Steve".into() });
+        a.upsert(Account::Offline {
+            name: "Steve".into(),
+        });
         a.upsert(ms("Alex", "u1"));
         a.upsert(ms("Alex2", "u1"));
         assert_eq!(a.accounts.len(), 2);
@@ -189,7 +191,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
     }
 
