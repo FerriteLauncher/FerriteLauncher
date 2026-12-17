@@ -1,0 +1,20 @@
+[package]
+name = "mcl-libraries"
+description = "Library resolution (classpath, native archives, download plan) and native extraction."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-meta.workspace = true
+mcl-rules.workspace = true
+mcl-maven.workspace = true
+mcl-paths.workspace = true
+mcl-download.workspace = true
+thiserror.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true
