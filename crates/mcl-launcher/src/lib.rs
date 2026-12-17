@@ -15,12 +15,14 @@ use mcl_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Insta
 use mcl_java::JavaInstall;
 use mcl_jre::{JreError, RuntimeProvisioner};
 use mcl_launch_args::{ArgsError, LaunchContext, Player, QuickPlay};
+use mcl_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
 use mcl_net::Client;
 use mcl_paths::Layout;
 use mcl_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
 use mcl_rules::Environment;
 
 pub use mcl_install::Stage;
+pub use mcl_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
 
 pub const LAUNCHER_NAME: &str = "modern-mc-launcher";
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -40,6 +42,7 @@ pub struct LauncherConfig {
     /// Defaults to `<root>/game`.
     pub game_dir: Option<PathBuf>,
     pub endpoints: Endpoints,
+    pub loader_endpoints: LoaderEndpoints,
     pub runtime_index_url: String,
     pub java: JavaChoice,
     pub download_runtime: bool,
@@ -59,6 +62,7 @@ impl LauncherConfig {
             root: root.into(),
             game_dir: None,
             endpoints: Endpoints::default(),
+            loader_endpoints: LoaderEndpoints::default(),
             runtime_index_url: mcl_jre::RUNTIME_INDEX_URL.to_owned(),
             java: JavaChoice::Auto,
             download_runtime: true,
@@ -76,6 +80,8 @@ impl LauncherConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchEvent {
     Install(InstallEvent),
+    /// Mod loader installation.
+    Loader(LoaderEvent),
     /// Downloading a Java runtime component.
     RuntimeDownload(String, Progress),
     JavaSelected(JavaInstall),
@@ -98,6 +104,8 @@ pub enum LauncherError {
     },
     #[error("no Java {0} runtime found (install one, pass --java, or allow runtime downloads)")]
     NoJava(u32),
+    #[error(transparent)]
+    Loader(#[from] LoaderError),
     #[error(transparent)]
     Args(#[from] ArgsError),
     #[error(transparent)]
@@ -171,6 +179,71 @@ impl Launcher {
             self.env.clone(),
         )
         .concurrency(self.config.concurrency)
+    }
+
+    pub fn loaders(&self) -> Loaders {
+        Loaders::new(
+            self.client.clone(),
+            self.layout.clone(),
+            self.config.loader_endpoints.clone(),
+        )
+        .concurrency(self.config.concurrency)
+    }
+
+    /// Install a mod loader and return the version id to launch.
+    ///
+    /// `latest-release` / `latest-snapshot` are accepted as the Minecraft
+    /// version. For NeoForge, the vanilla version is installed and a Java
+    /// runtime picked first, because the installer steps need both.
+    pub fn install_loader(
+        &self,
+        request: &LoaderRequest,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<String, LauncherError> {
+        let mut request = request.clone();
+        if let Some(mc) = &request.minecraft {
+            if let Ok((manifest, _)) = self.installer().manifest() {
+                request.minecraft = Some(manifest.resolve_alias(mc).to_owned());
+            }
+        }
+        let vanilla = |minecraft: &str| -> Result<(PathBuf, PathBuf), BoxError> {
+            let installed =
+                self.installer()
+                    .install(minecraft, &self.game_dir(), cancel, &|e| {
+                        on_event(LaunchEvent::Install(e))
+                    })?;
+            let java = self.resolve_java(&installed, cancel, on_event)?;
+            on_event(LaunchEvent::JavaSelected(java.clone()));
+            Ok((installed.client_jar, java.executable))
+        };
+        Ok(self.loaders().install(&request, &vanilla, cancel, &|e| {
+            on_event(LaunchEvent::Loader(e))
+        })?)
+    }
+
+    /// Like [`Launcher::prepare`], installing `loader` on top of the
+    /// Minecraft version `version` first when one is given.
+    pub fn prepare_with_loader(
+        &self,
+        version: &str,
+        loader: Option<(LoaderKind, Option<String>)>,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<Prepared, LauncherError> {
+        let Some((kind, loader_version)) = loader else {
+            return self.prepare(version, cancel, on_event);
+        };
+        let request = LoaderRequest {
+            kind,
+            minecraft: Some(version.to_owned()),
+            version: loader_version,
+        };
+        let id = self.install_loader(&request, cancel, on_event)?;
+        if cancel.is_cancelled() {
+            return Err(LauncherError::Cancelled);
+        }
+        self.prepare(&id, cancel, on_event)
     }
 
     fn provisioner(&self) -> RuntimeProvisioner {

@@ -787,6 +787,7 @@ dependencies = [
  "mcl-java",
  "mcl-jre",
  "mcl-launch-args",
+ "mcl-loaders",
  "mcl-net",
  "mcl-paths",
  "mcl-process",

@@ -18,4 +18,5 @@ mcl-auth.workspace = true
 mcl-accounts.workspace = true
 mcl-launch-args.workspace = true
 mcl-process.workspace = true
+mcl-loaders.workspace = true
 thiserror.workspace = true
