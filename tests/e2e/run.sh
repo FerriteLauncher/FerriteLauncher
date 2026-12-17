@@ -29,8 +29,19 @@ echo so > "$work/natives/libfake.so"
 echo m > "$work/natives/META-INF/X.MF"
 (cd "$work/natives" && jar cf "$work/jars/natives.jar" libfake.so META-INF)
 
+echo "== building fake mod loaders"
+mkdir -p "$work/loader-classes" "$work/patcher-classes"
+javac -cp "$work/classes" -d "$work/loader-classes" \
+    "$here/fake-loaders/fabric/net/fabricmc/loader/impl/launch/knot/KnotClient.java" \
+    "$here/fake-loaders/neoforge/cpw/mods/bootstraplauncher/BootstrapLauncher.java"
+javac -d "$work/patcher-classes" "$here"/fake-loaders/patcher/com/example/patcher/*.java
+(cd "$work/loader-classes" && jar cf "$work/jars/fabric-loader.jar" net/fabricmc && jar cf "$work/jars/neoforge-universal.jar" cpw)
+(cd "$work/patcher-classes" && jar cfe "$work/jars/patcher.jar" com.example.patcher.Patcher com/example/patcher/Patcher.class \
+    && jar cf "$work/jars/patch-dep.jar" com/example/patcher/Dep.class)
+
 echo "== generating mirror"
 python3 -I "$here/make_mirror.py" "$(readlink -f "$(command -v java)")" "$work/www" "$base" "$work/jars"
+python3 -I "$here/make_loaders.py" "$work/www" "$base" "$work/jars"
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/www" >"$work/http.log" 2>&1 &
 server_pid=$!
 sleep 1
@@ -43,6 +54,8 @@ export MCL_ROOT="$work/root"
 export MCL_MANIFEST_URL="$base/manifest.json"
 export MCL_ASSETS_URL="$base/resources/"
 export MCL_RUNTIME_INDEX_URL="$base/runtime/all.json"
+export MCL_FABRIC_META_URL="$base/fabric/"
+export MCL_NEOFORGE_MAVEN_URL="$base/neo-maven/"
 
 echo "== launching"
 out="$("$mcl" launch latest-release --offline Steve --width 1280 --height 720 2>&1)"
@@ -63,12 +76,47 @@ check "--width 1280 --height 720"
 check "log4j=$work/root/assets/log_configs/client-1.12.xml"
 check "Game exited with exit status: 0"
 
+echo "== launching with Fabric"
+out="$("$mcl" launch e2e-1.0 --loader fabric --offline Steve 2>&1)"
+echo "$out"
+check "Installing Fabric 0.1.0 for Minecraft e2e-1.0"
+check "FAKE-FABRIC started, mcEmu=net.minecraft.client.main.Main"
+check "FAKE-GAME started"
+check "--version fabric-loader-0.1.0-e2e-1.0"
+check "lib=library-on-classpath"
+check "Game exited with exit status: 0"
+
+echo "== launching with NeoForge"
+out="$("$mcl" launch e2e-1.0 --loader neoforge --loader-version 99.0.1 --offline Steve 2>&1)"
+echo "$out"
+check "Installing NeoForge 99.0.1 for Minecraft e2e-1.0"
+check "extracted 2 file(s) bundled in the installer"
+check "installer step 1/1: com.example.patcher.Patcher"
+check "FAKE-NEOFORGE started"
+check "patched.present=true"
+check "vanilla.jar.ignored=true"
+check "launchTarget=forgeclient"
+check "FAKE-GAME started"
+check "--version neoforge-99.0.1"
+check "Game exited with exit status: 0"
+if grep -q -- "--fail" "$work/http.log"; then echo "FAILED: server-only step ran" >&2; exit 1; fi
+
 echo "== relaunching with the mirror offline"
 kill "$server_pid"
 server_pid=""
 out="$("$mcl" launch e2e-1.0 --offline Alex 2>&1)"
 check "using the cached version manifest"
 check "--username Alex"
+check "Game exited with exit status: 0"
+out="$("$mcl" launch e2e-1.0 --loader fabric --offline Alex 2>&1)"
+check "Fabric metadata unavailable, using the installed fabric-loader-0.1.0-e2e-1.0"
+check "FAKE-FABRIC started"
+check "Game exited with exit status: 0"
+out="$("$mcl" launch e2e-1.0 --loader neoforge --offline Alex 2>&1)"
+echo "$out"
+check "NeoForge version list unavailable, using 99.0.1"
+check "installer step 1/1: already done"
+check "FAKE-NEOFORGE started"
 check "Game exited with exit status: 0"
 
 echo "== OK"
