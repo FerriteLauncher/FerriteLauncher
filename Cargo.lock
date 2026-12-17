@@ -612,6 +612,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-launcher"
+version = "0.1.0"
+dependencies = [
+ "mcl-accounts",
+ "mcl-auth",
+ "mcl-download",
+ "mcl-install",
+ "mcl-java",
+ "mcl-jre",
+ "mcl-launch-args",
+ "mcl-net",
+ "mcl-paths",
+ "mcl-process",
+ "mcl-rules",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-libraries"
 version = "0.1.0"
 dependencies = [
