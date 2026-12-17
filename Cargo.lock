@@ -737,6 +737,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-jar"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "mcl-java"
 version = "0.1.0"
 dependencies = [
