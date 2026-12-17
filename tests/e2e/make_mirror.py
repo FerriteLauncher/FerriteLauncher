@@ -1,0 +1,56 @@
+# Builds a fake download mirror (manifest, version JSON, jars, assets,
+# Java runtime) that mimics the layout of the official servers.
+# Usage: make_mirror.py <real java> <output dir> <base url> <jars dir>
+import hashlib, json, os, shutil, sys
+base = sys.argv[3]
+www = sys.argv[2]
+real_java = sys.argv[1]
+jars = sys.argv[4]
+def put(rel, data):
+    p = os.path.join(www, rel); os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "wb").write(data)
+    return {"sha1": hashlib.sha1(data).hexdigest(), "size": len(data), "url": f"{base}/{rel}"}
+rd = lambda p: open(p, "rb").read()
+client = put("objects/client.jar", rd(os.path.join(jars, "client.jar")))
+lib = put("maven/com/example/lib/1.0/lib-1.0.jar", rd(os.path.join(jars, "lib.jar")))
+nat = put("maven/com/example/natives/1.0/natives-1.0-natives-linux.jar", rd(os.path.join(jars, "natives.jar")))
+log = put("objects/client-1.12.xml", b"<Configuration/>")
+obj = b"{\"menu.singleplayer\": \"Singleplayer\"}"
+h = hashlib.sha1(obj).hexdigest()
+put(f"resources/{h[:2]}/{h}", obj)
+index = json.dumps({"objects": {"minecraft/lang/en_us.json": {"hash": h, "size": len(obj)}}}).encode()
+idx = put("indexes/e2e.json", index)
+version = {
+  "id": "e2e-1.0", "type": "release", "mainClass": "net.minecraft.client.main.Main",
+  "assetIndex": {"id": "e2e", **idx, "totalSize": len(obj)}, "assets": "e2e",
+  "downloads": {"client": client},
+  "javaVersion": {"component": "fake-runtime", "majorVersion": 99},
+  "logging": {"client": {"argument": "-Dlog4j.configurationFile=${path}", "file": {"id": "client-1.12.xml", **log}, "type": "log4j2-xml"}},
+  "arguments": {
+    "game": ["--username", "${auth_player_name}", "--version", "${version_name}", "--gameDir", "${game_directory}",
+             "--assetsDir", "${assets_root}", "--assetIndex", "${assets_index_name}", "--uuid", "${auth_uuid}",
+             "--accessToken", "${auth_access_token}", "--userType", "${user_type}", "--versionType", "${version_type}",
+             {"rules": [{"action": "allow", "features": {"has_custom_resolution": True}}], "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]}],
+    "jvm": [{"rules": [{"action": "allow", "os": {"name": "osx"}}], "value": ["-XstartOnFirstThread"]},
+            "-Djava.library.path=${natives_directory}", "-Dminecraft.launcher.brand=${launcher_name}", "-cp", "${classpath}"]},
+  "libraries": [
+    {"name": "com.example:lib:1.0", "downloads": {"artifact": {"path": "com/example/lib/1.0/lib-1.0.jar", **lib}}},
+    {"name": "com.example:natives:1.0", "downloads": {"classifiers": {"natives-linux": {"path": "com/example/natives/1.0/natives-1.0-natives-linux.jar", **nat}}},
+     "natives": {"linux": "natives-linux"}, "extract": {"exclude": ["META-INF/"]}},
+    {"name": "com.example:windows-only:1.0", "rules": [{"action": "allow", "os": {"name": "windows"}}],
+     "downloads": {"artifact": {"path": "x.jar", "url": f"{base}/does-not-exist.jar", "sha1": "0"*40, "size": 1}}}
+  ]
+}
+vbytes = json.dumps(version).encode()
+v = put("versions/e2e-1.0.json", vbytes)
+manifest = {"latest": {"release": "e2e-1.0", "snapshot": "e2e-1.0"},
+            "versions": [{"id": "e2e-1.0", "type": "release", "url": v["url"], "sha1": v["sha1"], "time": "t", "releaseTime": "t"}]}
+put("manifest.json", json.dumps(manifest).encode())
+# Fake Mojang runtime: bin/java is a wrapper around the system JVM.
+wrapper = f"#!/bin/sh\nexec {real_java} \"$@\"\n".encode()
+j = put("runtime/bin/java", wrapper)
+rman = json.dumps({"files": {"bin": {"type": "directory"},
+  "bin/java": {"type": "file", "executable": True, "downloads": {"raw": j}}}}).encode()
+rm = put("runtime/manifest.json", rman)
+put("runtime/all.json", json.dumps({"linux": {"fake-runtime": [{"availability": {"group": 1, "progress": 100}, "manifest": rm, "version": {"name": "fake", "released": "t"}}]}}).encode())
+print("ok")
