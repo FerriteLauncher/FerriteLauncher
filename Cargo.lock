@@ -869,6 +869,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-processors"
+version = "0.1.0"
+dependencies = [
+ "mcl-download",
+ "mcl-install-profile",
+ "mcl-jar",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "mcl-rules"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,17 @@
+[package]
+name = "mcl-processors"
+description = "Runs the Java post-processing steps of mod loader installers and checks their outputs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-install-profile.workspace = true
+mcl-jar.workspace = true
+mcl-download.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
