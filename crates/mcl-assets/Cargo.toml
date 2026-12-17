@@ -1,0 +1,17 @@
+[package]
+name = "mcl-assets"
+description = "Asset index fetching, object download planning and legacy asset layouts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-meta.workspace = true
+mcl-net.workspace = true
+mcl-paths.workspace = true
+mcl-download.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

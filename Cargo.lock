@@ -513,6 +513,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "mcl-assets"
+version = "0.1.0"
+dependencies = [
+ "mcl-download",
+ "mcl-meta",
+ "mcl-net",
+ "mcl-paths",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-download"
 version = "0.1.0"
 dependencies = [
