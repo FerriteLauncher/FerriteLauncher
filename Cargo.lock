@@ -814,6 +814,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-neoforge"
+version = "0.1.0"
+dependencies = [
+ "mcl-download",
+ "mcl-maven",
+ "mcl-maven-metadata",
+ "mcl-net",
+ "mcl-paths",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-net"
 version = "0.1.0"
 dependencies = [

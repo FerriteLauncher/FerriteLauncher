@@ -29,6 +29,7 @@ mcl-install = { path = "crates/mcl-install" }
 mcl-launcher = { path = "crates/mcl-launcher" }
 mcl-fabric = { path = "crates/mcl-fabric" }
 mcl-maven-metadata = { path = "crates/mcl-maven-metadata" }
+mcl-neoforge = { path = "crates/mcl-neoforge" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

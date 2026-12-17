@@ -1,0 +1,18 @@
+[package]
+name = "mcl-neoforge"
+description = "NeoForge version discovery and installer downloads."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-maven.workspace = true
+mcl-maven-metadata.workspace = true
+mcl-net.workspace = true
+mcl-paths.workspace = true
+mcl-download.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
