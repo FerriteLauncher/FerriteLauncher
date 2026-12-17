@@ -26,7 +26,7 @@ pub enum AssetsError {
         expected: String,
         actual: String,
     },
-    #[error("I/O error on {path}: {source}")]
+    #[error("I/O error on {path}")]
     Io {
         path: PathBuf,
         #[source]

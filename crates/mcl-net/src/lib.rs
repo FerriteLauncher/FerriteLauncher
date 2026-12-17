@@ -19,13 +19,13 @@ pub enum NetError {
     Transport { url: String, message: String },
     #[error("request to {url} returned HTTP {status}")]
     Status { url: String, status: u16 },
-    #[error("failed to read response from {url}: {source}")]
+    #[error("failed to read response from {url}")]
     Read {
         url: String,
         #[source]
         source: std::io::Error,
     },
-    #[error("invalid JSON from {url}: {source}")]
+    #[error("invalid JSON from {url}")]
     Json {
         url: String,
         #[source]

@@ -19,7 +19,7 @@ use mcl_rules::Environment;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
-    #[error("library {name:?}: {source}")]
+    #[error("library {name:?}")]
     Coordinate {
         name: String,
         #[source]
@@ -27,7 +27,7 @@ pub enum LibraryError {
     },
     #[error("failed to extract natives from {archive}: {message}")]
     Extract { archive: PathBuf, message: String },
-    #[error("I/O error on {path}: {source}")]
+    #[error("I/O error on {path}")]
     Io {
         path: PathBuf,
         #[source]

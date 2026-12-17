@@ -12,13 +12,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AccountsError {
-    #[error("I/O error on {path}: {source}")]
+    #[error("I/O error on {path}")]
     Io {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("account file {path} is corrupt: {source}")]
+    #[error("account file {path} is corrupt")]
     Corrupt {
         path: PathBuf,
         #[source]

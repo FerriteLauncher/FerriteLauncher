@@ -90,7 +90,7 @@ pub enum LauncherError {
     Install(#[from] InstallError),
     #[error("Java runtime: {0}")]
     Runtime(#[from] JreError),
-    #[error("the Java at {path} could not be used: {source}")]
+    #[error("the Java at {path} could not be used")]
     Java {
         path: PathBuf,
         #[source]

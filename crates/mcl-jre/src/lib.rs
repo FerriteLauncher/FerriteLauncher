@@ -35,7 +35,7 @@ pub enum JreError {
     Checksum,
     #[error("runtime installed but no java executable was found in {0}")]
     NoExecutable(PathBuf),
-    #[error("I/O error on {path}: {source}")]
+    #[error("I/O error on {path}")]
     Io {
         path: PathBuf,
         #[source]

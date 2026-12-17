@@ -8,15 +8,15 @@ use std::thread::JoinHandle;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProcessError {
-    #[error("failed to start {program}: {source}")]
+    #[error("failed to start {program}")]
     Spawn {
         program: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("failed to wait for the game process: {0}")]
+    #[error("failed to wait for the game process")]
     Wait(#[source] std::io::Error),
-    #[error("working directory {path} could not be created: {source}")]
+    #[error("working directory {path} could not be created")]
     WorkingDir {
         path: PathBuf,
         #[source]

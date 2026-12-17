@@ -10,7 +10,7 @@ use std::process::Command;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JavaError {
-    #[error("failed to run {path}: {source}")]
+    #[error("failed to run {path}")]
     Spawn {
         path: PathBuf,
         #[source]

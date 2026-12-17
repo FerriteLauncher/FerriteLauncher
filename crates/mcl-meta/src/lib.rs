@@ -24,7 +24,7 @@ pub const LIBRARIES_BASE_URL: &str = "https://libraries.minecraft.net/";
 
 #[derive(Debug, thiserror::Error)]
 pub enum MetaError {
-    #[error("failed to parse {what}: {source}")]
+    #[error("failed to parse {what}")]
     Parse {
         what: &'static str,
         #[source]

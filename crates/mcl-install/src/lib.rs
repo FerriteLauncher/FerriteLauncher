@@ -82,7 +82,7 @@ pub enum InstallError {
     Libraries(#[from] LibraryError),
     #[error(transparent)]
     Assets(#[from] AssetsError),
-    #[error("{stage}: {source}", stage = .0.label(), source = .1)]
+    #[error("downloading {stage} failed", stage = .0.label())]
     Download(Stage, #[source] DownloadError),
     #[error("version {0} has no client download and no local client jar")]
     NoClientJar(String),

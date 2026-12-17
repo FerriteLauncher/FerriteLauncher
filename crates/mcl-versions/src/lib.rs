@@ -22,7 +22,7 @@ pub enum VersionsError {
     Net(#[from] NetError),
     #[error(transparent)]
     Meta(#[from] MetaError),
-    #[error("I/O error on {path}: {source}")]
+    #[error("I/O error on {path}")]
     Io {
         path: String,
         #[source]
