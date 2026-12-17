@@ -14,6 +14,7 @@
 //!   assets/virtual/<index>/...
 //!   assets/log_configs/<file>
 //!   runtimes/<component>/<platform>/
+//!   tmp/                       (installer scratch space)
 //! ```
 //!
 //! This crate performs no I/O; it only computes paths.
@@ -126,6 +127,11 @@ impl Layout {
     /// Default game directory (saves, options, resource packs, logs).
     pub fn default_game_dir(&self) -> PathBuf {
         self.root.join("game")
+    }
+
+    /// Scratch space for installers, removed after each run.
+    pub fn temp_dir(&self) -> PathBuf {
+        self.root.join("tmp")
     }
 
     /// File used to persist signed-in accounts.
