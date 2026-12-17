@@ -12,6 +12,7 @@ rust-version = "1.85"
 # Internal crates
 mcl-paths = { path = "crates/mcl-paths" }
 mcl-rules = { path = "crates/mcl-rules" }
+mcl-maven = { path = "crates/mcl-maven" }
 mcl-meta = { path = "crates/mcl-meta" }
 mcl-net = { path = "crates/mcl-net" }
 mcl-download = { path = "crates/mcl-download" }
