@@ -1,0 +1,15 @@
+[package]
+name = "mcl-auth"
+description = "Player sessions: offline profiles and Microsoft / Xbox Live sign-in."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+md5 = "0.7"
+base64 = "0.22"
