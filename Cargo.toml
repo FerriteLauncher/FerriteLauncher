@@ -34,6 +34,7 @@ mcl-install-profile = { path = "crates/mcl-install-profile" }
 mcl-jar = { path = "crates/mcl-jar" }
 mcl-processors = { path = "crates/mcl-processors" }
 mcl-loader-installer = { path = "crates/mcl-loader-installer" }
+mcl-loaders = { path = "crates/mcl-loaders" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

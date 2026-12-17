@@ -828,6 +828,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-loaders"
+version = "0.1.0"
+dependencies = [
+ "mcl-download",
+ "mcl-fabric",
+ "mcl-loader-installer",
+ "mcl-meta",
+ "mcl-neoforge",
+ "mcl-net",
+ "mcl-paths",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-maven"
 version = "0.1.0"
 dependencies = [
