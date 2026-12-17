@@ -125,6 +125,7 @@ fn parse_kind(s: &str) -> Result<LoaderKind, String> {
 enum LoaderAction {
     /// List loader versions, newest first.
     List {
+        /// `fabric` or `neoforge`
         #[arg(value_parser = parse_kind)]
         loader: LoaderKind,
         /// Only versions for this Minecraft version.
@@ -136,6 +137,7 @@ enum LoaderAction {
     },
     /// Install a loader and print the version id to launch.
     Install {
+        /// `fabric` or `neoforge`
         #[arg(value_parser = parse_kind)]
         loader: LoaderKind,
         /// Minecraft version (optional for NeoForge with --loader-version).
