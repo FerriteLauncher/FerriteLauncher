@@ -137,3 +137,36 @@ fn unknown_version_fails() {
         InstallError::Versions(VersionsError::UnknownVersion(_))
     ));
 }
+
+#[test]
+fn inheriting_version_gets_its_own_jar_copy() {
+    let w = world();
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path().join("root"));
+    let child = layout.version_json("loader-1.0");
+    std::fs::create_dir_all(child.parent().unwrap()).unwrap();
+    std::fs::write(
+        &child,
+        br#"{"id":"loader-1.0","inheritsFrom":"1.0","mainClass":"loader.Main"}"#,
+    )
+    .unwrap();
+    let installer = Installer::new(
+        Client::new(w.transport.clone()),
+        layout.clone(),
+        w.endpoints.clone(),
+        linux(),
+    );
+    let installed = installer
+        .install("loader-1.0", dir.path(), &CancelToken::new(), &|_| {})
+        .unwrap();
+    assert_eq!(installed.chain, ["loader-1.0", "1.0"]);
+    assert_eq!(installed.client_jar, layout.version_jar("loader-1.0"));
+    assert_eq!(
+        std::fs::read(layout.version_jar("loader-1.0")).unwrap(),
+        std::fs::read(layout.version_jar("1.0")).unwrap()
+    );
+    assert_eq!(
+        installed.classpath().last(),
+        Some(&layout.version_jar("loader-1.0"))
+    );
+}

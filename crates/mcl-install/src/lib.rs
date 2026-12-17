@@ -90,6 +90,12 @@ pub enum InstallError {
     MissingLocalFile(PathBuf),
     #[error("version {0} has no asset index")]
     NoAssetIndex(String),
+    #[error("I/O error on {path}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 /// Result of a successful install: everything needed to build a command line.
@@ -223,15 +229,15 @@ impl Installer {
         // Client jar, libraries and log configuration in one parallel run.
         on_event(InstallEvent::StageStarted(Stage::Libraries));
         let jar_id = version.jar_version().to_owned();
-        let client_jar = self.layout.version_jar(&jar_id);
+        let source_jar = self.layout.version_jar(&jar_id);
         let mut tasks = Vec::new();
         match version.client_download() {
             Some(d) => tasks.push(
-                DownloadTask::new(d.url.clone(), &client_jar)
+                DownloadTask::new(d.url.clone(), &source_jar)
                     .sha1(d.sha1.clone())
                     .size(d.size),
             ),
-            None if client_jar.is_file() => {}
+            None if source_jar.is_file() => {}
             None => return Err(InstallError::NoClientJar(version.id.clone())),
         }
         let libraries = mcl_libraries::plan(
@@ -262,6 +268,16 @@ impl Installer {
         if let Some(missing) = libraries.local_only.iter().find(|p| !p.is_file()) {
             return Err(InstallError::MissingLocalFile(missing.clone()));
         }
+        // A version that inherits its client jar gets its own copy named
+        // after it, as the official launcher does. Some mod loaders rely on
+        // that file name (NeoForge ignores `${version_name}.jar`).
+        let client_jar = if jar_id == version.id {
+            source_jar
+        } else {
+            let own = self.layout.version_jar(&version.id);
+            copy_if_changed(&source_jar, &own)?;
+            own
+        };
         on_event(InstallEvent::StageFinished(Stage::Libraries));
 
         on_event(InstallEvent::StageStarted(Stage::Assets));
@@ -309,6 +325,27 @@ impl Installer {
             natives_dir,
         })
     }
+}
+
+/// Copy `from` to `to` unless `to` already has the same content.
+fn copy_if_changed(from: &Path, to: &Path) -> Result<(), InstallError> {
+    let io_err = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| InstallError::Io { path, source }
+    };
+    let same = || -> std::io::Result<bool> {
+        Ok(std::fs::metadata(to)?.len() == std::fs::metadata(from)?.len()
+            && mcl_download::file_sha1(to)? == mcl_download::file_sha1(from)?)
+    };
+    if same().unwrap_or(false) {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(io_err(parent))?;
+    }
+    let tmp = to.with_extension("jar.mcl-part");
+    std::fs::copy(from, &tmp).map_err(io_err(from))?;
+    std::fs::rename(&tmp, to).map_err(io_err(to))
 }
 
 #[cfg(test)]
