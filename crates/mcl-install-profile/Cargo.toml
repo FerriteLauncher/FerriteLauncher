@@ -1,0 +1,15 @@
+[package]
+name = "mcl-install-profile"
+description = "Data model of Forge-style installer profiles (install_profile.json) and their token rules."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-maven.workspace = true
+mcl-meta.workspace = true
+mcl-paths.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

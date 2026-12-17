@@ -725,6 +725,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-install-profile"
+version = "0.1.0"
+dependencies = [
+ "mcl-maven",
+ "mcl-meta",
+ "mcl-paths",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-java"
 version = "0.1.0"
 dependencies = [
