@@ -542,6 +542,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-jre"
+version = "0.1.0"
+dependencies = [
+ "mcl-download",
+ "mcl-java",
+ "mcl-net",
+ "mcl-paths",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-libraries"
 version = "0.1.0"
 dependencies = [
