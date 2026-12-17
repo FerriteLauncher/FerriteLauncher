@@ -134,6 +134,21 @@ impl Layout {
     }
 }
 
+/// Whether `id` can be used as a version directory name.
+///
+/// Version ids from remote metadata (mod loader profiles in particular)
+/// become directory and file names, so they must not contain path
+/// separators or be `.` / `..`.
+pub fn is_valid_version_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && id.len() <= 128
+        && !id
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+}
+
 /// Join a `/`-separated relative path onto `base`, ignoring empty,
 /// `.` and `..` segments so that remote data cannot escape `base`.
 pub fn join_relative(base: &Path, relative: &str) -> PathBuf {
@@ -179,6 +194,15 @@ mod tests {
     fn relative_join_cannot_escape() {
         let p = join_relative(Path::new("/base"), "../../etc/./passwd");
         assert_eq!(p, PathBuf::from("/base/etc/passwd"));
+    }
+
+    #[test]
+    fn version_id_validation() {
+        assert!(is_valid_version_id("fabric-loader-0.16.9-1.21.1"));
+        assert!(is_valid_version_id("1.14 Pre-Release 1"));
+        for bad in ["", ".", "..", "a/b", "a\\b", "c:x", "a\nb"] {
+            assert!(!is_valid_version_id(bad), "{bad:?}");
+        }
     }
 
     #[test]
