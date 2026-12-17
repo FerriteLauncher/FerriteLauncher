@@ -535,6 +535,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-java"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-libraries"
 version = "0.1.0"
 dependencies = [
