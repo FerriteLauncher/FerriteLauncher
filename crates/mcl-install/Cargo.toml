@@ -1,0 +1,22 @@
+[package]
+name = "mcl-install"
+description = "Installs everything a version needs: metadata, client jar, libraries, assets, natives."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-paths.workspace = true
+mcl-rules.workspace = true
+mcl-meta.workspace = true
+mcl-net.workspace = true
+mcl-download.workspace = true
+mcl-versions.workspace = true
+mcl-libraries.workspace = true
+mcl-assets.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true
