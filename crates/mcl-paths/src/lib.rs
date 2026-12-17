@@ -1,0 +1,186 @@
+//! On-disk directory layout used by the launcher.
+//!
+//! The layout mirrors the one used by the official launcher so that
+//! shared files (libraries, assets) can be reused between versions:
+//!
+//! ```text
+//! <root>/
+//!   versions/<id>/<id>.json
+//!   versions/<id>/<id>.jar
+//!   versions/<id>/natives/
+//!   libraries/<maven path>
+//!   assets/indexes/<index>.json
+//!   assets/objects/<hh>/<hash>
+//!   assets/virtual/<index>/...
+//!   assets/log_configs/<file>
+//!   runtimes/<component>/<platform>/
+//! ```
+//!
+//! This crate performs no I/O; it only computes paths.
+
+use std::path::{Path, PathBuf};
+
+/// Name of the directory used under the platform data directory.
+pub const DEFAULT_DIR_NAME: &str = "modern-mc-launcher";
+
+/// Shared directory layout rooted at a single directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    root: PathBuf,
+}
+
+impl Layout {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The default root for the current platform, if it can be determined.
+    ///
+    /// * Linux: `$XDG_DATA_HOME/modern-mc-launcher` or `~/.local/share/modern-mc-launcher`
+    /// * macOS: `~/Library/Application Support/modern-mc-launcher`
+    /// * Windows: `%APPDATA%\modern-mc-launcher`
+    pub fn default_root() -> Option<PathBuf> {
+        data_dir().map(|d| d.join(DEFAULT_DIR_NAME))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn versions_dir(&self) -> PathBuf {
+        self.root.join("versions")
+    }
+
+    pub fn version_dir(&self, id: &str) -> PathBuf {
+        self.versions_dir().join(id)
+    }
+
+    pub fn version_json(&self, id: &str) -> PathBuf {
+        self.version_dir(id).join(format!("{id}.json"))
+    }
+
+    pub fn version_jar(&self, id: &str) -> PathBuf {
+        self.version_dir(id).join(format!("{id}.jar"))
+    }
+
+    pub fn natives_dir(&self, id: &str) -> PathBuf {
+        self.version_dir(id).join("natives")
+    }
+
+    pub fn libraries_dir(&self) -> PathBuf {
+        self.root.join("libraries")
+    }
+
+    /// Path of a library given its repository-relative path
+    /// (for example `org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar`).
+    pub fn library(&self, relative: &str) -> PathBuf {
+        join_relative(&self.libraries_dir(), relative)
+    }
+
+    pub fn assets_dir(&self) -> PathBuf {
+        self.root.join("assets")
+    }
+
+    pub fn asset_index(&self, index_id: &str) -> PathBuf {
+        self.assets_dir()
+            .join("indexes")
+            .join(format!("{index_id}.json"))
+    }
+
+    pub fn asset_objects_dir(&self) -> PathBuf {
+        self.assets_dir().join("objects")
+    }
+
+    /// Location of a content-addressed asset object.
+    pub fn asset_object(&self, hash: &str) -> PathBuf {
+        let prefix = hash.get(..2).unwrap_or(hash);
+        self.asset_objects_dir().join(prefix).join(hash)
+    }
+
+    /// Directory for "virtual" (legacy, name-addressed) asset indexes.
+    pub fn virtual_assets_dir(&self, index_id: &str) -> PathBuf {
+        self.assets_dir().join("virtual").join(index_id)
+    }
+
+    pub fn log_configs_dir(&self) -> PathBuf {
+        self.assets_dir().join("log_configs")
+    }
+
+    pub fn log_config(&self, file_id: &str) -> PathBuf {
+        self.log_configs_dir().join(file_id)
+    }
+
+    pub fn runtimes_dir(&self) -> PathBuf {
+        self.root.join("runtimes")
+    }
+
+    pub fn runtime_dir(&self, component: &str, platform: &str) -> PathBuf {
+        self.runtimes_dir().join(component).join(platform)
+    }
+
+    /// Cache file for the remote version manifest.
+    pub fn manifest_cache(&self) -> PathBuf {
+        self.versions_dir().join("version_manifest_v2.json")
+    }
+
+    /// Default game directory (saves, options, resource packs, logs).
+    pub fn default_game_dir(&self) -> PathBuf {
+        self.root.join("game")
+    }
+
+    /// File used to persist signed-in accounts.
+    pub fn accounts_file(&self) -> PathBuf {
+        self.root.join("accounts.json")
+    }
+}
+
+/// Join a `/`-separated relative path onto `base`, ignoring empty,
+/// `.` and `..` segments so that remote data cannot escape `base`.
+pub fn join_relative(base: &Path, relative: &str) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for part in relative.split(['/', '\\']) {
+        if part.is_empty() || part == "." || part == ".." {
+            continue;
+        }
+        out.push(part);
+    }
+    out
+}
+
+fn data_dir() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(target_os = "windows") {
+        env("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|h| h.join("Library").join("Application Support"))
+    } else {
+        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local").join("share")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn object_path_uses_hash_prefix() {
+        let l = Layout::new("/r");
+        assert_eq!(
+            l.asset_object("abcdef"),
+            PathBuf::from("/r/assets/objects/ab/abcdef")
+        );
+    }
+
+    #[test]
+    fn relative_join_cannot_escape() {
+        let p = join_relative(Path::new("/base"), "../../etc/./passwd");
+        assert_eq!(p, PathBuf::from("/base/etc/passwd"));
+    }
+
+    #[test]
+    fn version_paths() {
+        let l = Layout::new("/r");
+        assert_eq!(l.version_json("1.21"), PathBuf::from("/r/versions/1.21/1.21.json"));
+        assert_eq!(l.version_jar("1.21"), PathBuf::from("/r/versions/1.21/1.21.jar"));
+    }
+}

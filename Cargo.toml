@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+
+[workspace.dependencies]
+# Internal crates
+mcl-paths = { path = "crates/mcl-paths" }
+mcl-rules = { path = "crates/mcl-rules" }
+mcl-meta = { path = "crates/mcl-meta" }
+mcl-net = { path = "crates/mcl-net" }
+mcl-download = { path = "crates/mcl-download" }
+mcl-versions = { path = "crates/mcl-versions" }
+mcl-assets = { path = "crates/mcl-assets" }
+mcl-libraries = { path = "crates/mcl-libraries" }
+mcl-java = { path = "crates/mcl-java" }
+mcl-jre = { path = "crates/mcl-jre" }
+mcl-auth = { path = "crates/mcl-auth" }
+mcl-accounts = { path = "crates/mcl-accounts" }
+mcl-launch-args = { path = "crates/mcl-launch-args" }
+mcl-process = { path = "crates/mcl-process" }
+mcl-install = { path = "crates/mcl-install" }
+mcl-launcher = { path = "crates/mcl-launcher" }
+
+# External crates
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
