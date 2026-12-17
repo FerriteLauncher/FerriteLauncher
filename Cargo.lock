@@ -810,6 +810,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-loader-installer"
+version = "0.1.0"
+dependencies = [
+ "mcl-download",
+ "mcl-install-profile",
+ "mcl-jar",
+ "mcl-maven",
+ "mcl-meta",
+ "mcl-net",
+ "mcl-paths",
+ "mcl-processors",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "mcl-maven"
 version = "0.1.0"
 dependencies = [

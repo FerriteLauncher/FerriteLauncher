@@ -33,6 +33,7 @@ mcl-neoforge = { path = "crates/mcl-neoforge" }
 mcl-install-profile = { path = "crates/mcl-install-profile" }
 mcl-jar = { path = "crates/mcl-jar" }
 mcl-processors = { path = "crates/mcl-processors" }
+mcl-loader-installer = { path = "crates/mcl-loader-installer" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }
