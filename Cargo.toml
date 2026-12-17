@@ -27,6 +27,7 @@ mcl-launch-args = { path = "crates/mcl-launch-args" }
 mcl-process = { path = "crates/mcl-process" }
 mcl-install = { path = "crates/mcl-install" }
 mcl-launcher = { path = "crates/mcl-launcher" }
+mcl-fabric = { path = "crates/mcl-fabric" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

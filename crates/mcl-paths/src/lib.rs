@@ -144,9 +144,9 @@ pub fn is_valid_version_id(id: &str) -> bool {
         && id != "."
         && id != ".."
         && id.len() <= 128
-        && !id
-            .chars()
-            .any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+        && !id.chars().any(|c| {
+            matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+        })
 }
 
 /// Join a `/`-separated relative path onto `base`, ignoring empty,

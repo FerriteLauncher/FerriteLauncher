@@ -695,6 +695,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-fabric"
+version = "0.1.0"
+dependencies = [
+ "mcl-meta",
+ "mcl-net",
+ "mcl-paths",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-install"
 version = "0.1.0"
 dependencies = [

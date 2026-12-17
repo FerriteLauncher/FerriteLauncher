@@ -334,8 +334,10 @@ fn copy_if_changed(from: &Path, to: &Path) -> Result<(), InstallError> {
         move |source| InstallError::Io { path, source }
     };
     let same = || -> std::io::Result<bool> {
-        Ok(std::fs::metadata(to)?.len() == std::fs::metadata(from)?.len()
-            && mcl_download::file_sha1(to)? == mcl_download::file_sha1(from)?)
+        Ok(
+            std::fs::metadata(to)?.len() == std::fs::metadata(from)?.len()
+                && mcl_download::file_sha1(to)? == mcl_download::file_sha1(from)?,
+        )
     };
     if same().unwrap_or(false) {
         return Ok(());
