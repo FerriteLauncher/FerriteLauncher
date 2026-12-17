@@ -11,6 +11,7 @@ the same crates.
 | Stage | Scope | State |
 | --- | --- | --- |
 | 1 | Core crates and a CLI: install a version, pick Java, sign in, launch | Done |
+| 1b | Mod loaders: Fabric and NeoForge | Done |
 | 2 | gpui desktop UI on top of `mcl-launcher` | Not started |
 
 ## Crate layout
@@ -21,11 +22,14 @@ the CLI (and later the UI) is a binary.
 ```text
 front ends   mcl-cli                       (stage 2: a gpui UI crate)
 facade       mcl-launcher
-pipelines    mcl-install   mcl-jre   mcl-accounts
+pipelines    mcl-install   mcl-jre   mcl-accounts  mcl-loaders
+             mcl-loader-installer
 features     mcl-versions  mcl-libraries  mcl-assets  mcl-java
              mcl-auth  mcl-launch-args  mcl-process
+             mcl-fabric  mcl-neoforge  mcl-processors  mcl-jar
 transport    mcl-download  mcl-net
 data         mcl-meta  mcl-maven  mcl-rules  mcl-paths
+             mcl-maven-metadata  mcl-install-profile
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do no I/O,
@@ -50,6 +54,14 @@ all of them are tested without network access.
 | `mcl-launch-args` | Build JVM and game arguments from a version JSON | No |
 | `mcl-process` | Spawn the game and stream its output | Process |
 | `mcl-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
+| `mcl-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
+| `mcl-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
+| `mcl-jar` | Read jar files: entries, extraction, `Main-Class` from the manifest | Disk |
+| `mcl-fabric` | Fabric meta API: game and loader versions, profile JSON install | Network, disk |
+| `mcl-neoforge` | NeoForge version list, Minecraft version mapping, installer download | Network |
+| `mcl-processors` | Run installer processors (`java -cp ... Main`) and check their outputs | Runs `java` |
+| `mcl-loader-installer` | Install from a Forge-format installer jar: bundled libraries, downloads, processors, version JSON | Network, disk |
+| `mcl-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
 | `mcl-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `mcl-cli` | The `mcl` command line tool | All |
 
@@ -82,6 +94,33 @@ on Linux, `~/Library/Application Support/modern-mc-launcher` on macOS,
 change it. `--manifest-url`, `--assets-url` and `--runtime-index-url` (or the
 `MCL_*` environment variables) point the launcher at a mirror.
 
+Mod loaders:
+
+```sh
+target/release/mcl loader list fabric --game 1.21.1     # loader versions (--all for betas)
+target/release/mcl loader list neoforge --game 1.21.1
+target/release/mcl loader install fabric 1.21.1         # prints the id to launch
+target/release/mcl loader install neoforge --loader-version 21.1.77
+target/release/mcl launch 1.21.1 --loader neoforge --offline Steve   # install and launch in one step
+target/release/mcl launch fabric-loader-0.16.9-1.21.1 --offline Steve
+```
+
+Without `--loader-version`, the newest stable loader for that Minecraft
+version is used. A loader install first installs the Minecraft version it
+is based on (and its Java runtime, which the NeoForge installer needs).
+`--fabric-meta-url` and `--neoforge-maven-url` (`MCL_FABRIC_META_URL`,
+`MCL_NEOFORGE_MAVEN_URL`) point at mirrors.
+
+How NeoForge is installed: the launcher downloads the NeoForge installer
+jar but never runs the installer's own program. It reads
+`install_profile.json` and `version.json` from the jar, copies the libraries
+bundled in it, downloads the rest, and runs each client-side processor
+listed in the profile with `java -cp <classpath> <Main-Class> <args>`. A
+processor whose outputs already exist with the expected SHA-1 is skipped.
+The version JSON is written last, so an interrupted install is not
+launchable and is redone on the next run. Fabric needs no installer: its
+profile JSON comes from the Fabric meta service.
+
 ## Testing
 
 ```sh
@@ -96,6 +135,13 @@ manifest, version JSON, libraries, natives, assets and Java runtime on
 classpath, natives directory, asset directory, log configuration and
 arguments. It then stops the mirror and checks that relaunching works
 offline.
+
+It does the same for mod loaders: a fake Fabric meta service and a fake
+NeoForge maven repository serve a Fabric profile and a NeoForge installer
+whose client processor patches a jar (with a server-only processor that
+must not run). The test launches both loaders, checks that the loader's
+main class started, the patched jar exists and the game received its
+arguments, then relaunches both with the mirror offline.
 
 ## Limitations
 
@@ -131,10 +177,9 @@ Functional limits:
   yourself or pass `--java`.
 - **Runtime downloads** use the uncompressed files from Mojang's runtime
   index, not the LZMA ones, so they are larger than necessary.
-- **Mod loaders:** a version JSON that uses `inheritsFrom` (for example a
-  Fabric or Quilt profile placed in `versions/<id>/`) is resolved and
-  launched. Installers that run post-processing steps (Forge, NeoForge) are
-  not supported.
+- **Mod loaders:** a version JSON that uses `inheritsFrom` placed in
+  `versions/<id>/` is resolved and launched. Installing loaders is covered
+  in stage 1b below.
 - **OS version is not detected**, so rules that match on `os.version` never
   apply. In the official data this only affects an old Windows 10
   workaround argument.
@@ -153,6 +198,46 @@ Functional limits:
   but may leave `*.mcl-part` files behind (they are replaced on the next
   run).
 
+### Stage 1b: mod loaders
+
+What was verified and what was not:
+
+- Fabric and NeoForge installs and launches were verified end to end
+  against the local fakes described under Testing, on Linux x86_64. They
+  were **not** run against the real Fabric meta service, the NeoForge maven
+  repository or a real NeoForge installer, because the development
+  environment could not reach them, and no real modded game was started.
+  The formats follow the published Fabric meta API and the
+  `install_profile.json` format that Forge-style installers use.
+
+Functional limits:
+
+- **Only Fabric and NeoForge.** Quilt, Forge and other loaders are not
+  wired in. NeoForge for Minecraft 1.20.1 (published as
+  `net.neoforged:forge`) is not supported. The installer crate reads the
+  generic Forge format, but Forge itself has not been tried.
+- **NeoForge version to Minecraft version mapping** is derived from the
+  version number: `21.1.x` is Minecraft 1.21.1 and `21.0.x` is 1.21. For the
+  newer year-based numbers (for example `26.1.0.x`) the mapping to `26.1`
+  is a guess and has not been checked against real releases.
+- **Processors are third-party Java programs** from the installer and the
+  NeoForge maven repository. They run with your user's permissions. Some
+  download files themselves (NeoForge's `DOWNLOAD_MOJMAPS` step fetches
+  Mojang's mappings), so mirror settings do not apply to them and the first
+  NeoForge install needs direct internet access.
+- **Processor output is hidden** in the CLI. Only the last 20 lines are
+  shown when a step fails.
+- **Mods are not managed.** Put them in `<game dir>/mods` yourself; use
+  `--game-dir` to keep modded and vanilla worlds apart.
+- **Offline:** when the version list cannot be fetched, the newest loader
+  already installed for that Minecraft version is used (with a warning).
+  The downloaded NeoForge installer is kept under `libraries/` and finished
+  processor steps are skipped, so relaunching an installed NeoForge works
+  offline.
+- **Each child version gets its own copy of the base client jar**
+  (`versions/<id>/<id>.jar`), as the official launcher does, which costs
+  disk space.
+
 ### Stage 2: gpui UI
 
 Not started. Known constraints will be recorded here once the UI exists.
@@ -169,9 +254,18 @@ Limits that come from a dependency rather than from this code:
   (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`). System proxy
   settings, PAC files and the Windows registry proxy are not used (the
   optional `win-system-proxy` feature is not enabled).
-- **`zip` is built with the `deflate` method only.** Native archives that
-  use other compression methods (bzip2, zstd, LZMA) cannot be extracted.
-  Mojang's archives use deflate.
+- **`zip` is built with the `deflate` method only.** Native archives and
+  loader installer jars that use other compression methods (bzip2, zstd,
+  LZMA) cannot be read. Mojang's archives and the NeoForge installer use
+  deflate.
+- **`quick-xml`** is used as a plain reader for `maven-metadata.xml`. DTDs
+  and custom entities are not expanded, so a metadata file that relies on
+  them is read without those values.
+- **NeoForge's installer processors** (`installertools`, `jarsplitter`,
+  `binarypatcher` and others) decide what they download and where. The
+  launcher can only run them and check the output hashes the profile lists;
+  it cannot route their network traffic through a mirror or report their
+  progress.
 - **`serde` untagged enums** are used for the argument and argument-value
   shapes in version JSON. An argument in an unexpected shape fails the whole
   file with a generic "did not match any variant" message instead of
