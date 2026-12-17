@@ -556,6 +556,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-launch-args"
+version = "0.1.0"
+dependencies = [
+ "mcl-meta",
+ "mcl-rules",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-libraries"
 version = "0.1.0"
 dependencies = [
