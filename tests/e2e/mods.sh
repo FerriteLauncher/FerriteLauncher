@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# End-to-end test of `ferrite mod` against fake Modrinth and CurseForge
+# servers on 127.0.0.1 (see fake_mod_api.py). No game is started, so only
+# python3 and cargo are needed.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+work="$(mktemp -d)"
+port="${FERRITE_E2E_MOD_PORT:-8766}"
+base="http://127.0.0.1:$port"
+server_pid=""
+cleanup() {
+    if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+python3 -I "$here/fake_mod_api.py" "$port" >"$work/http.log" 2>&1 &
+server_pid=$!
+
+echo "== building ferrite"
+cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
+ferrite="${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite"
+sleep 0.5
+
+export FERRITE_ROOT="$work/root"
+export FERRITE_MODRINTH_URL="$base/modrinth/v2"
+export FERRITE_CURSEFORGE_URL="$base/cf"
+unset FERRITE_CURSEFORGE_API_KEY
+mods="$work/root/instances/fab/mods"
+
+out=""
+run() { out="$("$ferrite" "$@" 2>&1)"; echo "$out"; }
+fails() {
+    if out="$("$ferrite" "$@" 2>&1)"; then
+        echo "$out"
+        echo "FAILED: expected 'ferrite $*' to fail" >&2
+        exit 1
+    fi
+    echo "$out"
+}
+check() {
+    if ! grep -q -- "$1" <<<"$out"; then
+        echo "FAILED: expected output to contain: $1" >&2
+        exit 1
+    fi
+}
+exists() { [ -f "$mods/$1" ] || { echo "FAILED: $mods/$1 missing" >&2; exit 1; }; }
+absent() { [ ! -e "$mods/$1" ] || { echo "FAILED: $mods/$1 should not exist" >&2; exit 1; }; }
+
+echo "== a profile without a loader has no mods"
+run profile create Plain 1.21.1
+fails mod search fast --profile plain
+check "has no mod loader"
+
+echo "== Modrinth: search, add with dependency, update, remove"
+run profile create Fab 1.21.1 --loader fabric --select
+run mod search fast
+check "Fast Mod"
+check "fastmod"
+run mod add fastmod --version v1
+check "Add Fast Mod 1.0"
+check "Add Fab Lib 1.0 \[release\] fablib-1.0.jar (required by Fast Mod)"
+exists fastmod-1.0.jar
+exists fablib-1.0.jar
+run mod list
+check "Fab Lib .*(dependency)"
+run mod update --check
+check "Update Fast Mod 1.0 -> 2.0"
+exists fastmod-1.0.jar
+run mod update
+exists fastmod-2.0.jar
+absent fastmod-1.0.jar
+fails mod remove fablib
+check "required by Fast Mod"
+
+echo "== downloads are checked"
+fails mod add badhash
+check "sha1 mismatch"
+absent badhash-1.0.jar
+fails mod add evil
+check "unsafe file"
+[ ! -e "$work/root/instances/fab/evil.jar" ] || { echo "FAILED: file escaped the mods folder" >&2; exit 1; }
+
+echo "== CurseForge needs an API key"
+fails mod search cf --source curseforge
+check "FERRITE_CURSEFORGE_API_KEY"
+grep -q '/cf/' "$work/http.log" && { echo "FAILED: a CurseForge request was sent without a key" >&2; exit 1; }
+FERRITE_CURSEFORGE_API_KEY=wrong fails mod search cf --source curseforge
+check "refused the API key"
+export FERRITE_CURSEFORGE_API_KEY=test-key
+run mod search cf --source curseforge
+check "CF Mod"
+run mod add curseforge:cf-mod
+exists cf-mod-1.0.jar
+exists cf-lib-1.0.jar
+fails mod add curseforge:locked
+check "does not allow downloads outside CurseForge"
+check "https://www.curseforge.com/minecraft/mc-mods/locked"
+absent locked-1.0.jar
+
+echo "== a NeoForge profile only gets NeoForge files"
+run profile create Neo 1.21.1 --loader neoforge
+fails mod add fastmod --profile neo
+check "no release or more stable version for NeoForge 1.21.1"
+
+echo "== remove takes unused dependencies along"
+run mod remove "Fast Mod"
+check "Removed Fab Lib 1.0 (unused dependency)"
+absent fastmod-2.0.jar
+absent fablib-1.0.jar
+run mod list
+check "CF Mod"
+
+echo "mods e2e: OK"
