@@ -23,6 +23,10 @@ ferrite-profile.workspace = true
 ferrite-profiles.workspace = true
 ferrite-sandbox.workspace = true
 ferrite-confine.workspace = true
+ferrite-mod.workspace = true
+ferrite-mods.workspace = true
+ferrite-modrinth.workspace = true
+ferrite-curseforge.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

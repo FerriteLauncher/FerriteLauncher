@@ -9,6 +9,10 @@
 //! through [`LauncherConfig::apply_profile`], [`Launcher::profiles`] and
 //! [`Launcher::prepare_profile`].
 //!
+//! Mods for profiles with a mod loader come from Modrinth and CurseForge
+//! through [`Launcher::mods`], which returns a `ferrite-mods`
+//! [`ModManager`] for the profile's game directory and target.
+//!
 //! With [`LauncherConfig::sandbox`] set, the game is started inside the
 //! sandbox of `ferrite-sandbox` / `ferrite-confine`: [`Launcher::command`]
 //! builds the policy from the files of the launch and fails when the OS
@@ -19,12 +23,15 @@ use std::sync::Arc;
 
 use ferrite_accounts::{Account, Accounts, AccountsError};
 use ferrite_auth::{AuthError, MicrosoftAuth, OfflineError, Session};
+use ferrite_curseforge::CurseForge;
 use ferrite_download::{CancelToken, Downloader, Progress};
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
 use ferrite_java::JavaInstall;
 use ferrite_jre::{JreError, RuntimeProvisioner};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player, QuickPlay};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
+use ferrite_mod::{ModProvider, Target};
+use ferrite_modrinth::Modrinth;
 use ferrite_net::Client;
 use ferrite_paths::Layout;
 use ferrite_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
@@ -37,6 +44,10 @@ pub use ferrite_confine::{
 };
 pub use ferrite_install::Stage;
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
+pub use ferrite_mods::{
+    Channel, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest, ModSource,
+    ModVersion, ModsError, PlannedMod, Project, Removed, SearchPage, Update,
+};
 pub use ferrite_profile::{
     GameDir, JavaSetting, LoaderSetting, ModLoader, Profile, ProfileEdit, ProfileError, Resolution,
 };
@@ -55,6 +66,39 @@ pub enum JavaChoice {
     Path(PathBuf),
 }
 
+/// Where mods come from, and the CurseForge API key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ModEndpoints {
+    pub modrinth_url: String,
+    pub curseforge_url: String,
+    /// CurseForge only answers requests with an API key. The launcher
+    /// ships none; without one, CurseForge calls fail with a clear error.
+    pub curseforge_api_key: Option<String>,
+}
+
+impl Default for ModEndpoints {
+    fn default() -> Self {
+        Self {
+            modrinth_url: ferrite_modrinth::API_URL.to_owned(),
+            curseforge_url: ferrite_curseforge::API_URL.to_owned(),
+            curseforge_api_key: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ModEndpoints {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModEndpoints")
+            .field("modrinth_url", &self.modrinth_url)
+            .field("curseforge_url", &self.curseforge_url)
+            .field(
+                "curseforge_api_key",
+                &self.curseforge_api_key.as_ref().map(|_| "<set>"),
+            )
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LauncherConfig {
     pub root: PathBuf,
@@ -62,6 +106,7 @@ pub struct LauncherConfig {
     pub game_dir: Option<PathBuf>,
     pub endpoints: Endpoints,
     pub loader_endpoints: LoaderEndpoints,
+    pub mod_endpoints: ModEndpoints,
     pub runtime_index_url: String,
     pub java: JavaChoice,
     pub download_runtime: bool,
@@ -84,6 +129,7 @@ impl LauncherConfig {
             game_dir: None,
             endpoints: Endpoints::default(),
             loader_endpoints: LoaderEndpoints::default(),
+            mod_endpoints: ModEndpoints::default(),
             runtime_index_url: ferrite_jre::RUNTIME_INDEX_URL.to_owned(),
             java: JavaChoice::Auto,
             download_runtime: true,
@@ -178,6 +224,12 @@ pub enum LauncherError {
     Profiles(#[from] ProfilesError),
     #[error(transparent)]
     Sandbox(#[from] SandboxError),
+    #[error(transparent)]
+    Mods(#[from] ModsError),
+    #[error("profile {0:?} has no mod loader; set one (Fabric or NeoForge) to add mods")]
+    NoModLoader(String),
+    #[error("could not find out which Minecraft version {alias:?} is: {message}")]
+    VersionAlias { alias: String, message: String },
     #[error("cancelled")]
     Cancelled,
 }
@@ -562,6 +614,64 @@ impl Launcher {
             .mark_played(id, ferrite_profiles::now_unix())?)
     }
 
+    // ---- mods --------------------------------------------------------
+
+    /// Mod sources, configured from [`LauncherConfig::mod_endpoints`].
+    pub fn mod_providers(&self) -> Vec<Arc<dyn ModProvider>> {
+        let e = &self.config.mod_endpoints;
+        vec![
+            Arc::new(Modrinth::with_url(self.client.clone(), &e.modrinth_url)),
+            Arc::new(CurseForge::with_url(
+                self.client.clone(),
+                &e.curseforge_url,
+                e.curseforge_api_key.clone(),
+            )),
+        ]
+    }
+
+    /// The Minecraft version and loader mods must fit for `profile`.
+    /// `latest-release` / `latest-snapshot` are looked up in the version
+    /// manifest (the cached one when offline).
+    pub fn mod_target(&self, profile: &Profile) -> Result<Target, LauncherError> {
+        let loader = profile
+            .loader
+            .as_ref()
+            .ok_or_else(|| LauncherError::NoModLoader(profile.name.clone()))?;
+        const ALIASES: &[&str] = &[
+            "latest",
+            "latest-release",
+            "release",
+            "latest-snapshot",
+            "snapshot",
+        ];
+        let version = if ALIASES.contains(&profile.version.as_str()) {
+            let (manifest, _) =
+                self.installer()
+                    .manifest()
+                    .map_err(|e| LauncherError::VersionAlias {
+                        alias: profile.version.clone(),
+                        message: e.to_string(),
+                    })?;
+            manifest.resolve_alias(&profile.version).to_owned()
+        } else {
+            profile.version.clone()
+        };
+        Ok(Target::new(version, loader.kind))
+    }
+
+    /// Mods of `profile`: its game directory's `mods` folder, for its
+    /// Minecraft version and loader. Fails for profiles without a loader.
+    pub fn mods(&self, profile: &Profile) -> Result<ModManager, LauncherError> {
+        let target = self.mod_target(profile)?;
+        let game_dir = profile.game_dir_path(&self.layout);
+        Ok(ModManager::new(
+            game_dir,
+            target,
+            self.mod_providers(),
+            Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
+        ))
+    }
+
     // ---- accounts ----------------------------------------------------
 
     pub fn load_accounts(&self) -> Result<Accounts, LauncherError> {
@@ -685,5 +795,56 @@ mod tests {
             .unwrap();
         let played = launcher.record_played(&created.id).unwrap();
         assert!(played.last_played.is_some());
+    }
+
+    #[test]
+    fn mods_need_a_loader_and_use_the_profile_game_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let net = Arc::new(ferrite_net::memory::MemoryTransport::new());
+        let mut config = LauncherConfig::new(dir.path());
+        config.endpoints.manifest_url = "https://meta.test/manifest.json".into();
+        let launcher = Launcher::with_client(config, Client::new(net.clone()));
+
+        let mut profile = Profile::new("modded", "Modded", "1.21.1");
+        assert!(matches!(
+            launcher.mods(&profile),
+            Err(LauncherError::NoModLoader(_))
+        ));
+        profile.loader = Some(LoaderSetting {
+            kind: ModLoader::Fabric,
+            version: None,
+        });
+        let mods = launcher.mods(&profile).unwrap();
+        assert_eq!(mods.target(), &Target::new("1.21.1", ModLoader::Fabric));
+        assert_eq!(mods.mods_dir(), dir.path().join("instances/modded/mods"));
+
+        // Aliases are resolved through the version manifest.
+        net.route(
+            "https://meta.test/manifest.json",
+            200,
+            r#"{"latest":{"release":"1.21.4","snapshot":"25w01a"},"versions":[]}"#,
+        );
+        profile.version = "latest-release".into();
+        assert_eq!(
+            launcher.mod_target(&profile).unwrap().game_version,
+            "1.21.4"
+        );
+
+        // Without an API key CurseForge refuses before sending anything.
+        let err = mods
+            .search(ModSource::CurseForge, "jei", 10, 0)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no API key"), "{err}");
+        assert!(net.requests().iter().all(|r| !r.url.contains("curseforge")));
+    }
+
+    #[test]
+    fn api_key_is_not_printed() {
+        let endpoints = ModEndpoints {
+            curseforge_api_key: Some("secret-key".into()),
+            ..ModEndpoints::default()
+        };
+        assert!(!format!("{endpoints:?}").contains("secret-key"));
     }
 }
