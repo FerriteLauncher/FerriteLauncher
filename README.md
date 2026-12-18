@@ -305,11 +305,23 @@ its unused dependency. It needs only python3 and cargo.
 What was verified and what was not:
 
 - The whole launch path was verified end to end against the local fake
-  mirror described above, on Linux x86_64. It was **not** run against
-  Mojang's real servers, because the development environment could not
-  reach them, and the real game window was not opened (no display). The
-  data models follow the published file formats and are covered by fixture
-  tests, but a real download of a current version is still to be confirmed.
+  mirror described above, on Linux x86_64.
+- It was also run against Mojang's real servers (December 2026, Linux
+  x86_64, offline account): the version list, the version JSON, 69
+  libraries, 5404 assets (about 460 MiB) and Mojang's Java 25 runtime for
+  26.4.1 downloaded and checked, and the game started. Minecraft 1.21.1
+  and 26.1.2 opened their window and reached the title screen under Xvfb
+  with Mesa's software renderer.
+- **Minecraft 26.4.x did not open a window in that test.** Its new renderer
+  tried Vulkan (no surface extension under Xvfb) and OpenGL (no matching
+  GLX visual under Xvfb) and then waited until it was killed. This looks
+  like a limit of the virtual display, not of the launcher, but 26.4.x on
+  a real desktop was not tried.
+- Real responses send downloads to `piston-meta.mojang.com`,
+  `piston-data.mojang.com`, `libraries.minecraft.net` and
+  `resources.download.minecraft.net`. The game itself then contacts
+  `api.minecraftservices.com`, `sessionserver.mojang.com` and
+  `pc.realms.minecraft.net`; offline it logs errors for them and carries on.
 - The Microsoft sign-in chain is covered by tests against recorded-shape
   responses only. It has not been run against the live Microsoft, Xbox Live
   and Minecraft services.
@@ -352,18 +364,27 @@ Functional limits:
 - The CLI has no cancel command; stopping it with Ctrl+C stops downloads
   but may leave `*.ferrite-part` files behind (they are replaced on the next
   run).
+- **The game's log is printed as it comes.** Vanilla and Fabric write their
+  console log as log4j XML events, and the CLI shows that XML instead of
+  plain lines. NeoForge writes plain lines.
+- **Progress totals count only what is missing**, so a second install shows
+  small totals such as `0.0/113.1 MiB` for files already present.
 
 ### Stage 1b: mod loaders
 
 What was verified and what was not:
 
 - Fabric and NeoForge installs and launches were verified end to end
-  against the local fakes described under Testing, on Linux x86_64. They
-  were **not** run against the real Fabric meta service, the NeoForge maven
-  repository or a real NeoForge installer, because the development
-  environment could not reach them, and no real modded game was started.
-  The formats follow the published Fabric meta API and the
-  `install_profile.json` format that Forge-style installers use.
+  against the local fakes described under Testing, on Linux x86_64.
+- They were also run against the real services (December 2026, Linux
+  x86_64): Fabric Loader 0.20.1 for 1.21.1 and 26.4.1 from
+  `meta.fabricmc.net` and `maven.fabricmc.net`, and the real NeoForge
+  installers 21.1.268 (Minecraft 1.21.1, five processor steps) and
+  26.1.2.130 (one step) from `maven.neoforged.net`. Fabric 1.21.1 and
+  NeoForge 1.21.1 reached the title screen with mods loaded; NeoForge
+  26.1.2 got as far as creating its OpenGL context. Fabric on 26.4.1 loaded
+  and then stopped where vanilla 26.4.x does (see stage 1).
+- Forge, Quilt and the NeoForge server side were not tried.
 
 Functional limits:
 
@@ -372,14 +393,22 @@ Functional limits:
   `net.neoforged:forge`) is not supported. The installer crate reads the
   generic Forge format, but Forge itself has not been tried.
 - **NeoForge version to Minecraft version mapping** is derived from the
-  version number: `21.1.x` is Minecraft 1.21.1 and `21.0.x` is 1.21. For the
-  newer year-based numbers (for example `26.1.0.x`) the mapping to `26.1`
-  is a guess and has not been checked against real releases.
+  version number: `21.1.x` is Minecraft 1.21.1 and `21.0.x` is 1.21, and
+  the year-based numbers keep the Minecraft version in front
+  (`26.1.2.130` is 26.1.2). This matched the real releases checked. Newer
+  Minecraft versions often have only beta NeoForge builds, which `loader
+  list` hides unless `--all` is given.
 - **Processors are third-party Java programs** from the installer and the
-  NeoForge maven repository. They run with your user's permissions. Some
-  download files themselves (NeoForge's `DOWNLOAD_MOJMAPS` step fetches
-  Mojang's mappings), so mirror settings do not apply to them and the first
-  NeoForge install needs direct internet access.
+  NeoForge maven repository. They run with your user's permissions. The
+  launcher downloads Mojang's mappings itself (from the version JSON) in
+  place of NeoForge's `DOWNLOAD_MOJMAPS` step, which would fetch them
+  from `launchermeta.mojang.com`; the other steps work on local files.
+- **An installed loader is detected by its files.** When the version JSON
+  matches the installer's and every library it lists exists (and matches
+  its hash where one is given), the processors are skipped. A processor
+  output that is not a library (none in current NeoForge installers) would
+  not be checked. A failed or interrupted install removes the version JSON
+  first, so it is redone on the next launch.
 - **Processor output is hidden** in the CLI. Only the last 20 lines are
   shown when a step fails.
 - **Mods are not managed.** Put them in `<game dir>/mods` yourself; use
@@ -400,9 +429,9 @@ What was verified and what was not:
 - Creating, listing, editing, copying, selecting and deleting profiles is
   covered by unit tests and was tried by hand with the CLI. Launching a
   profile was verified end to end against the local fakes (Fabric, own
-  game directory, offline relaunch) on Linux x86_64. Launching a profile
-  against the real Mojang, Fabric or NeoForge servers was not tried, for
-  the same network reason as the earlier stages.
+  game directory, offline relaunch) on Linux x86_64. Fabric and NeoForge
+  profiles were also launched against the real servers (see stages 1b and
+  1e).
 
 Functional limits:
 
@@ -441,9 +470,12 @@ What was verified and what was not:
   game: files outside the allowed paths cannot be read or written, the
   shared `libraries` directory is read-only, the environment is cleaned,
   and `strict` blocks TCP while `filesystem` allows it.
-- **Not verified with the real game.** No real Minecraft, GPU, display
-  server or sound server was available, so it is not known whether every
-  graphics driver, audio setup or popular mod works inside the sandbox.
+- **Verified with the real game in one setup only**: NeoForge 21.1.268
+  for Minecraft 1.21.1 with JEI and Sodium reached the title screen in
+  both `filesystem` and `strict` on Linux x86_64, under Xvfb with Mesa's
+  software renderer (llvmpipe) and no sound device. In `strict` the
+  game's own calls to Mojang's services failed as expected. Real GPU
+  drivers, Wayland, PulseAudio or PipeWire and other mods were not tried.
   If something fails, a missing path in the policy is the likely cause.
 - **macOS is unverified.** The Seatbelt profile was only compile-checked
   (cross-compiled) and unit-tested as text; it was never run on a Mac.
@@ -467,6 +499,11 @@ Linux (Landlock + seccomp):
   systems. Connections themselves are blocked.
 - **X11 is shared.** Under X11 the game can read other windows and send
   them input. Wayland does not allow this.
+- **Abstract UNIX sockets are open when `DISPLAY` is set.** X11 clients
+  connect to the display through an abstract socket, so Landlock's scope
+  for abstract sockets (ABI 6) is not applied under X11, and the game can
+  reach any service that listens on one. Without `DISPLAY` (Wayland only)
+  they stay blocked. The launcher warns about this at launch.
 - **`/proc` and `/sys` are readable**, so the game can see other
   processes' command lines and hardware details. It cannot read their
   environment or memory (Landlock blocks ptrace on ABI 6 and later).
@@ -561,15 +598,18 @@ What was verified and what was not:
 
 - The API clients, the install pipeline and the CLI are covered by unit
   tests (in-memory HTTP) and by `tests/e2e/mods.sh` against a local fake
-  of both APIs. The real `api.modrinth.com` and `api.curseforge.com` could
-  not be reached from the environment this was built in, so no request
-  was ever sent to the real services, and no real mod was installed or
-  loaded by a real Fabric or NeoForge. The request and response shapes
-  follow the published documentation (Modrinth API v2, CurseForge Core API
-  v1 and its OpenAPI file); a difference from the real services would
-  show up only there.
-- No CurseForge API key was available, so the key handling was only
-  tested against the fake server.
+  of both APIs.
+- Modrinth was also used for real (December 2026): search, adding Sodium
+  and Mod Menu to a Fabric 1.21.1 profile (which pulled in Fabric API and
+  Text Placeholder API), `list`, `update --check` and `remove` with its
+  unused dependencies; adding JEI (with its beta-only dependency
+  MezzConfig) and Sodium to a NeoForge profile. The files came from
+  `cdn.modrinth.com`, and both games started with the mods loaded.
+- **CurseForge was not tried with a real key.** Without one, the launcher
+  stops with a clear error before sending any request. No key was
+  available, so the real API's answers and downloads from
+  `edge.forgecdn.net` and `mediafilez.forgecdn.net` are untested.
+- An optional dependency is mentioned by its project id, not its name.
 
 Functional limits:
 
@@ -624,6 +664,14 @@ Not started. Known constraints will be recorded here once the UI exists.
 
 Limits that come from a dependency rather than from this code:
 
+- **libxcb connects to X11 through an abstract socket** and falls back to
+  the path socket (`/tmp/.X11-unix/X<n>`) only when the abstract one does
+  not exist, not when it is refused. So Landlock's abstract-socket scope
+  cannot be used together with an X11 display (see stage 1d).
+- **NeoForge's `installertools` fetch Mojang's mappings from
+  `launchermeta.mojang.com`**, an address the version JSON does not use. The
+  launcher replaces that step with its own download; an installer with a
+  different download step would still go to the network on its own.
 - **`ureq` is blocking and HTTP/1.1 only.** Downloads run on a pool of OS
   threads (16 by default) instead of async tasks, and each asset is a
   separate request without HTTP/2 multiplexing. The future UI will have to
