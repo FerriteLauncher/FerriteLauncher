@@ -33,10 +33,12 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
              ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
              ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
+             ferrite-mod-scan
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
-             ferrite-sandbox  ferrite-mod  ferrite-url
+             ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
+             ferrite-mod-metadata
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -63,7 +65,7 @@ all of them are tested without network access.
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
 | `ferrite-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
 | `ferrite-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
-| `ferrite-jar` | Read jar files: entries, extraction, `Main-Class` from the manifest | Disk |
+| `ferrite-jar` | Read jar files from disk or memory: entries, size-limited reads, extraction, `Main-Class` from the manifest | Disk |
 | `ferrite-fabric` | Fabric meta API: game and loader versions, profile JSON install | Network, disk |
 | `ferrite-neoforge` | NeoForge version list, Minecraft version mapping, installer download | Network |
 | `ferrite-processors` | Run installer processors (`java -cp ... Main`) and check their outputs | Runs `java` |
@@ -79,9 +81,12 @@ all of them are tested without network access.
 | `ferrite-confine` | Pick the mechanism for the current OS, create the game's private directories, apply the sandbox to a launch | Disk |
 | `ferrite-url` | Percent-encoding, path segments and query strings, so user input cannot change the shape of an API URL | No |
 | `ferrite-mod` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
+| `ferrite-mod-version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
+| `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, required mods | No |
+| `ferrite-mod-scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version | Network |
-| `ferrite-mods` | Mods of one game directory: plan with dependencies, checksum-verified download, record, update, remove | Network, disk |
+| `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 
@@ -232,6 +237,18 @@ and optional ones are only listed. Every file is checked against the
 SHA-1 the service publishes before it is kept, and nothing is recorded
 unless all files of an install arrived.
 
+Before installing, the launcher also reads each new jar (its
+`fabric.mod.json` or `neoforge.mods.toml`, and the jars bundled inside
+it) and every jar already in `mods/`, including ones put there by hand.
+A mod the jar requires but no jar provides is looked up by its mod id,
+first on the mod's own source and then on the other one, and installed
+with the rest. A dependency that a jar in the folder already contains is
+not downloaded again, the same mod is not installed from two sources,
+and a mod id that cannot be found anywhere is printed as a `warning:`
+with the mods that need it. Files read during planning are kept in
+`<root>/cache/mods` until they are installed, so nothing is downloaded
+twice.
+
 The launcher records what it installed in `<game dir>/ferrite-mods.json`
 (source, project, version, file, checksum, target, and whether it was
 asked for or pulled in as a dependency). `list` also shows jar files in
@@ -295,8 +312,10 @@ mod` commands against it: search, add with a dependency, list, update,
 refusing to remove a required mod, a wrong checksum, a file name that
 tries to leave the `mods` folder, CurseForge without a key, with a wrong
 key and with a mod whose author forbids third-party downloads, a NeoForge
-profile that must not get Fabric files, and removing a mod together with
-its unused dependency. It needs only python3 and cargo.
+profile that must not get Fabric files, removing a mod together with
+its unused dependency, and dependencies that only a jar declares: one met
+by a jar added by hand, one found on Modrinth, one found only on
+CurseForge and one found nowhere. It needs only python3 and cargo.
 
 ## Limitations
 
@@ -606,6 +625,15 @@ What was verified and what was not:
   unused dependencies; adding JEI (with its beta-only dependency
   MezzConfig) and Sodium to a NeoForge profile. The files came from
   `cdn.modrinth.com`, and both games started with the mods loaded.
+- Reading dependencies from the jars was tried against real Modrinth
+  files (December 2026): with Fabric API put into `mods/` by hand, adding
+  Mod Menu did not download Fabric API again and saw that Mod Menu
+  bundles Text Placeholder API; on NeoForge, JEI's requirement on
+  `mezz_config` was met by MezzConfig's library jar, and Create's bundled
+  Flywheel and Ponder were recognised. A requirement that only a jar
+  declares and Modrinth does not list was tested against the fake API
+  only, because no real mod with that gap was at hand. The game was not
+  started for these checks.
 - **CurseForge was not tried with a real key.** Without one, the launcher
   stops with a clear error before sending any request. No key was
   available, so the real API's answers and downloads from
@@ -621,10 +649,41 @@ Functional limits:
 - **Exact Minecraft version match.** A mod must list the profile's
   version; a mod that lists only `1.21` is not offered for `1.21.1` even
   if it would work.
-- **Dependencies stay within one source.** A Modrinth mod's dependencies
-  come from Modrinth and a CurseForge mod's from CurseForge. The same mod
-  installed from both sources is two entries with two files, and the
-  launcher does not notice that they are the same mod.
+- **Dependencies listed by a service stay within that source.** A
+  Modrinth mod's listed dependencies come from Modrinth and a CurseForge
+  mod's from CurseForge. Only a mod id that a jar requires and nothing
+  provides is looked up on the other source too.
+- **Looking up a mod id is a guess.** A jar names a mod id
+  (`cloth_config`), the services name projects (`cloth-config`). The
+  launcher tries the id as a slug, then with `_` as `-`, then the first
+  three search results, and accepts a project only if its newest fitting
+  file really contains that mod id. A mod whose project is named
+  differently from its id and ranks low in search is reported missing
+  even though it exists.
+- **Reading jars costs downloads.** To see what a new mod requires, its
+  file is downloaded while planning, so `add --dry-run` and
+  `update --check` download the new files (into `<root>/cache/mods`,
+  emptied after a successful install). `--no-deps` reads no jars. A file
+  without a published SHA-1 is not reused from the cache.
+- **Jar version ranges are reported, not used to choose.** A required
+  version range in a jar is checked against the version that is
+  installed or planned, and a mismatch is printed as a note; the launcher
+  does not look for an older or newer version that fits. Only versions in
+  the usual `1.2.3-pre+build` shape can be compared; anything else counts
+  as fitting. Fabric's `breaks` and NeoForge's `incompatible` entries
+  are not read.
+- **Only mods being installed get their missing requirements filled.**
+  An unmet requirement of a mod that was already in the folder (installed
+  earlier, or by hand) is not reported or fixed unless that mod is part
+  of the current `add` or `update`.
+- **Loader-provided ids are a fixed list** (`minecraft`, `java`,
+  `fabricloader`, `neoforge`, `mixinextras` and a few more). A requirement
+  on another id that the loader itself provides would be looked up as a
+  mod.
+- **Jar limits.** A metadata file larger than 1 MiB, a nested jar larger
+  than 64 MiB, nesting deeper than four levels or more than 512 nested
+  jars in one file are skipped. Quilt's `quilt.mod.json` and Forge's
+  older `mcmod.info` are not read.
 - **Incompatibility is checked one way.** A mod that declares another as
   incompatible is refused if that other mod is installed, but installing
   the other mod later is not refused, because the record does not keep
@@ -766,7 +825,19 @@ Limits that come from a dependency rather than from this code:
 - **Modrinth rate limit** (300 requests per minute per IP address).
   Installing a mod with many dependencies or updating a large mod list
   makes one or more requests per mod, so a very large `update` can hit
-  the limit and fail with HTTP 429.
+  the limit and fail with HTTP 429. Looking up a mod id that a jar
+  requires adds a few requests (slug, then search) per missing id.
+- **Neither Modrinth nor CurseForge exposes what a jar declares.** Their
+  APIs list a project's dependencies as the author entered them, which
+  can miss what the jar's `fabric.mod.json` or `neoforge.mods.toml`
+  requires, and they offer no way to read the jar's metadata without
+  downloading the whole file. So the launcher downloads each new file
+  before it can plan, and maps mod ids to projects by guessing (see
+  Stage 1e).
+- **The `toml` crate** reads `neoforge.mods.toml` strictly. A mods file
+  that NeoForge's own (more lenient) parser accepts but `toml` refuses
+  makes that jar's requirements unknown; the launcher prints a note
+  naming the file and installs it without checking what it needs.
 - **Modrinth asks for contact information in the User-Agent.** The
   launcher sends only `ferrite/<version>`, because the project has no
   public address yet and the user's details are never sent.
