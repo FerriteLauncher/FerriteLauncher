@@ -38,10 +38,10 @@ pub const MAX_PLAN: usize = 128;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModsError {
-    #[error("{source_name}: {error}")]
+    /// The source's error already names the source and what was asked.
+    #[error("{error}")]
     Provider {
         source_name: &'static str,
-        #[source]
         error: ProviderError,
     },
     #[error("{0} is not available (no provider set up)")]

@@ -281,11 +281,11 @@ pub enum ProviderError {
     },
     #[error("{0} was not found")]
     NotFound(String),
+    /// `message` already includes the text of `cause`.
     #[error("{what}: {message}")]
     Request {
         what: String,
         message: String,
-        #[source]
         cause: Option<BoxError>,
     },
     #[error("unexpected response for {what}: {message}")]
