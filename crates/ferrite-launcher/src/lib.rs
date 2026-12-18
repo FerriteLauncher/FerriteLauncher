@@ -8,6 +8,11 @@
 //! Launch profiles (`ferrite-profile`, stored by `ferrite-profiles`) plug in
 //! through [`LauncherConfig::apply_profile`], [`Launcher::profiles`] and
 //! [`Launcher::prepare_profile`].
+//!
+//! With [`LauncherConfig::sandbox`] set, the game is started inside the
+//! sandbox of `ferrite-sandbox` / `ferrite-confine`: [`Launcher::command`]
+//! builds the policy from the files of the launch and fails when the OS
+//! cannot enforce it, so a sandboxed profile never starts unprotected.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,13 +30,18 @@ use ferrite_paths::Layout;
 use ferrite_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
 use ferrite_profiles::ProfilesError;
 use ferrite_rules::Environment;
+use ferrite_sandbox::{GameFiles, Host};
 
+pub use ferrite_confine::{
+    Sandbox, SandboxError, Support as SandboxSupport, support as sandbox_support,
+};
 pub use ferrite_install::Stage;
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
 pub use ferrite_profile::{
     GameDir, JavaSetting, LoaderSetting, ModLoader, Profile, ProfileEdit, ProfileError, Resolution,
 };
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
+pub use ferrite_sandbox::SandboxLevel;
 
 pub const LAUNCHER_NAME: &str = "ferrite";
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -63,6 +73,8 @@ pub struct LauncherConfig {
     pub extra_jvm_args: Vec<String>,
     pub extra_game_args: Vec<String>,
     pub concurrency: usize,
+    /// Isolation of the game process.
+    pub sandbox: SandboxLevel,
 }
 
 impl LauncherConfig {
@@ -82,11 +94,12 @@ impl LauncherConfig {
             extra_jvm_args: Vec::new(),
             extra_game_args: Vec::new(),
             concurrency: 16,
+            sandbox: SandboxLevel::Off,
         }
     }
 
     /// Take over the launch settings of `profile`: game directory, Java,
-    /// memory, window size and extra arguments. Settings that are not
+    /// memory, window size, extra arguments and sandbox level. Settings that are not
     /// part of a profile (endpoints, Quick Play, demo mode) stay as they
     /// are.
     pub fn apply_profile(&mut self, profile: &Profile) {
@@ -105,6 +118,7 @@ impl LauncherConfig {
             .chain(profile.jvm_args.iter().cloned())
             .collect();
         self.extra_game_args = profile.game_args.clone();
+        self.sandbox = profile.sandbox;
     }
 }
 
@@ -127,6 +141,8 @@ pub enum LaunchEvent {
     /// Downloading a Java runtime component.
     RuntimeDownload(String, Progress),
     JavaSelected(JavaInstall),
+    /// The game will run in a sandbox; one line describing it.
+    Sandboxed(String),
     /// The command about to run, with the access token redacted.
     Launching(Vec<String>),
     Warning(String),
@@ -160,8 +176,17 @@ pub enum LauncherError {
     Accounts(#[from] AccountsError),
     #[error(transparent)]
     Profiles(#[from] ProfilesError),
+    #[error(transparent)]
+    Sandbox(#[from] SandboxError),
     #[error("cancelled")]
     Cancelled,
+}
+
+/// The game process to start: what to run, and the sandbox around it.
+#[derive(Debug)]
+pub struct GameCommand {
+    pub spec: LaunchSpec,
+    pub sandbox: Option<Sandbox>,
 }
 
 /// An installed version together with the Java that will run it.
@@ -364,12 +389,14 @@ impl Launcher {
         probe(&exe)
     }
 
-    /// Build the process description without starting it.
+    /// Build the process description without starting it. With a
+    /// sandbox level set, this also prepares the sandbox and fails if the
+    /// OS cannot enforce it.
     pub fn command(
         &self,
         prepared: &Prepared,
         session: &Session,
-    ) -> Result<LaunchSpec, LauncherError> {
+    ) -> Result<GameCommand, LauncherError> {
         let installed = &prepared.installed;
         let mut extra_jvm = Vec::new();
         if let Some(mb) = self.config.max_memory_mb {
@@ -401,14 +428,80 @@ impl Launcher {
             extra_jvm_args: extra_jvm,
             extra_game_args: self.config.extra_game_args.clone(),
         };
-        let args = ferrite_launch_args::build(&installed.version, &ctx, &self.env)?;
-        Ok(LaunchSpec {
+        let mut args = ferrite_launch_args::build(&installed.version, &ctx, &self.env)?;
+        let sandbox = self.sandbox(prepared)?;
+        if let Some(sandbox) = &sandbox {
+            args.jvm.extend(sandbox.jvm_args().iter().cloned());
+        }
+        let mut spec = LaunchSpec {
             program: prepared.java.gui_executable(),
             args: args.to_vec(),
             working_dir: self.game_dir(),
             env: Vec::new(),
             clear_env: false,
-        })
+        };
+        if let Some(sandbox) = &sandbox {
+            sandbox.apply(&mut spec);
+        }
+        Ok(GameCommand { spec, sandbox })
+    }
+
+    /// The files a launch of `prepared` reads and writes. The accounts
+    /// file, other profiles' game directories and the rest of the user's
+    /// files are not part of it.
+    pub fn game_files(&self, prepared: &Prepared) -> GameFiles {
+        let installed = &prepared.installed;
+        let exe = prepared.java.gui_executable();
+        let shared = [
+            self.layout.versions_dir(),
+            self.layout.libraries_dir(),
+            self.layout.assets_dir(),
+        ];
+        let mut read_only: Vec<PathBuf> = shared.to_vec();
+        let extra = installed
+            .classpath()
+            .into_iter()
+            .chain([
+                installed.natives_dir.clone(),
+                installed.assets.assets_root.clone(),
+                installed.assets.game_assets.clone(),
+            ])
+            .chain(installed.logging_config.clone());
+        for p in extra {
+            if !shared.iter().any(|s| p.starts_with(s)) && !read_only.contains(&p) {
+                read_only.push(p);
+            }
+        }
+        GameFiles {
+            java_executable: std::fs::canonicalize(&exe).unwrap_or(exe),
+            game_dir: self.game_dir(),
+            read_only,
+            writable: vec![self.layout.assets_dir().join("skins")],
+        }
+    }
+
+    /// Prepare the sandbox of the configured level, if any.
+    fn sandbox(&self, prepared: &Prepared) -> Result<Option<Sandbox>, LauncherError> {
+        let level = self.config.sandbox;
+        if !level.is_enabled() {
+            return Ok(None);
+        }
+        let files = self.game_files(prepared);
+        // Directories the policy requires must exist; the game would
+        // create them itself without a sandbox.
+        for dir in files
+            .writable
+            .iter()
+            .chain(std::iter::once(&prepared.installed.natives_dir))
+        {
+            std::fs::create_dir_all(dir).map_err(|source| SandboxError::PrivateDir {
+                path: dir.clone(),
+                source,
+            })?;
+        }
+        let policy = ferrite_sandbox::policy(level, &files, &Host::current())
+            .expect("an enabled level has a policy");
+        Ok(Some(ferrite_confine::prepare(&policy)?))
     }
 
     /// Start the game.
@@ -419,9 +512,26 @@ impl Launcher {
         on_event: &(dyn Fn(LaunchEvent) + Sync),
         on_line: Arc<LineHandler>,
     ) -> Result<GameProcess, LauncherError> {
-        let spec = self.command(prepared, session)?;
-        on_event(LaunchEvent::Launching(redact(&spec, &session.access_token)));
-        Ok(ferrite_process::spawn(&spec, on_line)?)
+        let command = self.command(prepared, session)?;
+        let confinement = match &command.sandbox {
+            Some(sandbox) => {
+                on_event(LaunchEvent::Sandboxed(sandbox.summary()));
+                for w in sandbox.warnings() {
+                    on_event(LaunchEvent::Warning(format!("sandbox: {w}")));
+                }
+                sandbox.confinement()
+            }
+            None => None,
+        };
+        on_event(LaunchEvent::Launching(redact(
+            &command.spec,
+            &session.access_token,
+        )));
+        Ok(ferrite_process::spawn_confined(
+            &command.spec,
+            on_line,
+            confinement,
+        )?)
     }
 
     // ---- profiles ----------------------------------------------------
@@ -538,6 +648,7 @@ mod tests {
         });
         profile.jvm_args = vec!["-XX:+UseZGC".into()];
         profile.game_args = vec!["--fullscreen".into()];
+        profile.sandbox = SandboxLevel::Strict;
 
         let mut config = LauncherConfig::new("/root");
         config.apply_profile(&profile);
@@ -550,6 +661,7 @@ mod tests {
         assert_eq!(config.max_memory_mb, Some(4096));
         assert_eq!(config.resolution, Some((1280, 720)));
         assert_eq!(config.extra_jvm_args, ["-Xms1024M", "-XX:+UseZGC"]);
+        assert_eq!(config.sandbox, SandboxLevel::Strict);
         assert_eq!(config.extra_game_args, ["--fullscreen"]);
         assert_eq!(
             profile_loader(&profile),

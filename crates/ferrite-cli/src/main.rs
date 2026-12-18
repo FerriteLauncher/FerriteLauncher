@@ -480,8 +480,11 @@ fn start(
     on_started: impl FnOnce(),
 ) -> Result<()> {
     if dry_run {
-        let spec = launcher.command(prepared, session)?;
-        for (i, a) in ferrite_launcher::redact(&spec, &session.access_token)
+        let command = launcher.command(prepared, session)?;
+        if let Some(sandbox) = &command.sandbox {
+            eprintln!("Sandbox: {}", sandbox.summary());
+        }
+        for (i, a) in ferrite_launcher::redact(&command.spec, &session.access_token)
             .iter()
             .enumerate()
         {

@@ -35,6 +35,10 @@ impl Printer {
                 self.end_line();
                 eprintln!("Using Java {} at {}", j.version, j.executable.display());
             }
+            LaunchEvent::Sandboxed(summary) => {
+                self.end_line();
+                eprintln!("Sandbox: {summary}");
+            }
             LaunchEvent::Launching(cmd) => {
                 self.end_line();
                 eprintln!("Launching: {}", cmd.join(" "));

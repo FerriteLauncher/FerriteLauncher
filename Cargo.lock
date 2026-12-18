@@ -530,6 +530,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-accounts",
  "ferrite-auth",
+ "ferrite-confine",
  "ferrite-download",
  "ferrite-install",
  "ferrite-java",
@@ -542,6 +543,7 @@ dependencies = [
  "ferrite-profile",
  "ferrite-profiles",
  "ferrite-rules",
+ "ferrite-sandbox",
  "tempfile",
  "thiserror",
 ]
