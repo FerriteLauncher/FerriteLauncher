@@ -16,10 +16,12 @@ use std::path::{Path, PathBuf};
 
 use ferrite_jar::{Jar, JarError, manifest_attribute};
 use ferrite_mod_metadata::{
-    JARJAR_METADATA, MANIFEST, metadata_files, parse_fabric, parse_jarjar, parse_mods_toml,
+    JARJAR_METADATA, LOADER_FILES, MANIFEST, metadata_files, parse_fabric, parse_jarjar,
+    parse_mods_toml,
 };
 pub use ferrite_mod_metadata::{
-    JarMetadata, MetadataError, ModEntry, ModLoader, Requirement, VersionRange, builtin_ids,
+    JarMetadata, LanguageLoader, MetadataError, ModEntry, ModLoader, Relation, RelationKind,
+    Requirement, VersionRange, builtin_ids,
 };
 
 /// Largest metadata file read from a jar.
@@ -53,6 +55,15 @@ pub struct ScannedJar {
     pub bundled: Vec<ModEntry>,
     /// Requirements of its own mods and of the bundled ones.
     pub requires: Vec<Requirement>,
+    /// Every relation of its own mods and of the bundled ones.
+    pub relations: Vec<Relation>,
+    /// The metadata file the jar's own mods were read from.
+    pub metadata_file: Option<&'static str>,
+    /// The language loader the jar's own mods file asks for.
+    pub language: Option<LanguageLoader>,
+    /// For a jar that is not a mod for the loader: the other loaders
+    /// whose metadata file it has (`"Fabric"`, `"Forge"`, ...).
+    pub other_loaders: Vec<&'static str>,
 }
 
 impl ScannedJar {
@@ -113,7 +124,7 @@ pub fn read_jar_bytes(
 fn metadata<R: Read + Seek>(
     jar: &mut Jar<R>,
     loader: ModLoader,
-) -> Result<Option<JarMetadata>, ScanError> {
+) -> Result<Option<(JarMetadata, Option<&'static str>)>, ScanError> {
     let file = metadata_files(loader)
         .iter()
         .find(|f| jar.contains(f))
@@ -139,7 +150,17 @@ fn metadata<R: Read + Seek>(
             meta.nested = nested;
         }
     }
-    Ok(Some(meta))
+    Ok(Some((meta, file)))
+}
+
+/// The other loaders whose metadata file `jar` has.
+fn other_loaders<R: Read + Seek>(jar: &Jar<R>, loader: ModLoader) -> Vec<&'static str> {
+    let own = metadata_files(loader);
+    LOADER_FILES
+        .iter()
+        .filter(|(file, _)| !own.contains(file) && jar.contains(file))
+        .map(|(_, name)| *name)
+        .collect()
 }
 
 /// Parse the jar's own mods file `file`.
@@ -176,9 +197,14 @@ fn read_into<R: Read + Seek>(
     budget: &mut usize,
     out: &mut ScannedJar,
 ) -> Result<(), ScanError> {
-    let meta = match metadata(jar, loader) {
+    let (meta, file) = match metadata(jar, loader) {
         Ok(Some(m)) => m,
-        Ok(None) => return Ok(()),
+        Ok(None) => {
+            if !bundled {
+                out.other_loaders = other_loaders(jar, loader);
+            }
+            return Ok(());
+        }
         // A broken nested jar does not make the outer mod unreadable.
         Err(_) if bundled => return Ok(()),
         Err(e) => return Err(e),
@@ -187,8 +213,11 @@ fn read_into<R: Read + Seek>(
         out.bundled.extend(meta.mods);
     } else {
         out.mods.extend(meta.mods);
+        out.metadata_file = file;
+        out.language = meta.language;
     }
     out.requires.extend(meta.requires);
+    out.relations.extend(meta.relations);
     if depth + 1 >= MAX_DEPTH {
         return Ok(());
     }
@@ -440,6 +469,9 @@ mod tests {
         );
         assert_eq!(jar.version_of("fabric-api-base"), Some(Some("0.4.42")));
         assert_eq!(jar.requires.len(), 3);
+        assert_eq!(jar.relations.len(), 3);
+        assert_eq!(jar.metadata_file, Some("fabric.mod.json"));
+        assert!(jar.other_loaders.is_empty());
     }
 
     #[test]
@@ -506,11 +538,31 @@ mod tests {
         // A Fabric profile does not read NeoForge metadata.
         let fabric_view = read_jar_bytes(
             "jei.jar",
-            zip_bytes(&[("META-INF/neoforge.mods.toml", b"")]),
+            zip_bytes(&[
+                ("META-INF/neoforge.mods.toml", b""),
+                ("META-INF/mods.toml", b""),
+            ]),
             ModLoader::Fabric,
         )
         .unwrap();
         assert!(!fabric_view.is_mod());
+        assert_eq!(fabric_view.other_loaders, ["NeoForge", "Forge"]);
+    }
+
+    #[test]
+    fn records_the_metadata_file_and_language_loader() {
+        let forge_style = zip_bytes(&[(
+            "META-INF/mods.toml",
+            b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\n[[mods]]\nmodId=\"old\"\nversion=\"1\"\n",
+        )]);
+        let jar = read_jar_bytes("old.jar", forge_style, ModLoader::NeoForge).unwrap();
+        assert_eq!(jar.metadata_file, Some("META-INF/mods.toml"));
+        assert_eq!(jar.language.as_ref().unwrap().name, "javafml");
+        let fabric_on_neoforge = zip_bytes(&[("fabric.mod.json", &fabric("x", "1", "", &[]))]);
+        let jar = read_jar_bytes("x.jar", fabric_on_neoforge, ModLoader::NeoForge).unwrap();
+        assert!(!jar.is_mod());
+        assert_eq!(jar.metadata_file, None);
+        assert_eq!(jar.other_loaders, ["Fabric"]);
     }
 
     #[test]
