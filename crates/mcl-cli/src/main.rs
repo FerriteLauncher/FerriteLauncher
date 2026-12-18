@@ -10,10 +10,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use mcl_accounts::Account;
+use mcl_auth::Session;
 use mcl_download::CancelToken;
 use mcl_install::{ManifestSource, VersionType};
 use mcl_launch_args::QuickPlay;
-use mcl_launcher::{JavaChoice, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest};
+use mcl_launcher::{
+    JavaChoice, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest, Prepared,
+};
 use mcl_process::Stream;
 
 #[derive(Parser)]
@@ -409,24 +412,7 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
 
 fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
     // Resolve the player first so a bad account fails before downloads.
-    let session = match &args.offline {
-        Some(name) => mcl_auth::offline(name)?,
-        None => {
-            let mut accounts = launcher.load_accounts()?;
-            let Some(account) = accounts.find(args.account.as_deref()).cloned() else {
-                bail!(
-                    "no account; run `mcl login`, `mcl accounts add-offline <name>`, or pass --offline <name>"
-                );
-            };
-            let (session, updated) = launcher.session_for(&account)?;
-            if let Some(updated) = updated {
-                accounts.upsert(updated);
-                launcher.save_accounts(&accounts)?;
-            }
-            session
-        }
-    };
-
+    let session = resolve_session(&launcher, args.offline.as_deref(), args.account.as_deref())?;
     let progress = progress::Printer::new();
     let on_event = |e: LaunchEvent| progress.launch(&e);
     let prepared = launcher.prepare_with_loader(
@@ -436,9 +422,55 @@ fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
         &on_event,
     )?;
     progress.finish();
+    start(
+        &launcher,
+        &prepared,
+        &session,
+        args.dry_run,
+        args.quiet,
+        || {},
+    )
+}
 
-    if args.dry_run {
-        let spec = launcher.command(&prepared, &session)?;
+/// The session to play with: offline under `offline`, or the stored
+/// account `account` (the selected one when `None`), refreshed if needed.
+fn resolve_session(
+    launcher: &Launcher,
+    offline: Option<&str>,
+    account: Option<&str>,
+) -> Result<Session> {
+    if let Some(name) = offline {
+        return Ok(mcl_auth::offline(name)?);
+    }
+    let mut accounts = launcher.load_accounts()?;
+    let Some(found) = accounts.find(account).cloned() else {
+        if let Some(account) = account {
+            bail!("no account {account:?}; see `mcl accounts`");
+        }
+        bail!(
+            "no account; run `mcl login`, `mcl accounts add-offline <name>`, or pass --offline <name>"
+        );
+    };
+    let (session, updated) = launcher.session_for(&found)?;
+    if let Some(updated) = updated {
+        accounts.upsert(updated);
+        launcher.save_accounts(&accounts)?;
+    }
+    Ok(session)
+}
+
+/// Print the command (`dry_run`) or start the game and wait for it.
+/// `on_started` runs once the game process exists.
+fn start(
+    launcher: &Launcher,
+    prepared: &Prepared,
+    session: &Session,
+    dry_run: bool,
+    quiet: bool,
+    on_started: impl FnOnce(),
+) -> Result<()> {
+    if dry_run {
+        let spec = launcher.command(prepared, session)?;
         for (i, a) in mcl_launcher::redact(&spec, &session.access_token)
             .iter()
             .enumerate()
@@ -448,11 +480,11 @@ fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
         return Ok(());
     }
 
-    let quiet = args.quiet;
+    let progress = progress::Printer::new();
     let game = launcher.launch(
-        &prepared,
-        &session,
-        &on_event,
+        prepared,
+        session,
+        &|e: LaunchEvent| progress.launch(&e),
         Arc::new(move |stream, line| {
             if quiet {
                 return;
@@ -469,6 +501,7 @@ fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
         session.name,
         game.id()
     );
+    on_started();
     let status = game.wait()?;
     eprintln!("Game exited with {status}");
     if !status.success() {
