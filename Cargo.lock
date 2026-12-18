@@ -685,6 +685,7 @@ dependencies = [
  "mcl-paths",
  "mcl-process",
  "mcl-processors",
+ "serde_json",
 ]
 
 [[package]]

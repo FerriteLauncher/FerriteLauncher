@@ -23,5 +23,6 @@ mcl-process.workspace = true
 mcl-loaders.workspace = true
 mcl-loader-installer.workspace = true
 mcl-processors.workspace = true
+serde_json.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }

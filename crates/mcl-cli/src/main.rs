@@ -1,6 +1,7 @@
 //! `mcl`: command line front end. It only parses arguments and prints;
 //! all launcher logic lives in `mcl-launcher`.
 
+mod profile;
 mod progress;
 
 use std::io::Write;
@@ -87,6 +88,11 @@ enum Command {
     Accounts {
         #[command(subcommand)]
         action: Option<AccountsAction>,
+    },
+    /// Manage launch profiles (saved sets of launch settings).
+    Profile {
+        #[command(subcommand)]
+        action: Option<profile::ProfileAction>,
     },
     /// List Java runtimes found on this machine.
     Java,
@@ -280,6 +286,10 @@ fn run() -> Result<()> {
         Command::Accounts { action } => {
             accounts(&Launcher::new(cfg), action.unwrap_or(AccountsAction::List))
         }
+        Command::Profile { action } => profile::run(
+            cfg,
+            action.unwrap_or(profile::ProfileAction::List { json: false }),
+        ),
         Command::Java => {
             let found = mcl_java::discover(&[]);
             if found.is_empty() {
