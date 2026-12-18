@@ -1,7 +1,7 @@
-# modern-mc-launcher
+# Ferrite
 
-A Minecraft: Java Edition launcher written in Rust. The goal is a modern
-desktop launcher with a gpui user interface.
+Ferrite is a Minecraft: Java Edition launcher written in Rust. The goal is a
+modern desktop launcher with a gpui user interface.
 
 Work happens in stages. **Stage 1** (this one) contains no UI: it covers
 everything from reading Mojang's metadata to starting the game, and you drive
@@ -21,7 +21,7 @@ Each crate has one job. Lower crates know nothing about higher ones, and only
 the CLI (and later the UI) is a binary.
 
 ```text
-front ends   ferrite-cli                       (stage 2: a gpui UI crate)
+front ends   ferrite-cli   (stage 2: a gpui UI crate)
 facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles
@@ -33,8 +33,8 @@ data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
 ```
 
-A crate only depends on crates in its own layer or below. The data crates do no I/O,
-and every networked crate talks through the `ferrite-net` `Transport` trait, so
+A crate only depends on crates in its own layer or below. The data crates do
+no I/O, and every networked crate talks through the `ferrite-net` `Transport` trait, so
 all of them are tested without network access.
 
 | Crate | Responsibility | Does I/O |
