@@ -37,6 +37,7 @@ ferrite-loader-installer = { path = "crates/ferrite-loader-installer" }
 ferrite-loaders = { path = "crates/ferrite-loaders" }
 ferrite-profile = { path = "crates/ferrite-profile" }
 ferrite-profiles = { path = "crates/ferrite-profiles" }
+ferrite-sandbox = { path = "crates/ferrite-sandbox" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

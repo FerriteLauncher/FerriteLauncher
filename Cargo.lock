@@ -665,6 +665,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-sandbox"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ferrite-versions"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,13 @@
+[package]
+name = "ferrite-sandbox"
+description = "Sandbox levels and the access policy of a sandboxed game, independent of the OS mechanism."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

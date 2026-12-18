@@ -1,0 +1,673 @@
+//! Sandbox levels and the access policy of a sandboxed game.
+//!
+//! This crate decides *what* a sandboxed game may touch: which paths it
+//! may read, execute or write, which devices and UNIX sockets it needs,
+//! whether it may use the network, which environment variables it sees
+//! and which JVM arguments move its scratch files into its own
+//! directory. It does not enforce anything. The OS backends
+//! (`ferrite-sandbox-linux`, `ferrite-sandbox-macos`) turn a [`Policy`]
+//! into kernel restrictions, and `ferrite-confine` picks the backend for
+//! the running OS.
+//!
+//! Building a policy does no I/O. Everything it needs from the running
+//! system is captured in a [`Host`], so policies can be tested for any OS
+//! on any OS.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+/// Name of the directory inside the game directory that holds the
+/// sandbox's private temporary, home and native library directories.
+pub const PRIVATE_DIR: &str = ".ferrite-sandbox";
+
+/// How strongly a game is isolated from the rest of the system.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SandboxLevel {
+    /// No isolation: the game runs like any other program of the user.
+    #[default]
+    Off,
+    /// The game may only read what it needs to run and only write to its
+    /// own game directory. The network stays available, so multiplayer
+    /// and skins work.
+    Filesystem,
+    /// Like [`Filesystem`](Self::Filesystem), and the game may not open
+    /// IP network connections at all.
+    Strict,
+}
+
+impl SandboxLevel {
+    pub const ALL: [SandboxLevel; 3] = [
+        SandboxLevel::Off,
+        SandboxLevel::Filesystem,
+        SandboxLevel::Strict,
+    ];
+
+    /// The lowercase key used in files and on the command line.
+    pub fn key(self) -> &'static str {
+        match self {
+            SandboxLevel::Off => "off",
+            SandboxLevel::Filesystem => "filesystem",
+            SandboxLevel::Strict => "strict",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SandboxLevel::Off => "Off",
+            SandboxLevel::Filesystem => "Filesystem",
+            SandboxLevel::Strict => "Strict",
+        }
+    }
+
+    /// One line describing the level, for help texts and settings pages.
+    pub fn description(self) -> &'static str {
+        match self {
+            SandboxLevel::Off => "no isolation",
+            SandboxLevel::Filesystem => {
+                "files limited to the game directory and what the game needs; network allowed"
+            }
+            SandboxLevel::Strict => "files limited like filesystem, and no network",
+        }
+    }
+
+    pub fn is_enabled(self) -> bool {
+        self != SandboxLevel::Off
+    }
+
+    pub fn blocks_network(self) -> bool {
+        self == SandboxLevel::Strict
+    }
+}
+
+impl fmt::Display for SandboxLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.key())
+    }
+}
+
+impl FromStr for SandboxLevel {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        SandboxLevel::ALL
+            .into_iter()
+            .find(|l| l.key().eq_ignore_ascii_case(s))
+            .ok_or_else(|| {
+                format!("unknown sandbox level {s:?} (expected off, filesystem or strict)")
+            })
+    }
+}
+
+/// The operating system a policy is built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostOs {
+    Linux,
+    MacOs,
+    Windows,
+    Other,
+}
+
+impl HostOs {
+    pub fn current() -> Self {
+        if cfg!(target_os = "linux") {
+            HostOs::Linux
+        } else if cfg!(target_os = "macos") {
+            HostOs::MacOs
+        } else if cfg!(windows) {
+            HostOs::Windows
+        } else {
+            HostOs::Other
+        }
+    }
+}
+
+/// What the game may do with a path (and everything below it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Access {
+    /// Read files and list directories.
+    Read,
+    /// Read and execute programs.
+    ReadExec,
+    /// Read, write, create, rename and delete. Never execute.
+    ReadWrite,
+    /// Open device nodes for reading and writing and send them ioctls.
+    Device,
+    /// Connect to UNIX domain sockets.
+    UnixSocket,
+}
+
+/// One entry of a policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathRule {
+    pub path: PathBuf,
+    pub access: Access,
+    /// The launch must fail when the path cannot be used. Optional rules
+    /// (system directories that only some distributions have, devices
+    /// that only some machines have) are skipped when missing.
+    pub required: bool,
+}
+
+/// Everything a sandboxed game may access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    pub level: SandboxLevel,
+    pub rules: Vec<PathRule>,
+    /// Whether IP networking stays available.
+    pub network: bool,
+    /// The complete environment of the game. The launcher's own
+    /// environment is not inherited.
+    pub env: Vec<(String, String)>,
+    /// JVM arguments to add after the version's own JVM arguments (later
+    /// `-D` options win).
+    pub jvm_args: Vec<String>,
+    /// Directories to create before the launch.
+    pub private_dirs: Vec<PathBuf>,
+    /// The user's home directory. Backends that start from "everything
+    /// readable" (macOS) hide it, except for the rules above.
+    pub home: Option<PathBuf>,
+}
+
+impl Policy {
+    /// Rules with the given access.
+    pub fn paths(&self, access: Access) -> impl Iterator<Item = &PathRule> {
+        self.rules.iter().filter(move |r| r.access == access)
+    }
+}
+
+/// The files of one launch, as decided by the launcher.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GameFiles {
+    /// The `java` executable that will be started.
+    pub java_executable: PathBuf,
+    /// The game directory (saves, options, mods, logs). Fully writable.
+    pub game_dir: PathBuf,
+    /// Shared launcher data the game reads: versions, libraries, assets,
+    /// the log configuration and so on. Never the accounts file.
+    pub read_only: Vec<PathBuf>,
+    /// Shared caches the game writes to (the skin cache).
+    pub writable: Vec<PathBuf>,
+}
+
+/// The parts of the running system a policy depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Host {
+    pub os: HostOs,
+    /// The user's real home directory.
+    pub home: Option<PathBuf>,
+    /// The launcher's environment.
+    pub env: Vec<(String, String)>,
+    /// Names of the entries directly in `/dev` (Linux), used to find GPU
+    /// device nodes whose names vary between drivers.
+    pub dev_entries: Vec<String>,
+    /// The X11 authority file the game needs to open a window, if any.
+    pub xauthority: Option<PathBuf>,
+}
+
+impl Host {
+    /// Capture the running system.
+    pub fn current() -> Self {
+        let os = HostOs::current();
+        let env: Vec<(String, String)> = std::env::vars().collect();
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        let dev_entries = if os == HostOs::Linux {
+            std::fs::read_dir("/dev")
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let xauthority = match std::env::var_os("XAUTHORITY") {
+            Some(p) => Some(PathBuf::from(p)),
+            None => home
+                .as_ref()
+                .map(|h| h.join(".Xauthority"))
+                .filter(|p| p.is_file()),
+        };
+        Host {
+            os,
+            home,
+            env,
+            dev_entries,
+            xauthority,
+        }
+    }
+
+    fn var(&self, name: &str) -> Option<&str> {
+        self.env
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Environment variables passed through unchanged: locale, display,
+/// audio and graphics driver settings. Anything else (tokens, agent
+/// sockets, the D-Bus address) is dropped.
+const KEEP_ENV: &[&str] = &[
+    "PATH",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LANGUAGE",
+    "TZ",
+    "TERM",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XDG_SESSION_TYPE",
+    "XDG_SESSION_DESKTOP",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_DATA_DIRS",
+    "XDG_CONFIG_DIRS",
+    "PULSE_SERVER",
+    "PIPEWIRE_RUNTIME_DIR",
+    "LD_LIBRARY_PATH",
+    "DRI_PRIME",
+    "vblank_mode",
+    "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES",
+    "GDK_SCALE",
+    "__CF_USER_TEXT_ENCODING",
+];
+
+/// Prefixes of environment variables passed through unchanged.
+const KEEP_ENV_PREFIXES: &[&str] = &[
+    "LC_",
+    "__GL",
+    "__EGL",
+    "__NV",
+    "__VK",
+    "MESA_",
+    "LIBGL_",
+    "GALLIUM_",
+    "ALSOFT_",
+    "LIBDECOR_",
+    "XCURSOR_",
+    "SDL_",
+];
+
+/// Variables the sandbox sets itself, so a value inherited from the
+/// launcher must not win.
+const OWN_ENV: &[&str] = &["HOME", "TMPDIR", "XAUTHORITY"];
+
+fn keep_env(name: &str) -> bool {
+    !OWN_ENV.contains(&name)
+        && (KEEP_ENV.contains(&name) || KEEP_ENV_PREFIXES.iter().any(|p| name.starts_with(p)))
+}
+
+/// Directories of the sandbox's own scratch space inside `game_dir`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivateDirs {
+    pub root: PathBuf,
+    /// `java.io.tmpdir` and `TMPDIR`.
+    pub tmp: PathBuf,
+    /// `user.home` and `HOME`; caches (`~/.cache`) end up here too.
+    pub home: PathBuf,
+    /// Where LWJGL, JNA and Netty extract native libraries.
+    pub natives: PathBuf,
+}
+
+impl PrivateDirs {
+    pub fn new(game_dir: &Path) -> Self {
+        let root = game_dir.join(PRIVATE_DIR);
+        PrivateDirs {
+            tmp: root.join("tmp"),
+            home: root.join("home"),
+            natives: root.join("natives"),
+            root,
+        }
+    }
+}
+
+/// The Java installation directory of a `java` executable
+/// (`<home>/bin/java`), or the bundle root for macOS JDK bundles
+/// (`<x>.jdk/Contents/Home/bin/java`).
+pub fn java_home(executable: &Path) -> Option<PathBuf> {
+    let home = executable.parent()?.parent()?;
+    let mut ancestors = home.ancestors();
+    if home.ends_with("Contents/Home") {
+        ancestors.nth(2).map(Path::to_path_buf)
+    } else {
+        Some(home.to_path_buf())
+    }
+}
+
+struct Builder {
+    rules: Vec<PathRule>,
+}
+
+impl Builder {
+    fn add(&mut self, path: impl Into<PathBuf>, access: Access, required: bool) {
+        let path = path.into();
+        if path.as_os_str().is_empty() || !path.is_absolute() {
+            return;
+        }
+        if let Some(r) = self
+            .rules
+            .iter_mut()
+            .find(|r| r.path == path && r.access == access)
+        {
+            r.required |= required;
+        } else {
+            self.rules.push(PathRule {
+                path,
+                access,
+                required,
+            });
+        }
+    }
+
+    fn optional(&mut self, paths: &[&str], access: Access) {
+        for p in paths {
+            self.add(*p, access, false);
+        }
+    }
+}
+
+/// Linux system directories with programs and shared libraries.
+const LINUX_EXEC: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/opt",
+    "/nix/store",
+    "/gnu/store",
+    "/run/opengl-driver",
+    "/run/opengl-driver-32",
+    "/run/current-system",
+];
+
+/// Linux system data the JVM, the graphics and audio stacks read.
+const LINUX_READ: &[&str] = &[
+    "/etc",
+    "/proc",
+    "/sys",
+    "/var/cache/fontconfig",
+    "/var/lib/dbus/machine-id",
+    "/run/systemd/resolve",
+    "/run/resolvconf",
+    "/run/NetworkManager/resolv.conf",
+];
+
+/// Linux device nodes every program may open.
+const LINUX_DEVICES: &[&str] = &[
+    "/dev/null",
+    "/dev/zero",
+    "/dev/full",
+    "/dev/random",
+    "/dev/urandom",
+    "/dev/dri",
+    "/dev/snd",
+    "/dev/input",
+];
+
+/// Build the policy for `level`. `None` when the level is
+/// [`SandboxLevel::Off`].
+pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Policy> {
+    if !level.is_enabled() {
+        return None;
+    }
+    let private = PrivateDirs::new(&files.game_dir);
+    let mut b = Builder { rules: Vec::new() };
+
+    // The game's own files.
+    b.add(&files.game_dir, Access::ReadWrite, true);
+    for p in &files.writable {
+        b.add(p, Access::ReadWrite, true);
+    }
+    for p in &files.read_only {
+        b.add(p, Access::Read, true);
+    }
+    if let Some(home) = java_home(&files.java_executable) {
+        b.add(home, Access::ReadExec, true);
+    } else {
+        b.add(&files.java_executable, Access::ReadExec, true);
+    }
+
+    match host.os {
+        HostOs::Linux => {
+            b.optional(LINUX_EXEC, Access::ReadExec);
+            b.optional(LINUX_READ, Access::Read);
+            b.optional(LINUX_DEVICES, Access::Device);
+            for name in &host.dev_entries {
+                if name.starts_with("nvidia") {
+                    b.add(Path::new("/dev").join(name), Access::Device, false);
+                }
+            }
+            b.add("/dev/shm", Access::ReadWrite, false);
+            linux_sockets(&mut b, host);
+        }
+        HostOs::MacOs | HostOs::Windows | HostOs::Other => {}
+    }
+    if let Some(x) = &host.xauthority {
+        b.add(x, Access::Read, false);
+    }
+
+    let mut env: Vec<(String, String)> = host
+        .env
+        .iter()
+        .filter(|(k, _)| keep_env(k))
+        .cloned()
+        .collect();
+    let display = |p: &Path| p.to_string_lossy().into_owned();
+    env.push(("HOME".into(), display(&private.home)));
+    env.push(("TMPDIR".into(), display(&private.tmp)));
+    if let Some(x) = &host.xauthority {
+        env.push(("XAUTHORITY".into(), display(x)));
+    }
+
+    let natives = display(&private.natives);
+    let jvm_args = vec![
+        format!("-Djava.io.tmpdir={}", display(&private.tmp)),
+        format!("-Duser.home={}", display(&private.home)),
+        format!("-Dorg.lwjgl.system.SharedLibraryExtractPath={natives}"),
+        format!("-Djna.tmpdir={natives}"),
+        format!("-Dio.netty.native.workdir={natives}"),
+        // The JVM keeps performance counters in /tmp/hsperfdata_<user>,
+        // which the sandbox does not allow.
+        "-XX:-UsePerfData".to_owned(),
+    ];
+
+    Some(Policy {
+        level,
+        rules: b.rules,
+        network: !level.blocks_network(),
+        env,
+        jvm_args,
+        private_dirs: vec![private.tmp, private.home, private.natives],
+        home: host.home.clone(),
+    })
+}
+
+/// UNIX sockets of the display server and the sound server. Only
+/// kernels that can restrict socket connections by path use these
+/// (Landlock ABI 9); elsewhere every socket path stays reachable.
+fn linux_sockets(b: &mut Builder, host: &Host) {
+    b.add("/tmp/.X11-unix", Access::UnixSocket, false);
+    let runtime = host
+        .var("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    if let Some(dir) = &runtime {
+        let wayland = host.var("WAYLAND_DISPLAY").unwrap_or("wayland-0");
+        b.add(dir.join(wayland), Access::UnixSocket, false);
+        b.add(dir.join("pulse"), Access::UnixSocket, false);
+        b.add(dir.join("pipewire-0"), Access::UnixSocket, false);
+    }
+    if let Some(server) = host.var("PULSE_SERVER") {
+        for entry in server.split_whitespace() {
+            if let Some(path) = entry.strip_prefix("unix:") {
+                b.add(path, Access::UnixSocket, false);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(os: HostOs) -> Host {
+        Host {
+            os,
+            home: Some("/home/u".into()),
+            env: vec![
+                ("PATH".into(), "/usr/bin".into()),
+                ("HOME".into(), "/home/u".into()),
+                ("LC_ALL".into(), "C".into()),
+                ("WAYLAND_DISPLAY".into(), "wayland-1".into()),
+                ("XDG_RUNTIME_DIR".into(), "/run/user/1000".into()),
+                (
+                    "DBUS_SESSION_BUS_ADDRESS".into(),
+                    "unix:path=/run/user/1000/bus".into(),
+                ),
+                ("SSH_AUTH_SOCK".into(), "/tmp/ssh-x/agent.1".into()),
+                ("GITHUB_TOKEN".into(), "secret".into()),
+                ("__GL_THREADED_OPTIMIZATIONS".into(), "1".into()),
+                (
+                    "PULSE_SERVER".into(),
+                    "unix:/tmp/pulse.sock tcp:host".into(),
+                ),
+            ],
+            dev_entries: vec!["nvidia0".into(), "nvidiactl".into(), "sda".into()],
+            xauthority: Some("/home/u/.Xauthority".into()),
+        }
+    }
+
+    fn files() -> GameFiles {
+        GameFiles {
+            java_executable: "/data/runtimes/java-21/bin/java".into(),
+            game_dir: "/data/instances/p".into(),
+            read_only: vec!["/data/versions".into(), "/data/libraries".into()],
+            writable: vec!["/data/assets/skins".into()],
+        }
+    }
+
+    fn has(p: &Policy, path: &str, access: Access) -> bool {
+        p.rules
+            .iter()
+            .any(|r| r.path == Path::new(path) && r.access == access)
+    }
+
+    #[test]
+    fn levels_parse_and_print() {
+        for l in SandboxLevel::ALL {
+            assert_eq!(l.key().parse::<SandboxLevel>().unwrap(), l);
+            assert_eq!(
+                serde_json::to_string(&l).unwrap(),
+                format!("\"{}\"", l.key())
+            );
+        }
+        assert_eq!("STRICT".parse::<SandboxLevel>(), Ok(SandboxLevel::Strict));
+        assert!("full".parse::<SandboxLevel>().is_err());
+        assert!(!SandboxLevel::Filesystem.blocks_network());
+        assert!(SandboxLevel::Strict.blocks_network());
+    }
+
+    #[test]
+    fn off_has_no_policy() {
+        assert!(policy(SandboxLevel::Off, &files(), &host(HostOs::Linux)).is_none());
+    }
+
+    #[test]
+    fn linux_policy_covers_the_game_and_the_system() {
+        let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
+        assert!(p.network);
+        assert!(has(&p, "/data/instances/p", Access::ReadWrite));
+        assert!(has(&p, "/data/assets/skins", Access::ReadWrite));
+        assert!(has(&p, "/data/versions", Access::Read));
+        assert!(has(&p, "/data/runtimes/java-21", Access::ReadExec));
+        assert!(has(&p, "/usr", Access::ReadExec));
+        assert!(has(&p, "/etc", Access::Read));
+        assert!(has(&p, "/dev/dri", Access::Device));
+        assert!(has(&p, "/dev/nvidia0", Access::Device));
+        assert!(has(&p, "/dev/nvidiactl", Access::Device));
+        assert!(!p.rules.iter().any(|r| r.path == Path::new("/dev/sda")));
+        assert!(has(&p, "/home/u/.Xauthority", Access::Read));
+        assert!(has(&p, "/run/user/1000/wayland-1", Access::UnixSocket));
+        assert!(has(&p, "/tmp/pulse.sock", Access::UnixSocket));
+        // Nothing grants the home directory or the launcher root.
+        assert!(!p.rules.iter().any(|r| r.path == Path::new("/home/u")));
+        assert!(!p.rules.iter().any(|r| r.path == Path::new("/data")));
+        let required: Vec<_> = p.rules.iter().filter(|r| r.required).collect();
+        assert_eq!(required.len(), 5);
+    }
+
+    #[test]
+    fn strict_blocks_network() {
+        let p = policy(SandboxLevel::Strict, &files(), &host(HostOs::Linux)).unwrap();
+        assert!(!p.network);
+    }
+
+    #[test]
+    fn environment_is_filtered() {
+        let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
+        let get = |k: &str| p.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("PATH"), Some("/usr/bin"));
+        assert_eq!(get("LC_ALL"), Some("C"));
+        assert_eq!(get("__GL_THREADED_OPTIMIZATIONS"), Some("1"));
+        assert_eq!(get("GITHUB_TOKEN"), None);
+        assert_eq!(get("SSH_AUTH_SOCK"), None);
+        assert_eq!(get("DBUS_SESSION_BUS_ADDRESS"), None);
+        assert_eq!(get("HOME"), Some("/data/instances/p/.ferrite-sandbox/home"));
+        assert_eq!(
+            get("TMPDIR"),
+            Some("/data/instances/p/.ferrite-sandbox/tmp")
+        );
+        assert_eq!(get("XAUTHORITY"), Some("/home/u/.Xauthority"));
+        assert_eq!(p.env.iter().filter(|(k, _)| k == "HOME").count(), 1);
+    }
+
+    #[test]
+    fn scratch_files_move_into_the_game_dir() {
+        let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
+        assert!(
+            p.jvm_args
+                .contains(&"-Djava.io.tmpdir=/data/instances/p/.ferrite-sandbox/tmp".to_owned())
+        );
+        assert!(p.jvm_args.iter().any(|a| a
+            == "-Dorg.lwjgl.system.SharedLibraryExtractPath=/data/instances/p/.ferrite-sandbox/natives"));
+        assert_eq!(p.private_dirs.len(), 3);
+        assert!(
+            p.private_dirs
+                .iter()
+                .all(|d| d.starts_with("/data/instances/p"))
+        );
+    }
+
+    #[test]
+    fn macos_policy_has_no_linux_paths() {
+        let p = policy(SandboxLevel::Strict, &files(), &host(HostOs::MacOs)).unwrap();
+        assert!(!p.rules.iter().any(|r| r.path.starts_with("/dev")));
+        assert!(!p.rules.iter().any(|r| r.path == Path::new("/usr")));
+        assert_eq!(p.home.as_deref(), Some(Path::new("/home/u")));
+    }
+
+    #[test]
+    fn java_home_of_bundles() {
+        assert_eq!(
+            java_home(Path::new("/usr/lib/jvm/java-21/bin/java")),
+            Some("/usr/lib/jvm/java-21".into())
+        );
+        assert_eq!(
+            java_home(Path::new(
+                "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java"
+            )),
+            Some("/Library/Java/JavaVirtualMachines/temurin-21.jdk".into())
+        );
+    }
+}
