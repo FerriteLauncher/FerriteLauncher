@@ -493,15 +493,20 @@ impl Checker<'_> {
     fn fit(&self, id: &str, range: &VersionRange) -> (Vec<Found>, Option<Fit>) {
         if self.is_builtin(id) {
             let version = self.builtin_version(id, range);
-            let found = vec![Found {
-                file: None,
-                name: builtin_name(id).to_owned(),
-                version: match id {
-                    "minecraft" => self.env.minecraft.clone(),
-                    _ => version.clone().ok(),
-                },
-                bundled: false,
-            }];
+            let shown = match id {
+                "minecraft" => self.env.minecraft.clone(),
+                _ => version.clone().ok(),
+            };
+            // What the game provides at an unknown version is not listed.
+            let found: Vec<Found> = shown
+                .map(|v| Found {
+                    file: None,
+                    name: builtin_name(id).to_owned(),
+                    version: Some(v),
+                    bundled: false,
+                })
+                .into_iter()
+                .collect();
             if range.is_any() {
                 return (found, Some(Fit::Fits));
             }
