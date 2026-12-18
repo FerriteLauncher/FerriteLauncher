@@ -379,7 +379,7 @@ What was verified and what was not:
 - They were also run against the real services (December 2026, Linux
   x86_64): Fabric Loader 0.20.1 for 1.21.1 and 26.4.1 from
   `meta.fabricmc.net` and `maven.fabricmc.net`, and the real NeoForge
-  installers 21.1.268 (Minecraft 1.21.1, five processor steps) and
+  installers 21.1.268 (Minecraft 1.21.1, six processor steps) and
   26.1.2.130 (one step) from `maven.neoforged.net`. Fabric 1.21.1 and
   NeoForge 1.21.1 reached the title screen with mods loaded; NeoForge
   26.1.2 got as far as creating its OpenGL context. Fabric on 26.4.1 loaded
@@ -400,9 +400,10 @@ Functional limits:
   list` hides unless `--all` is given.
 - **Processors are third-party Java programs** from the installer and the
   NeoForge maven repository. They run with your user's permissions. The
-  launcher downloads Mojang's mappings itself (from the version JSON) in
-  place of NeoForge's `DOWNLOAD_MOJMAPS` step, which would fetch them
-  from `launchermeta.mojang.com`; the other steps work on local files.
+  first step downloads Mojang's mappings itself from
+  `launchermeta.mojang.com` and the Mojang hosts it points to, so the
+  launcher's mirror settings do not apply to it and the first NeoForge
+  install needs those hosts; the other steps work on local files.
 - **An installed loader is detected by its files.** When the version JSON
   matches the installer's and every library it lists exists (and matches
   its hash where one is given), the processors are skipped. A processor
@@ -669,9 +670,10 @@ Limits that come from a dependency rather than from this code:
   not exist, not when it is refused. So Landlock's abstract-socket scope
   cannot be used together with an X11 display (see stage 1d).
 - **NeoForge's `installertools` fetch Mojang's mappings from
-  `launchermeta.mojang.com`**, an address the version JSON does not use. The
-  launcher replaces that step with its own download; an installer with a
-  different download step would still go to the network on its own.
+  `launchermeta.mojang.com`**, an address the launcher itself never uses
+  (its version manifest comes from `piston-meta.mojang.com`). A network
+  that allows only the launcher's hosts lets the launcher work but fails
+  the NeoForge install at its first step.
 - **`ureq` is blocking and HTTP/1.1 only.** Downloads run on a pool of OS
   threads (16 by default) instead of async tasks, and each asset is a
   separate request without HTTP/2 multiplexing. The future UI will have to
