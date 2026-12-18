@@ -71,7 +71,12 @@ pub fn print(report: &ModCheckReport, verbose: bool) {
                 Some(id) if Some(id) != single => format!("[{id}] "),
                 _ => String::new(),
             };
-            println!("  {:<8} {by}{}", p.severity.name(), p.message());
+            let also = match p.also.as_slice() {
+                [] => String::new(),
+                [other] => format!(" (also {other})"),
+                more => format!(" (also {} other mods in this jar)", more.len()),
+            };
+            println!("  {:<8} {by}{}{also}", p.severity.name(), p.message());
         }
     }
     let hidden = if verbose {

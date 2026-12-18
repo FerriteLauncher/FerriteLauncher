@@ -16,9 +16,11 @@
 //! - NeoForge language loader (`modLoader` / `loaderVersion`) ranges.
 //!
 //! A requirement is met when any copy of the mod (its own jar, a jar
-//! bundled in another mod, or a `provides` alias) fits the range. When a
-//! version or range cannot be compared, the result says so instead of
-//! guessing.
+//! bundled in another mod, or a `provides` alias) fits the range. Of the
+//! bundled copies of one mod, only the one the loader loads (a jar's own
+//! copy, else the newest) has its own relations checked. The same finding
+//! for several mods of one jar is reported once. When a version or range
+//! cannot be compared, the result says so instead of guessing.
 //!
 //! This crate does no I/O.
 
@@ -188,6 +190,10 @@ pub struct Problem {
     pub file: String,
     /// The mod that declared the relation.
     pub mod_id: Option<String>,
+    /// Other mods of the same jar (usually bundled ones) with the same
+    /// finding, which is reported once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(flatten)]
     pub issue: Issue,
 }
@@ -553,6 +559,39 @@ impl Checker<'_> {
         (copies, Some(fit))
     }
 
+    /// Whether the copy of `id` in jar `j` is the one the loader loads.
+    /// A jar's own mods always load. Of the bundled copies of a mod, the
+    /// loader keeps one: none when the mod is also a jar's own mod, else
+    /// the newest (the first jar's on a tie). The relations of the other
+    /// copies do not count, so they are not checked.
+    fn loads(&self, j: &IndexedJar, id: &str) -> bool {
+        if j.jar.mods.iter().any(|m| m.id == id) {
+            return true;
+        }
+        let Some(mine) = j.jar.bundled.iter().find(|m| m.id == id) else {
+            return true;
+        };
+        for other in &self.jars {
+            if other.jar.mods.iter().any(|m| m.id == id) {
+                return false;
+            }
+            if other.file == j.file {
+                continue;
+            }
+            for m in other.jar.bundled.iter().filter(|m| m.id == id) {
+                let order = match (&m.version, &mine.version) {
+                    (Some(a), Some(b)) => compare(a, b),
+                    _ => std::cmp::Ordering::Equal,
+                };
+                let wins = order.is_gt() || (order.is_eq() && other.file < j.file);
+                if wins {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn relation(&self, file: &str, r: &Relation) -> Option<Problem> {
         let loader = self.env.loader;
         let range = r.range.to_string();
@@ -562,6 +601,7 @@ impl Checker<'_> {
                 severity,
                 file: file.to_owned(),
                 mod_id: Some(r.by.clone()),
+                also: Vec::new(),
                 issue,
             })
         };
@@ -660,6 +700,7 @@ impl Checker<'_> {
                 severity,
                 file: file.to_owned(),
                 mod_id: mod_id.map(str::to_owned),
+                also: Vec::new(),
                 issue,
             })
         };
@@ -712,6 +753,37 @@ impl Checker<'_> {
     }
 }
 
+/// Report a finding shared by several mods of one jar (a library's
+/// bundled modules that all ask for the same loader version) once, under
+/// the jar's own mod when it has the finding too.
+fn merge(problems: Vec<Problem>, index: &ModIndex) -> Vec<Problem> {
+    let own = |file: &str, id: &str| {
+        index
+            .jars()
+            .iter()
+            .any(|j| j.file == file && j.jar.mods.iter().any(|m| m.id == id))
+    };
+    let mut out: Vec<Problem> = Vec::new();
+    for p in problems {
+        let same = out.iter_mut().find(|q| {
+            q.file == p.file && q.severity == p.severity && q.issue == p.issue && q.mod_id.is_some()
+        });
+        match (same, p.mod_id.clone()) {
+            (Some(q), Some(id)) => {
+                let kept = q.mod_id.clone().unwrap_or_default();
+                if own(&p.file, &id) && !own(&q.file, &kept) {
+                    q.mod_id = Some(id);
+                    q.also.insert(0, kept);
+                } else {
+                    q.also.push(id);
+                }
+            }
+            _ => out.push(p),
+        }
+    }
+    out
+}
+
 /// Check the jars of `index` for `env`. `unreadable` are the jars that
 /// could not be read (as `ferrite_mod_scan::scan_dir` returns them).
 pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environment) -> Report {
@@ -731,6 +803,7 @@ pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environ
             severity,
             file: j.file.clone(),
             mod_id: None,
+            also: Vec::new(),
             issue,
         };
         if forge_only_ignored && jar.metadata_file == Some(ferrite_mod_scan::FORGE_MODS_TOML) {
@@ -776,6 +849,7 @@ pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environ
             severity,
             file: file.clone(),
             mod_id: None,
+            also: Vec::new(),
             issue: Issue::Unreadable {
                 error: error.to_string(),
             },
@@ -814,6 +888,7 @@ pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environ
                 severity: Severity::Error,
                 file: (*file).to_owned(),
                 mod_id: Some((*id).to_owned()),
+                also: Vec::new(),
                 issue: Issue::Duplicate {
                     id: (*id).to_owned(),
                     files: files
@@ -832,6 +907,9 @@ pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environ
             // A mod naming one of its own ids (or a bundled copy naming
             // the outer mod) is no relation to check.
             if r.id == r.by || !seen.insert((&r.by, &r.id, r.kind)) {
+                continue;
+            }
+            if !checker.loads(j, &r.by) {
                 continue;
             }
             if let Some(p) = checker.relation(&j.file, r) {
@@ -855,6 +933,7 @@ pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environ
             .then(a.severity.cmp(&b.severity))
             .then(a.mod_id.cmp(&b.mod_id))
     });
+    let problems = merge(problems, index);
     Report {
         environment: env.clone(),
         jars,

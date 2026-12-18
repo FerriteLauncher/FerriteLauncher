@@ -174,6 +174,80 @@ fn provides_and_bundled_copies_count() {
 }
 
 #[test]
+fn only_the_bundled_copy_that_loads_is_checked() {
+    use RelationKind::*;
+    let old_loader = || fabric("<0.16");
+    let mut index = ModIndex::default();
+    // The older copy in a.jar asks for an old loader, but b.jar bundles a
+    // newer copy, which is the one Fabric loads.
+    let mut a = jar(
+        vec![entry("a", "1.0")],
+        vec![rel(Required, "base", "fabricloader", old_loader())],
+    );
+    a.bundled.push(entry("base", "0.4.1"));
+    let mut b = jar(
+        vec![entry("b", "1.0")],
+        vec![rel(Required, "base", "fabricloader", fabric(">=0.16"))],
+    );
+    b.bundled.push(entry("base", "0.4.2"));
+    // A jar's own copy wins over every bundled one.
+    let mut c = jar(
+        vec![entry("c", "1.0")],
+        vec![rel(Required, "lib", "fabricloader", old_loader())],
+    );
+    c.bundled.push(entry("lib", "9.0"));
+    index.insert("a.jar", a);
+    index.insert("b.jar", b);
+    index.insert("c.jar", c);
+    index.insert("lib.jar", jar(vec![entry("lib", "1.0")], Vec::new()));
+    let report = check(&index, &[], &fabric_env());
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+
+    // With the newer copy gone, the older one loads and is checked.
+    index.remove("b.jar");
+    let report = check(&index, &[], &fabric_env());
+    assert_eq!(
+        kinds(&report),
+        [("a.jar", Severity::Error, "wrong_version")]
+    );
+}
+
+#[test]
+fn the_same_problem_of_one_jar_is_reported_once() {
+    use RelationKind::*;
+    let mut index = ModIndex::default();
+    let mut api = jar(
+        vec![entry("fabric-api", "0.116.0")],
+        ["fabric-api", "fabric-api-base", "fabric-screen-api-v1"]
+            .into_iter()
+            .map(|by| rel(Required, by, "fabricloader", fabric(">=0.17")))
+            .collect(),
+    );
+    api.bundled.push(entry("fabric-api-base", "0.4.42"));
+    api.bundled.push(entry("fabric-screen-api-v1", "2.0.24"));
+    api.relations.push(rel(
+        Required,
+        "fabric-screen-api-v1",
+        "missing",
+        fabric("*"),
+    ));
+    index.insert("fabric-api.jar", api);
+    let report = check(&index, &[], &fabric_env());
+    assert_eq!(
+        kinds(&report),
+        [
+            ("fabric-api.jar", Severity::Error, "wrong_version"),
+            ("fabric-api.jar", Severity::Error, "missing"),
+        ]
+    );
+    let p = &report.problems[0];
+    assert_eq!(p.mod_id.as_deref(), Some("fabric-api"));
+    assert_eq!(p.also, ["fabric-api-base", "fabric-screen-api-v1"]);
+    assert!(report.problems[1].also.is_empty());
+    assert_eq!(report.summary(), "2 errors");
+}
+
+#[test]
 fn incompatible_and_discouraged() {
     use RelationKind::*;
     let mut index = ModIndex::default();
