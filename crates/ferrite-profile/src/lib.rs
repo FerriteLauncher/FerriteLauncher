@@ -1,6 +1,6 @@
 //! Launch profiles: a named set of launch settings (Minecraft version,
 //! mod loader, game directory, Java, memory, window size, extra
-//! arguments, account).
+//! arguments, account, sandbox level).
 //!
 //! This crate only holds the data model, its validation and the rules
 //! for editing it. It does no I/O: storing profiles is `ferrite-profiles`'
@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use ferrite_paths::Layout;
+pub use ferrite_sandbox::SandboxLevel;
 use serde::{Deserialize, Serialize};
 
 /// Version of the profile file format written by this crate.
@@ -196,6 +197,10 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
+fn is_off(l: &SandboxLevel) -> bool {
+    !l.is_enabled()
+}
+
 /// A named set of launch settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -233,6 +238,9 @@ pub struct Profile {
     /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// How strongly the game is isolated from the rest of the system.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub sandbox: SandboxLevel,
     /// Unix time (seconds) the profile was created.
     #[serde(default)]
     pub created_at: u64,
@@ -262,6 +270,7 @@ impl Profile {
             jvm_args: Vec::new(),
             game_args: Vec::new(),
             account: None,
+            sandbox: SandboxLevel::Off,
             created_at: 0,
             last_played: None,
             extra: BTreeMap::new(),
@@ -452,6 +461,7 @@ pub struct ProfileEdit {
     pub jvm_args: Option<Vec<String>>,
     pub game_args: Option<Vec<String>>,
     pub account: Option<Option<String>>,
+    pub sandbox: Option<SandboxLevel>,
 }
 
 impl ProfileEdit {
@@ -512,6 +522,9 @@ impl ProfileEdit {
         }
         if let Some(a) = &self.account {
             p.account = a.clone();
+        }
+        if let Some(level) = self.sandbox {
+            p.sandbox = level;
         }
         p.validate()?;
         *profile = p;
@@ -722,6 +735,25 @@ mod tests {
             ("copy", 0, None)
         );
         assert_eq!(d.loader, p.loader);
+    }
+
+    #[test]
+    fn sandbox_setting() {
+        let mut p = sample();
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(!json.contains("sandbox"), "off is not written");
+        ProfileEdit {
+            sandbox: Some(SandboxLevel::Strict),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        assert_eq!(p.sandbox, SandboxLevel::Strict);
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""sandbox":"strict""#));
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.sandbox, SandboxLevel::Strict);
+        assert!(serde_json::from_str::<Profile>(&json.replace("strict", "maximum")).is_err());
     }
 
     #[test]

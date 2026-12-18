@@ -670,6 +670,7 @@ name = "ferrite-profile"
 version = "0.1.0"
 dependencies = [
  "ferrite-paths",
+ "ferrite-sandbox",
  "serde",
  "serde_json",
  "thiserror",
