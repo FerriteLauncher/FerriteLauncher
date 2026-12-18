@@ -343,6 +343,22 @@ fn default_schema() -> u32 {
     MANIFEST_SCHEMA
 }
 
+/// A project at a source.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ModRef {
+    pub source: ModSource,
+    pub project_id: String,
+}
+
+impl ModRef {
+    pub fn new(source: ModSource, project_id: impl Into<String>) -> Self {
+        Self {
+            source,
+            project_id: project_id.into(),
+        }
+    }
+}
+
 /// A mod the launcher put into a `mods` folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledMod {
@@ -366,6 +382,10 @@ pub struct InstalledMod {
     /// Projects (same source) this version requires.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// Other installed projects (any source) that provide mods this mod's
+    /// jar requires, found by reading the jar's metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<ModRef>,
     /// Unix time (seconds) of the install or last update.
     #[serde(default)]
     pub installed_at: u64,
@@ -393,6 +413,7 @@ impl InstalledMod {
                 .required_dependencies()
                 .map(|d| d.project_id.clone())
                 .collect(),
+            needs: Vec::new(),
             installed_at: 0,
             extra: BTreeMap::new(),
         }
@@ -400,6 +421,16 @@ impl InstalledMod {
 
     pub fn is(&self, source: ModSource, project_id: &str) -> bool {
         self.source == source && self.project_id == project_id
+    }
+
+    /// Whether this mod requires `(source, project_id)`, as its source
+    /// says or as its jar says.
+    pub fn depends_on(&self, source: ModSource, project_id: &str) -> bool {
+        (self.source == source && self.requires.iter().any(|r| r == project_id))
+            || self
+                .needs
+                .iter()
+                .any(|n| n.source == source && n.project_id == project_id)
     }
 
     /// Whether `key` names this mod: its project id, slug, title or file
@@ -492,7 +523,7 @@ impl ModManifest {
     pub fn dependents(&self, source: ModSource, project_id: &str) -> Vec<&InstalledMod> {
         self.mods
             .iter()
-            .filter(|m| m.source == source && m.requires.iter().any(|r| r == project_id))
+            .filter(|m| m.depends_on(source, project_id))
             .collect()
     }
 
@@ -571,6 +602,7 @@ mod tests {
             target: Target::new("1.21.1", ModLoader::Fabric),
             explicit,
             requires: requires.iter().map(|s| s.to_string()).collect(),
+            needs: Vec::new(),
             installed_at: 0,
             extra: BTreeMap::new(),
         }
@@ -686,6 +718,24 @@ mod tests {
         assert_eq!(m.find("mod lib", None).len(), 1);
         assert_eq!(m.find("lib", Some(ModSource::CurseForge)).len(), 0);
         assert!(m.validate().is_ok());
+    }
+
+    #[test]
+    fn needs_link_mods_across_sources() {
+        let mut m = ModManifest::default();
+        let mut a = installed("A", true, &[]);
+        a.needs.push(ModRef::new(ModSource::CurseForge, "123"));
+        m.upsert(a);
+        let mut lib = installed("123", false, &[]);
+        lib.source = ModSource::CurseForge;
+        lib.file_name = "lib.jar".into();
+        m.upsert(lib);
+        assert_eq!(m.dependents(ModSource::CurseForge, "123").len(), 1);
+        assert!(m.dependents(ModSource::Modrinth, "123").is_empty());
+        assert!(m.orphans().is_empty());
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["mods"][0]["needs"][0]["source"], "curseforge");
+        assert!(json["mods"][1].get("needs").is_none());
     }
 
     #[test]
