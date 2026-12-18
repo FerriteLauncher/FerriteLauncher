@@ -671,7 +671,8 @@ impl Launcher {
             target,
             self.mod_providers(),
             Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
-        ))
+        )
+        .with_cache_dir(self.layout.mod_cache_dir()))
     }
 
     // ---- accounts ----------------------------------------------------

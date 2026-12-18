@@ -137,6 +137,13 @@ impl Layout {
         self.root.join("tmp")
     }
 
+    /// Mod files downloaded while planning an install, to read which mods
+    /// they need. Kept outside game directories, which a sandboxed game
+    /// may write to.
+    pub fn mod_cache_dir(&self) -> PathBuf {
+        self.root.join("cache").join("mods")
+    }
+
     /// File used to persist signed-in accounts.
     pub fn accounts_file(&self) -> PathBuf {
         self.root.join("accounts.json")
