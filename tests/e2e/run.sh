@@ -121,6 +121,38 @@ check "Game exited with exit status: 0"
 out="$("$ferrite" profile show e2e-fabric 2>&1)"
 if grep -q "Last played  never" <<<"$out"; then echo "FAILED: launch was not recorded" >&2; exit 1; fi
 
+echo "== launching sandboxed profiles"
+echo "do not read" > "$work/secret.txt"
+export FERRITE_E2E_SECRET=leaked
+probe_args=(--jvm-arg "-Dferrite.probe.secret=$work/secret.txt" --jvm-arg "-Dferrite.probe.outside=$work/outside.txt"
+    --jvm-arg "-Dferrite.probe.libs=$work/root/libraries" --jvm-arg "-Dferrite.probe.port=$port")
+for level in off filesystem strict; do
+    "$ferrite" profile create "Sandbox $level" e2e-1.0 --sandbox "$level" "${probe_args[@]}" >/dev/null
+    out="$("$ferrite" profile launch "sandbox-$level" --offline Steve 2>&1)"
+    echo "$out"
+    check "FAKE-GAME started"
+    check "probe.gameWrite=ok"
+    check "probe.tmpWrite=ok"
+    check "Game exited with exit status: 0"
+    if [ "$level" = off ]; then
+        check "probe.secretRead=ok"
+        check "probe.librariesWrite=ok"
+        check "probe.env.secret=leaked"
+        check "probe.tcp=ok"
+        rm -f "$work/outside.txt" "$work/root/libraries/planted.jar"
+        continue
+    fi
+    check "Sandbox: "
+    check "probe.secretRead=denied"
+    check "probe.outsideWrite=denied"
+    check "probe.librariesWrite=denied"
+    check "probe.librariesRead=true"
+    check "probe.env.secret=null"
+    check "probe.tmpdir=$work/root/instances/sandbox-$level/.ferrite-sandbox/tmp"
+    if [ "$level" = strict ]; then check "probe.tcp=denied"; else check "probe.tcp=ok"; fi
+done
+unset FERRITE_E2E_SECRET
+
 echo "== relaunching with the mirror offline"
 kill "$server_pid"
 server_pid=""

@@ -19,6 +19,46 @@ public class Main {
         Path index = Paths.get(a.get("--assetsDir"), "indexes", a.get("--assetIndex") + ".json");
         System.out.println("assetIndex.present=" + Files.exists(index));
         System.out.println("cwd=" + Paths.get("").toAbsolutePath());
+        if (System.getProperty("ferrite.probe.secret") != null) probe(a);
         System.err.println("FAKE-GAME stderr line");
+    }
+
+    // Reports what the process may touch, for the sandbox end-to-end checks.
+    static void probe(Map<String, String> a) {
+        Path game = Paths.get(a.get("--gameDir"));
+        System.out.println("probe.gameWrite=" + tryWrite(game.resolve("probe.txt")));
+        System.out.println("probe.secretRead=" + tryRead(Paths.get(System.getProperty("ferrite.probe.secret"))));
+        System.out.println("probe.outsideWrite=" + tryWrite(Paths.get(System.getProperty("ferrite.probe.outside"))));
+        System.out.println("probe.librariesWrite=" + tryWrite(Paths.get(System.getProperty("ferrite.probe.libs"), "planted.jar")));
+        System.out.println("probe.librariesRead=" + Files.isReadable(Paths.get(System.getProperty("ferrite.probe.libs"))));
+        System.out.println("probe.tmpWrite=" + tryWrite(Paths.get(System.getProperty("java.io.tmpdir"), "probe.tmp")));
+        System.out.println("probe.tmpdir=" + System.getProperty("java.io.tmpdir"));
+        System.out.println("probe.env.secret=" + System.getenv("FERRITE_E2E_SECRET"));
+        String result;
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", Integer.parseInt(System.getProperty("ferrite.probe.port"))), 2000);
+            result = "ok";
+        } catch (Exception e) {
+            result = "denied";
+        }
+        System.out.println("probe.tcp=" + result);
+    }
+
+    static String tryWrite(Path p) {
+        try {
+            Files.write(p, "x".getBytes());
+            return "ok";
+        } catch (Exception e) {
+            return "denied";
+        }
+    }
+
+    static String tryRead(Path p) {
+        try {
+            Files.readAllBytes(p);
+            return "ok";
+        } catch (Exception e) {
+            return "denied";
+        }
     }
 }
