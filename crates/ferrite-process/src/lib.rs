@@ -47,6 +47,42 @@ pub trait Confine: Send + Sync {
     fn enter(&self) -> std::io::Result<()>;
 }
 
+/// A running process started by a [`Spawner`].
+pub trait Process: Send {
+    fn id(&self) -> u32;
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>>;
+    fn wait(&mut self) -> std::io::Result<ExitStatus>;
+    fn kill(&mut self) -> std::io::Result<()>;
+}
+
+/// What a [`Spawner`] returns: the process and the read ends of its
+/// output pipes.
+pub struct Spawned {
+    pub process: Box<dyn Process>,
+    pub stdout: Box<dyn Read + Send>,
+    pub stderr: Box<dyn Read + Send>,
+}
+
+/// Starts the game in a way `std::process::Command` cannot, for example
+/// inside a Windows AppContainer. It must honour every field of the
+/// [`LaunchSpec`] (environment, working directory) and give the process
+/// no stdin.
+pub trait Spawner: Send + Sync {
+    fn spawn(&self, spec: &LaunchSpec) -> std::io::Result<Spawned>;
+}
+
+/// How the game process is isolated.
+#[derive(Clone, Default)]
+pub enum Isolation {
+    /// Started like any other program.
+    #[default]
+    None,
+    /// The child confines itself before it executes the program (Unix).
+    Confine(Arc<dyn Confine>),
+    /// A backend starts the process itself.
+    Spawner(Arc<dyn Spawner>),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
     Stdout,
@@ -55,25 +91,43 @@ pub enum Stream {
 
 pub type LineHandler = dyn Fn(Stream, &str) + Send + Sync;
 
+impl Process for Child {
+    fn id(&self) -> u32 {
+        Child::id(self)
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        Child::try_wait(self)
+    }
+
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        Child::wait(self)
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        Child::kill(self)
+    }
+}
+
 /// A running game.
 pub struct GameProcess {
-    child: Child,
+    process: Box<dyn Process>,
     readers: Vec<JoinHandle<()>>,
 }
 
 impl GameProcess {
     pub fn id(&self) -> u32 {
-        self.child.id()
+        self.process.id()
     }
 
     /// `Some(status)` if the process has exited.
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, ProcessError> {
-        self.child.try_wait().map_err(ProcessError::Wait)
+        self.process.try_wait().map_err(ProcessError::Wait)
     }
 
     /// Wait for the process to exit and for its output to be drained.
     pub fn wait(mut self) -> Result<ExitStatus, ProcessError> {
-        let status = self.child.wait().map_err(ProcessError::Wait)?;
+        let status = self.process.wait().map_err(ProcessError::Wait)?;
         for r in self.readers.drain(..) {
             let _ = r.join();
         }
@@ -81,14 +135,14 @@ impl GameProcess {
     }
 
     pub fn kill(&mut self) -> Result<(), ProcessError> {
-        self.child.kill().map_err(ProcessError::Wait)
+        self.process.kill().map_err(ProcessError::Wait)
     }
 }
 
 /// Start the process. Each output line is passed to `on_line` from a
 /// background thread.
 pub fn spawn(spec: &LaunchSpec, on_line: Arc<LineHandler>) -> Result<GameProcess, ProcessError> {
-    spawn_confined(spec, on_line, None)
+    spawn_isolated(spec, on_line, Isolation::None)
 }
 
 /// Like [`spawn`], with `confine` entered by the child process before it
@@ -98,10 +152,41 @@ pub fn spawn_confined(
     on_line: Arc<LineHandler>,
     confine: Option<Arc<dyn Confine>>,
 ) -> Result<GameProcess, ProcessError> {
+    let isolation = match confine {
+        Some(c) => Isolation::Confine(c),
+        None => Isolation::None,
+    };
+    spawn_isolated(spec, on_line, isolation)
+}
+
+/// Like [`spawn`], with the process isolated as `isolation` says.
+pub fn spawn_isolated(
+    spec: &LaunchSpec,
+    on_line: Arc<LineHandler>,
+    isolation: Isolation,
+) -> Result<GameProcess, ProcessError> {
     std::fs::create_dir_all(&spec.working_dir).map_err(|source| ProcessError::WorkingDir {
         path: spec.working_dir.clone(),
         source,
     })?;
+    let confine = match isolation {
+        Isolation::None => None,
+        Isolation::Confine(c) => Some(c),
+        Isolation::Spawner(spawner) => {
+            let spawned = spawner.spawn(spec).map_err(|source| ProcessError::Spawn {
+                program: spec.program.clone(),
+                source,
+            })?;
+            let readers = vec![
+                forward(spawned.stdout, Stream::Stdout, on_line.clone()),
+                forward(spawned.stderr, Stream::Stderr, on_line),
+            ];
+            return Ok(GameProcess {
+                process: spawned.process,
+                readers,
+            });
+        }
+    };
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args)
         .current_dir(&spec.working_dir)
@@ -129,7 +214,10 @@ pub fn spawn_confined(
     if let Some(err) = child.stderr.take() {
         readers.push(forward(err, Stream::Stderr, on_line));
     }
-    Ok(GameProcess { child, readers })
+    Ok(GameProcess {
+        process: Box::new(child),
+        readers,
+    })
 }
 
 #[cfg(unix)]
@@ -251,12 +339,74 @@ mod tests {
         p.wait().unwrap();
         assert_eq!(*lines.lock().unwrap(), vec!["[][yes]".to_owned()]);
 
-        let err = spawn_confined(&spec, Arc::new(|_, _| {}), Some(Arc::new(Marker)));
+        let err = spawn_isolated(
+            &spec,
+            Arc::new(|_, _| {}),
+            Isolation::Confine(Arc::new(Marker)),
+        );
         match err {
             Err(ProcessError::Spawn { source, .. }) => {
                 assert_eq!(source.raw_os_error(), Some(1))
             }
             _ => panic!("confinement error was not reported"),
         }
+    }
+
+    #[test]
+    fn custom_spawner() {
+        struct Fake;
+        struct Done;
+        impl Process for Done {
+            fn id(&self) -> u32 {
+                42
+            }
+            fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+                self.wait().map(Some)
+            }
+            fn wait(&mut self) -> std::io::Result<ExitStatus> {
+                use std::os::unix::process::ExitStatusExt;
+                Ok(ExitStatus::from_raw(7 << 8))
+            }
+            fn kill(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl Spawner for Fake {
+            fn spawn(&self, spec: &LaunchSpec) -> std::io::Result<Spawned> {
+                Ok(Spawned {
+                    process: Box::new(Done),
+                    stdout: Box::new(std::io::Cursor::new(format!("{}\n", spec.args[0]))),
+                    stderr: Box::new(std::io::Cursor::new("e1\r\ne2")),
+                })
+            }
+        }
+
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let spec = LaunchSpec {
+            program: "game".into(),
+            args: vec!["hello".into()],
+            working_dir: std::env::temp_dir(),
+            env: vec![],
+            clear_env: true,
+        };
+        let p = spawn_isolated(
+            &spec,
+            Arc::new(move |s, l| sink.lock().unwrap().push((s, l.to_owned()))),
+            Isolation::Spawner(Arc::new(Fake)),
+        )
+        .unwrap();
+        assert_eq!(p.id(), 42);
+        assert_eq!(p.wait().unwrap().code(), Some(7));
+        let mut lines = lines.lock().unwrap().clone();
+        lines.sort_by_key(|(s, l)| (*s == Stream::Stderr, l.clone()));
+        assert_eq!(
+            lines,
+            vec![
+                (Stream::Stdout, "hello".to_owned()),
+                (Stream::Stderr, "e1".to_owned()),
+                (Stream::Stderr, "e2".to_owned()),
+            ]
+        );
     }
 }
