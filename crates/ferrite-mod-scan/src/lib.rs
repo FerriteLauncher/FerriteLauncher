@@ -1,0 +1,546 @@
+//! What the jars in a `mods` folder declare.
+//!
+//! [`read_jar`] opens one mod jar, reads the metadata file its loader
+//! uses (see `ferrite-mod-metadata`) and follows the jars nested inside it
+//! (Fabric `jars`, NeoForge jar-in-jar), because a mod that bundles a
+//! library mod provides that library's id too. [`ModIndex`] collects the
+//! results for a folder and answers which jar provides a mod id and which
+//! required mods are missing or have the wrong version.
+//!
+//! Jars may come from anywhere, so every read is size-limited and the
+//! nesting depth and count are bounded.
+
+use std::fs;
+use std::io::{self, Read, Seek};
+use std::path::{Path, PathBuf};
+
+use ferrite_jar::{Jar, JarError, manifest_attribute};
+use ferrite_mod_metadata::{
+    JARJAR_METADATA, MANIFEST, metadata_files, parse_fabric, parse_jarjar, parse_mods_toml,
+};
+pub use ferrite_mod_metadata::{
+    JarMetadata, MetadataError, ModEntry, ModLoader, Requirement, VersionRange, builtin_ids,
+};
+
+/// Largest metadata file read from a jar.
+pub const MAX_METADATA_BYTES: u64 = 1 << 20;
+/// Largest nested jar read into memory.
+pub const MAX_NESTED_BYTES: u64 = 64 << 20;
+/// How deep nested jars are followed.
+pub const MAX_DEPTH: usize = 4;
+/// Most nested jars read for one outer jar, at all depths together.
+pub const MAX_NESTED: usize = 512;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ScanError {
+    #[error(transparent)]
+    Jar(#[from] JarError),
+    #[error("{path}: {error}")]
+    Metadata {
+        path: PathBuf,
+        #[source]
+        error: MetadataError,
+    },
+}
+
+/// What one mod jar declares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScannedJar {
+    /// Mods declared by the jar itself. Empty for a jar that is not a mod
+    /// for the loader (no metadata file it reads).
+    pub mods: Vec<ModEntry>,
+    /// Mods in jars nested inside it, at any depth.
+    pub bundled: Vec<ModEntry>,
+    /// Requirements of its own mods and of the bundled ones.
+    pub requires: Vec<Requirement>,
+}
+
+impl ScannedJar {
+    /// Whether the loader would see a mod in this jar.
+    pub fn is_mod(&self) -> bool {
+        !self.mods.is_empty()
+    }
+
+    /// Ids of the jar's own mods, including the ids they provide.
+    pub fn own_ids(&self) -> impl Iterator<Item = &str> {
+        self.mods.iter().flat_map(ModEntry::ids)
+    }
+
+    /// Every id the jar provides: its own mods and the bundled ones.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.own_ids()
+            .chain(self.bundled.iter().flat_map(ModEntry::ids))
+    }
+
+    /// The version of the mod (own or bundled) that provides `id`.
+    pub fn version_of(&self, id: &str) -> Option<Option<&str>> {
+        self.mods
+            .iter()
+            .chain(&self.bundled)
+            .find(|m| m.ids().any(|i| i == id))
+            .map(|m| m.version.as_deref())
+    }
+}
+
+/// Read the mod jar at `path` as `loader` would.
+pub fn read_jar(path: &Path, loader: ModLoader) -> Result<ScannedJar, ScanError> {
+    let mut jar = Jar::open(path)?;
+    let mut out = ScannedJar::default();
+    let mut budget = MAX_NESTED;
+    read_into(&mut jar, loader, 0, false, &mut budget, &mut out)?;
+    Ok(out)
+}
+
+/// Like [`read_jar`] for a jar held in memory; `name` is used in errors.
+pub fn read_jar_bytes(
+    name: impl Into<PathBuf>,
+    bytes: Vec<u8>,
+    loader: ModLoader,
+) -> Result<ScannedJar, ScanError> {
+    let mut jar = Jar::from_bytes(name, bytes)?;
+    let mut out = ScannedJar::default();
+    let mut budget = MAX_NESTED;
+    read_into(&mut jar, loader, 0, false, &mut budget, &mut out)?;
+    Ok(out)
+}
+
+/// The metadata of one jar (not following nested jars). `None` when it
+/// has no metadata file for `loader`.
+fn metadata<R: Read + Seek>(
+    jar: &mut Jar<R>,
+    loader: ModLoader,
+) -> Result<Option<JarMetadata>, ScanError> {
+    let Some(file) = metadata_files(loader)
+        .iter()
+        .find(|f| jar.contains(f))
+        .copied()
+    else {
+        return Ok(None);
+    };
+    let bytes = jar.read_limited(file, MAX_METADATA_BYTES)?;
+    let meta_path = jar.path().join(file);
+    let err = |error| ScanError::Metadata {
+        path: meta_path,
+        error,
+    };
+    let mut meta = match loader {
+        ModLoader::Fabric => parse_fabric(&bytes).map_err(err)?,
+        ModLoader::NeoForge => {
+            let jar_version = jar
+                .read_limited(MANIFEST, MAX_METADATA_BYTES)
+                .ok()
+                .and_then(|m| {
+                    manifest_attribute(&String::from_utf8_lossy(&m), "Implementation-Version")
+                });
+            parse_mods_toml(&String::from_utf8_lossy(&bytes), jar_version.as_deref())
+                .map_err(err)?
+        }
+    };
+    if loader == ModLoader::NeoForge && jar.contains(JARJAR_METADATA) {
+        if let Ok(nested) = jar
+            .read_limited(JARJAR_METADATA, MAX_METADATA_BYTES)
+            .map_err(ScanError::from)
+            .and_then(|b| {
+                parse_jarjar(&b).map_err(|error| ScanError::Metadata {
+                    path: jar.path().join(JARJAR_METADATA),
+                    error,
+                })
+            })
+        {
+            meta.nested = nested;
+        }
+    }
+    Ok(Some(meta))
+}
+
+fn read_into<R: Read + Seek>(
+    jar: &mut Jar<R>,
+    loader: ModLoader,
+    depth: usize,
+    bundled: bool,
+    budget: &mut usize,
+    out: &mut ScannedJar,
+) -> Result<(), ScanError> {
+    let meta = match metadata(jar, loader) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Ok(()),
+        // A broken nested jar does not make the outer mod unreadable.
+        Err(_) if bundled => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if bundled {
+        out.bundled.extend(meta.mods);
+    } else {
+        out.mods.extend(meta.mods);
+    }
+    out.requires.extend(meta.requires);
+    if depth + 1 >= MAX_DEPTH {
+        return Ok(());
+    }
+    for entry in meta.nested {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let Ok(bytes) = jar.read_limited(&entry, MAX_NESTED_BYTES) else {
+            continue;
+        };
+        let name = format!("{}!/{entry}", jar.path().display());
+        let Ok(mut inner) = Jar::from_bytes(name, bytes) else {
+            continue;
+        };
+        read_into(&mut inner, loader, depth + 1, true, budget, out)?;
+    }
+    Ok(())
+}
+
+/// One jar in an index, with a label (usually its file name).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedJar {
+    pub file: String,
+    pub jar: ScannedJar,
+}
+
+/// Where a mod id comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Provider<'a> {
+    pub file: &'a str,
+    /// Version of the mod that provides the id, if known.
+    pub version: Option<&'a str>,
+}
+
+/// A requirement that the indexed jars do not meet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unmet {
+    pub requirement: Requirement,
+    /// The file of the jar that has the requirement.
+    pub needed_by: String,
+    /// Set when the id is provided, but at a version outside the range.
+    pub found: Option<(String, String)>,
+}
+
+/// The mod jars of a folder (and planned additions), by the ids they
+/// provide.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModIndex {
+    jars: Vec<IndexedJar>,
+}
+
+impl ModIndex {
+    pub fn jars(&self) -> &[IndexedJar] {
+        &self.jars
+    }
+
+    /// Add a jar, replacing one with the same label (case-insensitive).
+    pub fn insert(&mut self, file: impl Into<String>, jar: ScannedJar) {
+        let file = file.into();
+        self.remove(&file);
+        self.jars.push(IndexedJar { file, jar });
+    }
+
+    pub fn remove(&mut self, file: &str) -> Option<IndexedJar> {
+        let i = self
+            .jars
+            .iter()
+            .position(|j| j.file.eq_ignore_ascii_case(file))?;
+        Some(self.jars.remove(i))
+    }
+
+    pub fn get(&self, file: &str) -> Option<&ScannedJar> {
+        self.jars
+            .iter()
+            .find(|j| j.file.eq_ignore_ascii_case(file))
+            .map(|j| &j.jar)
+    }
+
+    /// The first jar that provides `id` (as its own mod, a provided id or
+    /// a bundled mod).
+    pub fn provider(&self, id: &str) -> Option<Provider<'_>> {
+        self.provider_except(id, &[])
+    }
+
+    /// Like [`Self::provider`], ignoring the jars labelled `except`.
+    pub fn provider_except(&self, id: &str, except: &[&str]) -> Option<Provider<'_>> {
+        self.jars
+            .iter()
+            .filter(|j| !except.iter().any(|e| j.file.eq_ignore_ascii_case(e)))
+            .find_map(|j| {
+                j.jar.version_of(id).map(|version| Provider {
+                    file: &j.file,
+                    version,
+                })
+            })
+    }
+
+    /// Requirements of the indexed jars that no indexed jar or the loader
+    /// meets. A provided id whose version is known and outside the range
+    /// counts as unmet; an unknown version or range counts as met.
+    pub fn unmet(&self, loader: ModLoader) -> Vec<Unmet> {
+        let builtin = builtin_ids(loader);
+        let mut out: Vec<Unmet> = Vec::new();
+        for j in &self.jars {
+            for r in &j.jar.requires {
+                if builtin.contains(&r.id.as_str()) {
+                    continue;
+                }
+                let found = match self.provider(&r.id) {
+                    None => None,
+                    Some(p) => match p.version.and_then(|v| r.range.matches(v).map(|ok| (v, ok))) {
+                        Some((v, false)) => Some((p.file.to_owned(), v.to_owned())),
+                        _ => continue,
+                    },
+                };
+                if out
+                    .iter()
+                    .any(|u| u.requirement == *r && u.needed_by == j.file)
+                {
+                    continue;
+                }
+                out.push(Unmet {
+                    requirement: r.clone(),
+                    needed_by: j.file.clone(),
+                    found,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// Whether a file name is one the loaders load from a `mods` folder: a
+/// visible `.jar` file.
+pub fn is_mod_file_name(name: &str) -> bool {
+    !name.starts_with('.') && name.to_ascii_lowercase().ends_with(".jar")
+}
+
+/// Read every mod jar directly inside `dir` (not in subfolders, which the
+/// loaders do not read either). Jars that cannot be read are returned
+/// beside the index with their error; a missing folder is an empty index.
+pub fn scan_dir(dir: &Path, loader: ModLoader) -> io::Result<(ModIndex, Vec<(String, ScanError)>)> {
+    let mut index = ModIndex::default();
+    let mut errors = Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((index, errors)),
+        Err(e) => return Err(e),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_mod_file_name(&name) && entry.file_type()?.is_file() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    for name in names {
+        match read_jar(&dir.join(&name), loader) {
+            Ok(jar) => index.insert(name, jar),
+            Err(e) => errors.push((name, e)),
+        }
+    }
+    Ok((index, errors))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::io::Write;
+
+    use super::*;
+
+    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, data) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn write(dir: &Path, name: &str, bytes: &[u8]) {
+        File::create(dir.join(name))
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    }
+
+    fn fabric(id: &str, version: &str, depends: &str, jars: &[&str]) -> Vec<u8> {
+        let jars: Vec<String> = jars
+            .iter()
+            .map(|j| format!(r#"{{"file":"{j}"}}"#))
+            .collect();
+        format!(
+            r#"{{"schemaVersion":1,"id":"{id}","version":"{version}","depends":{{{depends}}},"jars":[{}]}}"#,
+            jars.join(",")
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn reads_fabric_jar_with_nested_jars() {
+        let api_base = zip_bytes(&[(
+            "fabric.mod.json",
+            &fabric(
+                "fabric-api-base",
+                "0.4.42",
+                r#""fabricloader":">=0.4""#,
+                &[],
+            ),
+        )]);
+        let deepest = zip_bytes(&[("fabric.mod.json", &fabric("deep", "1", "", &[]))]);
+        let middle = zip_bytes(&[
+            (
+                "fabric.mod.json",
+                &fabric("middle", "1", "", &["META-INF/jars/deep.jar"]),
+            ),
+            ("META-INF/jars/deep.jar", &deepest),
+        ]);
+        let outer = zip_bytes(&[
+            (
+                "fabric.mod.json",
+                &fabric(
+                    "fabric-api",
+                    "0.116.7+1.21.1",
+                    r#""fabricloader":">=0.16","minecraft":"1.21.1""#,
+                    &[
+                        "META-INF/jars/base.jar",
+                        "META-INF/jars/middle.jar",
+                        "META-INF/jars/missing.jar",
+                        "META-INF/jars/broken.jar",
+                    ],
+                ),
+            ),
+            ("META-INF/jars/base.jar", &api_base),
+            ("META-INF/jars/middle.jar", &middle),
+            ("META-INF/jars/broken.jar", b"not a zip"),
+        ]);
+        let jar = read_jar_bytes("fabric-api.jar", outer, ModLoader::Fabric).unwrap();
+        assert!(jar.is_mod());
+        assert_eq!(jar.own_ids().collect::<Vec<_>>(), ["fabric-api"]);
+        assert_eq!(
+            jar.ids().collect::<Vec<_>>(),
+            ["fabric-api", "fabric-api-base", "middle", "deep"]
+        );
+        assert_eq!(jar.version_of("fabric-api-base"), Some(Some("0.4.42")));
+        assert_eq!(jar.requires.len(), 3);
+    }
+
+    #[test]
+    fn reads_neoforge_jar_with_jarjar_and_manifest_version() {
+        let lib = zip_bytes(&[(
+            "META-INF/neoforge.mods.toml",
+            b"[[mods]]\nmodId=\"mixin_lib\"\nversion=\"2.0\"\n",
+        )]);
+        let plain_lib = zip_bytes(&[("com/x/A.class", b"")]);
+        let outer = zip_bytes(&[
+            (
+                "META-INF/neoforge.mods.toml",
+                b"[[mods]]\nmodId=\"jei\"\nversion=\"${file.jarVersion}\"\n\
+                  [[dependencies.jei]]\nmodId=\"neoforge\"\ntype=\"required\"\n\
+                  [[dependencies.jei]]\nmodId=\"mezz_config\"\ntype=\"required\"\nversionRange=\"[3,)\"\n",
+            ),
+            (
+                "META-INF/MANIFEST.MF",
+                b"Manifest-Version: 1.0\r\nImplementation-Version: 19.21.0.247\r\n\r\n",
+            ),
+            (
+                "META-INF/jarjar/metadata.json",
+                br#"{"jars":[{"path":"META-INF/jarjar/lib.jar"},{"path":"META-INF/jarjar/plain.jar"}]}"#,
+            ),
+            ("META-INF/jarjar/lib.jar", &lib),
+            ("META-INF/jarjar/plain.jar", &plain_lib),
+        ]);
+        let jar = read_jar_bytes("jei.jar", outer, ModLoader::NeoForge).unwrap();
+        assert_eq!(jar.mods[0].version.as_deref(), Some("19.21.0.247"));
+        assert_eq!(jar.ids().collect::<Vec<_>>(), ["jei", "mixin_lib"]);
+        // A Fabric profile does not read NeoForge metadata.
+        let fabric_view = read_jar_bytes(
+            "jei.jar",
+            zip_bytes(&[("META-INF/neoforge.mods.toml", b"")]),
+            ModLoader::Fabric,
+        )
+        .unwrap();
+        assert!(!fabric_view.is_mod());
+    }
+
+    #[test]
+    fn broken_outer_metadata_is_an_error() {
+        let bad = zip_bytes(&[("fabric.mod.json", b"{")]);
+        assert!(matches!(
+            read_jar_bytes("bad.jar", bad, ModLoader::Fabric),
+            Err(ScanError::Metadata { .. })
+        ));
+        assert!(matches!(
+            read_jar_bytes("bad.jar", b"plain text".to_vec(), ModLoader::Fabric),
+            Err(ScanError::Jar(_))
+        ));
+    }
+
+    #[test]
+    fn indexes_a_folder_and_finds_unmet_requirements() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "modmenu.jar",
+            &zip_bytes(&[(
+                "fabric.mod.json",
+                &fabric(
+                    "modmenu",
+                    "11.0.3",
+                    r#""fabricloader":">=0.15","fabric-api":"*","placeholder-api":">=2.4","cloth-config":"*""#,
+                    &[],
+                ),
+            )]),
+        );
+        write(
+            dir.path(),
+            "Fabric-API.JAR",
+            &zip_bytes(&[("fabric.mod.json", &fabric("fabric-api", "0.116.7", "", &[]))]),
+        );
+        write(
+            dir.path(),
+            "placeholder.jar",
+            &zip_bytes(&[(
+                "fabric.mod.json",
+                &fabric("placeholder-api", "2.3.0", "", &[]),
+            )]),
+        );
+        write(dir.path(), "broken.jar", b"nope");
+        write(dir.path(), ".hidden.jar", b"nope");
+        write(dir.path(), "notes.txt", b"nope");
+        fs::create_dir(dir.path().join("sub.jar")).unwrap();
+
+        let (index, errors) = scan_dir(dir.path(), ModLoader::Fabric).unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, "broken.jar");
+        assert_eq!(index.jars().len(), 3);
+        assert_eq!(index.provider("fabric-api").unwrap().file, "Fabric-API.JAR");
+        assert!(
+            index
+                .provider_except("fabric-api", &["fabric-api.jar"])
+                .is_none()
+        );
+
+        let unmet = index.unmet(ModLoader::Fabric);
+        let summary: Vec<_> = unmet
+            .iter()
+            .map(|u| (u.requirement.id.as_str(), u.found.clone()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("cloth-config", None),
+                (
+                    "placeholder-api",
+                    Some(("placeholder.jar".to_owned(), "2.3.0".to_owned()))
+                ),
+            ]
+        );
+        assert!(unmet.iter().all(|u| u.needed_by == "modmenu.jar"));
+
+        let (empty, _) = scan_dir(&dir.path().join("none"), ModLoader::Fabric).unwrap();
+        assert!(empty.jars().is_empty());
+    }
+}

@@ -661,6 +661,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-mod-scan"
+version = "0.1.0"
+dependencies = [
+ "ferrite-jar",
+ "ferrite-mod-metadata",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "ferrite-mod-version"
 version = "0.1.0"
 
