@@ -15,6 +15,7 @@ the same crates.
 | 1c | Launch profiles: named, saved launch settings | Done |
 | 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS, Windows) |
 | 1e | Mods: search Modrinth and CurseForge, add, update and remove mods of a profile | Done, unverified against the real services |
+| 1f | Mods check: every jar's required mods, versions and incompatibilities, on demand and before each launch | Done |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -33,7 +34,7 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
              ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
              ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
-             ferrite-mod-scan
+             ferrite-mod-scan  ferrite-mod-check
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
@@ -82,8 +83,9 @@ all of them are tested without network access.
 | `ferrite-url` | Percent-encoding, path segments and query strings, so user input cannot change the shape of an API URL | No |
 | `ferrite-mod` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
 | `ferrite-mod-version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
-| `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, required mods | No |
+| `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |
 | `ferrite-mod-scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
+| `ferrite-mod-check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars | No |
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
@@ -224,6 +226,8 @@ target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
 target/release/ferrite mod remove sodium                    # also removes unused dependencies
+target/release/ferrite mod check                            # requirements of every jar in mods/
+target/release/ferrite mod check --profile "Modded 1.21" --json
 ```
 
 Mods are looked up for the profile's Minecraft version and loader
@@ -258,6 +262,47 @@ installing a mod whose file name is already taken by such a file fails.
 (unless `--force`) and removes dependencies nothing needs any more (unless
 `--keep-deps`). `update` moves every mod to the newest version in its own
 channel, also after the profile's Minecraft version changed.
+
+`mod check` reads every jar in the profile's `mods` folder, also ones
+added by hand, and checks what each mod (and each mod bundled inside it)
+declares against the other jars and the game:
+
+- **error**: a required mod is missing or no copy has a fitting version
+  (Minecraft, the loader, FancyModLoader and Java included); a mod
+  declared incompatible (Fabric `breaks`, NeoForge `incompatible`) is
+  installed; NeoForge's language loader range does not fit; two jars
+  contain the same mod; a jar is no valid zip file.
+- **warning**: a recommended mod is missing or at another version; a
+  discouraged mod (Fabric `conflicts`, NeoForge `discouraged`) is
+  installed; a jar is for another loader (Quilt, Forge, Fabric on
+  NeoForge, ...), so the loader skips it; a version could not be compared.
+- **note** (shown with `-v`): an optional mod is missing, or a jar holds
+  no mod at all.
+
+It prints one block per jar and a summary, and exits with status 1 when
+there are errors. `--json` prints the whole report (environment, every
+jar with its mods, every problem) for scripts and a future UI. It neither
+downloads nor installs anything: the loader version is the installed one
+(or the profile's pinned one), and Java and the FancyModLoader version are
+known only once the version has been installed or launched once.
+
+The same check runs before every launch with a mod loader (`ferrite
+launch --loader ...` and `ferrite profile launch`), after the install and
+before the game starts. Problems are printed. What happens next is the
+profile's `--mod-check` setting:
+
+```sh
+target/release/ferrite profile edit "Modded 1.21" --mod-check warn   # strict (default), warn or off
+target/release/ferrite profile launch "Modded 1.21" --skip-mod-check # this launch only
+```
+
+- `strict` (default): errors stop the launch, warnings and notes do not.
+- `warn`: everything is printed and the game starts anyway.
+- `off`: no check.
+
+`--skip-mod-check` turns the check off for one launch. Reading the jars
+takes well under a second for a typical folder (0.16 s with a debug
+build for four mods, including Fabric API's 50 bundled modules).
 
 CurseForge needs an API key. CurseForge gives keys to applications
 through its developer console (<https://console.curseforge.com/>), and
@@ -315,7 +360,14 @@ key and with a mod whose author forbids third-party downloads, a NeoForge
 profile that must not get Fabric files, removing a mod together with
 its unused dependency, and dependencies that only a jar declares: one met
 by a jar added by hand, one found on Modrinth, one found only on
-CurseForge and one found nowhere. It needs only python3 and cargo.
+CurseForge and one found nowhere. It ends with `ferrite mod check` on a
+jar added by hand that misses a mod, needs a newer Minecraft and breaks
+an installed mod, in text and as JSON. It needs only python3 and cargo.
+
+`tests/e2e/run.sh` also puts jars into a Fabric profile's `mods` folder
+and checks that a launch stops on an error (and the game does not
+start), that `--skip-mod-check` and `--mod-check warn` start it anyway,
+and that a missing recommended mod only warns.
 
 ## Limitations
 
@@ -670,12 +722,12 @@ Functional limits:
   installed or planned, and a mismatch is printed as a note; the launcher
   does not look for an older or newer version that fits. Only versions in
   the usual `1.2.3-pre+build` shape can be compared; anything else counts
-  as fitting. Fabric's `breaks` and NeoForge's `incompatible` entries
-  are not read.
+  as fitting. (`ferrite mod check`, Stage 1f, reports every relation of
+  every jar, but also does not pick another version.)
 - **Only mods being installed get their missing requirements filled.**
   An unmet requirement of a mod that was already in the folder (installed
-  earlier, or by hand) is not reported or fixed unless that mod is part
-  of the current `add` or `update`.
+  earlier, or by hand) is not fixed unless that mod is part of the
+  current `add` or `update`; `ferrite mod check` reports it.
 - **Loader-provided ids are a fixed list** (`minecraft`, `java`,
   `fabricloader`, `neoforge`, `mixinextras` and a few more). A requirement
   on another id that the loader itself provides would be looked up as a
@@ -687,7 +739,8 @@ Functional limits:
 - **Incompatibility is checked one way.** A mod that declares another as
   incompatible is refused if that other mod is installed, but installing
   the other mod later is not refused, because the record does not keep
-  incompatibility lists. Jar files added by hand are never checked.
+  incompatibility lists. `ferrite mod check` (and the check before each
+  launch) reports both directions, also for jars added by hand.
 - **Dependency choice is simple.** The newest fitting version of each
   required project is taken (in the request's channel, falling back to
   beta or alpha with a note); version ranges inside the mod's own metadata
@@ -715,6 +768,66 @@ Functional limits:
 - Search results are one page; `--offset` pages through them. There is no
   sorting option, no category filter and no client- or server-side
   filter.
+
+### Stage 1f: mods check
+
+What was verified:
+
+- Unit tests for the rules, `tests/e2e/mods.sh` for `ferrite mod check`
+  and `tests/e2e/run.sh` for the check before a launch (see Testing).
+- Real Modrinth files (December 2026). Fabric 1.21.1 with Fabric API, Mod
+  Menu, Sodium and Iris: no problems; without Sodium, Iris's requirement
+  `sodium 0.8.x` is reported missing; the same jars in a Minecraft 1.21
+  profile with Fabric Loader 0.15.0 report Iris's Minecraft range and the
+  loader versions that Fabric API, Mod Menu and Sodium need. NeoForge
+  1.21.1 with JEI, MezzConfig, Sodium and Iris: the old NeoForge 21.1.77
+  is reported for JEI, Sodium and Iris's bundled modules, and 21.1.268
+  passes. The games were not started for these checks, so the results
+  were compared with what the jars declare, not with the loaders' own
+  error screens.
+
+Functional limits:
+
+- **One copy is enough, and the newest bundled copy is the one checked.**
+  A requirement counts as met when any copy of the mod (its own jar, a
+  copy bundled in another jar, a `provides` alias) fits. Of several
+  bundled copies of one mod, only the one the loader is expected to load
+  (a jar's own copy, else the newest) has its own requirements checked.
+  Fabric and NeoForge resolve this with a solver and can pick an older
+  copy when the newest one does not fit; the check then reports an error
+  that the loader would avoid, or misses a combination the loader cannot
+  solve.
+- **Versions that cannot be compared are not guessed.** They are
+  reported as warnings ("could not be checked"). Minecraft snapshots
+  (`24w14a`) cannot be compared with Fabric ranges at all; `-snapshot-N`
+  ids are mapped to `alpha.N`, which may not be what Fabric Loader uses.
+  Versions of ids the loader provides besides Minecraft, the loader,
+  FancyModLoader and Java (`mixinextras`, `forge` on NeoForge) are
+  unknown.
+- **Java and FancyModLoader are known only after an install.** Before a
+  version was installed, `mod check` reports Java and `javafml`
+  requirements as unchecked. The Java version is the one the launcher
+  would pick now; a profile's `--java` path is probed.
+- **NeoForge's support matrix is copied, not read.** FancyModLoader also
+  accepts Minecraft 1.21 and NeoForge 21.0.166 on Minecraft 1.21.1 (and
+  1.21.7 / 21.7.26-beta on 1.21.8). These pairs are built in and must be
+  extended by hand for later releases.
+- **Severities are this launcher's choice.** A jar for another loader is a
+  warning (the loader does not load it, but may or may not complain); a jar whose mods file cannot be
+  parsed is a warning (the loader may still read it); an optional
+  NeoForge dependency that is present at a version outside its range is
+  an error (NeoForge refuses it), while Fabric's `suggests` is only a
+  note.
+- **Not read:** Fabric's `environment` field (server-only mods are
+  checked like client mods), dependencies NeoForge marks `side="SERVER"`
+  (skipped), Quilt's `quilt.mod.json`, Forge's `mcmod.info`, and
+  `provides` ids that two jars both claim (only own mod ids are checked
+  for duplicates).
+- **Forge mods on NeoForge 1.20.1.** For Minecraft before 1.20.5, a
+  NeoForge profile also reads `mods.toml`, so Forge mods are checked as
+  if NeoForge loaded them; many of them do not run there.
+- **The check before a launch reads the folder once.** Jars that the game
+  or another program adds while it starts are not checked.
 
 ### Stage 2: gpui UI
 
