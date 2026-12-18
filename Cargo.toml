@@ -40,6 +40,7 @@ ferrite-profiles = { path = "crates/ferrite-profiles" }
 ferrite-sandbox = { path = "crates/ferrite-sandbox" }
 ferrite-seccomp = { path = "crates/ferrite-seccomp" }
 ferrite-sandbox-linux = { path = "crates/ferrite-sandbox-linux" }
+ferrite-sandbox-macos = { path = "crates/ferrite-sandbox-macos" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

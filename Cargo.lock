@@ -705,6 +705,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-sandbox-macos"
+version = "0.1.0"
+dependencies = [
+ "ferrite-sandbox",
+]
+
+[[package]]
 name = "ferrite-seccomp"
 version = "0.1.0"
 dependencies = [
