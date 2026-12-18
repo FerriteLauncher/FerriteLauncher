@@ -160,7 +160,8 @@ impl VersionRange {
         match self {
             VersionRange::Any => true,
             VersionRange::Fabric(a) => a.is_empty() || a.iter().all(|p| p.trim() == "*"),
-            VersionRange::Maven(r) => r.trim().is_empty(),
+            // "*" and soft requirements ("4") accept any version.
+            VersionRange::Maven(r) => !r.trim().starts_with(['[', '(']),
         }
     }
 }
@@ -383,6 +384,9 @@ mod tests {
         assert_eq!(r.matches("1.20.1"), Some(true));
         assert_eq!(r.matches("1.20.4"), Some(false));
         assert!(VersionRange::Fabric(vec!["*".into()]).is_any());
+        assert!(VersionRange::Maven("*".into()).is_any());
+        assert!(VersionRange::Maven("4".into()).is_any());
+        assert!(!VersionRange::Maven("[4,)".into()).is_any());
     }
 
     #[test]

@@ -434,6 +434,34 @@ fn neoforge_rules() {
 }
 
 #[test]
+fn neoforge_accepts_1_21_for_1_21_1() {
+    use RelationKind::*;
+    let maven = |r: &str| VersionRange::Maven(r.into());
+    let mut index = ModIndex::default();
+    index.insert(
+        "iris.jar",
+        neo_jar(
+            vec![entry("iris", "1.8.14")],
+            vec![
+                rel(Required, "iris", "minecraft", maven("[1.21,1.21.1)")),
+                rel(Required, "iris", "neoforge", maven("[21.0.143,21.1)")),
+            ],
+            NEOFORGE_MODS_TOML,
+        ),
+    );
+    assert_eq!(kinds(&check(&index, &[], &neoforge_env("1.21.1"))), []);
+    let mut env = neoforge_env("1.21.4");
+    env.loader_version = Some("21.4.1".into());
+    assert_eq!(
+        kinds(&check(&index, &[], &env)),
+        [
+            ("iris.jar", Severity::Error, "wrong_version"),
+            ("iris.jar", Severity::Error, "wrong_version"),
+        ]
+    );
+}
+
+#[test]
 fn report_serializes() {
     let mut index = ModIndex::default();
     index.insert(

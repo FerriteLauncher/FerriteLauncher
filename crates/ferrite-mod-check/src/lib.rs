@@ -415,6 +415,21 @@ fn neoforge_reads_only_new_file(minecraft: &str) -> bool {
         && compare(minecraft, "1.20.5-") != std::cmp::Ordering::Less
 }
 
+/// Versions NeoForge's FancyModLoader also accepts for `minecraft` and
+/// `neoforge` requirements on some Minecraft versions (its
+/// `VersionSupportMatrix`): on 1.21.1, a range that contains Minecraft
+/// 1.21 or NeoForge 21.0.166 is met too, and on 1.21.8 one that contains
+/// 1.21.7 or 21.7.26-beta.
+fn neoforge_also_accepts(minecraft: &str, id: &str) -> Option<&'static str> {
+    match (minecraft, id) {
+        ("1.21.1", "minecraft") => Some("1.21"),
+        ("1.21.1", "neoforge") => Some("21.0.166"),
+        ("1.21.8", "minecraft") => Some("1.21.7"),
+        ("1.21.8", "neoforge") => Some("21.7.26-beta"),
+        _ => None,
+    }
+}
+
 struct Checker<'a> {
     env: &'a Environment,
     jars: Vec<&'a IndexedJar>,
@@ -514,6 +529,13 @@ impl Checker<'_> {
                 .into_iter()
                 .collect();
             if range.is_any() {
+                return (found, Some(Fit::Fits));
+            }
+            let also = match (self.env.loader, &self.env.minecraft) {
+                (ModLoader::NeoForge, Some(mc)) => neoforge_also_accepts(mc, id),
+                _ => None,
+            };
+            if also.is_some_and(|v| range.matches(v) == Some(true)) {
                 return (found, Some(Fit::Fits));
             }
             let fit = match version {
@@ -705,12 +727,13 @@ impl Checker<'_> {
             })
         };
         let (found, fit) = if matches!(name, "javafml" | "lowcodefml") {
-            let found = Found {
+            // What the game provides at an unknown version is not listed.
+            let found = self.env.fml_version.clone().map(|v| Found {
                 file: None,
                 name: builtin_name(name).to_owned(),
-                version: self.env.fml_version.clone(),
+                version: Some(v),
                 bundled: false,
-            };
+            });
             let fit = match &self.env.fml_version {
                 _ if lang.range.is_any() => Fit::Fits,
                 Some(v) => match lang.range.matches(v) {
@@ -720,7 +743,7 @@ impl Checker<'_> {
                 },
                 None => Fit::Unknown("the FancyModLoader version is not known".to_owned()),
             };
-            (Some(found), fit)
+            (found, fit)
         } else {
             // Other language loaders (Kotlin for Forge, ...) are mods.
             let copies = self.copies(name);
