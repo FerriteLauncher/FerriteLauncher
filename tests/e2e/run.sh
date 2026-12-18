@@ -121,6 +121,38 @@ check "Game exited with exit status: 0"
 out="$("$ferrite" profile show e2e-fabric 2>&1)"
 if grep -q "Last played  never" <<<"$out"; then echo "FAILED: launch was not recorded" >&2; exit 1; fi
 
+echo "== the mods are checked before a profile launch"
+pmods="$work/root/instances/e2e-fabric/mods"
+mkdir -p "$pmods"
+modjar() {
+    python3 -I - "$pmods/$1" "$2" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("fabric.mod.json", sys.argv[2])
+PY
+}
+modjar needs-new-loader.jar '{"schemaVersion": 1, "id": "needs_new_loader", "version": "1.0", "depends": {"fabricloader": ">=0.2.0"}}'
+if out="$("$ferrite" profile launch --offline Steve 2>&1)"; then echo "$out"; echo "FAILED: launch should stop on mod errors" >&2; exit 1; fi
+echo "$out"
+check "requires fabricloader >=0.2.0, but Fabric Loader 0.1.0 is installed"
+check "the game was not started"
+if grep -q "FAKE-GAME started" <<<"$out"; then echo "FAILED: the game started" >&2; exit 1; fi
+out="$("$ferrite" profile launch --offline Steve --skip-mod-check 2>&1)"
+echo "$out"
+check "FAKE-GAME started"
+"$ferrite" profile edit e2e-fabric --mod-check warn
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
+echo "$out"
+check "requires fabricloader >=0.2.0"
+check "FAKE-GAME started"
+"$ferrite" profile edit e2e-fabric --mod-check strict
+modjar needs-new-loader.jar '{"schemaVersion": 1, "id": "needs_new_loader", "version": "1.0", "depends": {"fabricloader": ">=0.1.0"}, "recommends": {"not_here": "*"}}'
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
+echo "$out"
+check "recommends not_here, which is not installed"
+check "FAKE-GAME started"
+rm -r "$pmods"
+
 echo "== launching sandboxed profiles"
 echo "do not read" > "$work/secret.txt"
 export FERRITE_E2E_SECRET=leaked

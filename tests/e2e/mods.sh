@@ -138,4 +138,25 @@ absent fablib-1.0.jar
 run mod list
 check "CF Mod"
 
+echo "== mod check reads every jar in the mods folder"
+python3 -I - "$mods/needs-things.jar" <<'PY'
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("fabric.mod.json", json.dumps({
+        "schemaVersion": 1, "id": "needs_things", "version": "1.0", "name": "Needs Things",
+        "depends": {"minecraft": ">=1.21.2", "missing_lib": "*", "fabric-api": ">=0.100"},
+        "breaks": {"cf-mod": "*"}}))
+PY
+fails mod check
+check "needs-things.jar"
+check "requires missing_lib, which is not installed"
+check "requires minecraft >=1.21.2, but Minecraft 1.21.1 is installed"
+check "is incompatible with cf-mod"
+check "4 jar(s) checked: 3 errors"
+if "$ferrite" mod check --json >"$work/check.json"; then echo "FAILED: mod check --json should fail" >&2; exit 1; fi
+python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); assert any(p["kind"]=="missing" and p["mod_id"]=="needs_things" for p in r["problems"]), r' "$work/check.json"
+rm "$mods/needs-things.jar"
+run mod check
+check "3 jar(s) checked: no problems"
+
 echo "mods e2e: OK"
