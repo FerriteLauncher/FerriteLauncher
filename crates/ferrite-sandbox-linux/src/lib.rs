@@ -1,0 +1,409 @@
+//! Linux backend of the game sandbox.
+//!
+//! * **Files:** a Landlock ruleset built from the policy's path rules.
+//!   Landlock is an unprivileged kernel feature (Linux 5.13+), so nothing
+//!   has to be installed and no root rights are needed.
+//! * **Signals and abstract sockets:** Landlock scopes (Linux 6.12+) stop
+//!   the game from signalling processes outside the sandbox and from
+//!   connecting to abstract UNIX sockets they created.
+//! * **Network:** the `ferrite-seccomp` filter when the policy forbids
+//!   networking, plus Landlock's TCP rules (Linux 6.7+) as a second layer.
+//!
+//! [`prepare`] does all the work that may fail or allocate (opening the
+//! paths, building the ruleset and the filter) in the launcher.
+//! [`Confinement::enter`] then only makes system calls, so it can run in
+//! the forked child right before `exec`, and the launcher itself is never
+//! restricted.
+
+#![cfg(target_os = "linux")]
+
+use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
+
+use ferrite_sandbox::{Access, Policy};
+use landlock::{
+    ABI, Access as _, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, PathBeneath, PathFd,
+    Ruleset, RulesetAttr, RulesetCreatedAttr, Scope,
+};
+
+/// Newest Landlock ABI whose rights this crate requests. Rights from
+/// newer ABIs are left alone until they have been reviewed.
+const ABI_TARGET: ABI = ABI::V9;
+
+#[derive(Debug, thiserror::Error)]
+pub enum LinuxSandboxError {
+    #[error(
+        "this kernel does not support Landlock (needs Linux 5.13 or newer with Landlock enabled at boot)"
+    )]
+    LandlockUnavailable,
+    #[error("this kernel does not support seccomp filters, which the strict sandbox needs")]
+    SeccompUnavailable,
+    #[error("this CPU architecture is not supported by the network filter")]
+    UnsupportedArch,
+    #[error("{path} cannot be opened for the sandbox")]
+    Path {
+        path: PathBuf,
+        #[source]
+        source: landlock::PathFdError,
+    },
+    #[error("Landlock rejected the sandbox rules")]
+    Landlock(#[from] landlock::RulesetError),
+}
+
+/// What the running kernel offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Support {
+    /// Landlock ABI version, `None` when Landlock is missing or disabled.
+    pub landlock_abi: Option<u32>,
+    pub seccomp: bool,
+}
+
+/// Ask the kernel for its Landlock ABI version.
+pub fn landlock_abi() -> Option<u32> {
+    const LANDLOCK_CREATE_RULESET_VERSION: u32 = 1;
+    // SAFETY: with a null attribute and the VERSION flag the call only
+    // returns a number.
+    let v = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<u8>(),
+            0usize,
+            LANDLOCK_CREATE_RULESET_VERSION,
+        )
+    };
+    u32::try_from(v).ok().filter(|&v| v > 0)
+}
+
+pub fn support() -> Support {
+    Support {
+        landlock_abi: landlock_abi(),
+        seccomp: ferrite_seccomp::supported(),
+    }
+}
+
+/// Protections that the running kernel cannot provide, for a kernel with
+/// Landlock ABI `abi`.
+pub fn missing_features(abi: u32, network: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if abi < 2 {
+        notes.push(
+            "renaming or linking files across directories is always refused (needs Landlock ABI 2, Linux 5.19)"
+                .to_owned(),
+        );
+    }
+    if abi < 3 {
+        notes.push(
+            "the game can truncate files it may only read (needs Landlock ABI 3, Linux 6.2)"
+                .to_owned(),
+        );
+    }
+    if abi < 5 {
+        notes.push(
+            "ioctl on device files is not restricted (needs Landlock ABI 5, Linux 6.10)".to_owned(),
+        );
+    }
+    if abi < 6 {
+        notes.push(
+            "the game can send signals to your other programs and connect to abstract UNIX sockets (needs Landlock ABI 6, Linux 6.12)"
+                .to_owned(),
+        );
+    }
+    if abi < 9 {
+        let tail = if network {
+            ""
+        } else {
+            "; name lookups through such services still work offline"
+        };
+        notes.push(format!(
+            "the game can connect to UNIX sockets by path, such as the D-Bus session bus or an SSH agent (needs Landlock ABI 9, Linux 7.1){tail}"
+        ));
+    }
+    notes
+}
+
+/// Restrictions ready to be entered by the game process.
+#[derive(Debug)]
+pub struct Confinement {
+    ruleset: OwnedFd,
+    seccomp: Option<ferrite_seccomp::Program>,
+}
+
+impl Confinement {
+    /// Restrict the calling process. Only makes system calls and does not
+    /// allocate, so it may run between `fork` and `exec`.
+    pub fn enter(&self) -> io::Result<()> {
+        // SAFETY: plain system calls; the ruleset fd is valid for the
+        // lifetime of `self`.
+        unsafe {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::syscall(
+                libc::SYS_landlock_restrict_self,
+                self.ruleset.as_raw_fd(),
+                0u32,
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        if let Some(program) = &self.seccomp {
+            ferrite_seccomp::install(program)?;
+        }
+        Ok(())
+    }
+}
+
+/// A confinement together with a description of what it enforces.
+#[derive(Debug)]
+pub struct Prepared {
+    pub confinement: Confinement,
+    /// Kernel features in use, e.g. `Landlock ABI 7 + seccomp`.
+    pub mechanism: String,
+    /// Protections the kernel cannot provide.
+    pub missing: Vec<String>,
+    /// Optional paths that were skipped because they do not exist.
+    pub skipped: Vec<PathBuf>,
+}
+
+fn rights(access: Access, abi: ABI) -> BitFlags<AccessFs> {
+    let read = AccessFs::ReadFile | AccessFs::ReadDir;
+    match access {
+        Access::Read => read,
+        Access::ReadExec => read | AccessFs::Execute,
+        Access::ReadWrite => AccessFs::from_all(abi) & !(AccessFs::Execute | AccessFs::IoctlDev),
+        Access::Device => read | AccessFs::WriteFile | AccessFs::IoctlDev,
+        Access::UnixSocket => AccessFs::ResolveUnix.into(),
+    }
+}
+
+/// Build the confinement for `policy`. Fails when the kernel cannot
+/// enforce the policy at all; protections that only newer kernels offer
+/// are listed in [`Prepared::missing`] instead.
+pub fn prepare(policy: &Policy) -> Result<Prepared, LinuxSandboxError> {
+    let abi = landlock_abi().ok_or(LinuxSandboxError::LandlockUnavailable)?;
+    let seccomp = if policy.network {
+        None
+    } else {
+        if !ferrite_seccomp::supported() {
+            return Err(LinuxSandboxError::SeccompUnavailable);
+        }
+        let arch = ferrite_seccomp::Arch::native().ok_or(LinuxSandboxError::UnsupportedArch)?;
+        Some(ferrite_seccomp::network_filter(arch))
+    };
+
+    let mut ruleset = Ruleset::default()
+        .set_compatibility(CompatLevel::BestEffort)
+        .handle_access(AccessFs::from_all(ABI_TARGET))?
+        .scope(Scope::from_all(ABI_TARGET))?;
+    if !policy.network {
+        // No rules: no TCP bind or connect at all.
+        ruleset = ruleset.handle_access(AccessNet::from_all(ABI_TARGET))?;
+    }
+    let mut created = ruleset.create()?;
+
+    let mut skipped = Vec::new();
+    for rule in &policy.rules {
+        if rule.access == Access::UnixSocket && abi < 9 {
+            // Older kernels cannot restrict socket paths; the rule would
+            // have no effect.
+            continue;
+        }
+        let fd = match PathFd::new(&rule.path) {
+            Ok(fd) => fd,
+            Err(_) if !rule.required && !exists(&rule.path) => {
+                skipped.push(rule.path.clone());
+                continue;
+            }
+            Err(source) => {
+                return Err(LinuxSandboxError::Path {
+                    path: rule.path.clone(),
+                    source,
+                });
+            }
+        };
+        let mut access = rights(rule.access, ABI_TARGET);
+        if !rule.path.is_dir() {
+            access &= AccessFs::from_file(ABI_TARGET);
+        }
+        if access.is_empty() {
+            continue;
+        }
+        created = created.add_rule(PathBeneath::new(fd, access))?;
+    }
+
+    let ruleset: Option<OwnedFd> = created.into();
+    let ruleset = ruleset.ok_or(LinuxSandboxError::LandlockUnavailable)?;
+    let mechanism = if seccomp.is_some() {
+        format!("Landlock ABI {abi} + seccomp network filter")
+    } else {
+        format!("Landlock ABI {abi}")
+    };
+    Ok(Prepared {
+        confinement: Confinement { ruleset, seccomp },
+        mechanism,
+        missing: missing_features(abi, policy.network),
+        skipped,
+    })
+}
+
+fn exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CString;
+
+    use ferrite_sandbox::{PathRule, SandboxLevel};
+
+    use super::*;
+
+    fn rule(path: &Path, access: Access) -> PathRule {
+        PathRule {
+            path: path.to_owned(),
+            access,
+            required: true,
+        }
+    }
+
+    fn policy(rules: Vec<PathRule>, network: bool) -> Policy {
+        Policy {
+            level: if network {
+                SandboxLevel::Filesystem
+            } else {
+                SandboxLevel::Strict
+            },
+            rules,
+            network,
+            env: vec![],
+            jvm_args: vec![],
+            private_dirs: vec![],
+            home: None,
+        }
+    }
+
+    fn cstr(p: &Path) -> CString {
+        CString::new(p.as_os_str().as_encoded_bytes()).unwrap()
+    }
+
+    /// Runs `check` in a forked child after entering `confinement`;
+    /// `check` returns a bit mask of failed expectations.
+    fn in_child(confinement: &Confinement, check: impl Fn() -> i32) -> i32 {
+        // SAFETY: the child only makes system calls on data prepared
+        // before the fork and leaves with _exit.
+        unsafe {
+            let pid = libc::fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                if confinement.enter().is_err() {
+                    libc::_exit(100);
+                }
+                libc::_exit(check());
+            }
+            let mut status = 0;
+            assert_eq!(libc::waitpid(pid, &mut status, 0), pid);
+            assert!(libc::WIFEXITED(status));
+            libc::WEXITSTATUS(status)
+        }
+    }
+
+    #[test]
+    fn missing_features_by_abi() {
+        assert_eq!(missing_features(9, true), Vec::<String>::new());
+        assert_eq!(missing_features(7, true).len(), 1);
+        assert!(missing_features(7, false)[0].contains("name lookups"));
+        assert_eq!(missing_features(1, true).len(), 5);
+    }
+
+    #[test]
+    fn missing_required_path_is_an_error() {
+        if landlock_abi().is_none() {
+            return;
+        }
+        let p = policy(
+            vec![rule(Path::new("/nonexistent/ferrite"), Access::Read)],
+            true,
+        );
+        assert!(matches!(prepare(&p), Err(LinuxSandboxError::Path { .. })));
+        let mut optional = rule(Path::new("/nonexistent/ferrite"), Access::Read);
+        optional.required = false;
+        let prepared = prepare(&policy(vec![optional], true)).unwrap();
+        assert_eq!(
+            prepared.skipped,
+            vec![PathBuf::from("/nonexistent/ferrite")]
+        );
+    }
+
+    #[test]
+    fn files_outside_the_policy_are_refused() {
+        if landlock_abi().is_none() {
+            eprintln!("Landlock not available, skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        let shared = dir.path().join("shared");
+        let secret = dir.path().join("secret.txt");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("lib.jar"), "jar").unwrap();
+        std::fs::write(&secret, "token").unwrap();
+        let p = policy(
+            vec![rule(&game, Access::ReadWrite), rule(&shared, Access::Read)],
+            true,
+        );
+        let prepared = prepare(&p).unwrap();
+
+        let new_file = cstr(&game.join("options.txt"));
+        let lib = cstr(&shared.join("lib.jar"));
+        let planted = cstr(&shared.join("planted.jar"));
+        let secret = cstr(&secret);
+        let failed = in_child(&prepared.confinement, || unsafe {
+            let mut failed = 0;
+            let open = |p: &CString, flags| libc::open(p.as_ptr(), flags, 0o644);
+            let errno = || *libc::__errno_location();
+            if open(&new_file, libc::O_WRONLY | libc::O_CREAT) < 0 {
+                failed |= 1;
+            }
+            if open(&lib, libc::O_RDONLY) < 0 {
+                failed |= 2;
+            }
+            if open(&lib, libc::O_WRONLY) >= 0 || errno() != libc::EACCES {
+                failed |= 4;
+            }
+            if open(&planted, libc::O_WRONLY | libc::O_CREAT) >= 0 {
+                failed |= 8;
+            }
+            if open(&secret, libc::O_RDONLY) >= 0 || errno() != libc::EACCES {
+                failed |= 16;
+            }
+            failed
+        });
+        assert_eq!(failed, 0, "failed checks (bit mask)");
+        assert!(game.join("options.txt").exists());
+        assert!(!shared.join("planted.jar").exists());
+    }
+
+    #[test]
+    fn strict_blocks_ip_sockets() {
+        if landlock_abi().is_none() || !ferrite_seccomp::supported() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let prepared = prepare(&policy(vec![rule(dir.path(), Access::ReadWrite)], false)).unwrap();
+        assert!(prepared.mechanism.contains("seccomp"));
+        let failed = in_child(&prepared.confinement, || unsafe {
+            let mut failed = 0;
+            if libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) >= 0 {
+                failed |= 1;
+            }
+            if libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) < 0 {
+                failed |= 2;
+            }
+            failed
+        });
+        assert_eq!(failed, 0, "failed checks (bit mask)");
+    }
+}

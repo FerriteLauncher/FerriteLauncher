@@ -1,0 +1,19 @@
+[package]
+name = "ferrite-sandbox-linux"
+description = "Linux sandbox backend: Landlock for files, seccomp for the network."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-sandbox.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ferrite-seccomp.workspace = true
+landlock.workspace = true
+libc.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"
