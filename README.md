@@ -13,7 +13,7 @@ the same crates.
 | 1 | Core crates and a CLI: install a version, pick Java, sign in, launch | Done |
 | 1b | Mod loaders: Fabric and NeoForge | Done |
 | 1c | Launch profiles: named, saved launch settings | Done |
-| 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS), unsupported (Windows) |
+| 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS, Windows) |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -29,7 +29,8 @@ pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
 features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-auth  ferrite-launch-args  ferrite-process
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
-             ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-seccomp
+             ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
+             ferrite-seccomp
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
@@ -56,7 +57,7 @@ all of them are tested without network access.
 | `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
 | `ferrite-accounts` | Store accounts (and refresh tokens) in a JSON file | Disk |
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
-| `ferrite-process` | Spawn the game and stream its output | Process |
+| `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output | Process |
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
 | `ferrite-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
 | `ferrite-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
@@ -72,6 +73,7 @@ all of them are tested without network access.
 | `ferrite-seccomp` | Build and install a seccomp BPF filter that refuses network sockets | Process (Linux) |
 | `ferrite-sandbox-linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
 | `ferrite-sandbox-macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
+| `ferrite-sandbox-windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
 | `ferrite-confine` | Pick the mechanism for the current OS, create the game's private directories, apply the sandbox to a launch | Disk |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
@@ -193,10 +195,10 @@ Levels:
 
 The sandbox is applied by the launcher when it starts the game, with no
 extra program to install: Landlock and seccomp on Linux, the system
-`sandbox-exec` on macOS. If the level asked for cannot be applied, the
-launch fails with a message; it never silently runs unconfined. On
-Windows any level other than `off` is refused. See the Stage 1d limits
-for what each level does not cover.
+`sandbox-exec` on macOS, an AppContainer on Windows. If the level asked
+for cannot be applied, the launch fails with a message; it never
+silently runs unconfined. See the Stage 1d limits for what each level
+does not cover.
 
 ## Testing
 
@@ -383,6 +385,11 @@ What was verified and what was not:
   If something fails, a missing path in the policy is the likely cause.
 - **macOS is unverified.** The Seatbelt profile was only compile-checked
   (cross-compiled) and unit-tested as text; it was never run on a Mac.
+- **Windows is unverified.** The AppContainer backend was cross-compiled
+  and linked (`ferrite.exe` for `x86_64-pc-windows-gnu`), and its
+  argument quoting, environment block and grant plan are unit-tested on
+  Linux, but it was never run on Windows. Whether OpenGL drivers, sound
+  and Java work inside an AppContainer was not tried.
 - The Landlock rules for UNIX sockets (ABI 9, Linux 7.1) and the rules for
   older kernels (ABI 1 to 6) were not run; only ABI 7 was available.
 
@@ -432,13 +439,48 @@ macOS (Seatbelt through `sandbox-exec`):
   are not sandboxed (for example with the `open` command). Treat it as
   weaker than Linux.
 
-Windows:
+Windows (AppContainer + job object):
 
-- **Not supported.** Windows has no way to confine a process's file
-  access in place: AppContainer needs permission entries (ACLs) added to
-  every file the game uses and breaks GPU and some driver access, and job
-  objects limit resources, not files. Any level other than `off` fails
-  with a clear error.
+- Each game directory gets its own AppContainer, so two sandboxed
+  profiles cannot read each other's files. The container reaches only
+  the paths of the policy plus what Windows lets every app read.
+- **Access entries are written to your files.** An AppContainer can only
+  use a file whose access list names it, so the launcher adds an entry
+  for the container to the game directory, the shared `versions`,
+  `libraries` and `assets` directories and the Java runtime. The entries
+  name only that container and stay after the game exits; a container
+  profile also stays under `%LOCALAPPDATA%\Packages`. Turning the sandbox
+  off does not remove them. The first sandboxed launch of a profile walks
+  these folders once, which can take a few seconds.
+- The launcher refuses to add entries to a drive root, your user folder
+  or a folder above it (for example a custom game directory set to your
+  user folder). While walking folders it does not follow links or
+  junctions and skips files with more than one hard link, so the game
+  cannot use a planted link to get access elsewhere; such files are not
+  readable in the sandbox. Cloud placeholder files (OneDrive) are also
+  skipped.
+- A Java runtime under `Program Files` is used as it is (every app may
+  read it); one elsewhere gets an entry too.
+- **Readable for every app**: the Windows folder, `Program Files` and
+  parts of the registry stay readable, as for any Store app.
+- **Network**: `filesystem` gives the container the internet, internet
+  server and private network capabilities; `strict` gives none, so
+  Windows Firewall drops all its connections. Either way an AppContainer
+  cannot connect to servers on the same computer (`localhost`), so a
+  local test server or a proxy on this PC does not work. Name lookups go
+  through a Windows service and may still work in `strict`.
+- The job object stops the game from switching desktops, logging you off
+  and changing system-wide settings. It does not stop clipboard access,
+  and it does not limit display settings (fullscreen needs them). The
+  container runs at low integrity, so Windows already keeps it from
+  sending input to your other windows.
+- Processes the game starts stay in the same container and job.
+- Paths the JVM reads at start-up for itself (for example the user's
+  profile folder) are not reachable; `user.home`, `TEMP`, `APPDATA` and
+  `LOCALAPPDATA` point into `<game dir>\.ferrite-sandbox\`. The Java
+  preferences store in the registry cannot be written, which Java reports
+  as a warning.
+- Needs Windows 8 or later.
 
 All systems:
 
@@ -507,6 +549,16 @@ Limits that come from a dependency rather than from this code:
 - **`sandbox-exec` is deprecated by Apple** and its profile language is
   not documented. There is no public replacement for confining another
   program on macOS, so this part may stop working in a future macOS.
+- **`std::process::Command` cannot start a process in an AppContainer.**
+  The attribute list it needs (`spawn_with_attributes`) is unstable in
+  Rust, so `ferrite-sandbox-windows` calls `CreateProcessW` itself, with
+  its own command-line quoting and environment block, and streams output
+  through its own pipes. Handles that other threads of the launcher make
+  inheritable at the same moment could leak into unrelated child
+  processes, as with any `CreateProcessW` caller.
+- **`windows-sys`** exposes the raw Windows API only; access lists,
+  security descriptors and the AppContainer profile calls are written by
+  hand with `unsafe` code in `ferrite-sandbox-windows`.
 - **The JVM ignores some of the private directory settings.** Libraries
   that pick their own cache location without reading `user.home` or
   `java.io.tmpdir` (for example some native-library loaders) fall back to
