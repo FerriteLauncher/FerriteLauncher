@@ -1,0 +1,20 @@
+[package]
+name = "ferrite-libraries"
+description = "Library resolution (classpath, native archives, download plan) and native extraction."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-meta.workspace = true
+ferrite-rules.workspace = true
+ferrite-maven.workspace = true
+ferrite-paths.workspace = true
+ferrite-download.workspace = true
+thiserror.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true

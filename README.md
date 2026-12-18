@@ -13,7 +13,7 @@ the same crates.
 | 1 | Core crates and a CLI: install a version, pick Java, sign in, launch | Done |
 | 1b | Mod loaders: Fabric and NeoForge | Done |
 | 1c | Launch profiles: named, saved launch settings | Done |
-| 2 | gpui desktop UI on top of `mcl-launcher` | Not started |
+| 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
 
@@ -21,52 +21,52 @@ Each crate has one job. Lower crates know nothing about higher ones, and only
 the CLI (and later the UI) is a binary.
 
 ```text
-front ends   mcl-cli                       (stage 2: a gpui UI crate)
-facade       mcl-launcher
-pipelines    mcl-install   mcl-jre   mcl-accounts  mcl-loaders
-             mcl-loader-installer  mcl-profiles
-features     mcl-versions  mcl-libraries  mcl-assets  mcl-java
-             mcl-auth  mcl-launch-args  mcl-process
-             mcl-fabric  mcl-neoforge  mcl-processors  mcl-jar
-transport    mcl-download  mcl-net
-data         mcl-meta  mcl-maven  mcl-rules  mcl-paths
-             mcl-maven-metadata  mcl-install-profile  mcl-profile
+front ends   ferrite-cli                       (stage 2: a gpui UI crate)
+facade       ferrite-launcher
+pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
+             ferrite-loader-installer  ferrite-profiles
+features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
+             ferrite-auth  ferrite-launch-args  ferrite-process
+             ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
+transport    ferrite-download  ferrite-net
+data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
+             ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do no I/O,
-and every networked crate talks through the `mcl-net` `Transport` trait, so
+and every networked crate talks through the `ferrite-net` `Transport` trait, so
 all of them are tested without network access.
 
 | Crate | Responsibility | Does I/O |
 | --- | --- | --- |
-| `mcl-paths` | Directory layout (`versions/`, `libraries/`, `assets/`, `runtimes/`) | No |
-| `mcl-rules` | OS / architecture / feature rule evaluation | No |
-| `mcl-maven` | Maven coordinates and repository paths | No |
-| `mcl-meta` | Serde models for the version manifest, version JSON and asset index; `inheritsFrom` merging | No |
-| `mcl-net` | Blocking HTTP `Transport` trait, a `ureq` implementation and an in-memory one for tests | Network |
-| `mcl-download` | Parallel downloads with SHA-1 / size checks, retries, progress, cancellation | Network, disk |
-| `mcl-versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
-| `mcl-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
-| `mcl-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
-| `mcl-java` | Find installed Java runtimes, read their version, pick one | Runs `java` |
-| `mcl-jre` | Download the Java runtime that Mojang publishes for a version | Network, disk |
-| `mcl-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
-| `mcl-accounts` | Store accounts (and refresh tokens) in a JSON file | Disk |
-| `mcl-launch-args` | Build JVM and game arguments from a version JSON | No |
-| `mcl-process` | Spawn the game and stream its output | Process |
-| `mcl-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
-| `mcl-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
-| `mcl-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
-| `mcl-jar` | Read jar files: entries, extraction, `Main-Class` from the manifest | Disk |
-| `mcl-fabric` | Fabric meta API: game and loader versions, profile JSON install | Network, disk |
-| `mcl-neoforge` | NeoForge version list, Minecraft version mapping, installer download | Network |
-| `mcl-processors` | Run installer processors (`java -cp ... Main`) and check their outputs | Runs `java` |
-| `mcl-loader-installer` | Install from a Forge-format installer jar: bundled libraries, downloads, processors, version JSON | Network, disk |
-| `mcl-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
-| `mcl-profile` | Launch profile model: settings, validation, ids, partial edits | No |
-| `mcl-profiles` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
-| `mcl-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
-| `mcl-cli` | The `mcl` command line tool | All |
+| `ferrite-paths` | Directory layout (`versions/`, `libraries/`, `assets/`, `runtimes/`) | No |
+| `ferrite-rules` | OS / architecture / feature rule evaluation | No |
+| `ferrite-maven` | Maven coordinates and repository paths | No |
+| `ferrite-meta` | Serde models for the version manifest, version JSON and asset index; `inheritsFrom` merging | No |
+| `ferrite-net` | Blocking HTTP `Transport` trait, a `ureq` implementation and an in-memory one for tests | Network |
+| `ferrite-download` | Parallel downloads with SHA-1 / size checks, retries, progress, cancellation | Network, disk |
+| `ferrite-versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
+| `ferrite-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
+| `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
+| `ferrite-java` | Find installed Java runtimes, read their version, pick one | Runs `java` |
+| `ferrite-jre` | Download the Java runtime that Mojang publishes for a version | Network, disk |
+| `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
+| `ferrite-accounts` | Store accounts (and refresh tokens) in a JSON file | Disk |
+| `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
+| `ferrite-process` | Spawn the game and stream its output | Process |
+| `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
+| `ferrite-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
+| `ferrite-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
+| `ferrite-jar` | Read jar files: entries, extraction, `Main-Class` from the manifest | Disk |
+| `ferrite-fabric` | Fabric meta API: game and loader versions, profile JSON install | Network, disk |
+| `ferrite-neoforge` | NeoForge version list, Minecraft version mapping, installer download | Network |
+| `ferrite-processors` | Run installer processors (`java -cp ... Main`) and check their outputs | Runs `java` |
+| `ferrite-loader-installer` | Install from a Forge-format installer jar: bundled libraries, downloads, processors, version JSON | Network, disk |
+| `ferrite-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
+| `ferrite-profile` | Launch profile model: settings, validation, ids, partial edits | No |
+| `ferrite-profiles` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
+| `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
+| `ferrite-cli` | The `mcl` command line tool | All |
 
 ## Usage
 
@@ -154,7 +154,7 @@ Each profile is a file `profiles/<id>.json` under the data directory, and
 the selected profile is kept in `profiles/_state.json`. The id comes from
 the name when the profile is created and never changes, so renaming a
 profile keeps its files. Front ends use the same data through
-`mcl-launcher`: `Launcher::profiles()` returns the store,
+`ferrite-launcher`: `Launcher::profiles()` returns the store,
 `LauncherConfig::apply_profile` takes over a profile's settings and
 `Launcher::prepare_profile` installs its version and loader.
 

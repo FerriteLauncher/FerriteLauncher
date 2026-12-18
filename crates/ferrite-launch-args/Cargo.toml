@@ -1,0 +1,15 @@
+[package]
+name = "ferrite-launch-args"
+description = "Builds the JVM and game command line for a version."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-meta.workspace = true
+ferrite-rules.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

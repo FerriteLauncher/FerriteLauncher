@@ -345,6 +345,339 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "ferrite-accounts"
+version = "0.1.0"
+dependencies = [
+ "ferrite-auth",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-assets"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-meta",
+ "ferrite-net",
+ "ferrite-paths",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ferrite-net",
+ "md5",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "ferrite-accounts",
+ "ferrite-auth",
+ "ferrite-download",
+ "ferrite-install",
+ "ferrite-java",
+ "ferrite-launch-args",
+ "ferrite-launcher",
+ "ferrite-loader-installer",
+ "ferrite-loaders",
+ "ferrite-paths",
+ "ferrite-process",
+ "ferrite-processors",
+ "serde_json",
+]
+
+[[package]]
+name = "ferrite-download"
+version = "0.1.0"
+dependencies = [
+ "ferrite-net",
+ "sha1_smol",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-fabric"
+version = "0.1.0"
+dependencies = [
+ "ferrite-meta",
+ "ferrite-net",
+ "ferrite-paths",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-install"
+version = "0.1.0"
+dependencies = [
+ "ferrite-assets",
+ "ferrite-download",
+ "ferrite-libraries",
+ "ferrite-meta",
+ "ferrite-net",
+ "ferrite-paths",
+ "ferrite-rules",
+ "ferrite-versions",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-install-profile"
+version = "0.1.0"
+dependencies = [
+ "ferrite-maven",
+ "ferrite-meta",
+ "ferrite-paths",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-jar"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
+name = "ferrite-java"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-jre"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-java",
+ "ferrite-net",
+ "ferrite-paths",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-launch-args"
+version = "0.1.0"
+dependencies = [
+ "ferrite-meta",
+ "ferrite-rules",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-launcher"
+version = "0.1.0"
+dependencies = [
+ "ferrite-accounts",
+ "ferrite-auth",
+ "ferrite-download",
+ "ferrite-install",
+ "ferrite-java",
+ "ferrite-jre",
+ "ferrite-launch-args",
+ "ferrite-loaders",
+ "ferrite-net",
+ "ferrite-paths",
+ "ferrite-process",
+ "ferrite-profile",
+ "ferrite-profiles",
+ "ferrite-rules",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-libraries"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-maven",
+ "ferrite-meta",
+ "ferrite-paths",
+ "ferrite-rules",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
+name = "ferrite-loader-installer"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-install-profile",
+ "ferrite-jar",
+ "ferrite-maven",
+ "ferrite-meta",
+ "ferrite-net",
+ "ferrite-paths",
+ "ferrite-processors",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
+name = "ferrite-loaders"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-fabric",
+ "ferrite-loader-installer",
+ "ferrite-meta",
+ "ferrite-neoforge",
+ "ferrite-net",
+ "ferrite-paths",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-maven"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-maven-metadata"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-meta"
+version = "0.1.0"
+dependencies = [
+ "ferrite-rules",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-neoforge"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-maven",
+ "ferrite-maven-metadata",
+ "ferrite-net",
+ "ferrite-paths",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-net"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ureq",
+]
+
+[[package]]
+name = "ferrite-paths"
+version = "0.1.0"
+
+[[package]]
+name = "ferrite-process"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-processors"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-install-profile",
+ "ferrite-jar",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
+name = "ferrite-profile"
+version = "0.1.0"
+dependencies = [
+ "ferrite-paths",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-profiles"
+version = "0.1.0"
+dependencies = [
+ "ferrite-paths",
+ "ferrite-profile",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-rules"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ferrite-versions"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-meta",
+ "ferrite-net",
+ "ferrite-paths",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -631,339 +964,6 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
-name = "mcl-accounts"
-version = "0.1.0"
-dependencies = [
- "mcl-auth",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-assets"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-meta",
- "mcl-net",
- "mcl-paths",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-auth"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "mcl-net",
- "md5",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "mcl-accounts",
- "mcl-auth",
- "mcl-download",
- "mcl-install",
- "mcl-java",
- "mcl-launch-args",
- "mcl-launcher",
- "mcl-loader-installer",
- "mcl-loaders",
- "mcl-paths",
- "mcl-process",
- "mcl-processors",
- "serde_json",
-]
-
-[[package]]
-name = "mcl-download"
-version = "0.1.0"
-dependencies = [
- "mcl-net",
- "sha1_smol",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-fabric"
-version = "0.1.0"
-dependencies = [
- "mcl-meta",
- "mcl-net",
- "mcl-paths",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-install"
-version = "0.1.0"
-dependencies = [
- "mcl-assets",
- "mcl-download",
- "mcl-libraries",
- "mcl-meta",
- "mcl-net",
- "mcl-paths",
- "mcl-rules",
- "mcl-versions",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-install-profile"
-version = "0.1.0"
-dependencies = [
- "mcl-maven",
- "mcl-meta",
- "mcl-paths",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-jar"
-version = "0.1.0"
-dependencies = [
- "tempfile",
- "thiserror",
- "zip",
-]
-
-[[package]]
-name = "mcl-java"
-version = "0.1.0"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "mcl-jre"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-java",
- "mcl-net",
- "mcl-paths",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-launch-args"
-version = "0.1.0"
-dependencies = [
- "mcl-meta",
- "mcl-rules",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-launcher"
-version = "0.1.0"
-dependencies = [
- "mcl-accounts",
- "mcl-auth",
- "mcl-download",
- "mcl-install",
- "mcl-java",
- "mcl-jre",
- "mcl-launch-args",
- "mcl-loaders",
- "mcl-net",
- "mcl-paths",
- "mcl-process",
- "mcl-profile",
- "mcl-profiles",
- "mcl-rules",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-libraries"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-maven",
- "mcl-meta",
- "mcl-paths",
- "mcl-rules",
- "serde_json",
- "tempfile",
- "thiserror",
- "zip",
-]
-
-[[package]]
-name = "mcl-loader-installer"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-install-profile",
- "mcl-jar",
- "mcl-maven",
- "mcl-meta",
- "mcl-net",
- "mcl-paths",
- "mcl-processors",
- "serde_json",
- "tempfile",
- "thiserror",
- "zip",
-]
-
-[[package]]
-name = "mcl-loaders"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-fabric",
- "mcl-loader-installer",
- "mcl-meta",
- "mcl-neoforge",
- "mcl-net",
- "mcl-paths",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-maven"
-version = "0.1.0"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "mcl-maven-metadata"
-version = "0.1.0"
-dependencies = [
- "quick-xml",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-meta"
-version = "0.1.0"
-dependencies = [
- "mcl-rules",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-neoforge"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-maven",
- "mcl-maven-metadata",
- "mcl-net",
- "mcl-paths",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-net"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "ureq",
-]
-
-[[package]]
-name = "mcl-paths"
-version = "0.1.0"
-
-[[package]]
-name = "mcl-process"
-version = "0.1.0"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "mcl-processors"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-install-profile",
- "mcl-jar",
- "tempfile",
- "thiserror",
- "zip",
-]
-
-[[package]]
-name = "mcl-profile"
-version = "0.1.0"
-dependencies = [
- "mcl-paths",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-profiles"
-version = "0.1.0"
-dependencies = [
- "mcl-paths",
- "mcl-profile",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "mcl-rules"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mcl-versions"
-version = "0.1.0"
-dependencies = [
- "mcl-download",
- "mcl-meta",
- "mcl-net",
- "mcl-paths",
- "serde_json",
- "tempfile",
- "thiserror",
-]
 
 [[package]]
 name = "md5"

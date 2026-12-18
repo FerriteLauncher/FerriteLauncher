@@ -1,0 +1,9 @@
+[package]
+name = "ferrite-paths"
+description = "On-disk directory layout of a launcher installation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

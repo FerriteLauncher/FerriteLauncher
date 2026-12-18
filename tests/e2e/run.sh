@@ -47,7 +47,7 @@ server_pid=$!
 sleep 1
 
 echo "== building mcl"
-cargo build --quiet --manifest-path "$repo/Cargo.toml" -p mcl-cli
+cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
 mcl="${CARGO_TARGET_DIR:-$repo/target}/debug/mcl"
 
 export MCL_ROOT="$work/root"

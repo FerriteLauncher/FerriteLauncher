@@ -1,0 +1,10 @@
+[package]
+name = "ferrite-maven"
+description = "Maven coordinate parsing and repository path computation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true

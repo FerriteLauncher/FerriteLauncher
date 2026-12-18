@@ -10,33 +10,33 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 # Internal crates
-mcl-paths = { path = "crates/mcl-paths" }
-mcl-rules = { path = "crates/mcl-rules" }
-mcl-maven = { path = "crates/mcl-maven" }
-mcl-meta = { path = "crates/mcl-meta" }
-mcl-net = { path = "crates/mcl-net" }
-mcl-download = { path = "crates/mcl-download" }
-mcl-versions = { path = "crates/mcl-versions" }
-mcl-assets = { path = "crates/mcl-assets" }
-mcl-libraries = { path = "crates/mcl-libraries" }
-mcl-java = { path = "crates/mcl-java" }
-mcl-jre = { path = "crates/mcl-jre" }
-mcl-auth = { path = "crates/mcl-auth" }
-mcl-accounts = { path = "crates/mcl-accounts" }
-mcl-launch-args = { path = "crates/mcl-launch-args" }
-mcl-process = { path = "crates/mcl-process" }
-mcl-install = { path = "crates/mcl-install" }
-mcl-launcher = { path = "crates/mcl-launcher" }
-mcl-fabric = { path = "crates/mcl-fabric" }
-mcl-maven-metadata = { path = "crates/mcl-maven-metadata" }
-mcl-neoforge = { path = "crates/mcl-neoforge" }
-mcl-install-profile = { path = "crates/mcl-install-profile" }
-mcl-jar = { path = "crates/mcl-jar" }
-mcl-processors = { path = "crates/mcl-processors" }
-mcl-loader-installer = { path = "crates/mcl-loader-installer" }
-mcl-loaders = { path = "crates/mcl-loaders" }
-mcl-profile = { path = "crates/mcl-profile" }
-mcl-profiles = { path = "crates/mcl-profiles" }
+ferrite-paths = { path = "crates/ferrite-paths" }
+ferrite-rules = { path = "crates/ferrite-rules" }
+ferrite-maven = { path = "crates/ferrite-maven" }
+ferrite-meta = { path = "crates/ferrite-meta" }
+ferrite-net = { path = "crates/ferrite-net" }
+ferrite-download = { path = "crates/ferrite-download" }
+ferrite-versions = { path = "crates/ferrite-versions" }
+ferrite-assets = { path = "crates/ferrite-assets" }
+ferrite-libraries = { path = "crates/ferrite-libraries" }
+ferrite-java = { path = "crates/ferrite-java" }
+ferrite-jre = { path = "crates/ferrite-jre" }
+ferrite-auth = { path = "crates/ferrite-auth" }
+ferrite-accounts = { path = "crates/ferrite-accounts" }
+ferrite-launch-args = { path = "crates/ferrite-launch-args" }
+ferrite-process = { path = "crates/ferrite-process" }
+ferrite-install = { path = "crates/ferrite-install" }
+ferrite-launcher = { path = "crates/ferrite-launcher" }
+ferrite-fabric = { path = "crates/ferrite-fabric" }
+ferrite-maven-metadata = { path = "crates/ferrite-maven-metadata" }
+ferrite-neoforge = { path = "crates/ferrite-neoforge" }
+ferrite-install-profile = { path = "crates/ferrite-install-profile" }
+ferrite-jar = { path = "crates/ferrite-jar" }
+ferrite-processors = { path = "crates/ferrite-processors" }
+ferrite-loader-installer = { path = "crates/ferrite-loader-installer" }
+ferrite-loaders = { path = "crates/ferrite-loaders" }
+ferrite-profile = { path = "crates/ferrite-profile" }
+ferrite-profiles = { path = "crates/ferrite-profiles" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

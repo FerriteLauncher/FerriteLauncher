@@ -1,0 +1,576 @@
+//! High-level API: "install this version and start it for this player".
+//!
+//! Front ends (the CLI now, a gpui window later) only talk to
+//! [`Launcher`]. It wires together installation, Java selection,
+//! sessions, argument building and process spawning, and reports what it
+//! is doing through [`LaunchEvent`]s so a UI can render progress.
+//!
+//! Launch profiles (`ferrite-profile`, stored by `ferrite-profiles`) plug in
+//! through [`LauncherConfig::apply_profile`], [`Launcher::profiles`] and
+//! [`Launcher::prepare_profile`].
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ferrite_accounts::{Account, Accounts, AccountsError};
+use ferrite_auth::{AuthError, MicrosoftAuth, OfflineError, Session};
+use ferrite_download::{CancelToken, Downloader, Progress};
+use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
+use ferrite_java::JavaInstall;
+use ferrite_jre::{JreError, RuntimeProvisioner};
+use ferrite_launch_args::{ArgsError, LaunchContext, Player, QuickPlay};
+use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
+use ferrite_net::Client;
+use ferrite_paths::Layout;
+use ferrite_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
+use ferrite_profiles::ProfilesError;
+use ferrite_rules::Environment;
+
+pub use ferrite_install::Stage;
+pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
+pub use ferrite_profile::{
+    GameDir, JavaSetting, LoaderSetting, ModLoader, Profile, ProfileEdit, ProfileError, Resolution,
+};
+pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
+
+pub const LAUNCHER_NAME: &str = "modern-mc-launcher";
+pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JavaChoice {
+    /// Use an installed Mojang runtime, then a suitable system Java, then
+    /// download the Mojang runtime (if allowed).
+    Auto,
+    /// Use this `java` executable.
+    Path(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub struct LauncherConfig {
+    pub root: PathBuf,
+    /// Defaults to `<root>/game`.
+    pub game_dir: Option<PathBuf>,
+    pub endpoints: Endpoints,
+    pub loader_endpoints: LoaderEndpoints,
+    pub runtime_index_url: String,
+    pub java: JavaChoice,
+    pub download_runtime: bool,
+    /// Maximum heap in MiB (`-Xmx`).
+    pub max_memory_mb: Option<u32>,
+    pub resolution: Option<(u32, u32)>,
+    pub demo: bool,
+    pub quick_play: Option<QuickPlay>,
+    pub extra_jvm_args: Vec<String>,
+    pub extra_game_args: Vec<String>,
+    pub concurrency: usize,
+}
+
+impl LauncherConfig {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            game_dir: None,
+            endpoints: Endpoints::default(),
+            loader_endpoints: LoaderEndpoints::default(),
+            runtime_index_url: ferrite_jre::RUNTIME_INDEX_URL.to_owned(),
+            java: JavaChoice::Auto,
+            download_runtime: true,
+            max_memory_mb: None,
+            resolution: None,
+            demo: false,
+            quick_play: None,
+            extra_jvm_args: Vec::new(),
+            extra_game_args: Vec::new(),
+            concurrency: 16,
+        }
+    }
+
+    /// Take over the launch settings of `profile`: game directory, Java,
+    /// memory, window size and extra arguments. Settings that are not
+    /// part of a profile (endpoints, Quick Play, demo mode) stay as they
+    /// are.
+    pub fn apply_profile(&mut self, profile: &Profile) {
+        self.game_dir = Some(profile.game_dir_path(&Layout::new(&self.root)));
+        self.java = match &profile.java {
+            JavaSetting::Auto => JavaChoice::Auto,
+            JavaSetting::Path { path } => JavaChoice::Path(path.clone()),
+        };
+        self.download_runtime = profile.download_java;
+        self.max_memory_mb = profile.max_memory_mb;
+        self.resolution = profile.resolution.map(|r| (r.width, r.height));
+        self.extra_jvm_args = profile
+            .min_memory_mb
+            .map(|mb| format!("-Xms{mb}M"))
+            .into_iter()
+            .chain(profile.jvm_args.iter().cloned())
+            .collect();
+        self.extra_game_args = profile.game_args.clone();
+    }
+}
+
+/// The loader install request for a profile, if it uses a mod loader.
+pub fn profile_loader(profile: &Profile) -> Option<(LoaderKind, Option<String>)> {
+    profile.loader.as_ref().map(|l| {
+        let kind = match l.kind {
+            ModLoader::Fabric => LoaderKind::Fabric,
+            ModLoader::NeoForge => LoaderKind::NeoForge,
+        };
+        (kind, l.version.clone())
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchEvent {
+    Install(InstallEvent),
+    /// Mod loader installation.
+    Loader(LoaderEvent),
+    /// Downloading a Java runtime component.
+    RuntimeDownload(String, Progress),
+    JavaSelected(JavaInstall),
+    /// The command about to run, with the access token redacted.
+    Launching(Vec<String>),
+    Warning(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LauncherError {
+    #[error(transparent)]
+    Install(#[from] InstallError),
+    #[error("Java runtime: {0}")]
+    Runtime(#[from] JreError),
+    #[error("the Java at {path} could not be used")]
+    Java {
+        path: PathBuf,
+        #[source]
+        source: ferrite_java::JavaError,
+    },
+    #[error("no Java {0} runtime found (install one, pass --java, or allow runtime downloads)")]
+    NoJava(u32),
+    #[error(transparent)]
+    Loader(#[from] LoaderError),
+    #[error(transparent)]
+    Args(#[from] ArgsError),
+    #[error(transparent)]
+    Process(#[from] ProcessError),
+    #[error(transparent)]
+    Auth(#[from] AuthError),
+    #[error(transparent)]
+    Offline(#[from] OfflineError),
+    #[error(transparent)]
+    Accounts(#[from] AccountsError),
+    #[error(transparent)]
+    Profiles(#[from] ProfilesError),
+    #[error("cancelled")]
+    Cancelled,
+}
+
+/// An installed version together with the Java that will run it.
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    pub installed: InstalledVersion,
+    pub java: JavaInstall,
+}
+
+pub struct Launcher {
+    config: LauncherConfig,
+    client: Client,
+    layout: Layout,
+    env: Environment,
+}
+
+impl Launcher {
+    pub fn new(config: LauncherConfig) -> Self {
+        let client =
+            Client::default_with_user_agent(&format!("{LAUNCHER_NAME}/{LAUNCHER_VERSION}"));
+        Self::with_client(config, client)
+    }
+
+    /// Use a custom HTTP client (tests, proxies, mirrors).
+    pub fn with_client(config: LauncherConfig, client: Client) -> Self {
+        let layout = Layout::new(&config.root);
+        Self {
+            config,
+            client,
+            layout,
+            env: Environment::current(),
+        }
+    }
+
+    pub fn config(&self) -> &LauncherConfig {
+        &self.config
+    }
+
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
+    pub fn game_dir(&self) -> PathBuf {
+        self.config
+            .game_dir
+            .clone()
+            .unwrap_or_else(|| self.layout.default_game_dir())
+    }
+
+    pub fn installer(&self) -> Installer {
+        Installer::new(
+            self.client.clone(),
+            self.layout.clone(),
+            self.config.endpoints.clone(),
+            self.env.clone(),
+        )
+        .concurrency(self.config.concurrency)
+    }
+
+    pub fn loaders(&self) -> Loaders {
+        Loaders::new(
+            self.client.clone(),
+            self.layout.clone(),
+            self.config.loader_endpoints.clone(),
+        )
+        .concurrency(self.config.concurrency)
+    }
+
+    /// Install a mod loader and return the version id to launch.
+    ///
+    /// `latest-release` / `latest-snapshot` are accepted as the Minecraft
+    /// version. For NeoForge, the vanilla version is installed and a Java
+    /// runtime picked first, because the installer steps need both.
+    pub fn install_loader(
+        &self,
+        request: &LoaderRequest,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<String, LauncherError> {
+        let mut request = request.clone();
+        if let Some(mc) = &request.minecraft {
+            if let Ok((manifest, _)) = self.installer().manifest() {
+                request.minecraft = Some(manifest.resolve_alias(mc).to_owned());
+            }
+        }
+        let vanilla = |minecraft: &str| -> Result<(PathBuf, PathBuf), BoxError> {
+            let installed =
+                self.installer()
+                    .install(minecraft, &self.game_dir(), cancel, &|e| {
+                        on_event(LaunchEvent::Install(e))
+                    })?;
+            let java = self.resolve_java(&installed, cancel, on_event)?;
+            on_event(LaunchEvent::JavaSelected(java.clone()));
+            Ok((installed.client_jar, java.executable))
+        };
+        Ok(self.loaders().install(&request, &vanilla, cancel, &|e| {
+            on_event(LaunchEvent::Loader(e))
+        })?)
+    }
+
+    /// Like [`Launcher::prepare`], installing `loader` on top of the
+    /// Minecraft version `version` first when one is given.
+    pub fn prepare_with_loader(
+        &self,
+        version: &str,
+        loader: Option<(LoaderKind, Option<String>)>,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<Prepared, LauncherError> {
+        let Some((kind, loader_version)) = loader else {
+            return self.prepare(version, cancel, on_event);
+        };
+        let request = LoaderRequest {
+            kind,
+            minecraft: Some(version.to_owned()),
+            version: loader_version,
+        };
+        let id = self.install_loader(&request, cancel, on_event)?;
+        if cancel.is_cancelled() {
+            return Err(LauncherError::Cancelled);
+        }
+        self.prepare(&id, cancel, on_event)
+    }
+
+    fn provisioner(&self) -> RuntimeProvisioner {
+        RuntimeProvisioner::new(
+            self.client.clone(),
+            self.layout.clone(),
+            self.config.runtime_index_url.clone(),
+        )
+    }
+
+    /// Install the version and pick a Java runtime for it.
+    pub fn prepare(
+        &self,
+        version: &str,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<Prepared, LauncherError> {
+        let installed = self
+            .installer()
+            .install(version, &self.game_dir(), cancel, &|e| {
+                on_event(LaunchEvent::Install(e))
+            })?;
+        if cancel.is_cancelled() {
+            return Err(LauncherError::Cancelled);
+        }
+        let java = self.resolve_java(&installed, cancel, on_event)?;
+        on_event(LaunchEvent::JavaSelected(java.clone()));
+        Ok(Prepared { installed, java })
+    }
+
+    fn resolve_java(
+        &self,
+        installed: &InstalledVersion,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<JavaInstall, LauncherError> {
+        let probe = |path: &PathBuf| {
+            ferrite_java::probe(path).map_err(|source| LauncherError::Java {
+                path: path.clone(),
+                source,
+            })
+        };
+        let required = installed.java_major();
+        if let JavaChoice::Path(path) = &self.config.java {
+            let java = probe(path)?;
+            if java.major != required {
+                on_event(LaunchEvent::Warning(format!(
+                    "version wants Java {required} but {} is Java {}",
+                    path.display(),
+                    java.major
+                )));
+            }
+            return Ok(java);
+        }
+
+        let provisioner = self.provisioner();
+        let component = installed.java_component().to_owned();
+        if let Some(exe) = provisioner.installed(&component) {
+            if let Ok(java) = probe(&exe) {
+                return Ok(java);
+            }
+        }
+        let system = ferrite_java::discover(&[]);
+        if let Some(java) = ferrite_java::select(&system, required) {
+            return Ok(java.clone());
+        }
+        if !self.config.download_runtime {
+            return Err(LauncherError::NoJava(required));
+        }
+        let downloader = Downloader::new(self.client.clone()).concurrency(self.config.concurrency);
+        let exe = provisioner.ensure(&component, &downloader, cancel, &|p| {
+            on_event(LaunchEvent::RuntimeDownload(component.clone(), p.clone()))
+        })?;
+        probe(&exe)
+    }
+
+    /// Build the process description without starting it.
+    pub fn command(
+        &self,
+        prepared: &Prepared,
+        session: &Session,
+    ) -> Result<LaunchSpec, LauncherError> {
+        let installed = &prepared.installed;
+        let mut extra_jvm = Vec::new();
+        if let Some(mb) = self.config.max_memory_mb {
+            extra_jvm.push(format!("-Xmx{mb}M"));
+        }
+        extra_jvm.extend(self.config.extra_jvm_args.iter().cloned());
+
+        let ctx = LaunchContext {
+            player: Player {
+                name: session.name.clone(),
+                uuid: session.uuid.clone(),
+                access_token: session.access_token.clone(),
+                user_type: session.user_type.as_str().to_owned(),
+                xuid: session.xuid.clone().unwrap_or_else(|| "0".into()),
+                client_id: String::new(),
+            },
+            game_dir: self.game_dir(),
+            assets_root: installed.assets.assets_root.clone(),
+            game_assets: installed.assets.game_assets.clone(),
+            natives_dir: installed.natives_dir.clone(),
+            libraries_dir: self.layout.libraries_dir(),
+            classpath: installed.classpath(),
+            launcher_name: LAUNCHER_NAME.to_owned(),
+            launcher_version: LAUNCHER_VERSION.to_owned(),
+            resolution: self.config.resolution,
+            demo: self.config.demo,
+            quick_play: self.config.quick_play.clone(),
+            logging_config: installed.logging_config.clone(),
+            extra_jvm_args: extra_jvm,
+            extra_game_args: self.config.extra_game_args.clone(),
+        };
+        let args = ferrite_launch_args::build(&installed.version, &ctx, &self.env)?;
+        Ok(LaunchSpec {
+            program: prepared.java.gui_executable(),
+            args: args.to_vec(),
+            working_dir: self.game_dir(),
+            env: Vec::new(),
+        })
+    }
+
+    /// Start the game.
+    pub fn launch(
+        &self,
+        prepared: &Prepared,
+        session: &Session,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+        on_line: Arc<LineHandler>,
+    ) -> Result<GameProcess, LauncherError> {
+        let spec = self.command(prepared, session)?;
+        on_event(LaunchEvent::Launching(redact(&spec, &session.access_token)));
+        Ok(ferrite_process::spawn(&spec, on_line)?)
+    }
+
+    // ---- profiles ----------------------------------------------------
+
+    /// The profile store under this launcher's root.
+    pub fn profiles(&self) -> ProfileStore {
+        ProfileStore::new(self.layout.clone())
+    }
+
+    /// Install the profile's version (and mod loader) and pick Java.
+    ///
+    /// The launcher should have been built from a config that had
+    /// [`LauncherConfig::apply_profile`] applied, so that the game
+    /// directory and Java settings match the profile.
+    pub fn prepare_profile(
+        &self,
+        profile: &Profile,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<Prepared, LauncherError> {
+        self.prepare_with_loader(&profile.version, profile_loader(profile), cancel, on_event)
+    }
+
+    /// Record that the profile `id` was just launched.
+    pub fn record_played(&self, id: &str) -> Result<Profile, LauncherError> {
+        Ok(self
+            .profiles()
+            .mark_played(id, ferrite_profiles::now_unix())?)
+    }
+
+    // ---- accounts ----------------------------------------------------
+
+    pub fn load_accounts(&self) -> Result<Accounts, LauncherError> {
+        Ok(Accounts::load(&self.layout.accounts_file())?)
+    }
+
+    pub fn save_accounts(&self, accounts: &Accounts) -> Result<(), LauncherError> {
+        Ok(accounts.save(&self.layout.accounts_file())?)
+    }
+
+    pub fn microsoft_auth(&self, client_id: &str) -> MicrosoftAuth {
+        MicrosoftAuth::new(self.client.clone(), client_id)
+    }
+
+    /// A usable session for `account`, refreshing Microsoft tokens when
+    /// they have expired. Returns the account to store if it changed.
+    pub fn session_for(
+        &self,
+        account: &Account,
+    ) -> Result<(Session, Option<Account>), LauncherError> {
+        match account {
+            Account::Offline { name } => Ok((ferrite_auth::offline(name)?, None)),
+            Account::Microsoft {
+                session,
+                refresh_token,
+                client_id,
+            } => {
+                if !session.is_expired(ferrite_auth::now_unix()) {
+                    return Ok((session.clone(), None));
+                }
+                let Some(refresh_token) = refresh_token else {
+                    return Err(AuthError::Expired.into());
+                };
+                let login = self
+                    .microsoft_auth(client_id)
+                    .login_with_refresh_token(refresh_token)?;
+                let updated = Account::Microsoft {
+                    session: login.session.clone(),
+                    refresh_token: login.refresh_token,
+                    client_id: client_id.clone(),
+                };
+                Ok((login.session, Some(updated)))
+            }
+        }
+    }
+}
+
+/// Program and arguments with the access token replaced, for display.
+pub fn redact(spec: &LaunchSpec, secret: &str) -> Vec<String> {
+    std::iter::once(spec.program.to_string_lossy().into_owned())
+        .chain(spec.args.iter().cloned())
+        .map(|a| {
+            if secret.len() > 1 {
+                a.replace(secret, "<redacted>")
+            } else {
+                a
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn profile_settings_reach_the_config() {
+        let mut profile = Profile::new("modded", "Modded", "1.21.1");
+        profile.loader = Some(LoaderSetting {
+            kind: ModLoader::NeoForge,
+            version: Some("21.1.77".into()),
+        });
+        profile.java = JavaSetting::Path {
+            path: "/opt/java/bin/java".into(),
+        };
+        profile.download_java = false;
+        profile.max_memory_mb = Some(4096);
+        profile.min_memory_mb = Some(1024);
+        profile.resolution = Some(Resolution {
+            width: 1280,
+            height: 720,
+        });
+        profile.jvm_args = vec!["-XX:+UseZGC".into()];
+        profile.game_args = vec!["--fullscreen".into()];
+
+        let mut config = LauncherConfig::new("/root");
+        config.apply_profile(&profile);
+        assert_eq!(
+            config.game_dir.as_deref(),
+            Some(Path::new("/root/instances/modded"))
+        );
+        assert_eq!(config.java, JavaChoice::Path("/opt/java/bin/java".into()));
+        assert!(!config.download_runtime);
+        assert_eq!(config.max_memory_mb, Some(4096));
+        assert_eq!(config.resolution, Some((1280, 720)));
+        assert_eq!(config.extra_jvm_args, ["-Xms1024M", "-XX:+UseZGC"]);
+        assert_eq!(config.extra_game_args, ["--fullscreen"]);
+        assert_eq!(
+            profile_loader(&profile),
+            Some((LoaderKind::NeoForge, Some("21.1.77".into())))
+        );
+
+        profile.loader = None;
+        profile.game_dir = GameDir::Shared;
+        config.apply_profile(&profile);
+        assert_eq!(config.game_dir.as_deref(), Some(Path::new("/root/game")));
+        assert_eq!(profile_loader(&profile), None);
+    }
+
+    #[test]
+    fn launcher_records_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        let created = launcher
+            .profiles()
+            .create("Test", "1.21", &ProfileEdit::default())
+            .unwrap();
+        let played = launcher.record_played(&created.id).unwrap();
+        assert!(played.last_played.is_some());
+    }
+}

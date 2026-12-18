@@ -1,0 +1,13 @@
+[package]
+name = "ferrite-net"
+description = "Minimal blocking HTTP transport abstraction used by the launcher."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq = { version = "3.6.0", features = ["json", "platform-verifier"] }

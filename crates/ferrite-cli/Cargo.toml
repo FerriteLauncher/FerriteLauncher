@@ -1,0 +1,28 @@
+[package]
+name = "ferrite-cli"
+description = "Command line front end for the launcher."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "mcl"
+path = "src/main.rs"
+
+[dependencies]
+ferrite-launcher.workspace = true
+ferrite-install.workspace = true
+ferrite-download.workspace = true
+ferrite-accounts.workspace = true
+ferrite-auth.workspace = true
+ferrite-java.workspace = true
+ferrite-paths.workspace = true
+ferrite-launch-args.workspace = true
+ferrite-process.workspace = true
+ferrite-loaders.workspace = true
+ferrite-loader-installer.workspace = true
+ferrite-processors.workspace = true
+serde_json.workspace = true
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }

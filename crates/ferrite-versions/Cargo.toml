@@ -1,0 +1,18 @@
+[package]
+name = "ferrite-versions"
+description = "Fetching, caching and resolving version metadata (manifest, version JSON, inheritance)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-meta.workspace = true
+ferrite-net.workspace = true
+ferrite-paths.workspace = true
+ferrite-download.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "ferrite-launcher"
+description = "High-level launcher API shared by the CLI and the future GUI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-paths.workspace = true
+ferrite-rules.workspace = true
+ferrite-net.workspace = true
+ferrite-download.workspace = true
+ferrite-install.workspace = true
+ferrite-java.workspace = true
+ferrite-jre.workspace = true
+ferrite-auth.workspace = true
+ferrite-accounts.workspace = true
+ferrite-launch-args.workspace = true
+ferrite-process.workspace = true
+ferrite-loaders.workspace = true
+ferrite-profile.workspace = true
+ferrite-profiles.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
