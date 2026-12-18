@@ -14,6 +14,9 @@
 //!   assets/virtual/<index>/...
 //!   assets/log_configs/<file>
 //!   runtimes/<component>/<platform>/
+//!   profiles/<id>.json         (launch profiles)
+//!   profiles/_state.json       (selected profile)
+//!   instances/<id>/            (per-profile game directories)
 //!   tmp/                       (installer scratch space)
 //! ```
 //!
@@ -138,6 +141,32 @@ impl Layout {
     pub fn accounts_file(&self) -> PathBuf {
         self.root.join("accounts.json")
     }
+
+    /// Directory holding one JSON file per launch profile.
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.root.join("profiles")
+    }
+
+    /// File of the launch profile `id`.
+    pub fn profile_file(&self, id: &str) -> PathBuf {
+        self.profiles_dir().join(format!("{id}.json"))
+    }
+
+    /// Profile state shared by all profiles (which one is selected).
+    pub fn profiles_state_file(&self) -> PathBuf {
+        self.profiles_dir().join("_state.json")
+    }
+
+    /// Directory holding the game directories of profiles that have
+    /// their own one.
+    pub fn instances_dir(&self) -> PathBuf {
+        self.root.join("instances")
+    }
+
+    /// Game directory of profile `id` when it does not share one.
+    pub fn instance_dir(&self, id: &str) -> PathBuf {
+        self.instances_dir().join(id)
+    }
 }
 
 /// Whether `id` can be used as a version directory name.
@@ -209,6 +238,17 @@ mod tests {
         for bad in ["", ".", "..", "a/b", "a\\b", "c:x", "a\nb"] {
             assert!(!is_valid_version_id(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn profile_paths() {
+        let l = Layout::new("/r");
+        assert_eq!(l.profile_file("pvp"), PathBuf::from("/r/profiles/pvp.json"));
+        assert_eq!(
+            l.profiles_state_file(),
+            PathBuf::from("/r/profiles/_state.json")
+        );
+        assert_eq!(l.instance_dir("pvp"), PathBuf::from("/r/instances/pvp"));
     }
 
     #[test]
