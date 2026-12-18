@@ -239,7 +239,11 @@ mod imp {
                 } else {
                     format!("Landlock ABI {abi}")
                 },
-                missing: linux::missing_features(abi, !level.blocks_network()),
+                missing: linux::missing_features(
+                    abi,
+                    !level.blocks_network(),
+                    std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()),
+                ),
             },
         }
     }

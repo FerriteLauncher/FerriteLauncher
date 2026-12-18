@@ -84,7 +84,8 @@ pub fn support() -> Support {
 
 /// Protections that the running kernel cannot provide, for a kernel with
 /// Landlock ABI `abi`.
-pub fn missing_features(abi: u32, network: bool) -> Vec<String> {
+/// `abstract_sockets` is [`Policy::abstract_unix_sockets`].
+pub fn missing_features(abi: u32, network: bool, abstract_sockets: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if abi < 2 {
         notes.push(
@@ -106,6 +107,12 @@ pub fn missing_features(abi: u32, network: bool) -> Vec<String> {
     if abi < 6 {
         notes.push(
             "the game can send signals to your other programs and connect to abstract UNIX sockets (needs Landlock ABI 6, Linux 6.12)"
+                .to_owned(),
+        );
+    }
+    if abi >= 6 && abstract_sockets {
+        notes.push(
+            "the game can connect to abstract UNIX sockets, because the X11 display is reached through one (Wayland sessions without DISPLAY are not affected)"
                 .to_owned(),
         );
     }
@@ -196,7 +203,11 @@ pub fn prepare(policy: &Policy) -> Result<Prepared, LinuxSandboxError> {
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::BestEffort)
         .handle_access(AccessFs::from_all(ABI_TARGET))?
-        .scope(Scope::from_all(ABI_TARGET))?;
+        .scope(if policy.abstract_unix_sockets {
+            BitFlags::from(Scope::Signal)
+        } else {
+            Scope::from_all(ABI_TARGET)
+        })?;
     if !policy.network {
         // No rules: no TCP bind or connect at all.
         ruleset = ruleset.handle_access(AccessNet::from_all(ABI_TARGET))?;
@@ -243,7 +254,7 @@ pub fn prepare(policy: &Policy) -> Result<Prepared, LinuxSandboxError> {
     Ok(Prepared {
         confinement: Confinement { ruleset, seccomp },
         mechanism,
-        missing: missing_features(abi, policy.network),
+        missing: missing_features(abi, policy.network, policy.abstract_unix_sockets),
         skipped,
     })
 }
@@ -282,6 +293,7 @@ mod tests {
             jvm_args: vec![],
             private_dirs: vec![],
             home: None,
+            abstract_unix_sockets: false,
         }
     }
 
@@ -312,10 +324,13 @@ mod tests {
 
     #[test]
     fn missing_features_by_abi() {
-        assert_eq!(missing_features(9, true), Vec::<String>::new());
-        assert_eq!(missing_features(7, true).len(), 1);
-        assert!(missing_features(7, false)[0].contains("name lookups"));
-        assert_eq!(missing_features(1, true).len(), 5);
+        assert_eq!(missing_features(9, true, false), Vec::<String>::new());
+        assert_eq!(missing_features(7, true, false).len(), 1);
+        assert!(missing_features(7, false, false)[0].contains("name lookups"));
+        assert_eq!(missing_features(1, true, false).len(), 5);
+        assert!(missing_features(9, true, true)[0].contains("abstract"));
+        // Older kernels list abstract sockets once, either way.
+        assert_eq!(missing_features(5, true, true).len(), 2);
     }
 
     #[test]

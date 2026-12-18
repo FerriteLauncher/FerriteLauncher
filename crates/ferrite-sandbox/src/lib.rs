@@ -173,6 +173,11 @@ pub struct Policy {
     /// The user's home directory. Backends that start from "everything
     /// readable" (macOS) hide it, except for the rules above.
     pub home: Option<PathBuf>,
+    /// Whether the game may connect to abstract UNIX sockets outside the
+    /// sandbox (Linux). Needed for an X11 display: libxcb reaches the X
+    /// server through its abstract socket first and gives up, instead of
+    /// trying the socket file, when that connection is refused.
+    pub abstract_unix_sockets: bool,
 }
 
 impl Policy {
@@ -568,7 +573,14 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
         jvm_args,
         private_dirs,
         home: host.home.clone(),
+        abstract_unix_sockets: host.os == HostOs::Linux && uses_x11(host),
     })
+}
+
+/// Whether the game will talk to an X11 server (directly or through
+/// Xwayland): `DISPLAY` is set.
+fn uses_x11(host: &Host) -> bool {
+    host.var("DISPLAY").is_some_and(|d| !d.is_empty())
 }
 
 /// UNIX sockets of the display server and the sound server. Only
@@ -683,6 +695,31 @@ mod tests {
         assert!(!p.rules.iter().any(|r| r.path == Path::new("/data")));
         let required: Vec<_> = p.rules.iter().filter(|r| r.required).collect();
         assert_eq!(required.len(), 5);
+        // A Wayland session without DISPLAY needs no abstract sockets.
+        assert!(!p.abstract_unix_sockets);
+    }
+
+    #[test]
+    fn x11_needs_abstract_sockets_on_linux() {
+        let mut h = host(HostOs::Linux);
+        h.env.push(("DISPLAY".into(), ":0".into()));
+        let p = policy(SandboxLevel::Strict, &files(), &h).unwrap();
+        assert!(p.abstract_unix_sockets);
+        assert!(p.env.iter().any(|(k, v)| k == "DISPLAY" && v == ":0"));
+        h.env.retain(|(k, _)| k != "DISPLAY");
+        h.env.push(("DISPLAY".into(), String::new()));
+        assert!(
+            !policy(SandboxLevel::Strict, &files(), &h)
+                .unwrap()
+                .abstract_unix_sockets
+        );
+        let mut mac = host(HostOs::MacOs);
+        mac.env.push(("DISPLAY".into(), ":0".into()));
+        assert!(
+            !policy(SandboxLevel::Strict, &files(), &mac)
+                .unwrap()
+                .abstract_unix_sockets
+        );
     }
 
     #[test]
