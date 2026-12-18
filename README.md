@@ -14,6 +14,7 @@ the same crates.
 | 1b | Mod loaders: Fabric and NeoForge | Done |
 | 1c | Launch profiles: named, saved launch settings | Done |
 | 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS, Windows) |
+| 1e | Mods: search Modrinth and CurseForge, add, update and remove mods of a profile | Done, unverified against the real services |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -26,15 +27,16 @@ front ends   ferrite-cli   (stage 2: a gpui UI crate)
 facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
+             ferrite-mods
 features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-auth  ferrite-launch-args  ferrite-process
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
              ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
-             ferrite-seccomp
+             ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
-             ferrite-sandbox
+             ferrite-sandbox  ferrite-mod  ferrite-url
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -75,6 +77,11 @@ all of them are tested without network access.
 | `ferrite-sandbox-macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
 | `ferrite-sandbox-windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
 | `ferrite-confine` | Pick the mechanism for the current OS, create the game's private directories, apply the sandbox to a launch | Disk |
+| `ferrite-url` | Percent-encoding, path segments and query strings, so user input cannot change the shape of an API URL | No |
+| `ferrite-mod` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
+| `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version | Network |
+| `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version | Network |
+| `ferrite-mods` | Mods of one game directory: plan with dependencies, checksum-verified download, record, update, remove | Network, disk |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 
@@ -200,11 +207,57 @@ for cannot be applied, the launch fails with a message; it never
 silently runs unconfined. See the Stage 1d limits for what each level
 does not cover.
 
+Mods (for profiles with a mod loader):
+
+```sh
+target/release/ferrite mod search sodium                    # Modrinth, selected profile
+target/release/ferrite mod search jei --source curseforge --profile "Modded 1.21"
+target/release/ferrite mod versions sodium                  # fitting versions, newest first
+target/release/ferrite mod add sodium lithium               # newest release + required dependencies
+target/release/ferrite mod add curseforge:jei --channel beta
+target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
+target/release/ferrite mod list                             # --json for scripts
+target/release/ferrite mod update --check                   # then without --check to apply
+target/release/ferrite mod remove sodium                    # also removes unused dependencies
+```
+
+Mods are looked up for the profile's Minecraft version and loader
+(`latest-release` is resolved through the version manifest first), so
+search results and the picked file always fit the profile. A project is
+named by its id or slug; `modrinth:` or `curseforge:` in front picks the
+source (default: `--source`, which defaults to Modrinth). Without
+`--version`, the newest version in the `--channel` (release by default)
+is used; required dependencies come along unless `--no-deps` is given,
+and optional ones are only listed. Every file is checked against the
+SHA-1 the service publishes before it is kept, and nothing is recorded
+unless all files of an install arrived.
+
+The launcher records what it installed in `<game dir>/ferrite-mods.json`
+(source, project, version, file, checksum, target, and whether it was
+asked for or pulled in as a dependency). `list` also shows jar files in
+`mods/` that it did not install; those are never changed or removed, and
+installing a mod whose file name is already taken by such a file fails.
+`remove` refuses to remove a mod that another installed mod requires
+(unless `--force`) and removes dependencies nothing needs any more (unless
+`--keep-deps`). `update` moves every mod to the newest version in its own
+channel, also after the profile's Minecraft version changed.
+
+CurseForge needs an API key. CurseForge gives keys to applications
+through its developer console (<https://console.curseforge.com/>), and
+this project does not ship one. Pass yours with `--curseforge-api-key` or
+`FERRITE_CURSEFORGE_API_KEY`; without one, CurseForge commands fail with a
+message and nothing is sent to CurseForge. Modrinth needs no key.
+`--modrinth-url` and `--curseforge-url` (`FERRITE_MODRINTH_URL`,
+`FERRITE_CURSEFORGE_URL`) point at other servers. Requests carry the
+User-Agent `ferrite/<version>`, as Modrinth asks applications to identify
+themselves.
+
 ## Testing
 
 ```sh
 cargo test --workspace        # unit tests; no network needed
 bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
+bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -234,6 +287,16 @@ and into `libraries`, a secret environment variable and a TCP connection
 to the mirror. The test launches it with `off`, `filesystem` and `strict`
 and checks each result. The sandbox crates also have unit tests that apply
 real Landlock rules and the seccomp filter in a forked child.
+
+`tests/e2e/mods.sh` starts `fake_mod_api.py`, a small server that answers
+the Modrinth and CurseForge endpoints the launcher uses with the same
+filtering by loader, Minecraft version and API key, and runs the `ferrite
+mod` commands against it: search, add with a dependency, list, update,
+refusing to remove a required mod, a wrong checksum, a file name that
+tries to leave the `mods` folder, CurseForge without a key, with a wrong
+key and with a mod whose author forbids third-party downloads, a NeoForge
+profile that must not get Fabric files, and removing a mod together with
+its unused dependency. It needs only python3 and cargo.
 
 ## Limitations
 
@@ -361,9 +424,8 @@ Functional limits:
   `profile`, `profile-2`, and so on. Names themselves can use any script.
 - **Custom game directories must be absolute paths.** The CLI turns a
   relative path into an absolute one when it is given.
-- **No per-profile mod, resource pack or world management**, no icons, no
-  import from other launchers and no export. Mods still go into the
-  profile's game directory by hand.
+- **No per-profile resource pack or world management**, no icons, no
+  import from other launchers and no export. Mods are handled by stage 1e.
 - **Last played is stored as Unix seconds** and shown as such by the CLI.
 - A profile names its account by id or name; the account itself still
   lives in `accounts.json`, and a profile that names a removed account
@@ -493,6 +555,67 @@ All systems:
 - The launcher itself, installers and NeoForge's installer processors are
   not sandboxed; only the started game is.
 
+### Stage 1e: mods from Modrinth and CurseForge
+
+What was verified and what was not:
+
+- The API clients, the install pipeline and the CLI are covered by unit
+  tests (in-memory HTTP) and by `tests/e2e/mods.sh` against a local fake
+  of both APIs. The real `api.modrinth.com` and `api.curseforge.com` could
+  not be reached from the environment this was built in, so no request
+  was ever sent to the real services, and no real mod was installed or
+  loaded by a real Fabric or NeoForge. The request and response shapes
+  follow the published documentation (Modrinth API v2, CurseForge Core API
+  v1 and its OpenAPI file); a difference from the real services would
+  show up only there.
+- No CurseForge API key was available, so the key handling was only
+  tested against the fake server.
+
+Functional limits:
+
+- **Only Fabric and NeoForge profiles**, and a profile's mods must declare
+  exactly its loader. Quilt mods are not offered to Fabric profiles, and
+  Forge mods are not offered to NeoForge profiles, even for Minecraft
+  1.20.1 where many Forge mods also run on NeoForge.
+- **Exact Minecraft version match.** A mod must list the profile's
+  version; a mod that lists only `1.21` is not offered for `1.21.1` even
+  if it would work.
+- **Dependencies stay within one source.** A Modrinth mod's dependencies
+  come from Modrinth and a CurseForge mod's from CurseForge. The same mod
+  installed from both sources is two entries with two files, and the
+  launcher does not notice that they are the same mod.
+- **Incompatibility is checked one way.** A mod that declares another as
+  incompatible is refused if that other mod is installed, but installing
+  the other mod later is not refused, because the record does not keep
+  incompatibility lists. Jar files added by hand are never checked.
+- **Dependency choice is simple.** The newest fitting version of each
+  required project is taken (in the request's channel, falling back to
+  beta or alpha with a note); version ranges inside the mod's own metadata
+  (`fabric.mod.json`, `neoforge.mods.toml`) are not read, so a mod that
+  needs an older library version than the newest one can still fail at
+  game start.
+- **Versions are ordered by publication date**, not by version number. A
+  backported fix published after a newer major version can be picked as
+  "newest".
+- **Updates replace without asking per mod.** `update` takes every listed
+  update; there is no pinning to keep one mod at a version (use
+  `update <mod>` to limit it). Updates do not remove dependencies that the
+  new version no longer needs (`remove` does).
+- **No resource packs, shader packs, data packs or modpacks**, and no
+  import of Modrinth `.mrpack` or CurseForge modpack files.
+- **No locking.** Two launcher processes changing the mods of the same
+  game directory at once can lose one of the record updates. Profiles that
+  share a game directory (`shared` or the same custom path) share one
+  `mods` folder and one record, checked against whichever profile runs the
+  command.
+- The record file lives in the game directory, which a sandboxed game may
+  write to. A changed record cannot make the launcher touch files outside
+  `mods/` (file names are checked when it is read), but it can make `list`
+  and `update` show wrong information.
+- Search results are one page; `--offset` pages through them. There is no
+  sorting option, no category filter and no client- or server-side
+  filter.
+
 ### Stage 2: gpui UI
 
 Not started. Known constraints will be recorded here once the UI exists.
@@ -563,6 +686,40 @@ Limits that come from a dependency rather than from this code:
   that pick their own cache location without reading `user.home` or
   `java.io.tmpdir` (for example some native-library loaders) fall back to
   paths that the sandbox does not allow and fail there.
+- **CurseForge API key.** The CurseForge Core API answers only requests
+  with a key that CurseForge issued to the application, and its terms do
+  not let an open source project publish one. So CurseForge works only
+  for users who bring their own key, and the key is taken from
+  `--curseforge-api-key` or `FERRITE_CURSEFORGE_API_KEY` each time
+  (nothing stores it).
+- **CurseForge third-party downloads.** Mod authors on CurseForge can
+  forbid downloads through other applications. The API then returns the
+  file without a download URL, and the launcher stops with the mod's page
+  so the user can download it on the website. It does not build CDN
+  addresses itself, because that would bypass the author's choice.
+- **CurseForge publishes SHA-1 and MD5 only**, and `ferrite-download`
+  checks SHA-1. Modrinth also publishes SHA-512, which is not checked yet,
+  so downloads are protected against corruption and simple tampering but
+  rely on SHA-1 rather than a modern hash.
+- **CurseForge search** has no relevance ordering for free text; results
+  are sorted by popularity. A page holds at most 50 results and
+  `index + pageSize` may not pass 10,000, so results past that cannot be
+  reached. Only 500 files per mod are read when looking for a fitting one,
+  which can miss old files of mods with very many uploads.
+- **CurseForge dependencies name a mod, not a file**, so the newest
+  fitting file of a dependency is taken. Modrinth dependencies can name an
+  exact version, which is used when it fits the profile.
+- **Modrinth search facets** match the loader by category and the version
+  by the project's version list. A project can match a search but have
+  no file for exactly that loader and version (for example when the
+  categories are wrong); adding it then fails with "no version".
+- **Modrinth rate limit** (300 requests per minute per IP address).
+  Installing a mod with many dependencies or updating a large mod list
+  makes one or more requests per mod, so a very large `update` can hit
+  the limit and fail with HTTP 429.
+- **Modrinth asks for contact information in the User-Agent.** The
+  launcher sends only `ferrite/<version>`, because the project has no
+  public address yet and the user's details are never sent.
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
