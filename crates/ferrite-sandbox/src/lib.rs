@@ -5,7 +5,8 @@
 //! whether it may use the network, which environment variables it sees
 //! and which JVM arguments move its scratch files into its own
 //! directory. It does not enforce anything. The OS backends
-//! (`ferrite-sandbox-linux`, `ferrite-sandbox-macos`) turn a [`Policy`]
+//! (`ferrite-sandbox-linux`, `ferrite-sandbox-macos`,
+//! `ferrite-sandbox-windows`) turn a [`Policy`]
 //! into kernel restrictions, and `ferrite-confine` picks the backend for
 //! the running OS.
 //!
@@ -212,7 +213,12 @@ impl Host {
     pub fn current() -> Self {
         let os = HostOs::current();
         let env: Vec<(String, String)> = std::env::vars().collect();
-        let home = std::env::var_os("HOME")
+        let home_var = if os == HostOs::Windows {
+            "USERPROFILE"
+        } else {
+            "HOME"
+        };
+        let home = std::env::var_os(home_var)
             .map(PathBuf::from)
             .filter(|p| p.is_absolute());
         let dev_entries = if os == HostOs::Linux {
@@ -300,7 +306,54 @@ const KEEP_ENV_PREFIXES: &[&str] = &[
 /// launcher must not win.
 const OWN_ENV: &[&str] = &["HOME", "TMPDIR", "XAUTHORITY"];
 
-fn keep_env(name: &str) -> bool {
+/// Windows variables passed through unchanged (compared ignoring case):
+/// where the system is, processor details, and the user's name. Without
+/// `SystemRoot` even sockets fail to initialise.
+const KEEP_ENV_WINDOWS: &[&str] = &[
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "PATH",
+    "PATHEXT",
+    "COMSPEC",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432",
+    "ALLUSERSPROFILE",
+    "PUBLIC",
+    "DRIVERDATA",
+    "USERNAME",
+    "USERDOMAIN",
+];
+
+const KEEP_ENV_PREFIXES_WINDOWS: &[&str] = &["PROCESSOR_", "ALSOFT_", "SDL_"];
+
+/// Windows variables the sandbox sets itself.
+const OWN_ENV_WINDOWS: &[&str] = &[
+    "USERPROFILE",
+    "HOME",
+    "TEMP",
+    "TMP",
+    "APPDATA",
+    "LOCALAPPDATA",
+];
+
+fn keep_env(name: &str, os: HostOs) -> bool {
+    if os == HostOs::Windows {
+        let upper = name.to_ascii_uppercase();
+        let name = upper.as_str();
+        return !OWN_ENV_WINDOWS.contains(&name)
+            && (KEEP_ENV_WINDOWS.contains(&name)
+                || KEEP_ENV_PREFIXES_WINDOWS
+                    .iter()
+                    .any(|p| name.starts_with(p)));
+    }
     !OWN_ENV.contains(&name)
         && (KEEP_ENV.contains(&name) || KEEP_ENV_PREFIXES.iter().any(|p| name.starts_with(p)))
 }
@@ -315,6 +368,10 @@ pub struct PrivateDirs {
     pub home: PathBuf,
     /// Where LWJGL, JNA and Netty extract native libraries.
     pub natives: PathBuf,
+    /// `APPDATA` on Windows.
+    pub appdata: PathBuf,
+    /// `LOCALAPPDATA` on Windows.
+    pub local_appdata: PathBuf,
 }
 
 impl PrivateDirs {
@@ -324,6 +381,8 @@ impl PrivateDirs {
             tmp: root.join("tmp"),
             home: root.join("home"),
             natives: root.join("natives"),
+            appdata: root.join("appdata"),
+            local_appdata: root.join("localappdata"),
             root,
         }
     }
@@ -460,14 +519,29 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
     let mut env: Vec<(String, String)> = host
         .env
         .iter()
-        .filter(|(k, _)| keep_env(k))
+        .filter(|(k, _)| keep_env(k, host.os))
         .cloned()
         .collect();
     let display = |p: &Path| p.to_string_lossy().into_owned();
-    env.push(("HOME".into(), display(&private.home)));
-    env.push(("TMPDIR".into(), display(&private.tmp)));
-    if let Some(x) = &host.xauthority {
-        env.push(("XAUTHORITY".into(), display(x)));
+    let mut private_dirs = vec![
+        private.tmp.clone(),
+        private.home.clone(),
+        private.natives.clone(),
+    ];
+    if host.os == HostOs::Windows {
+        env.push(("USERPROFILE".into(), display(&private.home)));
+        env.push(("TEMP".into(), display(&private.tmp)));
+        env.push(("TMP".into(), display(&private.tmp)));
+        env.push(("APPDATA".into(), display(&private.appdata)));
+        env.push(("LOCALAPPDATA".into(), display(&private.local_appdata)));
+        private_dirs.push(private.appdata.clone());
+        private_dirs.push(private.local_appdata.clone());
+    } else {
+        env.push(("HOME".into(), display(&private.home)));
+        env.push(("TMPDIR".into(), display(&private.tmp)));
+        if let Some(x) = &host.xauthority {
+            env.push(("XAUTHORITY".into(), display(x)));
+        }
     }
 
     let natives = display(&private.natives);
@@ -488,7 +562,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
         network: !level.blocks_network(),
         env,
         jvm_args,
-        private_dirs: vec![private.tmp, private.home, private.natives],
+        private_dirs,
         home: host.home.clone(),
     })
 }
@@ -655,6 +729,42 @@ mod tests {
         assert!(!p.rules.iter().any(|r| r.path.starts_with("/dev")));
         assert!(!p.rules.iter().any(|r| r.path == Path::new("/usr")));
         assert_eq!(p.home.as_deref(), Some(Path::new("/home/u")));
+    }
+
+    #[test]
+    fn windows_environment() {
+        let mut h = host(HostOs::Windows);
+        h.env = vec![
+            ("Path".into(), "C:\\Windows".into()),
+            ("SystemRoot".into(), "C:\\Windows".into()),
+            ("PROCESSOR_ARCHITECTURE".into(), "AMD64".into()),
+            ("USERPROFILE".into(), "C:\\Users\\u".into()),
+            ("APPDATA".into(), "C:\\Users\\u\\AppData\\Roaming".into()),
+            ("GITHUB_TOKEN".into(), "secret".into()),
+            ("OneDrive".into(), "C:\\Users\\u\\OneDrive".into()),
+        ];
+        h.xauthority = None;
+        let p = policy(SandboxLevel::Filesystem, &files(), &h).unwrap();
+        let get = |k: &str| p.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("Path"), Some("C:\\Windows"));
+        assert_eq!(get("SystemRoot"), Some("C:\\Windows"));
+        assert_eq!(get("PROCESSOR_ARCHITECTURE"), Some("AMD64"));
+        assert_eq!(get("GITHUB_TOKEN"), None);
+        assert_eq!(get("OneDrive"), None);
+        assert_eq!(get("HOME"), None);
+        assert_eq!(get("TMPDIR"), None);
+        assert_eq!(
+            get("USERPROFILE"),
+            Some("/data/instances/p/.ferrite-sandbox/home")
+        );
+        assert_eq!(
+            get("APPDATA"),
+            Some("/data/instances/p/.ferrite-sandbox/appdata")
+        );
+        assert_eq!(get("TEMP"), get("TMP"));
+        assert_eq!(p.env.iter().filter(|(k, _)| k == "USERPROFILE").count(), 1);
+        assert_eq!(p.private_dirs.len(), 5);
+        assert!(!p.rules.iter().any(|r| r.path.starts_with("/dev")));
     }
 
     #[test]
