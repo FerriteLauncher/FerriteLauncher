@@ -1,0 +1,538 @@
+//! Modrinth as a [`ModProvider`], through the public API v2
+//! (<https://docs.modrinth.com/api/>).
+//!
+//! Only read endpoints are used, and none needs a token: search, project,
+//! the version list of a project (filtered by loader and Minecraft version
+//! on the server) and a single version. Modrinth asks clients to send a
+//! User-Agent that names the application; the launcher's `Client` sets it.
+
+use ferrite_mod::{
+    Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
+    ProviderError, SearchPage, SearchQuery, Target,
+};
+use ferrite_net::{Client, Request};
+use ferrite_url::UrlBuilder;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+/// Public API base URL.
+pub const API_URL: &str = "https://api.modrinth.com/v2";
+/// Website base URL, for project pages.
+pub const SITE_URL: &str = "https://modrinth.com";
+/// Largest page size the search endpoint accepts.
+pub const MAX_LIMIT: u32 = 100;
+
+pub struct Modrinth {
+    client: Client,
+    api_url: String,
+}
+
+impl Modrinth {
+    pub fn new(client: Client) -> Self {
+        Self::with_url(client, API_URL)
+    }
+
+    /// Use another API base URL (a mirror or a test server).
+    pub fn with_url(client: Client, api_url: impl Into<String>) -> Self {
+        Self {
+            client,
+            api_url: api_url.into(),
+        }
+    }
+
+    fn url(&self, segments: &[&str]) -> UrlBuilder {
+        UrlBuilder::new(&self.api_url, segments)
+    }
+
+    fn get<T: DeserializeOwned>(&self, url: String, what: &str) -> Result<T, ProviderError> {
+        let response = self
+            .client
+            .send_json(Request::get(&url).header("Accept", "application/json"))
+            .map_err(|e| ProviderError::Request {
+                what: what.to_owned(),
+                message: e.to_string(),
+                cause: Some(Box::new(e)),
+            })?;
+        match response.status {
+            200..=299 => {}
+            404 => return Err(ProviderError::NotFound(what.to_owned())),
+            status => {
+                return Err(ProviderError::Request {
+                    what: what.to_owned(),
+                    message: format!("HTTP {status}{}", error_detail(&response.value)),
+                    cause: None,
+                });
+            }
+        }
+        serde_json::from_value(response.value).map_err(|e| ProviderError::BadResponse {
+            what: what.to_owned(),
+            message: e.to_string(),
+        })
+    }
+
+    /// Fill in the project of dependencies that name only a version.
+    /// Dependencies that name neither (an external file) are dropped.
+    fn resolve_dependencies(
+        &self,
+        deps: Vec<RawDependency>,
+    ) -> Result<Vec<Dependency>, ProviderError> {
+        let mut out = Vec::new();
+        for d in deps {
+            let Some(kind) = d.kind() else { continue };
+            let project_id = match (d.project_id, &d.version_id) {
+                (Some(p), _) => p,
+                (None, Some(v)) if kind == DependencyKind::Required => {
+                    let url = self.url(&["version", v]).build();
+                    let version: RawVersion = self.get(url, &format!("Modrinth version {v}"))?;
+                    version.project_id
+                }
+                _ => continue,
+            };
+            out.push(Dependency {
+                project_id,
+                version_id: d.version_id,
+                kind,
+            });
+        }
+        Ok(out)
+    }
+
+    fn convert(&self, raw: RawVersion) -> Result<ModVersion, ProviderError> {
+        let file = raw
+            .files
+            .iter()
+            .find(|f| f.primary)
+            .or_else(|| raw.files.first())
+            .ok_or_else(|| ProviderError::BadResponse {
+                what: format!("Modrinth version {}", raw.id),
+                message: "the version has no files".into(),
+            })?;
+        let file = ModFile {
+            file_name: file.filename.clone(),
+            url: Some(file.url.clone()),
+            sha1: file.hashes.sha1.as_ref().map(|h| h.to_ascii_lowercase()),
+            size: file.size,
+        };
+        Ok(ModVersion {
+            source: ModSource::Modrinth,
+            dependencies: self.resolve_dependencies(raw.dependencies)?,
+            project_id: raw.project_id,
+            id: raw.id,
+            name: raw.name,
+            version_number: raw.version_number,
+            channel: match raw.version_type.as_str() {
+                "beta" => Channel::Beta,
+                "alpha" => Channel::Alpha,
+                _ => Channel::Release,
+            },
+            game_versions: raw.game_versions,
+            loaders: raw
+                .loaders
+                .into_iter()
+                .map(|l| l.to_ascii_lowercase())
+                .collect(),
+            published: raw.date_published,
+            file,
+        })
+    }
+}
+
+/// The `description` or `error` field of an error body, if any.
+fn error_detail(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(o) => o
+            .get("description")
+            .or_else(|| o.get("error"))
+            .and_then(|v| v.as_str())
+            .map(|s| format!(": {s}"))
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn json_list(items: &[&str]) -> String {
+    serde_json::to_string(items).expect("strings serialize")
+}
+
+fn page_url(slug: &str) -> String {
+    format!("{SITE_URL}/mod/{}", ferrite_url::encode_component(slug))
+}
+
+impl ModProvider for Modrinth {
+    fn source(&self) -> ModSource {
+        ModSource::Modrinth
+    }
+
+    fn search(&self, query: &SearchQuery) -> Result<SearchPage, ProviderError> {
+        // Facets: an outer list is AND, an inner list is OR.
+        let facets = serde_json::to_string(&[
+            vec!["project_type:mod".to_owned()],
+            vec![format!("categories:{}", query.target.loader.key())],
+            vec![format!("versions:{}", query.target.game_version)],
+        ])
+        .expect("strings serialize");
+        let url = self
+            .url(&["search"])
+            .query("query", &query.text)
+            .query("facets", facets)
+            .query("index", "relevance")
+            .query("limit", query.limit.clamp(1, MAX_LIMIT).to_string())
+            .query("offset", query.offset.to_string())
+            .build();
+        let raw: RawSearch = self.get(url, "Modrinth search")?;
+        Ok(SearchPage {
+            total: raw.total_hits,
+            hits: raw
+                .hits
+                .into_iter()
+                .map(|h| Project {
+                    source: ModSource::Modrinth,
+                    page_url: Some(page_url(&h.slug)),
+                    id: h.project_id,
+                    slug: Some(h.slug),
+                    title: h.title,
+                    summary: h.description,
+                    author: h.author,
+                    downloads: h.downloads,
+                })
+                .collect(),
+        })
+    }
+
+    fn project(&self, id_or_slug: &str) -> Result<Project, ProviderError> {
+        let url = self.url(&["project", id_or_slug]).build();
+        let raw: RawProject = self.get(url, &format!("Modrinth project {id_or_slug:?}"))?;
+        if raw.project_type.as_deref().is_some_and(|t| t != "mod") {
+            return Err(ProviderError::NotFound(format!(
+                "Modrinth mod {id_or_slug:?} (it is a {})",
+                raw.project_type.unwrap_or_default()
+            )));
+        }
+        Ok(Project {
+            source: ModSource::Modrinth,
+            page_url: Some(page_url(&raw.slug)),
+            id: raw.id,
+            slug: Some(raw.slug),
+            title: raw.title,
+            summary: raw.description,
+            author: None,
+            downloads: raw.downloads,
+        })
+    }
+
+    fn versions(
+        &self,
+        project_id: &str,
+        target: &Target,
+    ) -> Result<Vec<ModVersion>, ProviderError> {
+        let url = self
+            .url(&["project", project_id, "version"])
+            .query("loaders", json_list(&[target.loader.key()]))
+            .query("game_versions", json_list(&[&target.game_version]))
+            .build();
+        let raw: Vec<RawVersion> = self.get(url, &format!("Modrinth versions of {project_id}"))?;
+        raw.into_iter()
+            .map(|v| self.convert(v))
+            .filter(|v| v.as_ref().map_or(true, |v| v.supports(target)))
+            .collect()
+    }
+
+    fn version(&self, project_id: &str, version_id: &str) -> Result<ModVersion, ProviderError> {
+        let url = self.url(&["version", version_id]).build();
+        let raw: RawVersion = self.get(url, &format!("Modrinth version {version_id}"))?;
+        if raw.project_id != project_id {
+            return Err(ProviderError::BadResponse {
+                what: format!("Modrinth version {version_id}"),
+                message: format!("it belongs to project {}, not {project_id}", raw.project_id),
+            });
+        }
+        self.convert(raw)
+    }
+}
+
+#[derive(Deserialize)]
+struct RawSearch {
+    hits: Vec<RawHit>,
+    #[serde(default)]
+    total_hits: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct RawHit {
+    project_id: String,
+    slug: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    author: Option<String>,
+    #[serde(default)]
+    downloads: u64,
+}
+
+#[derive(Deserialize)]
+struct RawProject {
+    id: String,
+    slug: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    downloads: u64,
+    #[serde(default)]
+    project_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawVersion {
+    id: String,
+    project_id: String,
+    #[serde(default)]
+    name: String,
+    version_number: String,
+    #[serde(default)]
+    version_type: String,
+    #[serde(default)]
+    game_versions: Vec<String>,
+    #[serde(default)]
+    loaders: Vec<String>,
+    #[serde(default)]
+    date_published: String,
+    #[serde(default)]
+    files: Vec<RawFile>,
+    #[serde(default)]
+    dependencies: Vec<RawDependency>,
+}
+
+#[derive(Deserialize)]
+struct RawFile {
+    url: String,
+    filename: String,
+    #[serde(default)]
+    primary: bool,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    hashes: RawHashes,
+}
+
+#[derive(Deserialize, Default)]
+struct RawHashes {
+    #[serde(default)]
+    sha1: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawDependency {
+    #[serde(default)]
+    version_id: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+    dependency_type: String,
+}
+
+impl RawDependency {
+    fn kind(&self) -> Option<DependencyKind> {
+        Some(match self.dependency_type.as_str() {
+            "required" => DependencyKind::Required,
+            "optional" => DependencyKind::Optional,
+            "incompatible" => DependencyKind::Incompatible,
+            "embedded" => DependencyKind::Embedded,
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use ferrite_mod::{ModLoader, pick_version};
+    use ferrite_net::memory::MemoryTransport;
+    use serde_json::json;
+
+    use super::*;
+
+    const API: &str = "https://api.test/v2";
+
+    fn provider() -> (Arc<MemoryTransport>, Modrinth) {
+        let t = Arc::new(MemoryTransport::new());
+        let m = Modrinth::with_url(Client::new(t.clone()), API);
+        (t, m)
+    }
+
+    fn version_json(
+        id: &str,
+        project: &str,
+        kind: &str,
+        date: &str,
+        deps: serde_json::Value,
+    ) -> serde_json::Value {
+        json!({
+            "id": id, "project_id": project, "name": format!("Version {id}"),
+            "version_number": format!("{id}.0"), "version_type": kind,
+            "game_versions": ["1.21.1"], "loaders": ["fabric", "quilt"],
+            "date_published": date,
+            "files": [
+                {"url": format!("https://cdn.test/{id}-sources.jar"), "filename": format!("{id}-sources.jar"),
+                 "primary": false, "size": 1, "hashes": {"sha1": "aa"}},
+                {"url": format!("https://cdn.test/{id}.jar"), "filename": format!("{id}.jar"),
+                 "primary": true, "size": 3, "hashes": {"sha1": "ABCDEF", "sha512": "00"}}
+            ],
+            "dependencies": deps
+        })
+    }
+
+    #[test]
+    fn searches_with_facets() {
+        let (t, m) = provider();
+        let url = format!(
+            "{API}/search?query=sodium%20x&facets={}&index=relevance&limit=5&offset=10",
+            ferrite_url::encode_component(
+                r#"[["project_type:mod"],["categories:fabric"],["versions:1.21.1"]]"#
+            )
+        );
+        t.route(
+            &url,
+            200,
+            json!({"hits": [{"project_id": "AANobbMI", "slug": "sodium", "title": "Sodium",
+                "description": "fast", "author": "jellysquid3", "downloads": 9}],
+                "total_hits": 1, "offset": 10, "limit": 5})
+            .to_string(),
+        );
+        let mut q = SearchQuery::new("sodium x", Target::new("1.21.1", ModLoader::Fabric));
+        q.limit = 5;
+        q.offset = 10;
+        let page = m.search(&q).unwrap();
+        assert_eq!(page.total, Some(1));
+        let hit = &page.hits[0];
+        assert_eq!(hit.id, "AANobbMI");
+        assert_eq!(
+            hit.page_url.as_deref(),
+            Some("https://modrinth.com/mod/sodium")
+        );
+        assert_eq!(hit.author.as_deref(), Some("jellysquid3"));
+    }
+
+    #[test]
+    fn lists_versions_and_resolves_version_only_dependencies() {
+        let (t, m) = provider();
+        let url = format!(
+            "{API}/project/P1/version?loaders={}&game_versions={}",
+            ferrite_url::encode_component(r#"["neoforge"]"#),
+            ferrite_url::encode_component(r#"["1.21.1"]"#)
+        );
+        let mut v1 = version_json(
+            "v1",
+            "P1",
+            "release",
+            "2024-01-01T00:00:00Z",
+            json!([
+                {"version_id": "libv", "project_id": null, "dependency_type": "required"},
+                {"project_id": "OPT", "dependency_type": "optional"},
+                {"file_name": "external.jar", "dependency_type": "required"},
+                {"project_id": "BAD", "dependency_type": "incompatible"}
+            ]),
+        );
+        v1["loaders"] = json!(["NeoForge"]);
+        let mut v2 = version_json("v2", "P1", "beta", "2024-02-01T00:00:00Z", json!([]));
+        v2["loaders"] = json!(["neoforge"]);
+        let mut wrong = version_json("v3", "P1", "release", "2024-03-01T00:00:00Z", json!([]));
+        wrong["game_versions"] = json!(["1.20.1"]);
+        t.route(&url, 200, json!([v1, v2, wrong]).to_string());
+        t.route(
+            &format!("{API}/version/libv"),
+            200,
+            version_json("libv", "LIB", "release", "2023-01-01T00:00:00Z", json!([])).to_string(),
+        );
+
+        let target = Target::new("1.21.1", ModLoader::NeoForge);
+        let versions = m.versions("P1", &target).unwrap();
+        assert_eq!(versions.len(), 2, "the 1.20.1 version is filtered out");
+        let picked = pick_version(&versions, &target, Channel::Release).unwrap();
+        assert_eq!(picked.id, "v1");
+        assert_eq!(picked.file.file_name, "v1.jar");
+        assert_eq!(picked.file.sha1.as_deref(), Some("abcdef"));
+        assert_eq!(picked.file.size, Some(3));
+        assert_eq!(
+            picked.dependencies,
+            vec![
+                Dependency {
+                    project_id: "LIB".into(),
+                    version_id: Some("libv".into()),
+                    kind: DependencyKind::Required
+                },
+                Dependency {
+                    project_id: "OPT".into(),
+                    version_id: None,
+                    kind: DependencyKind::Optional
+                },
+                Dependency {
+                    project_id: "BAD".into(),
+                    version_id: None,
+                    kind: DependencyKind::Incompatible
+                },
+            ]
+        );
+        assert_eq!(
+            pick_version(&versions, &target, Channel::Beta).unwrap().id,
+            "v2"
+        );
+    }
+
+    #[test]
+    fn project_lookup_by_slug_and_errors() {
+        let (t, m) = provider();
+        t.route(
+            &format!("{API}/project/fabric-api"),
+            200,
+            json!({"id": "P7", "slug": "fabric-api", "title": "Fabric API", "description": "d",
+                "downloads": 5, "project_type": "mod"})
+            .to_string(),
+        );
+        t.route(
+            &format!("{API}/project/pack"),
+            200,
+            json!({"id": "P8", "slug": "pack", "title": "Pack", "project_type": "modpack"})
+                .to_string(),
+        );
+        t.route(
+            &format!("{API}/project/limited"),
+            429,
+            json!({"error": "ratelimit_error", "description": "slow down"}).to_string(),
+        );
+        assert_eq!(m.project("fabric-api").unwrap().id, "P7");
+        assert!(matches!(
+            m.project("missing"),
+            Err(ProviderError::NotFound(_))
+        ));
+        assert!(matches!(m.project("pack"), Err(ProviderError::NotFound(_))));
+        let err = m.project("limited").unwrap_err().to_string();
+        assert!(err.contains("HTTP 429: slow down"), "{err}");
+    }
+
+    #[test]
+    fn path_segments_are_encoded() {
+        let (t, m) = provider();
+        let _ = m.project("../search?x=1");
+        assert_eq!(
+            t.requests()[0].url,
+            format!("{API}/project/..%2Fsearch%3Fx%3D1")
+        );
+    }
+
+    #[test]
+    fn version_must_belong_to_project() {
+        let (t, m) = provider();
+        t.route(
+            &format!("{API}/version/v9"),
+            200,
+            version_json("v9", "OTHER", "release", "x", json!([])).to_string(),
+        );
+        assert!(matches!(
+            m.version("P1", "v9"),
+            Err(ProviderError::BadResponse { .. })
+        ));
+        assert_eq!(m.version("OTHER", "v9").unwrap().channel, Channel::Release);
+    }
+}

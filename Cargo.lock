@@ -633,6 +633,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-modrinth"
+version = "0.1.0"
+dependencies = [
+ "ferrite-mod",
+ "ferrite-net",
+ "ferrite-url",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ferrite-neoforge"
 version = "0.1.0"
 dependencies = [
