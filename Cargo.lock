@@ -673,6 +673,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-seccomp"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "ferrite-versions"
 version = "0.1.0"
 dependencies = [
