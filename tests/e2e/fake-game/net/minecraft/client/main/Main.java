@@ -10,6 +10,7 @@ public class Main {
         System.out.println("java.version=" + System.getProperty("java.version"));
         System.out.println("library.path=" + System.getProperty("java.library.path"));
         System.out.println("log4j=" + System.getProperty("log4j.configurationFile"));
+        System.out.println("prop.mcl.e2e=" + System.getProperty("mcl.e2e"));
         System.out.println("lib=" + com.example.Lib.hello());
         Map<String, String> a = new HashMap<>();
         for (int i = 0; i + 1 < args.length; i += 2) a.put(args[i], args[i + 1]);
