@@ -1,5 +1,5 @@
 //! `ferrite mod ...`: search Modrinth and CurseForge, and add, list,
-//! update and remove the mods of a profile that has a mod loader.
+//! update, check and remove the mods of a profile that has a mod loader.
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
@@ -77,6 +77,21 @@ pub enum ModAction {
         /// Only show available updates.
         #[arg(long)]
         check: bool,
+    },
+    /// Check that every mod in the profile's mods folder has what it
+    /// requires (other mods, Minecraft, the loader, Java) in a fitting
+    /// version, and that no incompatible mods are installed. Installs
+    /// nothing. Exits with an error when there are errors.
+    Check {
+        #[arg(long)]
+        profile: Option<String>,
+        /// Also show notes about missing optional mods and jars without
+        /// problems.
+        #[arg(long, short)]
+        verbose: bool,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Remove a mod from the profile.
     Remove {
@@ -171,6 +186,11 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             profile,
             check,
         } => update(&launcher, profile.as_deref(), &names, check),
+        ModAction::Check {
+            profile,
+            verbose,
+            json,
+        } => check(&launcher, profile.as_deref(), verbose, json),
         ModAction::Remove {
             r#mod,
             profile,
@@ -222,6 +242,27 @@ fn hint(e: anyhow::Error) -> anyhow::Error {
     } else {
         e
     }
+}
+
+fn check(launcher: &Launcher, profile: Option<&str>, verbose: bool, json: bool) -> Result<()> {
+    let profile = launcher
+        .profiles()
+        .resolve(profile)
+        .context("no profile given and none selected (use --profile)")?;
+    // The profile's Java setting decides which Java is checked.
+    let mut cfg = launcher.config().clone();
+    cfg.apply_profile(&profile);
+    let report = Launcher::new(cfg).check_mods(&profile)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        eprintln!("Checking the mods of {}", profile.name);
+        crate::check::print(&report, verbose);
+    }
+    if report.has_errors() {
+        bail!("the mods of {} have {}", profile.name, report.summary());
+    }
+    Ok(())
 }
 
 fn open(launcher: &Launcher, profile: Option<&str>) -> Result<(Profile, ModManager)> {

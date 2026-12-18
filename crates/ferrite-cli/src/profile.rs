@@ -7,8 +7,8 @@ use clap::{Args, Subcommand};
 use ferrite_download::CancelToken;
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
-    GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModLoader, Profile, ProfileEdit,
-    Resolution, SandboxLevel,
+    GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader, Profile,
+    ProfileEdit, Resolution, SandboxLevel,
 };
 
 use crate::{progress, resolve_session, start};
@@ -118,6 +118,10 @@ pub struct SettingArgs {
     /// allowed) or `strict` (filesystem, and no network).
     #[arg(long)]
     sandbox: Option<SandboxLevel>,
+    /// Check the mods before each launch: `strict` (default; do not start
+    /// when there are errors), `warn` (only report) or `off`.
+    #[arg(long)]
+    mod_check: Option<ModCheck>,
 }
 
 #[derive(Args)]
@@ -141,6 +145,9 @@ pub struct ProfileLaunchArgs {
     /// Use this sandbox level for this launch instead of the profile's.
     #[arg(long)]
     sandbox: Option<SandboxLevel>,
+    /// Do not check the mods before this launch.
+    #[arg(long)]
+    skip_mod_check: bool,
     /// Print the command instead of starting the game.
     #[arg(long)]
     dry_run: bool,
@@ -264,6 +271,7 @@ impl SettingArgs {
             game_args: list(&self.game_args, self.clear_game_args),
             account: self.account.clone().map(|a| (a != "default").then_some(a)),
             sandbox: self.sandbox,
+            mod_check: self.mod_check,
             ..Default::default()
         }
     }
@@ -375,6 +383,9 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             if let Some(level) = args.sandbox {
                 cfg.sandbox = level;
             }
+            if args.skip_mod_check {
+                cfg.mod_check = ModCheck::Off;
+            }
             cfg.demo = args.demo;
             cfg.quick_play = match (&args.server, &args.world) {
                 (Some(s), _) => Some(QuickPlay::Multiplayer(s.clone())),
@@ -397,6 +408,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                     progress.launch(&e)
                 })?;
             progress.finish();
+            crate::check::before_launch(&launcher, &prepared, launcher.config().mod_check)?;
             start(
                 &launcher,
                 &prepared,
@@ -476,6 +488,10 @@ fn show(launcher: &Launcher, p: &Profile) {
         (
             "Sandbox",
             format!("{} ({})", p.sandbox, p.sandbox.description()),
+        ),
+        (
+            "Mod check",
+            format!("{} ({})", p.mod_check, p.mod_check.description()),
         ),
         (
             "Last played",

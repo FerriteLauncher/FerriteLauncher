@@ -1,6 +1,7 @@
 //! `ferrite`: command line front end. It only parses arguments and prints;
 //! all launcher logic lives in `ferrite-launcher`.
 
+mod check;
 mod mods;
 mod profile;
 mod progress;
@@ -17,8 +18,8 @@ use ferrite_download::CancelToken;
 use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
-    JavaChoice, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest, Prepared,
-    SandboxLevel,
+    JavaChoice, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
+    Prepared, SandboxLevel,
 };
 use ferrite_process::Stream;
 
@@ -226,6 +227,10 @@ struct LaunchArgs {
     /// files, network allowed) or `strict` (filesystem, and no network).
     #[arg(long, default_value_t = SandboxLevel::Off)]
     sandbox: SandboxLevel,
+    /// Do not check the mods before starting (a version with a mod loader
+    /// is checked, and not started when the check finds errors).
+    #[arg(long)]
+    skip_mod_check: bool,
     /// Print the command instead of starting the game.
     #[arg(long)]
     dry_run: bool,
@@ -459,6 +464,9 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
     cfg.extra_jvm_args = a.jvm_args.clone();
     cfg.extra_game_args = a.game_args.clone();
     cfg.sandbox = a.sandbox;
+    if a.skip_mod_check {
+        cfg.mod_check = ModCheck::Off;
+    }
 }
 
 fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
@@ -473,6 +481,7 @@ fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
         &on_event,
     )?;
     progress.finish();
+    check::before_launch(&launcher, &prepared, launcher.config().mod_check)?;
     start(
         &launcher,
         &prepared,
