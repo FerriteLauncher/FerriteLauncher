@@ -744,6 +744,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-url"
+version = "0.1.0"
+
+[[package]]
 name = "ferrite-versions"
 version = "0.1.0"
 dependencies = [
