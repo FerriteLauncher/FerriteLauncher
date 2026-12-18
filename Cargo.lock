@@ -794,7 +794,10 @@ dependencies = [
  "mcl-net",
  "mcl-paths",
  "mcl-process",
+ "mcl-profile",
+ "mcl-profiles",
  "mcl-rules",
+ "tempfile",
  "thiserror",
 ]
 

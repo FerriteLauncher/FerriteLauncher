@@ -4,6 +4,10 @@
 //! [`Launcher`]. It wires together installation, Java selection,
 //! sessions, argument building and process spawning, and reports what it
 //! is doing through [`LaunchEvent`]s so a UI can render progress.
+//!
+//! Launch profiles (`mcl-profile`, stored by `mcl-profiles`) plug in
+//! through [`LauncherConfig::apply_profile`], [`Launcher::profiles`] and
+//! [`Launcher::prepare_profile`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,10 +23,15 @@ use mcl_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
 use mcl_net::Client;
 use mcl_paths::Layout;
 use mcl_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
+use mcl_profiles::ProfilesError;
 use mcl_rules::Environment;
 
 pub use mcl_install::Stage;
 pub use mcl_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
+pub use mcl_profile::{
+    GameDir, JavaSetting, LoaderSetting, ModLoader, Profile, ProfileEdit, ProfileError, Resolution,
+};
+pub use mcl_profiles::{Deleted, ProfileList, ProfileStore};
 
 pub const LAUNCHER_NAME: &str = "modern-mc-launcher";
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -75,6 +84,39 @@ impl LauncherConfig {
             concurrency: 16,
         }
     }
+
+    /// Take over the launch settings of `profile`: game directory, Java,
+    /// memory, window size and extra arguments. Settings that are not
+    /// part of a profile (endpoints, Quick Play, demo mode) stay as they
+    /// are.
+    pub fn apply_profile(&mut self, profile: &Profile) {
+        self.game_dir = Some(profile.game_dir_path(&Layout::new(&self.root)));
+        self.java = match &profile.java {
+            JavaSetting::Auto => JavaChoice::Auto,
+            JavaSetting::Path { path } => JavaChoice::Path(path.clone()),
+        };
+        self.download_runtime = profile.download_java;
+        self.max_memory_mb = profile.max_memory_mb;
+        self.resolution = profile.resolution.map(|r| (r.width, r.height));
+        self.extra_jvm_args = profile
+            .min_memory_mb
+            .map(|mb| format!("-Xms{mb}M"))
+            .into_iter()
+            .chain(profile.jvm_args.iter().cloned())
+            .collect();
+        self.extra_game_args = profile.game_args.clone();
+    }
+}
+
+/// The loader install request for a profile, if it uses a mod loader.
+pub fn profile_loader(profile: &Profile) -> Option<(LoaderKind, Option<String>)> {
+    profile.loader.as_ref().map(|l| {
+        let kind = match l.kind {
+            ModLoader::Fabric => LoaderKind::Fabric,
+            ModLoader::NeoForge => LoaderKind::NeoForge,
+        };
+        (kind, l.version.clone())
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +158,8 @@ pub enum LauncherError {
     Offline(#[from] OfflineError),
     #[error(transparent)]
     Accounts(#[from] AccountsError),
+    #[error(transparent)]
+    Profiles(#[from] ProfilesError),
     #[error("cancelled")]
     Cancelled,
 }
@@ -379,6 +423,32 @@ impl Launcher {
         Ok(mcl_process::spawn(&spec, on_line)?)
     }
 
+    // ---- profiles ----------------------------------------------------
+
+    /// The profile store under this launcher's root.
+    pub fn profiles(&self) -> ProfileStore {
+        ProfileStore::new(self.layout.clone())
+    }
+
+    /// Install the profile's version (and mod loader) and pick Java.
+    ///
+    /// The launcher should have been built from a config that had
+    /// [`LauncherConfig::apply_profile`] applied, so that the game
+    /// directory and Java settings match the profile.
+    pub fn prepare_profile(
+        &self,
+        profile: &Profile,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<Prepared, LauncherError> {
+        self.prepare_with_loader(&profile.version, profile_loader(profile), cancel, on_event)
+    }
+
+    /// Record that the profile `id` was just launched.
+    pub fn record_played(&self, id: &str) -> Result<Profile, LauncherError> {
+        Ok(self.profiles().mark_played(id, mcl_profiles::now_unix())?)
+    }
+
     // ---- accounts ----------------------------------------------------
 
     pub fn load_accounts(&self) -> Result<Accounts, LauncherError> {
@@ -438,4 +508,67 @@ pub fn redact(spec: &LaunchSpec, secret: &str) -> Vec<String> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn profile_settings_reach_the_config() {
+        let mut profile = Profile::new("modded", "Modded", "1.21.1");
+        profile.loader = Some(LoaderSetting {
+            kind: ModLoader::NeoForge,
+            version: Some("21.1.77".into()),
+        });
+        profile.java = JavaSetting::Path {
+            path: "/opt/java/bin/java".into(),
+        };
+        profile.download_java = false;
+        profile.max_memory_mb = Some(4096);
+        profile.min_memory_mb = Some(1024);
+        profile.resolution = Some(Resolution {
+            width: 1280,
+            height: 720,
+        });
+        profile.jvm_args = vec!["-XX:+UseZGC".into()];
+        profile.game_args = vec!["--fullscreen".into()];
+
+        let mut config = LauncherConfig::new("/root");
+        config.apply_profile(&profile);
+        assert_eq!(
+            config.game_dir.as_deref(),
+            Some(Path::new("/root/instances/modded"))
+        );
+        assert_eq!(config.java, JavaChoice::Path("/opt/java/bin/java".into()));
+        assert!(!config.download_runtime);
+        assert_eq!(config.max_memory_mb, Some(4096));
+        assert_eq!(config.resolution, Some((1280, 720)));
+        assert_eq!(config.extra_jvm_args, ["-Xms1024M", "-XX:+UseZGC"]);
+        assert_eq!(config.extra_game_args, ["--fullscreen"]);
+        assert_eq!(
+            profile_loader(&profile),
+            Some((LoaderKind::NeoForge, Some("21.1.77".into())))
+        );
+
+        profile.loader = None;
+        profile.game_dir = GameDir::Shared;
+        config.apply_profile(&profile);
+        assert_eq!(config.game_dir.as_deref(), Some(Path::new("/root/game")));
+        assert_eq!(profile_loader(&profile), None);
+    }
+
+    #[test]
+    fn launcher_records_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        let created = launcher
+            .profiles()
+            .create("Test", "1.21", &ProfileEdit::default())
+            .unwrap();
+        let played = launcher.record_played(&created.id).unwrap();
+        assert!(played.last_played.is_some());
+    }
 }
