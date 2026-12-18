@@ -41,11 +41,22 @@ ferrite-sandbox = { path = "crates/ferrite-sandbox" }
 ferrite-seccomp = { path = "crates/ferrite-seccomp" }
 ferrite-sandbox-linux = { path = "crates/ferrite-sandbox-linux" }
 ferrite-sandbox-macos = { path = "crates/ferrite-sandbox-macos" }
+ferrite-sandbox-windows = { path = "crates/ferrite-sandbox-windows" }
 ferrite-confine = { path = "crates/ferrite-confine" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
 libc = "0.2"
 landlock = "0.4.8"
