@@ -82,6 +82,44 @@ pub fn is_comparable(v: &str) -> bool {
     v.starts_with(|c: char| c.is_ascii_digit()) && !v.contains("${")
 }
 
+/// A Minecraft version id written the way Fabric Loader compares it, or
+/// `None` when it cannot be written that way without a table of
+/// releases.
+///
+/// Fabric Loader turns Minecraft's ids into semantic versions before it
+/// checks `"minecraft"` ranges: `1.21-pre1` becomes `1.21-beta.1` and
+/// `1.21-rc1` becomes `1.21-rc.1`. Weekly snapshots (`24w14a`) become a
+/// pre-release of the release they lead to, which only a table can tell,
+/// so they give `None`. `26.1-snapshot-2` is taken as `26.1-alpha.2`.
+pub fn fabric_minecraft_version(id: &str) -> Option<String> {
+    let id = id.trim();
+    let is_release = |s: &str| {
+        !s.is_empty()
+            && s.split('.')
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if is_release(id) {
+        return Some(id.to_owned());
+    }
+    let tagged = |release: &str, n: &str, tag: &str| {
+        (is_release(release) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| format!("{release}-{tag}.{n}"))
+    };
+    if let Some((release, n)) = id.split_once("-pre") {
+        return tagged(release, n, "beta");
+    }
+    if let Some((release, n)) = id.split_once("-rc") {
+        return tagged(release, n, "rc");
+    }
+    if let Some((release, n)) = id.split_once(" Pre-Release ") {
+        return tagged(release, n, "beta");
+    }
+    if let Some((release, n)) = id.split_once("-snapshot-") {
+        return tagged(release, n, "alpha");
+    }
+    None
+}
+
 /// A version range as a mod declared it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum VersionRange {
@@ -315,6 +353,27 @@ mod tests {
         yes("=1.0", "1.0.0");
         assert_eq!(fabric_matches(">=1.0", "${version}"), None);
         assert_eq!(fabric_matches(">=weird", "1.0"), None);
+    }
+
+    #[test]
+    fn minecraft_versions_for_fabric() {
+        let v = |id: &str| fabric_minecraft_version(id);
+        assert_eq!(v("1.21.1").as_deref(), Some("1.21.1"));
+        assert_eq!(v("26.1").as_deref(), Some("26.1"));
+        assert_eq!(v("1.21-pre1").as_deref(), Some("1.21-beta.1"));
+        assert_eq!(v("1.21.2-rc2").as_deref(), Some("1.21.2-rc.2"));
+        assert_eq!(v("1.14 Pre-Release 3").as_deref(), Some("1.14-beta.3"));
+        assert_eq!(v("26.1-snapshot-4").as_deref(), Some("26.1-alpha.4"));
+        assert_eq!(v("24w14a"), None);
+        assert_eq!(v("1.21-pre"), None);
+        assert_eq!(
+            fabric_matches(">=1.21", &v("1.21-rc1").unwrap()),
+            Some(false)
+        );
+        assert_eq!(
+            fabric_matches(">=1.21-", &v("1.21-rc1").unwrap()),
+            Some(true)
+        );
     }
 
     #[test]
