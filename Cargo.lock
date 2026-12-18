@@ -928,6 +928,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-profiles"
+version = "0.1.0"
+dependencies = [
+ "mcl-paths",
+ "mcl-profile",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "mcl-rules"
 version = "0.1.0"
 dependencies = [

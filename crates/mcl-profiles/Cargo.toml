@@ -1,0 +1,17 @@
+[package]
+name = "mcl-profiles"
+description = "On-disk store of launch profiles."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mcl-paths.workspace = true
+mcl-profile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
