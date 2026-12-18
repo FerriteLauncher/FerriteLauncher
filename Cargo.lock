@@ -649,6 +649,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-mod-version"
+version = "0.1.0"
+
+[[package]]
 name = "ferrite-modrinth"
 version = "0.1.0"
 dependencies = [
