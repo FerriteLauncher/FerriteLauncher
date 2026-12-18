@@ -428,6 +428,7 @@ dependencies = [
  "ferrite-sandbox",
  "ferrite-sandbox-linux",
  "ferrite-sandbox-macos",
+ "ferrite-sandbox-windows",
  "tempfile",
  "thiserror",
 ]

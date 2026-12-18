@@ -5,7 +5,7 @@
 //! |---------|--------------------------------|-------------------------|
 //! | Linux   | Landlock (`ferrite-sandbox-linux`) | seccomp + Landlock TCP |
 //! | macOS   | Seatbelt via `sandbox-exec` (`ferrite-sandbox-macos`) | Seatbelt |
-//! | Windows | not supported, [`prepare`] fails | not supported          |
+//! | Windows | AppContainer (`ferrite-sandbox-windows`) | AppContainer capabilities |
 //!
 //! [`prepare`] never falls back to an unsandboxed launch: when the OS
 //! cannot enforce a policy at all it returns an error, and the caller
@@ -14,9 +14,10 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", windows))]
 use std::sync::Arc;
 
-use ferrite_process::{Confine, LaunchSpec};
+use ferrite_process::{Isolation, LaunchSpec};
 use ferrite_sandbox::{Policy, SandboxLevel};
 
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +27,9 @@ pub enum SandboxError {
     #[cfg(target_os = "linux")]
     #[error(transparent)]
     Linux(#[from] ferrite_sandbox_linux::LinuxSandboxError),
+    #[cfg(windows)]
+    #[error(transparent)]
+    Windows(#[from] ferrite_sandbox_windows::WindowsSandboxError),
     #[error("{0} is missing, so the game cannot be sandboxed")]
     MissingTool(PathBuf),
     #[error("sandbox directory {path} could not be created")]
@@ -65,8 +69,10 @@ enum Kind {
     Linux(Arc<LinuxConfine>),
     #[cfg(target_os = "macos")]
     Seatbelt(String),
+    #[cfg(windows)]
+    AppContainer(Arc<AppContainer>),
     /// No backend on this OS; never constructed.
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     #[allow(dead_code)]
     Never(std::convert::Infallible),
 }
@@ -138,20 +144,23 @@ impl Sandbox {
                 spec.program = program;
                 spec.args = args;
             }
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(windows)]
+            Kind::AppContainer(_) => {}
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
             Kind::Never(never) => match *never {},
         }
     }
 
-    /// The restriction the game process enters before it starts, if the
-    /// backend works that way.
-    pub fn confinement(&self) -> Option<Arc<dyn Confine>> {
+    /// How `ferrite-process` must start the game for this sandbox.
+    pub fn isolation(&self) -> Isolation {
         match &self.kind {
             #[cfg(target_os = "linux")]
-            Kind::Linux(c) => Some(c.clone() as Arc<dyn Confine>),
+            Kind::Linux(c) => Isolation::Confine(c.clone()),
             #[cfg(target_os = "macos")]
-            Kind::Seatbelt(_) => None,
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Kind::Seatbelt(_) => Isolation::None,
+            #[cfg(windows)]
+            Kind::AppContainer(c) => Isolation::Spawner(c.clone()),
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
             Kind::Never(never) => match *never {},
         }
     }
@@ -197,7 +206,7 @@ fn real_dir(path: &Path) -> io::Result<()> {
 struct LinuxConfine(ferrite_sandbox_linux::Confinement);
 
 #[cfg(target_os = "linux")]
-impl Confine for LinuxConfine {
+impl ferrite_process::Confine for LinuxConfine {
     fn enter(&self) -> io::Result<()> {
         self.0.enter()
     }
@@ -289,24 +298,116 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// Starts the game inside its AppContainer.
+#[cfg(windows)]
+struct AppContainer(ferrite_sandbox_windows::Prepared);
+
+#[cfg(windows)]
+impl ferrite_process::Spawner for AppContainer {
+    fn spawn(&self, spec: &LaunchSpec) -> io::Result<ferrite_process::Spawned> {
+        if !spec.clear_env {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a sandboxed launch must not inherit the launcher's environment",
+            ));
+        }
+        let child = ferrite_sandbox_windows::spawn(
+            &self.0,
+            &spec.program,
+            &spec.args,
+            &spec.working_dir,
+            &spec.env,
+        )?;
+        Ok(ferrite_process::Spawned {
+            process: Box::new(WindowsProcess(child.process)),
+            stdout: Box::new(child.stdout),
+            stderr: Box::new(child.stderr),
+        })
+    }
+}
+
+#[cfg(windows)]
+struct WindowsProcess(ferrite_sandbox_windows::Process);
+
+#[cfg(windows)]
+impl ferrite_process::Process for WindowsProcess {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        self.0.try_wait()
+    }
+
+    fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+        self.0.wait()
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        self.0.kill()
+    }
+}
+
+#[cfg(windows)]
 mod imp {
     use super::*;
+    use ferrite_sandbox_windows as windows;
 
-    fn os() -> &'static str {
-        if cfg!(windows) { "Windows" } else { "this OS" }
+    fn missing(level: SandboxLevel) -> Vec<String> {
+        let mut m = vec![
+            "the Windows sandbox has not been tested on a real Windows machine yet".to_owned(),
+            "folders Windows lets every app read (the Windows folder, Program Files) stay readable"
+                .to_owned(),
+        ];
+        if !level.blocks_network() {
+            m.push("the game cannot connect to servers on this computer (localhost)".to_owned());
+        }
+        m
     }
+
+    fn mechanism(level: SandboxLevel) -> String {
+        if level.blocks_network() {
+            "AppContainer without network capabilities + job object".to_owned()
+        } else {
+            "AppContainer + job object".to_owned()
+        }
+    }
+
+    pub fn support(level: SandboxLevel) -> Support {
+        Support {
+            available: true,
+            mechanism: mechanism(level),
+            missing: missing(level),
+        }
+    }
+
+    pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
+        let prepared = windows::prepare(policy)?;
+        Ok(Sandbox {
+            level: policy.level,
+            mechanism: mechanism(policy.level),
+            warnings: missing(policy.level),
+            env: policy.env.clone(),
+            jvm_args: policy.jvm_args.clone(),
+            kind: Kind::AppContainer(Arc::new(AppContainer(prepared))),
+        })
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod imp {
+    use super::*;
 
     pub fn support(_level: SandboxLevel) -> Support {
         Support {
             available: false,
-            mechanism: format!("none: not implemented on {}", os()),
+            mechanism: "none: not implemented on this OS".to_owned(),
             missing: Vec::new(),
         }
     }
 
     pub fn prepare(_policy: &Policy) -> Result<Sandbox, SandboxError> {
-        Err(SandboxError::UnsupportedOs(os()))
+        Err(SandboxError::UnsupportedOs("this OS"))
     }
 }
 

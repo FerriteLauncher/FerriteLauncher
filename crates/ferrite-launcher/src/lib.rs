@@ -513,24 +513,24 @@ impl Launcher {
         on_line: Arc<LineHandler>,
     ) -> Result<GameProcess, LauncherError> {
         let command = self.command(prepared, session)?;
-        let confinement = match &command.sandbox {
+        let isolation = match &command.sandbox {
             Some(sandbox) => {
                 on_event(LaunchEvent::Sandboxed(sandbox.summary()));
                 for w in sandbox.warnings() {
                     on_event(LaunchEvent::Warning(format!("sandbox: {w}")));
                 }
-                sandbox.confinement()
+                sandbox.isolation()
             }
-            None => None,
+            None => ferrite_process::Isolation::None,
         };
         on_event(LaunchEvent::Launching(redact(
             &command.spec,
             &session.access_token,
         )));
-        Ok(ferrite_process::spawn_confined(
+        Ok(ferrite_process::spawn_isolated(
             &command.spec,
             on_line,
-            confinement,
+            isolation,
         )?)
     }
 
