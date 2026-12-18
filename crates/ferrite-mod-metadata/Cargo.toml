@@ -1,0 +1,15 @@
+[package]
+name = "ferrite-mod-metadata"
+description = "Read the metadata files inside mod jars: mod ids, versions, provided ids, required mods and nested jars."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-profile.workspace = true
+ferrite-mod-version.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }

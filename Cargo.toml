@@ -49,6 +49,7 @@ ferrite-modrinth = { path = "crates/ferrite-modrinth" }
 ferrite-curseforge = { path = "crates/ferrite-curseforge" }
 ferrite-mods = { path = "crates/ferrite-mods" }
 ferrite-mod-version = { path = "crates/ferrite-mod-version" }
+ferrite-mod-metadata = { path = "crates/ferrite-mod-metadata" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,432 @@
+//! The metadata a mod jar carries about itself.
+//!
+//! A loader reads one file from each mod jar to learn which mods it
+//! contains and which other mods they need:
+//!
+//! - Fabric: `fabric.mod.json` (`id`, `version`, `provides`, `depends`,
+//!   and `jars` for jars nested inside it).
+//! - NeoForge: `META-INF/neoforge.mods.toml` (Minecraft 1.20.5 and later)
+//!   or `META-INF/mods.toml` (older, the Forge format), with nested jars
+//!   listed in `META-INF/jarjar/metadata.json`.
+//!
+//! This crate parses those files from bytes; reading them out of jars is
+//! `ferrite-mod-scan`'s job. It does no I/O.
+
+use std::collections::BTreeMap;
+
+pub use ferrite_mod_version::VersionRange;
+pub use ferrite_profile::ModLoader;
+use serde::Deserialize;
+
+pub const FABRIC_MOD_JSON: &str = "fabric.mod.json";
+pub const NEOFORGE_MODS_TOML: &str = "META-INF/neoforge.mods.toml";
+pub const FORGE_MODS_TOML: &str = "META-INF/mods.toml";
+pub const JARJAR_METADATA: &str = "META-INF/jarjar/metadata.json";
+pub const MANIFEST: &str = "META-INF/MANIFEST.MF";
+
+/// The metadata files `loader` reads, most preferred first. A jar is read
+/// through the first of these it contains.
+pub fn metadata_files(loader: ModLoader) -> &'static [&'static str] {
+    match loader {
+        ModLoader::Fabric => &[FABRIC_MOD_JSON],
+        ModLoader::NeoForge => &[NEOFORGE_MODS_TOML, FORGE_MODS_TOML],
+    }
+}
+
+/// Mod ids the loader itself provides, which mods may depend on without
+/// any jar providing them.
+pub fn builtin_ids(loader: ModLoader) -> &'static [&'static str] {
+    match loader {
+        ModLoader::Fabric => &[
+            "minecraft",
+            "java",
+            "fabricloader",
+            "fabric-loader",
+            "mixinextras",
+        ],
+        ModLoader::NeoForge => &[
+            "minecraft",
+            "java",
+            "neoforge",
+            "forge",
+            "fml",
+            "javafml",
+            "lowcodefml",
+            "mixinextras",
+        ],
+    }
+}
+
+/// Whether `id` looks like a mod id: 1 to 64 characters of lowercase
+/// ASCII letters, digits, `-`, `_` and `.`. Ids are used to look mods up
+/// on mod services, so anything else is ignored.
+pub fn is_valid_mod_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        })
+}
+
+/// One mod declared by a jar.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModEntry {
+    pub id: String,
+    /// `None` when the file does not say or uses a placeholder that could
+    /// not be filled in.
+    pub version: Option<String>,
+    pub name: Option<String>,
+    /// Other ids this mod also counts as (Fabric `provides`).
+    pub provides: Vec<String>,
+}
+
+impl ModEntry {
+    /// The mod's own id and the ids it provides.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.id.as_str()).chain(self.provides.iter().map(String::as_str))
+    }
+}
+
+/// A mod that has to be present for another one to load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Requirement {
+    /// Mod id of the needed mod.
+    pub id: String,
+    pub range: VersionRange,
+    /// Mod id of the mod that needs it.
+    pub by: String,
+}
+
+/// What one metadata file says.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct JarMetadata {
+    pub mods: Vec<ModEntry>,
+    pub requires: Vec<Requirement>,
+    /// Entry names of jars nested inside this one.
+    pub nested: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MetadataError {
+    #[error("invalid {file}: {message}")]
+    Invalid { file: &'static str, message: String },
+}
+
+fn invalid(file: &'static str) -> impl FnOnce(String) -> MetadataError {
+    move |message| MetadataError::Invalid { file, message }
+}
+
+// ---- Fabric ------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct FabricModJson {
+    id: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    provides: Vec<String>,
+    #[serde(default)]
+    depends: BTreeMap<String, OneOrMany>,
+    #[serde(default)]
+    jars: Vec<FabricJar>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Deserialize)]
+struct FabricJar {
+    file: String,
+}
+
+/// Parse `fabric.mod.json`.
+pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
+    // Some files start with a byte order mark.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let raw: FabricModJson =
+        serde_json::from_slice(bytes).map_err(|e| invalid(FABRIC_MOD_JSON)(e.to_string()))?;
+    let id = raw.id.trim().to_owned();
+    if !is_valid_mod_id(&id) {
+        return Err(invalid(FABRIC_MOD_JSON)(format!("bad mod id {id:?}")));
+    }
+    let requires = raw
+        .depends
+        .into_iter()
+        .filter(|(dep, _)| is_valid_mod_id(dep))
+        .map(|(dep, range)| Requirement {
+            id: dep,
+            range: VersionRange::Fabric(match range {
+                OneOrMany::One(s) => vec![s],
+                OneOrMany::Many(v) => v,
+            }),
+            by: id.clone(),
+        })
+        .collect();
+    Ok(JarMetadata {
+        mods: vec![ModEntry {
+            version: raw.version.filter(|v| !v.contains("${")),
+            name: raw.name,
+            provides: raw
+                .provides
+                .into_iter()
+                .filter(|p| is_valid_mod_id(p))
+                .collect(),
+            id,
+        }],
+        requires,
+        nested: raw.jars.into_iter().map(|j| j.file).collect(),
+    })
+}
+
+// ---- NeoForge / Forge ----------------------------------------------------
+
+#[derive(Deserialize)]
+struct ModsToml {
+    #[serde(default)]
+    mods: Vec<TomlMod>,
+    #[serde(default)]
+    dependencies: BTreeMap<String, Vec<TomlDependency>>,
+}
+
+#[derive(Deserialize)]
+struct TomlMod {
+    #[serde(rename = "modId")]
+    mod_id: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default, rename = "displayName")]
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TomlDependency {
+    #[serde(rename = "modId")]
+    mod_id: String,
+    /// NeoForge: `required`, `optional`, `incompatible`, `discouraged`.
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+    /// Forge and NeoForge before 1.20.5.
+    #[serde(default)]
+    mandatory: Option<bool>,
+    #[serde(default, rename = "versionRange")]
+    version_range: Option<String>,
+    /// `BOTH`, `CLIENT` or `SERVER`.
+    #[serde(default)]
+    side: Option<String>,
+}
+
+impl TomlDependency {
+    fn required_on_client(&self) -> bool {
+        let required = match (&self.kind, self.mandatory) {
+            (Some(kind), _) => kind.eq_ignore_ascii_case("required"),
+            (None, Some(mandatory)) => mandatory,
+            // NeoForge's default type is "required".
+            (None, None) => true,
+        };
+        required
+            && !self
+                .side
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case("server"))
+    }
+}
+
+/// Parse `neoforge.mods.toml` or `mods.toml`. `jar_version` replaces the
+/// `${file.jarVersion}` placeholder (it comes from `Implementation-Version`
+/// in the jar's manifest).
+pub fn parse_mods_toml(
+    text: &str,
+    jar_version: Option<&str>,
+) -> Result<JarMetadata, MetadataError> {
+    const FILE: &str = "mods.toml";
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let raw: ModsToml = toml::from_str(text).map_err(|e| invalid(FILE)(e.to_string()))?;
+    let mut out = JarMetadata::default();
+    for m in raw.mods {
+        let id = m.mod_id.trim().to_owned();
+        if !is_valid_mod_id(&id) {
+            continue;
+        }
+        let version = match m.version.as_deref().map(str::trim) {
+            Some("${file.jarVersion}") => jar_version.map(str::to_owned),
+            Some(v) if !v.contains("${") => Some(v.to_owned()),
+            _ => None,
+        };
+        out.mods.push(ModEntry {
+            id,
+            version,
+            name: m.display_name,
+            provides: Vec::new(),
+        });
+    }
+    if out.mods.is_empty() {
+        return Err(invalid(FILE)("no [[mods]] entry with a valid modId".into()));
+    }
+    for (owner, deps) in raw.dependencies {
+        if !out.mods.iter().any(|m| m.id == owner) {
+            continue;
+        }
+        for d in deps {
+            let id = d.mod_id.trim().to_owned();
+            if !is_valid_mod_id(&id) || !d.required_on_client() {
+                continue;
+            }
+            out.requires.push(Requirement {
+                id,
+                range: d
+                    .version_range
+                    .map(VersionRange::Maven)
+                    .unwrap_or(VersionRange::Any),
+                by: owner.clone(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct JarJar {
+    #[serde(default)]
+    jars: Vec<JarJarEntry>,
+}
+
+#[derive(Deserialize)]
+struct JarJarEntry {
+    path: String,
+}
+
+/// Entry names of the jars listed in `META-INF/jarjar/metadata.json`.
+pub fn parse_jarjar(bytes: &[u8]) -> Result<Vec<String>, MetadataError> {
+    let raw: JarJar =
+        serde_json::from_slice(bytes).map_err(|e| invalid(JARJAR_METADATA)(e.to_string()))?;
+    Ok(raw.jars.into_iter().map(|j| j.path).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_fabric_mod_json() {
+        let json = br#"{
+            "schemaVersion": 1, "id": "modmenu", "version": "11.0.3", "name": "Mod Menu",
+            "provides": ["menu"],
+            "depends": {"fabricloader": ">=0.15", "fabric-api": "*",
+                        "minecraft": ["1.21", "1.21.1"], "Bad Id": "*"},
+            "recommends": {"other": "*"},
+            "jars": [{"file": "META-INF/jars/placeholder-api.jar"}]
+        }"#;
+        let m = parse_fabric(json).unwrap();
+        assert_eq!(m.mods[0].id, "modmenu");
+        assert_eq!(m.mods[0].version.as_deref(), Some("11.0.3"));
+        assert_eq!(m.mods[0].ids().collect::<Vec<_>>(), ["modmenu", "menu"]);
+        let ids: Vec<_> = m.requires.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["fabric-api", "fabricloader", "minecraft"]);
+        assert_eq!(m.requires[1].range.matches("0.16.0"), Some(true));
+        assert_eq!(m.requires[2].range.matches("1.21.1"), Some(true));
+        assert!(m.requires.iter().all(|r| r.by == "modmenu"));
+        assert_eq!(m.nested, ["META-INF/jars/placeholder-api.jar"]);
+    }
+
+    #[test]
+    fn fabric_placeholder_version_and_bad_id() {
+        let m = parse_fabric(b"\xEF\xBB\xBF{\"id\":\"x\",\"version\":\"${version}\"}").unwrap();
+        assert_eq!(m.mods[0].version, None);
+        assert!(parse_fabric(br#"{"id":"Not Valid"}"#).is_err());
+        assert!(parse_fabric(b"not json").is_err());
+    }
+
+    #[test]
+    fn reads_neoforge_mods_toml() {
+        let toml = r#"
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="jei"
+version="${file.jarVersion}"
+displayName="Just Enough Items"
+
+[[dependencies.jei]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,)"
+side="BOTH"
+
+[[dependencies.jei]]
+modId="mezz_config"
+type="required"
+versionRange="[3.0,)"
+
+[[dependencies.jei]]
+modId="optional_thing"
+type="optional"
+
+[[dependencies.jei]]
+modId="server_only"
+type="required"
+side="SERVER"
+
+[[dependencies.other]]
+modId="ignored"
+"#;
+        let m = parse_mods_toml(toml, Some("19.21.0.247")).unwrap();
+        assert_eq!(m.mods[0].id, "jei");
+        assert_eq!(m.mods[0].version.as_deref(), Some("19.21.0.247"));
+        assert_eq!(m.mods[0].name.as_deref(), Some("Just Enough Items"));
+        let ids: Vec<_> = m.requires.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["neoforge", "mezz_config"]);
+        assert_eq!(m.requires[1].range.matches("2.9"), Some(false));
+    }
+
+    #[test]
+    fn reads_forge_style_mandatory_flags() {
+        let toml = r#"
+modLoader="javafml"
+loaderVersion="[47,)"
+[[mods]]
+modId="a"
+version="1.0"
+[[dependencies.a]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+[[dependencies.a]]
+    modId="b"
+    mandatory=false
+[[dependencies.a]]
+    modId="c"
+"#;
+        let m = parse_mods_toml(toml, None).unwrap();
+        let ids: Vec<_> = m.requires.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["forge", "c"]);
+        assert!(parse_mods_toml("modLoader=\"javafml\"", None).is_err());
+        assert!(parse_mods_toml("[[mods]]\nmodId=", None).is_err());
+    }
+
+    #[test]
+    fn reads_jarjar_metadata() {
+        let json = br#"{"jars":[{"identifier":{"group":"x","artifact":"y"},
+            "version":{"range":"[1,)","artifactVersion":"1.2"},
+            "path":"META-INF/jarjar/y-1.2.jar","isObfuscated":false}]}"#;
+        assert_eq!(parse_jarjar(json).unwrap(), ["META-INF/jarjar/y-1.2.jar"]);
+    }
+
+    #[test]
+    fn mod_ids() {
+        assert!(is_valid_mod_id("fabric-api"));
+        assert!(is_valid_mod_id("mezz_config"));
+        assert!(!is_valid_mod_id("Fabric"));
+        assert!(!is_valid_mod_id("a/b"));
+        assert!(!is_valid_mod_id(""));
+        assert!(builtin_ids(ModLoader::Fabric).contains(&"fabricloader"));
+        assert_eq!(metadata_files(ModLoader::NeoForge)[0], NEOFORGE_MODS_TOML);
+    }
+}
