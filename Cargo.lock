@@ -623,6 +623,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-mod"
+version = "0.1.0"
+dependencies = [
+ "ferrite-profile",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-neoforge"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,13 @@
+[package]
+name = "ferrite-mod"
+description = "Mod data model shared by mod sources: projects, versions, files, dependencies and the installed-mods record."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-profile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
