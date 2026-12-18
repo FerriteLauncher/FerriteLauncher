@@ -407,6 +407,7 @@ impl Launcher {
             args: args.to_vec(),
             working_dir: self.game_dir(),
             env: Vec::new(),
+            clear_env: false,
         })
     }
 

@@ -16,6 +16,8 @@ pub enum ProcessError {
     },
     #[error("failed to wait for the game process")]
     Wait(#[source] std::io::Error),
+    #[error("confining the game process is not supported on this OS")]
+    ConfineUnsupported,
     #[error("working directory {path} could not be created")]
     WorkingDir {
         path: PathBuf,
@@ -31,6 +33,18 @@ pub struct LaunchSpec {
     pub working_dir: PathBuf,
     /// Extra environment variables.
     pub env: Vec<(String, String)>,
+    /// Start from an empty environment instead of the launcher's, so the
+    /// game sees only `env`.
+    pub clear_env: bool,
+}
+
+/// Restrictions the game process puts on itself right before the game
+/// starts (for example a sandbox).
+pub trait Confine: Send + Sync {
+    /// Called in the child process between `fork` and `exec` on Unix.
+    /// It must only make async-signal-safe calls: no allocation, no
+    /// locks.
+    fn enter(&self) -> std::io::Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +88,16 @@ impl GameProcess {
 /// Start the process. Each output line is passed to `on_line` from a
 /// background thread.
 pub fn spawn(spec: &LaunchSpec, on_line: Arc<LineHandler>) -> Result<GameProcess, ProcessError> {
+    spawn_confined(spec, on_line, None)
+}
+
+/// Like [`spawn`], with `confine` entered by the child process before it
+/// executes the program.
+pub fn spawn_confined(
+    spec: &LaunchSpec,
+    on_line: Arc<LineHandler>,
+    confine: Option<Arc<dyn Confine>>,
+) -> Result<GameProcess, ProcessError> {
     std::fs::create_dir_all(&spec.working_dir).map_err(|source| ProcessError::WorkingDir {
         path: spec.working_dir.clone(),
         source,
@@ -84,8 +108,14 @@ pub fn spawn(spec: &LaunchSpec, on_line: Arc<LineHandler>) -> Result<GameProcess
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if spec.clear_env {
+        cmd.env_clear();
+    }
     for (k, v) in &spec.env {
         cmd.env(k, v);
+    }
+    if let Some(confine) = confine {
+        add_confinement(&mut cmd, confine)?;
     }
     let mut child = cmd.spawn().map_err(|source| ProcessError::Spawn {
         program: spec.program.clone(),
@@ -100,6 +130,21 @@ pub fn spawn(spec: &LaunchSpec, on_line: Arc<LineHandler>) -> Result<GameProcess
         readers.push(forward(err, Stream::Stderr, on_line));
     }
     Ok(GameProcess { child, readers })
+}
+
+#[cfg(unix)]
+fn add_confinement(cmd: &mut Command, confine: Arc<dyn Confine>) -> Result<(), ProcessError> {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `Confine::enter` is documented to be async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || confine.enter());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn add_confinement(_cmd: &mut Command, _confine: Arc<dyn Confine>) -> Result<(), ProcessError> {
+    Err(ProcessError::ConfineUnsupported)
 }
 
 fn forward(
@@ -139,6 +184,7 @@ mod tests {
             args: vec!["-c".into(), "echo out; echo err >&2; pwd; exit 3".into()],
             working_dir: dir.clone(),
             env: vec![],
+            clear_env: false,
         };
         let p = spawn(
             &spec,
@@ -165,10 +211,52 @@ mod tests {
             args: vec![],
             working_dir: std::env::temp_dir(),
             env: vec![],
+            clear_env: false,
         };
         assert!(matches!(
             spawn(&spec, Arc::new(|_, _| {})),
             Err(ProcessError::Spawn { .. })
         ));
+    }
+
+    #[test]
+    fn clean_environment_and_confinement() {
+        struct Marker;
+        impl Confine for Marker {
+            fn enter(&self) -> std::io::Result<()> {
+                // Runs in the child: fail with a recognisable error.
+                Err(std::io::Error::from_raw_os_error(1))
+            }
+        }
+
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        // SAFETY: tests in this module do not read this variable concurrently.
+        unsafe { std::env::set_var("FERRITE_PROCESS_TEST_SECRET", "1") };
+        let spec = LaunchSpec {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                "echo \"[$FERRITE_PROCESS_TEST_SECRET][$KEPT]\"".into(),
+            ],
+            working_dir: std::env::temp_dir(),
+            env: vec![("KEPT".into(), "yes".into())],
+            clear_env: true,
+        };
+        let p = spawn(
+            &spec,
+            Arc::new(move |_, l| sink.lock().unwrap().push(l.to_owned())),
+        )
+        .unwrap();
+        p.wait().unwrap();
+        assert_eq!(*lines.lock().unwrap(), vec!["[][yes]".to_owned()]);
+
+        let err = spawn_confined(&spec, Arc::new(|_, _| {}), Some(Arc::new(Marker)));
+        match err {
+            Err(ProcessError::Spawn { source, .. }) => {
+                assert_eq!(source.raw_os_error(), Some(1))
+            }
+            _ => panic!("confinement error was not reported"),
+        }
     }
 }
