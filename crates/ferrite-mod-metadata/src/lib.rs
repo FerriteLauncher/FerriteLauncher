@@ -4,6 +4,7 @@
 //! contains and which other mods they need:
 //!
 //! - Fabric: `fabric.mod.json` (`id`, `version`, `provides`, `depends`,
+//!   `recommends`, `suggests`, `breaks`, `conflicts`,
 //!   and `jars` for jars nested inside it).
 //! - NeoForge: `META-INF/neoforge.mods.toml` (Minecraft 1.20.5 and later)
 //!   or `META-INF/mods.toml` (older, the Forge format), with nested jars
@@ -97,14 +98,97 @@ pub struct Requirement {
     pub by: String,
 }
 
+/// How a mod relates to another mod id it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RelationKind {
+    /// Must be present in the range (Fabric `depends`, NeoForge
+    /// `required`, Forge `mandatory=true`).
+    Required,
+    /// Should be present (Fabric `recommends`); the loader only warns.
+    Recommended,
+    /// May be present (Fabric `suggests`, NeoForge `optional`, Forge
+    /// `mandatory=false`). NeoForge still refuses an optional mod that is
+    /// present at a version outside the range.
+    Optional,
+    /// Must not be present in the range (Fabric `breaks`, NeoForge
+    /// `incompatible`); the loader refuses to start.
+    Breaks,
+    /// Should not be present in the range (Fabric `conflicts`, NeoForge
+    /// `discouraged`); the loader only warns.
+    Conflicts,
+}
+
+impl RelationKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            RelationKind::Required => "required",
+            RelationKind::Recommended => "recommended",
+            RelationKind::Optional => "optional",
+            RelationKind::Breaks => "incompatible",
+            RelationKind::Conflicts => "discouraged",
+        }
+    }
+}
+
+/// Something a mod declares about another mod id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Relation {
+    pub kind: RelationKind,
+    /// Mod id of the other mod.
+    pub id: String,
+    pub range: VersionRange,
+    /// Mod id of the mod that declares it.
+    pub by: String,
+}
+
+/// The language loader a `mods.toml` asks for (`modLoader` and
+/// `loaderVersion`, for example `javafml` and `[4,)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageLoader {
+    pub name: String,
+    pub range: VersionRange,
+}
+
 /// What one metadata file says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct JarMetadata {
     pub mods: Vec<ModEntry>,
+    /// The required relations, the ones the install planner acts on.
     pub requires: Vec<Requirement>,
+    /// Every relation the file declares that matters on the client,
+    /// required ones included.
+    pub relations: Vec<Relation>,
+    /// The language loader (NeoForge and Forge only).
+    pub language: Option<LanguageLoader>,
     /// Entry names of jars nested inside this one.
     pub nested: Vec<String>,
 }
+
+impl JarMetadata {
+    /// The required relations as [`Requirement`]s.
+    fn fill_requires(&mut self) {
+        self.requires = self
+            .relations
+            .iter()
+            .filter(|r| r.kind == RelationKind::Required)
+            .map(|r| Requirement {
+                id: r.id.clone(),
+                range: r.range.clone(),
+                by: r.by.clone(),
+            })
+            .collect();
+    }
+}
+
+/// Metadata files of every loader the launcher knows, with the loader's
+/// name. Used to tell why a jar is not a mod for the profile's loader.
+pub const LOADER_FILES: &[(&str, &str)] = &[
+    (FABRIC_MOD_JSON, "Fabric"),
+    ("quilt.mod.json", "Quilt"),
+    (NEOFORGE_MODS_TOML, "NeoForge"),
+    (FORGE_MODS_TOML, "Forge"),
+    ("mcmod.info", "Forge (before 1.13)"),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum MetadataError {
@@ -129,6 +213,14 @@ struct FabricModJson {
     provides: Vec<String>,
     #[serde(default)]
     depends: BTreeMap<String, OneOrMany>,
+    #[serde(default)]
+    recommends: BTreeMap<String, OneOrMany>,
+    #[serde(default)]
+    suggests: BTreeMap<String, OneOrMany>,
+    #[serde(default)]
+    breaks: BTreeMap<String, OneOrMany>,
+    #[serde(default)]
+    conflicts: BTreeMap<String, OneOrMany>,
     #[serde(default)]
     jars: Vec<FabricJar>,
 }
@@ -155,20 +247,27 @@ pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
     if !is_valid_mod_id(&id) {
         return Err(invalid(FABRIC_MOD_JSON)(format!("bad mod id {id:?}")));
     }
-    let requires = raw
-        .depends
-        .into_iter()
-        .filter(|(dep, _)| is_valid_mod_id(dep))
-        .map(|(dep, range)| Requirement {
-            id: dep,
-            range: VersionRange::Fabric(match range {
-                OneOrMany::One(s) => vec![s],
-                OneOrMany::Many(v) => v,
-            }),
-            by: id.clone(),
-        })
-        .collect();
-    Ok(JarMetadata {
+    let mut relations = Vec::new();
+    for (kind, map) in [
+        (RelationKind::Required, raw.depends),
+        (RelationKind::Recommended, raw.recommends),
+        (RelationKind::Optional, raw.suggests),
+        (RelationKind::Breaks, raw.breaks),
+        (RelationKind::Conflicts, raw.conflicts),
+    ] {
+        relations.extend(map.into_iter().filter(|(dep, _)| is_valid_mod_id(dep)).map(
+            |(dep, range)| Relation {
+                kind,
+                id: dep,
+                range: VersionRange::Fabric(match range {
+                    OneOrMany::One(s) => vec![s],
+                    OneOrMany::Many(v) => v,
+                }),
+                by: id.clone(),
+            },
+        ));
+    }
+    let mut out = JarMetadata {
         mods: vec![ModEntry {
             version: raw.version.filter(|v| !v.contains("${")),
             name: raw.name,
@@ -179,15 +278,23 @@ pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
                 .collect(),
             id,
         }],
-        requires,
+        requires: Vec::new(),
+        relations,
+        language: None,
         nested: raw.jars.into_iter().map(|j| j.file).collect(),
-    })
+    };
+    out.fill_requires();
+    Ok(out)
 }
 
 // ---- NeoForge / Forge ----------------------------------------------------
 
 #[derive(Deserialize)]
 struct ModsToml {
+    #[serde(default, rename = "modLoader")]
+    mod_loader: Option<String>,
+    #[serde(default, rename = "loaderVersion")]
+    loader_version: Option<String>,
     #[serde(default)]
     mods: Vec<TomlMod>,
     #[serde(default)]
@@ -222,18 +329,29 @@ struct TomlDependency {
 }
 
 impl TomlDependency {
-    fn required_on_client(&self) -> bool {
-        let required = match (&self.kind, self.mandatory) {
-            (Some(kind), _) => kind.eq_ignore_ascii_case("required"),
-            (None, Some(mandatory)) => mandatory,
+    /// The relation on the client, or `None` for a server-only entry or
+    /// an unknown type.
+    fn client_kind(&self) -> Option<RelationKind> {
+        if self
+            .side
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("server"))
+        {
+            return None;
+        }
+        match (&self.kind, self.mandatory) {
+            (Some(kind), _) => match kind.to_ascii_lowercase().as_str() {
+                "required" => Some(RelationKind::Required),
+                "optional" => Some(RelationKind::Optional),
+                "incompatible" => Some(RelationKind::Breaks),
+                "discouraged" => Some(RelationKind::Conflicts),
+                _ => None,
+            },
+            (None, Some(true)) => Some(RelationKind::Required),
+            (None, Some(false)) => Some(RelationKind::Optional),
             // NeoForge's default type is "required".
-            (None, None) => true,
-        };
-        required
-            && !self
-                .side
-                .as_deref()
-                .is_some_and(|s| s.eq_ignore_ascii_case("server"))
+            (None, None) => Some(RelationKind::Required),
+        }
     }
 }
 
@@ -247,7 +365,16 @@ pub fn parse_mods_toml(
     const FILE: &str = "mods.toml";
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let raw: ModsToml = toml::from_str(text).map_err(|e| invalid(FILE)(e.to_string()))?;
-    let mut out = JarMetadata::default();
+    let mut out = JarMetadata {
+        language: raw.mod_loader.map(|name| LanguageLoader {
+            name: name.trim().to_owned(),
+            range: raw
+                .loader_version
+                .map(VersionRange::Maven)
+                .unwrap_or(VersionRange::Any),
+        }),
+        ..JarMetadata::default()
+    };
     for m in raw.mods {
         let id = m.mod_id.trim().to_owned();
         if !is_valid_mod_id(&id) {
@@ -274,10 +401,14 @@ pub fn parse_mods_toml(
         }
         for d in deps {
             let id = d.mod_id.trim().to_owned();
-            if !is_valid_mod_id(&id) || !d.required_on_client() {
+            let Some(kind) = d.client_kind() else {
+                continue;
+            };
+            if !is_valid_mod_id(&id) {
                 continue;
             }
-            out.requires.push(Requirement {
+            out.relations.push(Relation {
+                kind,
                 id,
                 range: d
                     .version_range
@@ -287,6 +418,7 @@ pub fn parse_mods_toml(
             });
         }
     }
+    out.fill_requires();
     Ok(out)
 }
 
@@ -409,6 +541,74 @@ version="1.0"
         assert_eq!(ids, ["forge", "c"]);
         assert!(parse_mods_toml("modLoader=\"javafml\"", None).is_err());
         assert!(parse_mods_toml("[[mods]]\nmodId=", None).is_err());
+    }
+
+    #[test]
+    fn reads_every_fabric_relation() {
+        let json = br#"{"id":"a","version":"1",
+            "depends":{"b":">=1"},"recommends":{"c":"*"},"suggests":{"d":"*"},
+            "breaks":{"e":"<2"},"conflicts":{"f":"*"}}"#;
+        let m = parse_fabric(json).unwrap();
+        let kinds: Vec<_> = m
+            .relations
+            .iter()
+            .map(|r| (r.id.as_str(), r.kind))
+            .collect();
+        use RelationKind::*;
+        assert_eq!(
+            kinds,
+            [
+                ("b", Required),
+                ("c", Recommended),
+                ("d", Optional),
+                ("e", Breaks),
+                ("f", Conflicts)
+            ]
+        );
+        assert_eq!(m.requires.len(), 1);
+        assert_eq!(m.language, None);
+    }
+
+    #[test]
+    fn reads_every_neoforge_relation_and_the_language_loader() {
+        let toml = r#"
+modLoader="javafml"
+loaderVersion="[4,)"
+[[mods]]
+modId="a"
+version="1.0"
+[[dependencies.a]]
+modId="b"
+type="optional"
+versionRange="[2,)"
+[[dependencies.a]]
+modId="c"
+type="incompatible"
+[[dependencies.a]]
+modId="d"
+type="discouraged"
+versionRange="(,1)"
+[[dependencies.a]]
+modId="e"
+type="incompatible"
+side="SERVER"
+[[dependencies.a]]
+modId="f"
+type="something-new"
+"#;
+        let m = parse_mods_toml(toml, None).unwrap();
+        use RelationKind::*;
+        let kinds: Vec<_> = m
+            .relations
+            .iter()
+            .map(|r| (r.id.as_str(), r.kind))
+            .collect();
+        assert_eq!(kinds, [("b", Optional), ("c", Breaks), ("d", Conflicts)]);
+        assert!(m.requires.is_empty());
+        let lang = m.language.unwrap();
+        assert_eq!(lang.name, "javafml");
+        assert_eq!(lang.range.matches("4.0.39"), Some(true));
+        assert_eq!(lang.range.matches("3.0.0"), Some(false));
     }
 
     #[test]
