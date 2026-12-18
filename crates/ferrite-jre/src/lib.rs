@@ -19,7 +19,7 @@ use serde::Deserialize;
 /// Index of all runtimes, per platform and component.
 pub const RUNTIME_INDEX_URL: &str = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 
-const MARKER: &str = ".mcl-runtime";
+const MARKER: &str = ".ferrite-runtime";
 
 #[derive(Debug, thiserror::Error)]
 pub enum JreError {

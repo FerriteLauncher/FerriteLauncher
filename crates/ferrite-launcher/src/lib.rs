@@ -33,7 +33,7 @@ pub use ferrite_profile::{
 };
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 
-pub const LAUNCHER_NAME: &str = "modern-mc-launcher";
+pub const LAUNCHER_NAME: &str = "ferrite";
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, PartialEq, Eq)]

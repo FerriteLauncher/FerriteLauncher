@@ -345,7 +345,7 @@ fn copy_if_changed(from: &Path, to: &Path) -> Result<(), InstallError> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(io_err(parent))?;
     }
-    let tmp = to.with_extension("jar.mcl-part");
+    let tmp = to.with_extension("jar.ferrite-part");
     std::fs::copy(from, &tmp).map_err(io_err(from))?;
     std::fs::rename(&tmp, to).map_err(io_err(to))
 }

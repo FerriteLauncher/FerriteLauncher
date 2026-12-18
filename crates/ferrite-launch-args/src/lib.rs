@@ -362,7 +362,7 @@ mod tests {
             natives_dir: "/r/n".into(),
             libraries_dir: "/r/libraries".into(),
             classpath: vec!["/r/a.jar".into(), "/r/client.jar".into()],
-            launcher_name: "mcl".into(),
+            launcher_name: "ferrite".into(),
             launcher_version: "0.1".into(),
             resolution: None,
             demo: false,
@@ -459,7 +459,10 @@ mod tests {
         c.resolution = Some((800, 600));
         let a = build(&v, &c, &env(OsName::Linux)).unwrap();
         assert!(a.jvm.contains(&"-Djava.library.path=/r/n".to_owned()));
-        assert!(a.jvm.contains(&"-Dminecraft.launcher.brand=mcl".to_owned()));
+        assert!(
+            a.jvm
+                .contains(&"-Dminecraft.launcher.brand=ferrite".to_owned())
+        );
         assert_eq!(
             a.game,
             [

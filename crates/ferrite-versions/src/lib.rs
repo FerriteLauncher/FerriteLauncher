@@ -186,7 +186,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), VersionsError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(io_err)?;
     }
-    let tmp = path.with_extension("json.mcl-part");
+    let tmp = path.with_extension("json.ferrite-part");
     fs::write(&tmp, bytes).map_err(io_err)?;
     fs::rename(&tmp, path).map_err(io_err)
 }

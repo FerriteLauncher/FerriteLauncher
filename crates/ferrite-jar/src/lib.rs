@@ -95,7 +95,7 @@ impl Jar {
             fs::create_dir_all(parent).map_err(io_err(parent))?;
         }
         let mut tmp = dest.as_os_str().to_owned();
-        tmp.push(".mcl-part");
+        tmp.push(".ferrite-part");
         let tmp = PathBuf::from(tmp);
         fs::write(&tmp, bytes).map_err(io_err(&tmp))?;
         fs::rename(&tmp, dest).map_err(io_err(dest))

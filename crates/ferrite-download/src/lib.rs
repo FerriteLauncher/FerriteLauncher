@@ -364,7 +364,7 @@ impl Downloader {
 
 fn part_path(dest: &Path) -> PathBuf {
     let mut name = dest.file_name().unwrap_or_default().to_os_string();
-    name.push(".mcl-part");
+    name.push(".ferrite-part");
     dest.with_file_name(name)
 }
 

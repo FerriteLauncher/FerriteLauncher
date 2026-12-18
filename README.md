@@ -91,9 +91,9 @@ target/release/ferrite launch 1.21.1            # uses the selected account
 `login` prints a URL and a code. You open the URL in a browser, enter the
 code and sign in there; the launcher never sees your password.
 
-Data goes to the platform data directory (`~/.local/share/modern-mc-launcher`
-on Linux, `~/Library/Application Support/modern-mc-launcher` on macOS,
-`%APPDATA%\modern-mc-launcher` on Windows). Use `--root` or `FERRITE_ROOT` to
+Data goes to the platform data directory (`~/.local/share/ferrite`
+on Linux, `~/Library/Application Support/ferrite` on macOS,
+`%APPDATA%\ferrite` on Windows). Use `--root` or `FERRITE_ROOT` to
 change it. `--manifest-url`, `--assets-url` and `--runtime-index-url` (or the
 `FERRITE_*` environment variables) point the launcher at a mirror.
 
@@ -238,7 +238,7 @@ Functional limits:
   handled by the code but untested, and they may try to reach skin and
   sound servers that no longer exist.
 - The CLI has no cancel command; stopping it with Ctrl+C stops downloads
-  but may leave `*.mcl-part` files behind (they are replaced on the next
+  but may leave `*.ferrite-part` files behind (they are replaced on the next
   run).
 
 ### Stage 1b: mod loaders

@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 
 /// Name of the directory used under the platform data directory.
-pub const DEFAULT_DIR_NAME: &str = "modern-mc-launcher";
+pub const DEFAULT_DIR_NAME: &str = "ferrite";
 
 /// Shared directory layout rooted at a single directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,9 +40,9 @@ impl Layout {
 
     /// The default root for the current platform, if it can be determined.
     ///
-    /// * Linux: `$XDG_DATA_HOME/modern-mc-launcher` or `~/.local/share/modern-mc-launcher`
-    /// * macOS: `~/Library/Application Support/modern-mc-launcher`
-    /// * Windows: `%APPDATA%\modern-mc-launcher`
+    /// * Linux: `$XDG_DATA_HOME/ferrite` or `~/.local/share/ferrite`
+    /// * macOS: `~/Library/Application Support/ferrite`
+    /// * Windows: `%APPDATA%\ferrite`
     pub fn default_root() -> Option<PathBuf> {
         data_dir().map(|d| d.join(DEFAULT_DIR_NAME))
     }

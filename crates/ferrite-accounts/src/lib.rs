@@ -90,7 +90,7 @@ impl Accounts {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(io_err)?;
         }
-        let tmp = path.with_extension("json.mcl-part");
+        let tmp = path.with_extension("json.ferrite-part");
         let bytes = serde_json::to_vec_pretty(self).expect("serializable");
         write_private(&tmp, &bytes).map_err(io_err)?;
         fs::rename(&tmp, path).map_err(io_err)

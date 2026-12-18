@@ -84,7 +84,7 @@ pub fn plan_downloads(index: &AssetIndex, layout: &Layout, base_url: &str) -> Ve
         .values()
         .map(|object| {
             DownloadTask::new(
-                mcl_url(base_url, &object.relative_path()),
+                join_url(base_url, &object.relative_path()),
                 layout.asset_object(&object.hash),
             )
             .sha1(Some(object.hash.clone()))
@@ -93,7 +93,7 @@ pub fn plan_downloads(index: &AssetIndex, layout: &Layout, base_url: &str) -> Ve
         .collect()
 }
 
-fn mcl_url(base: &str, path: &str) -> String {
+fn join_url(base: &str, path: &str) -> String {
     if base.ends_with('/') {
         format!("{base}{path}")
     } else {
