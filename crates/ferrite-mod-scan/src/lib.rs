@@ -106,35 +106,24 @@ pub fn read_jar_bytes(
 
 /// The metadata of one jar (not following nested jars). `None` when it
 /// has no metadata file for `loader`.
+///
+/// On NeoForge a jar without a mods file can still carry mods through
+/// jar-in-jar (library jars such as `*-standalone.jar` do); it then
+/// counts as a jar with no own mods and the nested list only.
 fn metadata<R: Read + Seek>(
     jar: &mut Jar<R>,
     loader: ModLoader,
 ) -> Result<Option<JarMetadata>, ScanError> {
-    let Some(file) = metadata_files(loader)
+    let file = metadata_files(loader)
         .iter()
         .find(|f| jar.contains(f))
-        .copied()
-    else {
-        return Ok(None);
-    };
-    let bytes = jar.read_limited(file, MAX_METADATA_BYTES)?;
-    let meta_path = jar.path().join(file);
-    let err = |error| ScanError::Metadata {
-        path: meta_path,
-        error,
-    };
-    let mut meta = match loader {
-        ModLoader::Fabric => parse_fabric(&bytes).map_err(err)?,
-        ModLoader::NeoForge => {
-            let jar_version = jar
-                .read_limited(MANIFEST, MAX_METADATA_BYTES)
-                .ok()
-                .and_then(|m| {
-                    manifest_attribute(&String::from_utf8_lossy(&m), "Implementation-Version")
-                });
-            parse_mods_toml(&String::from_utf8_lossy(&bytes), jar_version.as_deref())
-                .map_err(err)?
+        .copied();
+    let mut meta = match file {
+        Some(file) => own_metadata(jar, loader, file)?,
+        None if loader == ModLoader::NeoForge && jar.contains(JARJAR_METADATA) => {
+            JarMetadata::default()
         }
+        None => return Ok(None),
     };
     if loader == ModLoader::NeoForge && jar.contains(JARJAR_METADATA) {
         if let Ok(nested) = jar
@@ -151,6 +140,32 @@ fn metadata<R: Read + Seek>(
         }
     }
     Ok(Some(meta))
+}
+
+/// Parse the jar's own mods file `file`.
+fn own_metadata<R: Read + Seek>(
+    jar: &mut Jar<R>,
+    loader: ModLoader,
+    file: &str,
+) -> Result<JarMetadata, ScanError> {
+    let bytes = jar.read_limited(file, MAX_METADATA_BYTES)?;
+    let meta_path = jar.path().join(file);
+    let err = |error| ScanError::Metadata {
+        path: meta_path,
+        error,
+    };
+    match loader {
+        ModLoader::Fabric => parse_fabric(&bytes).map_err(err),
+        ModLoader::NeoForge => {
+            let jar_version = jar
+                .read_limited(MANIFEST, MAX_METADATA_BYTES)
+                .ok()
+                .and_then(|m| {
+                    manifest_attribute(&String::from_utf8_lossy(&m), "Implementation-Version")
+                });
+            parse_mods_toml(&String::from_utf8_lossy(&bytes), jar_version.as_deref()).map_err(err)
+        }
+    }
 }
 
 fn read_into<R: Read + Seek>(
@@ -425,6 +440,39 @@ mod tests {
         );
         assert_eq!(jar.version_of("fabric-api-base"), Some(Some("0.4.42")));
         assert_eq!(jar.requires.len(), 3);
+    }
+
+    #[test]
+    fn reads_mods_bundled_in_a_neoforge_library_jar() {
+        // Like mezz_config's `*-standalone.jar`: no mods file of its own,
+        // the mod sits in a jar-in-jar.
+        let inner = zip_bytes(&[(
+            "META-INF/neoforge.mods.toml",
+            b"[[mods]]\nmodId=\"mezz_config\"\nversion=\"0.7.4\"\n",
+        )]);
+        let outer = zip_bytes(&[
+            (
+                "META-INF/MANIFEST.MF",
+                b"Manifest-Version: 1.0\r\nFMLModType: GAMELIBRARY\r\n\r\n",
+            ),
+            (
+                "META-INF/jarjar/metadata.json",
+                br#"{"jars":[{"path":"META-INF/jarjar/mezz_config.jar"}]}"#,
+            ),
+            ("META-INF/jarjar/mezz_config.jar", &inner),
+        ]);
+        let jar = read_jar_bytes(
+            "mezz_config-standalone.jar",
+            outer.clone(),
+            ModLoader::NeoForge,
+        )
+        .unwrap();
+        assert!(!jar.is_mod());
+        assert_eq!(jar.ids().collect::<Vec<_>>(), ["mezz_config"]);
+        assert_eq!(jar.version_of("mezz_config"), Some(Some("0.7.4")));
+        // Fabric has no jar-in-jar without fabric.mod.json.
+        let fabric_view = read_jar_bytes("x.jar", outer, ModLoader::Fabric).unwrap();
+        assert_eq!(fabric_view.ids().count(), 0);
     }
 
     #[test]
