@@ -1,8 +1,11 @@
 //! Reading jar files: listing and reading entries, extracting them, and
 //! reading `Main-Class` from `META-INF/MANIFEST.MF`.
+//!
+//! A jar is read from a file ([`Jar::open`]) or from memory
+//! ([`Jar::from_bytes`]), the latter for jars nested inside other jars.
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -19,14 +22,22 @@ pub enum JarError {
     MissingEntry { path: PathBuf, entry: String },
     #[error("{0} has no Main-Class in its manifest")]
     NoMainClass(PathBuf),
+    #[error("{path}: entry {entry} is larger than {limit} bytes")]
+    TooLarge {
+        path: PathBuf,
+        entry: String,
+        limit: u64,
+    },
 }
 
-pub struct Jar {
+/// An open jar. `R` is where its bytes come from: a [`File`] or, for a
+/// jar read from inside another jar, an in-memory buffer.
+pub struct Jar<R = File> {
     path: PathBuf,
-    zip: zip::ZipArchive<File>,
+    zip: zip::ZipArchive<R>,
 }
 
-impl Jar {
+impl Jar<File> {
     pub fn open(path: &Path) -> Result<Self, JarError> {
         let file = File::open(path).map_err(|source| JarError::Io {
             path: path.to_path_buf(),
@@ -41,7 +52,22 @@ impl Jar {
             zip,
         })
     }
+}
 
+impl Jar<Cursor<Vec<u8>>> {
+    /// A jar held in memory. `path` only names it in errors (for a nested
+    /// jar, something like `outer.jar!/META-INF/jars/inner.jar`).
+    pub fn from_bytes(path: impl Into<PathBuf>, bytes: Vec<u8>) -> Result<Self, JarError> {
+        let path = path.into();
+        let zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| JarError::Zip {
+            path: path.clone(),
+            message: e.to_string(),
+        })?;
+        Ok(Self { path, zip })
+    }
+}
+
+impl<R: Read + Seek> Jar<R> {
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -61,7 +87,14 @@ impl Jar {
 
     /// Read an entry fully.
     pub fn read(&mut self, entry: &str) -> Result<Vec<u8>, JarError> {
-        let mut file = match self.zip.by_name(entry) {
+        self.read_limited(entry, u64::MAX)
+    }
+
+    /// Read an entry fully, refusing entries that are larger than `limit`
+    /// bytes once decompressed. Use this for entries of untrusted jars,
+    /// whose stated size may be wrong: reading stops at `limit` either way.
+    pub fn read_limited(&mut self, entry: &str, limit: u64) -> Result<Vec<u8>, JarError> {
+        let file = match self.zip.by_name(entry) {
             Ok(f) => f,
             Err(zip::result::ZipError::FileNotFound) => {
                 return Err(JarError::MissingEntry {
@@ -76,11 +109,24 @@ impl Jar {
                 });
             }
         };
-        let mut buf = Vec::with_capacity(file.size() as usize);
-        file.read_to_end(&mut buf).map_err(|e| JarError::Zip {
+        let too_large = || JarError::TooLarge {
             path: self.path.clone(),
-            message: e.to_string(),
-        })?;
+            entry: entry.to_owned(),
+            limit,
+        };
+        if file.size() > limit {
+            return Err(too_large());
+        }
+        let mut buf = Vec::with_capacity(file.size().min(16 << 20) as usize);
+        file.take(limit.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|e| JarError::Zip {
+                path: self.path.clone(),
+                message: e.to_string(),
+            })?;
+        if buf.len() as u64 > limit {
+            return Err(too_large());
+        }
         Ok(buf)
     }
 
@@ -179,6 +225,27 @@ mod tests {
         j.extract("maven/a/b/1/b-1.jar", &out).unwrap();
         assert_eq!(fs::read(out).unwrap(), b"lib");
         assert!(matches!(j.main_class(), Err(JarError::NoMainClass(_))));
+    }
+
+    #[test]
+    fn reads_nested_jar_from_memory_with_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = jar(dir.path(), &[("fabric.mod.json", b"{\"id\":\"x\"}")]);
+        let inner_bytes = fs::read(&inner).unwrap();
+        let mut j = Jar::from_bytes("outer.jar!/inner.jar", inner_bytes).unwrap();
+        assert_eq!(j.path(), Path::new("outer.jar!/inner.jar"));
+        assert_eq!(
+            j.read_limited("fabric.mod.json", 64).unwrap(),
+            b"{\"id\":\"x\"}"
+        );
+        assert!(matches!(
+            j.read_limited("fabric.mod.json", 3),
+            Err(JarError::TooLarge { limit: 3, .. })
+        ));
+        assert!(matches!(
+            Jar::from_bytes("bad", b"not a zip".to_vec()),
+            Err(JarError::Zip { .. })
+        ));
     }
 
     #[test]

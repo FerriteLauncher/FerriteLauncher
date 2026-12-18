@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-jar"
-description = "Reading jar files: entries, extraction and the manifest's Main-Class."
+description = "Reading jar files (from disk or memory): entries, size-limited reads, extraction and the manifest's Main-Class."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
