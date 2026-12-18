@@ -16,8 +16,13 @@ pub enum JavaError {
         #[source]
         source: std::io::Error,
     },
-    #[error("could not read the Java version reported by {0}")]
-    UnknownVersion(PathBuf),
+    #[error("could not read the Java version reported by {path} ({status}){}", output_note(.output))]
+    UnknownVersion {
+        path: PathBuf,
+        status: std::process::ExitStatus,
+        /// The end of what the program printed, to show why it failed.
+        output: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +93,27 @@ pub fn parse_properties(output: &str) -> BTreeMap<String, String> {
     map
 }
 
+/// Lines of output kept for [`JavaError::UnknownVersion`].
+const OUTPUT_LINES: usize = 8;
+
+fn output_note(output: &str) -> String {
+    if output.is_empty() {
+        String::new()
+    } else {
+        format!("; it printed:\n{output}")
+    }
+}
+
+/// The last lines of `text`, without the JVM's note about
+/// `JAVA_TOOL_OPTIONS`, which says nothing about the failure.
+fn output_tail(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with("Picked up "))
+        .collect();
+    lines[lines.len().saturating_sub(OUTPUT_LINES)..].join("\n")
+}
+
 /// Run `java -XshowSettings:properties -version` and read the result.
 pub fn probe(executable: &Path) -> Result<JavaInstall, JavaError> {
     let output = Command::new(executable)
@@ -100,14 +126,21 @@ pub fn probe(executable: &Path) -> Result<JavaInstall, JavaError> {
         })?;
     // Settings and version go to stderr.
     let text = String::from_utf8_lossy(&output.stderr);
+    let unknown = || JavaError::UnknownVersion {
+        path: executable.to_path_buf(),
+        status: output.status,
+        output: output_tail(&format!(
+            "{}\n{text}",
+            String::from_utf8_lossy(&output.stdout)
+        )),
+    };
     let props = parse_properties(&text);
     let version = props
         .get("java.version")
         .cloned()
         .or_else(|| version_from_banner(&text))
-        .ok_or_else(|| JavaError::UnknownVersion(executable.to_path_buf()))?;
-    let major =
-        parse_major(&version).ok_or_else(|| JavaError::UnknownVersion(executable.to_path_buf()))?;
+        .ok_or_else(unknown)?;
+    let major = parse_major(&version).ok_or_else(unknown)?;
     Ok(JavaInstall {
         executable: executable.to_path_buf(),
         version,
@@ -306,5 +339,23 @@ mod tests {
             let j = probe(exe).unwrap();
             assert!(j.major >= 8);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_probe_reports_what_the_program_printed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("java");
+        std::fs::write(
+            &exe,
+            "#!/bin/sh\necho 'Picked up JAVA_TOOL_OPTIONS: -Dx' >&2\necho 'Error: Could not reserve enough space' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let err = probe(&exe).unwrap_err().to_string();
+        assert!(err.contains("Could not reserve enough space"), "{err}");
+        assert!(err.contains("exit status: 1"), "{err}");
+        assert!(!err.contains("Picked up"), "{err}");
     }
 }
