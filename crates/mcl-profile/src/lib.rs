@@ -1,0 +1,739 @@
+//! Launch profiles: a named set of launch settings (Minecraft version,
+//! mod loader, game directory, Java, memory, window size, extra
+//! arguments, account).
+//!
+//! This crate only holds the data model, its validation and the rules
+//! for editing it. It does no I/O: storing profiles is `mcl-profiles`'
+//! job and turning one into a launch is `mcl-launcher`'s. The types are
+//! plain data so a UI can bind form fields to them directly.
+//!
+//! A profile is stored as JSON. Fields this version does not know are
+//! kept in [`Profile::extra`] and written back unchanged, so a profile
+//! saved by a newer launcher is not damaged by an older one.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use mcl_paths::Layout;
+use serde::{Deserialize, Serialize};
+
+/// Version of the profile file format written by this crate.
+pub const SCHEMA_VERSION: u32 = 1;
+/// Longest allowed profile name, in characters.
+pub const MAX_NAME_LEN: usize = 64;
+/// Longest allowed profile id, in bytes.
+pub const MAX_ID_LEN: usize = 64;
+/// Smallest and largest accepted heap sizes, in MiB.
+pub const MEMORY_RANGE_MB: (u32, u32) = (128, 1024 * 1024);
+/// Largest accepted window width or height.
+pub const MAX_RESOLUTION: u32 = 16384;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProfileError {
+    #[error("profile name must not be empty")]
+    EmptyName,
+    #[error("profile name is longer than {MAX_NAME_LEN} characters")]
+    NameTooLong,
+    #[error("profile name must not contain control characters")]
+    NameControlChars,
+    #[error("invalid profile id {0:?} (use 1-{MAX_ID_LEN} of a-z, 0-9 and -)")]
+    InvalidId(String),
+    #[error("invalid Minecraft version {0:?}")]
+    InvalidVersion(String),
+    #[error("invalid mod loader version {0:?}")]
+    InvalidLoaderVersion(String),
+    #[error("a loader version needs a mod loader")]
+    LoaderVersionWithoutLoader,
+    #[error("{what} must be between {} and {} MiB", MEMORY_RANGE_MB.0, MEMORY_RANGE_MB.1)]
+    MemoryOutOfRange { what: &'static str },
+    #[error("minimum memory ({min} MiB) is larger than maximum memory ({max} MiB)")]
+    MemoryOrder { min: u32, max: u32 },
+    #[error("window size must be between 1 and {MAX_RESOLUTION} in each direction")]
+    InvalidResolution,
+    #[error("custom game directory must be an absolute path: {0}")]
+    RelativeGameDir(PathBuf),
+    #[error("Java path must not be empty")]
+    EmptyJavaPath,
+    #[error("account must not be empty")]
+    EmptyAccount,
+    #[error("profile file format {0} is newer than this launcher supports ({SCHEMA_VERSION})")]
+    UnsupportedSchema(u32),
+}
+
+/// Mod loaders a profile can use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModLoader {
+    Fabric,
+    NeoForge,
+}
+
+impl ModLoader {
+    pub const ALL: [ModLoader; 2] = [ModLoader::Fabric, ModLoader::NeoForge];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ModLoader::Fabric => "Fabric",
+            ModLoader::NeoForge => "NeoForge",
+        }
+    }
+
+    /// The lowercase key used in files and on the command line.
+    pub fn key(self) -> &'static str {
+        match self {
+            ModLoader::Fabric => "fabric",
+            ModLoader::NeoForge => "neoforge",
+        }
+    }
+}
+
+impl fmt::Display for ModLoader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for ModLoader {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        ModLoader::ALL
+            .into_iter()
+            .find(|l| l.key().eq_ignore_ascii_case(s))
+            .ok_or_else(|| format!("unknown mod loader {s:?} (expected fabric or neoforge)"))
+    }
+}
+
+/// The mod loader of a profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoaderSetting {
+    pub kind: ModLoader,
+    /// Pinned loader version; the newest stable one at launch time when
+    /// `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// Where the game keeps saves, options, mods and logs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum GameDir {
+    /// A directory of its own: `<root>/instances/<id>`.
+    #[default]
+    Instance,
+    /// The launcher-wide default game directory: `<root>/game`.
+    Shared,
+    /// A directory chosen by the user (absolute path).
+    Custom { path: PathBuf },
+}
+
+impl GameDir {
+    /// The directory a profile with id `id` uses.
+    pub fn resolve(&self, layout: &Layout, id: &str) -> PathBuf {
+        match self {
+            GameDir::Instance => layout.instance_dir(id),
+            GameDir::Shared => layout.default_game_dir(),
+            GameDir::Custom { path } => path.clone(),
+        }
+    }
+
+    /// Whether the directory belongs to the profile alone, so it may be
+    /// deleted together with the profile.
+    pub fn is_owned(&self) -> bool {
+        matches!(self, GameDir::Instance)
+    }
+}
+
+/// Which Java runs the game.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum JavaSetting {
+    /// Pick a runtime automatically (and download one if allowed).
+    #[default]
+    Auto,
+    /// Use this `java` executable.
+    Path { path: PathBuf },
+}
+
+/// Game window size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl fmt::Display for Resolution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}", self.width, self.height)
+    }
+}
+
+impl FromStr for Resolution {
+    type Err = String;
+
+    /// Parses `WIDTHxHEIGHT`, for example `1280x720`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let err = || format!("invalid window size {s:?} (expected WIDTHxHEIGHT, e.g. 1280x720)");
+        let (w, h) = s.split_once(['x', 'X']).ok_or_else(err)?;
+        Ok(Resolution {
+            width: w.trim().parse().map_err(|_| err())?,
+            height: h.trim().parse().map_err(|_| err())?,
+        })
+    }
+}
+
+fn default_schema() -> u32 {
+    SCHEMA_VERSION
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
+/// A named set of launch settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Profile {
+    /// File format version.
+    #[serde(default = "default_schema")]
+    pub schema: u32,
+    /// Stable identifier; also the file and instance directory name.
+    pub id: String,
+    /// Display name, unique among profiles (ignoring case).
+    pub name: String,
+    /// Minecraft version id, or `latest-release` / `latest-snapshot`.
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<LoaderSetting>,
+    #[serde(default)]
+    pub game_dir: GameDir,
+    #[serde(default)]
+    pub java: JavaSetting,
+    /// Allow downloading Mojang's Java runtime when none fits.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub download_java: bool,
+    /// Maximum heap in MiB (`-Xmx`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_memory_mb: Option<u32>,
+    /// Initial heap in MiB (`-Xms`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_memory_mb: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Resolution>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jvm_args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub game_args: Vec<String>,
+    /// Stored account (id or name) to play as; the selected account when
+    /// `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Unix time (seconds) the profile was created.
+    #[serde(default)]
+    pub created_at: u64,
+    /// Unix time (seconds) the profile was last launched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_played: Option<u64>,
+    /// Fields written by a newer launcher, kept as they are.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl Profile {
+    /// A profile with default settings for `version`.
+    pub fn new(id: impl Into<String>, name: impl Into<String>, version: impl Into<String>) -> Self {
+        Self {
+            schema: SCHEMA_VERSION,
+            id: id.into(),
+            name: name.into(),
+            version: version.into(),
+            loader: None,
+            game_dir: GameDir::default(),
+            java: JavaSetting::default(),
+            download_java: true,
+            max_memory_mb: None,
+            min_memory_mb: None,
+            resolution: None,
+            jvm_args: Vec::new(),
+            game_args: Vec::new(),
+            account: None,
+            created_at: 0,
+            last_played: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    /// Check every field. Stores refuse to save a profile that fails.
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        if self.schema > SCHEMA_VERSION {
+            return Err(ProfileError::UnsupportedSchema(self.schema));
+        }
+        if !is_valid_profile_id(&self.id) {
+            return Err(ProfileError::InvalidId(self.id.clone()));
+        }
+        validate_name(&self.name)?;
+        if !mcl_paths::is_valid_version_id(&self.version) {
+            return Err(ProfileError::InvalidVersion(self.version.clone()));
+        }
+        if let Some(LoaderSetting {
+            version: Some(v), ..
+        }) = &self.loader
+        {
+            if !mcl_paths::is_valid_version_id(v) {
+                return Err(ProfileError::InvalidLoaderVersion(v.clone()));
+            }
+        }
+        let in_range = |mb: u32| (MEMORY_RANGE_MB.0..=MEMORY_RANGE_MB.1).contains(&mb);
+        if self.max_memory_mb.is_some_and(|m| !in_range(m)) {
+            return Err(ProfileError::MemoryOutOfRange {
+                what: "maximum memory",
+            });
+        }
+        if self.min_memory_mb.is_some_and(|m| !in_range(m)) {
+            return Err(ProfileError::MemoryOutOfRange {
+                what: "minimum memory",
+            });
+        }
+        if let (Some(min), Some(max)) = (self.min_memory_mb, self.max_memory_mb) {
+            if min > max {
+                return Err(ProfileError::MemoryOrder { min, max });
+            }
+        }
+        if let Some(r) = self.resolution {
+            let ok = |v: u32| (1..=MAX_RESOLUTION).contains(&v);
+            if !ok(r.width) || !ok(r.height) {
+                return Err(ProfileError::InvalidResolution);
+            }
+        }
+        if let GameDir::Custom { path } = &self.game_dir {
+            if !path.is_absolute() {
+                return Err(ProfileError::RelativeGameDir(path.clone()));
+            }
+        }
+        if let JavaSetting::Path { path } = &self.java {
+            if path.as_os_str().is_empty() {
+                return Err(ProfileError::EmptyJavaPath);
+            }
+        }
+        if self.account.as_deref().is_some_and(|a| a.trim().is_empty()) {
+            return Err(ProfileError::EmptyAccount);
+        }
+        Ok(())
+    }
+
+    /// The game directory this profile uses.
+    pub fn game_dir_path(&self, layout: &Layout) -> PathBuf {
+        self.game_dir.resolve(layout, &self.id)
+    }
+
+    /// Whether the version that starts can change between launches,
+    /// because the Minecraft version is an alias or the loader version is
+    /// not pinned.
+    pub fn is_floating(&self) -> bool {
+        self.version.starts_with("latest-")
+            || self.loader.as_ref().is_some_and(|l| l.version.is_none())
+    }
+
+    /// A copy with a new id and name and no play history. The game
+    /// directory setting is kept, so a profile with its own directory
+    /// gets a new, empty one.
+    pub fn duplicate(&self, id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            created_at: 0,
+            last_played: None,
+            ..self.clone()
+        }
+    }
+
+    /// Short loader description, e.g. `Fabric 0.16.9` or `NeoForge (latest)`.
+    pub fn loader_label(&self) -> String {
+        match &self.loader {
+            None => "Vanilla".to_owned(),
+            Some(LoaderSetting {
+                kind,
+                version: Some(v),
+            }) => format!("{kind} {v}"),
+            Some(LoaderSetting {
+                kind,
+                version: None,
+            }) => format!("{kind} (latest)"),
+        }
+    }
+}
+
+/// Check a display name.
+pub fn validate_name(name: &str) -> Result<(), ProfileError> {
+    if name.trim().is_empty() {
+        return Err(ProfileError::EmptyName);
+    }
+    if name.chars().count() > MAX_NAME_LEN {
+        return Err(ProfileError::NameTooLong);
+    }
+    if name.chars().any(char::is_control) {
+        return Err(ProfileError::NameControlChars);
+    }
+    Ok(())
+}
+
+/// Whether `id` is usable as a profile id (and therefore as a file and
+/// directory name on every platform): 1 to [`MAX_ID_LEN`] characters of
+/// `a-z`, `0-9` and `-`, not starting or ending with `-`.
+pub fn is_valid_profile_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Turn a display name into an id: ASCII letters and digits are kept
+/// (lowercased), everything else becomes a single `-`. Names with no
+/// ASCII letters or digits (for example non-Latin names) give
+/// `profile`.
+pub fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.truncate(MAX_ID_LEN - 4);
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "profile".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// An id for `name` that `taken` reports as free: the slug, or the slug
+/// followed by `-2`, `-3`, ...
+pub fn unique_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = slugify(name);
+    if !taken(&base) {
+        return base;
+    }
+    (2u32..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|id| !taken(id))
+        .expect("an unused suffix exists")
+}
+
+/// A change to some settings of a profile. `None` leaves a field as it
+/// is; for optional settings `Some(None)` resets it to the default.
+///
+/// The edit is applied to a copy and validated before it replaces the
+/// profile, so a failed edit changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileEdit {
+    pub name: Option<String>,
+    pub version: Option<String>,
+    /// `Some(None)` removes the mod loader (vanilla).
+    pub loader: Option<Option<ModLoader>>,
+    /// `Some(None)` unpins the loader version (newest stable).
+    pub loader_version: Option<Option<String>>,
+    pub game_dir: Option<GameDir>,
+    pub java: Option<JavaSetting>,
+    pub download_java: Option<bool>,
+    pub max_memory_mb: Option<Option<u32>>,
+    pub min_memory_mb: Option<Option<u32>>,
+    pub resolution: Option<Option<Resolution>>,
+    pub jvm_args: Option<Vec<String>>,
+    pub game_args: Option<Vec<String>>,
+    pub account: Option<Option<String>>,
+}
+
+impl ProfileEdit {
+    pub fn is_empty(&self) -> bool {
+        *self == ProfileEdit::default()
+    }
+
+    /// Apply the edit. Switching to another mod loader drops the pinned
+    /// loader version unless the edit pins a new one.
+    pub fn apply(&self, profile: &mut Profile) -> Result<(), ProfileError> {
+        let mut p = profile.clone();
+        if let Some(name) = &self.name {
+            p.name = name.trim().to_owned();
+        }
+        if let Some(v) = &self.version {
+            p.version = v.clone();
+        }
+        if let Some(kind) = self.loader {
+            p.loader = match (kind, p.loader.take()) {
+                (None, _) => None,
+                (Some(kind), Some(old)) if old.kind == kind => Some(old),
+                (Some(kind), _) => Some(LoaderSetting {
+                    kind,
+                    version: None,
+                }),
+            };
+        }
+        if let Some(version) = &self.loader_version {
+            match (&mut p.loader, version) {
+                (Some(loader), v) => loader.version = v.clone(),
+                (None, Some(_)) => return Err(ProfileError::LoaderVersionWithoutLoader),
+                (None, None) => {}
+            }
+        }
+        if let Some(d) = &self.game_dir {
+            p.game_dir = d.clone();
+        }
+        if let Some(j) = &self.java {
+            p.java = j.clone();
+        }
+        if let Some(b) = self.download_java {
+            p.download_java = b;
+        }
+        if let Some(m) = self.max_memory_mb {
+            p.max_memory_mb = m;
+        }
+        if let Some(m) = self.min_memory_mb {
+            p.min_memory_mb = m;
+        }
+        if let Some(r) = self.resolution {
+            p.resolution = r;
+        }
+        if let Some(a) = &self.jvm_args {
+            p.jvm_args = a.clone();
+        }
+        if let Some(a) = &self.game_args {
+            p.game_args = a.clone();
+        }
+        if let Some(a) = &self.account {
+            p.account = a.clone();
+        }
+        p.validate()?;
+        *profile = p;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Profile {
+        let mut p = Profile::new("modded", "Modded", "1.21.1");
+        p.loader = Some(LoaderSetting {
+            kind: ModLoader::Fabric,
+            version: Some("0.16.9".into()),
+        });
+        p.max_memory_mb = Some(4096);
+        p.resolution = Some(Resolution {
+            width: 1280,
+            height: 720,
+        });
+        p
+    }
+
+    #[test]
+    fn json_round_trip_keeps_unknown_fields() {
+        let json = r#"{
+            "schema": 1, "id": "a", "name": "A", "version": "1.20.4",
+            "loader": {"kind": "neoforge"},
+            "game_dir": {"mode": "custom", "path": "/games/a"},
+            "java": {"mode": "path", "path": "/opt/java/bin/java"},
+            "download_java": false,
+            "icon": "grass", "future": {"x": 1}
+        }"#;
+        let p: Profile = serde_json::from_str(json).unwrap();
+        assert_eq!(p.loader.as_ref().unwrap().kind, ModLoader::NeoForge);
+        assert_eq!(
+            p.game_dir,
+            GameDir::Custom {
+                path: "/games/a".into()
+            }
+        );
+        assert!(!p.download_java);
+        assert_eq!(p.extra["icon"], "grass");
+        let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.extra["future"]["x"], 1);
+    }
+
+    #[test]
+    fn minimal_json_uses_defaults() {
+        let p: Profile =
+            serde_json::from_str(r#"{"id":"b","name":"B","version":"1.8.9"}"#).unwrap();
+        assert_eq!(p.schema, SCHEMA_VERSION);
+        assert_eq!(p.game_dir, GameDir::Instance);
+        assert_eq!(p.java, JavaSetting::Auto);
+        assert!(p.download_java);
+        p.validate().unwrap();
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(!text.contains("download_java"), "{text}");
+    }
+
+    #[test]
+    fn validation_rejects_bad_fields() {
+        type Case = (fn(&mut Profile), ProfileError);
+        let bad: Vec<Case> = vec![
+            (|p| p.name = " ".into(), ProfileError::EmptyName),
+            (|p| p.name = "a\nb".into(), ProfileError::NameControlChars),
+            (
+                |p| p.id = "Bad".into(),
+                ProfileError::InvalidId("Bad".into()),
+            ),
+            (
+                |p| p.version = "../x".into(),
+                ProfileError::InvalidVersion("../x".into()),
+            ),
+            (
+                |p| p.max_memory_mb = Some(16),
+                ProfileError::MemoryOutOfRange {
+                    what: "maximum memory",
+                },
+            ),
+            (
+                |p| p.min_memory_mb = Some(8192),
+                ProfileError::MemoryOrder {
+                    min: 8192,
+                    max: 4096,
+                },
+            ),
+            (
+                |p| {
+                    p.resolution = Some(Resolution {
+                        width: 0,
+                        height: 1,
+                    })
+                },
+                ProfileError::InvalidResolution,
+            ),
+            (
+                |p| p.game_dir = GameDir::Custom { path: "rel".into() },
+                ProfileError::RelativeGameDir("rel".into()),
+            ),
+            (|p| p.schema = 99, ProfileError::UnsupportedSchema(99)),
+        ];
+        for (change, expected) in bad {
+            let mut p = sample();
+            change(&mut p);
+            assert_eq!(p.validate(), Err(expected));
+        }
+        sample().validate().unwrap();
+    }
+
+    #[test]
+    fn ids() {
+        assert_eq!(slugify("My Modded 1.21!"), "my-modded-1-21");
+        assert_eq!(slugify("  --x--  "), "x");
+        assert_eq!(slugify("\u{30de}\u{30a4}\u{30af}\u{30e9}"), "profile");
+        assert!(slugify(&"a".repeat(200)).len() <= MAX_ID_LEN);
+        assert!(is_valid_profile_id("pvp-2"));
+        for bad in ["", "-a", "a-", "A", "a_b", "_state", "a.b"] {
+            assert!(!is_valid_profile_id(bad), "{bad:?}");
+        }
+        let taken = ["pvp", "pvp-2"];
+        assert_eq!(unique_id("PvP", |id| taken.contains(&id)), "pvp-3");
+        assert_eq!(unique_id("Other", |id| taken.contains(&id)), "other");
+    }
+
+    #[test]
+    fn edit_switching_loader_drops_pinned_version() {
+        let mut p = sample();
+        ProfileEdit {
+            loader: Some(Some(ModLoader::NeoForge)),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        assert_eq!(p.loader_label(), "NeoForge (latest)");
+        assert!(p.is_floating());
+
+        ProfileEdit {
+            loader: Some(Some(ModLoader::NeoForge)),
+            loader_version: Some(Some("21.1.77".into())),
+            max_memory_mb: Some(None),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        assert_eq!(p.loader_label(), "NeoForge 21.1.77");
+        assert_eq!(p.max_memory_mb, None);
+
+        ProfileEdit {
+            loader: Some(None),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        assert_eq!(p.loader_label(), "Vanilla");
+    }
+
+    #[test]
+    fn failed_edit_changes_nothing() {
+        let mut p = sample();
+        let before = p.clone();
+        let err = ProfileEdit {
+            name: Some("Renamed".into()),
+            min_memory_mb: Some(Some(1)),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap_err();
+        assert!(matches!(err, ProfileError::MemoryOutOfRange { .. }));
+        assert_eq!(p, before);
+
+        let mut vanilla = Profile::new("v", "V", "1.21");
+        assert_eq!(
+            ProfileEdit {
+                loader_version: Some(Some("1".into())),
+                ..Default::default()
+            }
+            .apply(&mut vanilla),
+            Err(ProfileError::LoaderVersionWithoutLoader)
+        );
+    }
+
+    #[test]
+    fn game_dir_resolution() {
+        let layout = Layout::new("/r");
+        let mut p = sample();
+        assert_eq!(
+            p.game_dir_path(&layout),
+            PathBuf::from("/r/instances/modded")
+        );
+        assert!(p.game_dir.is_owned());
+        p.game_dir = GameDir::Shared;
+        assert_eq!(p.game_dir_path(&layout), PathBuf::from("/r/game"));
+        assert!(!p.game_dir.is_owned());
+    }
+
+    #[test]
+    fn duplicate_resets_history() {
+        let mut p = sample();
+        p.created_at = 5;
+        p.last_played = Some(9);
+        let d = p.duplicate("copy", "Copy");
+        assert_eq!(
+            (d.id.as_str(), d.created_at, d.last_played),
+            ("copy", 0, None)
+        );
+        assert_eq!(d.loader, p.loader);
+    }
+
+    #[test]
+    fn resolution_parsing() {
+        assert_eq!(
+            "1920x1080".parse::<Resolution>().unwrap(),
+            Resolution {
+                width: 1920,
+                height: 1080
+            }
+        );
+        assert!("1920".parse::<Resolution>().is_err());
+        assert!("axb".parse::<Resolution>().is_err());
+    }
+}
