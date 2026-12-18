@@ -13,6 +13,7 @@ the same crates.
 | 1 | Core crates and a CLI: install a version, pick Java, sign in, launch | Done |
 | 1b | Mod loaders: Fabric and NeoForge | Done |
 | 1c | Launch profiles: named, saved launch settings | Done |
+| 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS), unsupported (Windows) |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -24,13 +25,15 @@ the CLI (and later the UI) is a binary.
 front ends   ferrite-cli   (stage 2: a gpui UI crate)
 facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
-             ferrite-loader-installer  ferrite-profiles
+             ferrite-loader-installer  ferrite-profiles  ferrite-confine
 features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-auth  ferrite-launch-args  ferrite-process
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
+             ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-seccomp
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
+             ferrite-sandbox
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -65,6 +68,11 @@ all of them are tested without network access.
 | `ferrite-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
 | `ferrite-profile` | Launch profile model: settings, validation, ids, partial edits | No |
 | `ferrite-profiles` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
+| `ferrite-sandbox` | Sandbox levels and the policy for a launch: which paths, devices and sockets the game may use, its environment and extra JVM arguments | No |
+| `ferrite-seccomp` | Build and install a seccomp BPF filter that refuses network sockets | Process (Linux) |
+| `ferrite-sandbox-linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
+| `ferrite-sandbox-macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
+| `ferrite-confine` | Pick the mechanism for the current OS, create the game's private directories, apply the sandbox to a launch | Disk |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 
@@ -158,6 +166,38 @@ profile keeps its files. Front ends use the same data through
 `LauncherConfig::apply_profile` takes over a profile's settings and
 `Launcher::prepare_profile` installs its version and loader.
 
+Sandbox (keeps untrusted mods away from the rest of your files):
+
+```sh
+target/release/ferrite sandbox                                  # what this machine supports
+target/release/ferrite launch 1.21.1 --sandbox filesystem --offline Steve
+target/release/ferrite profile create "Untrusted pack" 1.21.1 --loader fabric --sandbox filesystem
+target/release/ferrite profile edit "Untrusted pack" --sandbox strict
+target/release/ferrite profile launch "Untrusted pack" --sandbox off   # override once
+```
+
+Levels:
+
+- `off` (default): the game runs like with any other launcher.
+- `filesystem`: the game can read and write only its game directory, read
+  (but not change) the shared `versions`, `libraries` and `assets`
+  directories and its Java runtime, and use the system files, devices and
+  display, audio and GPU connections a game needs. Your home directory,
+  other profiles, `accounts.json` and other programs' data are out of
+  reach. It gets a clean environment (no tokens or keys from your shell)
+  and private `HOME`, temp and native-library directories under
+  `<game dir>/.ferrite-sandbox/`.
+- `strict`: `filesystem`, and the game cannot open network connections
+  (IPv4, IPv6 and other non-local sockets). Singleplayer works; online
+  servers, LAN worlds, skins and Realms do not.
+
+The sandbox is applied by the launcher when it starts the game, with no
+extra program to install: Landlock and seccomp on Linux, the system
+`sandbox-exec` on macOS. If the level asked for cannot be applied, the
+launch fails with a message; it never silently runs unconfined. On
+Windows any level other than `off` is refused. See the Stage 1d limits
+for what each level does not cover.
+
 ## Testing
 
 ```sh
@@ -185,6 +225,13 @@ size, memory and extra arguments, launches the selected profile, checks
 that the game ran in `instances/<id>` with those settings and that the
 launch time was recorded, and launches the profile again with the mirror
 offline.
+
+For the sandbox, the fake game probes what it can reach: writing in its
+game directory and temp directory, reading a file outside, writing outside
+and into `libraries`, a secret environment variable and a TCP connection
+to the mirror. The test launches it with `off`, `filesystem` and `strict`
+and checks each result. The sandbox crates also have unit tests that apply
+real Landlock rules and the seccomp filter in a forked child.
 
 ## Limitations
 
@@ -322,6 +369,88 @@ Functional limits:
 - Broken profile files are reported and skipped by `list`, never rewritten
   or deleted.
 
+### Stage 1d: game sandbox
+
+What was verified and what was not:
+
+- Verified on Linux x86_64 (kernel 6.18, Landlock ABI 7) with the fake
+  game: files outside the allowed paths cannot be read or written, the
+  shared `libraries` directory is read-only, the environment is cleaned,
+  and `strict` blocks TCP while `filesystem` allows it.
+- **Not verified with the real game.** No real Minecraft, GPU, display
+  server or sound server was available, so it is not known whether every
+  graphics driver, audio setup or popular mod works inside the sandbox.
+  If something fails, a missing path in the policy is the likely cause.
+- **macOS is unverified.** The Seatbelt profile was only compile-checked
+  (cross-compiled) and unit-tested as text; it was never run on a Mac.
+- The Landlock rules for UNIX sockets (ABI 9, Linux 7.1) and the rules for
+  older kernels (ABI 1 to 6) were not run; only ABI 7 was available.
+
+Linux (Landlock + seccomp):
+
+- **UNIX sockets by path are open on kernels before Linux 7.1** (Landlock
+  ABI 9). The game can then talk to the D-Bus session bus (which can start
+  programs outside the sandbox through systemd), an SSH or GPG agent, and
+  similar services. This is the biggest gap on current kernels; the
+  launcher warns about it at every launch.
+- **Strict mode still resolves names** through a local resolver socket
+  (systemd-resolved, nscd), so a mod can leak data in DNS queries on such
+  systems. Connections themselves are blocked.
+- **X11 is shared.** Under X11 the game can read other windows and send
+  them input. Wayland does not allow this.
+- **`/proc` and `/sys` are readable**, so the game can see other
+  processes' command lines and hardware details. It cannot read their
+  environment or memory (Landlock blocks ptrace on ABI 6 and later).
+- **Input devices and `/dev/shm`**: `/dev/input` is readable (some
+  controller libraries need it), and `/dev/shm` is writable (audio and
+  graphics use it), so data can be left there.
+- **Older kernels lose protections**: before ABI 6 the game can signal
+  other processes and use abstract UNIX sockets; before ABI 5 device
+  `ioctl` is not controlled; before ABI 4 there is no TCP rule (strict
+  still blocks network through seccomp); before ABI 3 files can be
+  truncated; on ABI 1 renames across directories always fail. Without
+  Landlock (before Linux 5.13 or when disabled) the sandbox is refused.
+- **Strict mode filters socket families**, not addresses: local
+  `AF_UNIX` and `AF_NETLINK` sockets stay allowed, everything else is
+  refused. `io_uring` is disabled for the game in strict mode.
+- Supported for seccomp: x86_64, aarch64 and riscv64. Other
+  architectures can use `filesystem` but not `strict`.
+- Opening links or folders from the game (`xdg-open`) does not work, and
+  shader caches and other per-user caches start empty in the private
+  `HOME`.
+- A PulseAudio cookie in your real home directory is not visible; this
+  works when the sound server accepts the process by its user (the usual
+  setup), but was not tested.
+
+macOS (Seatbelt through `sandbox-exec`):
+
+- The profile denies writes outside the game directory and reading files
+  in your home directory except the allowed ones, and in `strict` all
+  network except local sockets. It starts from "allow everything", so
+  system services, Mach ports and other operating system interfaces stay
+  reachable; through them a mod may still be able to start programs that
+  are not sandboxed (for example with the `open` command). Treat it as
+  weaker than Linux.
+
+Windows:
+
+- **Not supported.** Windows has no way to confine a process's file
+  access in place: AppContainer needs permission entries (ACLs) added to
+  every file the game uses and breaks GPU and some driver access, and job
+  objects limit resources, not files. Any level other than `off` fails
+  with a clear error.
+
+All systems:
+
+- The sandbox protects what is **outside** the game directory. A profile
+  using the `shared` game directory or a custom one shares it with other
+  profiles, and mods can change anything in it, including other mods.
+- The shared `versions`, `libraries` and `assets` directories are readable
+  by every sandboxed game (they hold no secrets); skins are cached in
+  `assets/skins`, which is writable.
+- The launcher itself, installers and NeoForge's installer processors are
+  not sandboxed; only the started game is.
+
 ### Stage 2: gpui UI
 
 Not started. Known constraints will be recorded here once the UI exists.
@@ -365,6 +494,23 @@ Limits that come from a dependency rather than from this code:
 - **`std::path::absolute`** (used for `--game-dir` and `--java` paths) does
   not resolve symlinks or `..` on Unix, so the stored path is the one
   typed, made absolute, not a canonical path.
+- **`landlock` crate (0.4.8)**: its `restrict_self` allocates and builds a
+  status report, which is not safe between `fork` and `exec` in a
+  multithreaded launcher. The launcher builds the ruleset with the crate
+  in the parent and the child calls the raw `landlock_restrict_self`
+  system call. The crate knows Landlock up to ABI 10; the launcher asks
+  for ABI 9 rights and takes what the kernel supports (best effort), so
+  newer kernel features are not used until the crate is updated.
+- **No Rust seccomp library is used.** The filter is a small hand-written
+  BPF program in `ferrite-seccomp`, so it covers only the system calls
+  listed there and the three architectures it knows.
+- **`sandbox-exec` is deprecated by Apple** and its profile language is
+  not documented. There is no public replacement for confining another
+  program on macOS, so this part may stop working in a future macOS.
+- **The JVM ignores some of the private directory settings.** Libraries
+  that pick their own cache location without reading `user.home` or
+  `java.io.tmpdir` (for example some native-library loaders) fall back to
+  paths that the sandbox does not allow and fail there.
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
