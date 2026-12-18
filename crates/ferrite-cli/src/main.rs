@@ -1,4 +1,4 @@
-//! `mcl`: command line front end. It only parses arguments and prints;
+//! `ferrite`: command line front end. It only parses arguments and prints;
 //! all launcher logic lives in `ferrite-launcher`.
 
 mod profile;
@@ -21,7 +21,7 @@ use ferrite_launcher::{
 use ferrite_process::Stream;
 
 #[derive(Parser)]
-#[command(name = "mcl", version, about = "Minecraft: Java Edition launcher")]
+#[command(name = "ferrite", version, about = "Minecraft: Java Edition launcher")]
 struct Cli {
     #[command(flatten)]
     global: Global,
@@ -32,22 +32,22 @@ struct Cli {
 #[derive(Args)]
 struct Global {
     /// Launcher data directory (versions, libraries, assets, runtimes).
-    #[arg(long, global = true, env = "MCL_ROOT")]
+    #[arg(long, global = true, env = "FERRITE_ROOT")]
     root: Option<PathBuf>,
     /// Version manifest URL (for mirrors).
-    #[arg(long, global = true, env = "MCL_MANIFEST_URL")]
+    #[arg(long, global = true, env = "FERRITE_MANIFEST_URL")]
     manifest_url: Option<String>,
     /// Asset objects base URL (for mirrors).
-    #[arg(long, global = true, env = "MCL_ASSETS_URL")]
+    #[arg(long, global = true, env = "FERRITE_ASSETS_URL")]
     assets_url: Option<String>,
     /// Java runtime index URL (for mirrors).
-    #[arg(long, global = true, env = "MCL_RUNTIME_INDEX_URL")]
+    #[arg(long, global = true, env = "FERRITE_RUNTIME_INDEX_URL")]
     runtime_index_url: Option<String>,
     /// Fabric metadata service URL (for mirrors).
-    #[arg(long, global = true, env = "MCL_FABRIC_META_URL")]
+    #[arg(long, global = true, env = "FERRITE_FABRIC_META_URL")]
     fabric_meta_url: Option<String>,
     /// NeoForge maven repository URL (for mirrors).
-    #[arg(long, global = true, env = "MCL_NEOFORGE_MAVEN_URL")]
+    #[arg(long, global = true, env = "FERRITE_NEOFORGE_MAVEN_URL")]
     neoforge_maven_url: Option<String>,
     /// Parallel downloads.
     #[arg(long, global = true, default_value_t = 16)]
@@ -81,7 +81,7 @@ enum Command {
     /// Sign in with a Microsoft account (device code flow).
     Login {
         /// Azure application (client) id approved for the Minecraft API.
-        #[arg(long, env = "MCL_CLIENT_ID")]
+        #[arg(long, env = "FERRITE_CLIENT_ID")]
         client_id: String,
     },
     /// Manage stored accounts.
@@ -396,7 +396,7 @@ fn loader(launcher: &Launcher, action: LoaderAction) -> Result<()> {
                 &|e| progress.launch(&e),
             )?;
             progress.finish();
-            println!("Installed {id}; start it with `mcl launch {id}`");
+            println!("Installed {id}; start it with `ferrite launch {id}`");
             Ok(())
         }
     }
@@ -455,10 +455,10 @@ fn resolve_session(
     let mut accounts = launcher.load_accounts()?;
     let Some(found) = accounts.find(account).cloned() else {
         if let Some(account) = account {
-            bail!("no account {account:?}; see `mcl accounts`");
+            bail!("no account {account:?}; see `ferrite accounts`");
         }
         bail!(
-            "no account; run `mcl login`, `mcl accounts add-offline <name>`, or pass --offline <name>"
+            "no account; run `ferrite login`, `ferrite accounts add-offline <name>`, or pass --offline <name>"
         );
     };
     let (session, updated) = launcher.session_for(&found)?;

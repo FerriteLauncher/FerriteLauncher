@@ -4,7 +4,7 @@
 # It compiles a tiny stand-in for the game (a `net.minecraft.client.main.Main`
 # that prints what it received), serves a fake manifest / version JSON /
 # libraries / natives / assets / Java runtime over HTTP on 127.0.0.1, then
-# runs `mcl launch` against it and checks the game's output.
+# runs `ferrite launch` against it and checks the game's output.
 #
 # Requirements: Linux x86_64, a JDK (javac, jar, java), python3, cargo.
 set -euo pipefail
@@ -12,7 +12,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 work="$(mktemp -d)"
-port="${MCL_E2E_PORT:-8765}"
+port="${FERRITE_E2E_PORT:-8765}"
 base="http://127.0.0.1:$port"
 server_pid=""
 cleanup() {
@@ -46,19 +46,19 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/www" >"$work/
 server_pid=$!
 sleep 1
 
-echo "== building mcl"
+echo "== building ferrite"
 cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
-mcl="${CARGO_TARGET_DIR:-$repo/target}/debug/mcl"
+ferrite="${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite"
 
-export MCL_ROOT="$work/root"
-export MCL_MANIFEST_URL="$base/manifest.json"
-export MCL_ASSETS_URL="$base/resources/"
-export MCL_RUNTIME_INDEX_URL="$base/runtime/all.json"
-export MCL_FABRIC_META_URL="$base/fabric/"
-export MCL_NEOFORGE_MAVEN_URL="$base/neo-maven/"
+export FERRITE_ROOT="$work/root"
+export FERRITE_MANIFEST_URL="$base/manifest.json"
+export FERRITE_ASSETS_URL="$base/resources/"
+export FERRITE_RUNTIME_INDEX_URL="$base/runtime/all.json"
+export FERRITE_FABRIC_META_URL="$base/fabric/"
+export FERRITE_NEOFORGE_MAVEN_URL="$base/neo-maven/"
 
 echo "== launching"
-out="$("$mcl" launch latest-release --offline Steve --width 1280 --height 720 2>&1)"
+out="$("$ferrite" launch latest-release --offline Steve --width 1280 --height 720 2>&1)"
 echo "$out"
 
 check() {
@@ -77,7 +77,7 @@ check "log4j=$work/root/assets/log_configs/client-1.12.xml"
 check "Game exited with exit status: 0"
 
 echo "== launching with Fabric"
-out="$("$mcl" launch e2e-1.0 --loader fabric --offline Steve 2>&1)"
+out="$("$ferrite" launch e2e-1.0 --loader fabric --offline Steve 2>&1)"
 echo "$out"
 check "Installing Fabric 0.1.0 for Minecraft e2e-1.0"
 check "FAKE-FABRIC started, mcEmu=net.minecraft.client.main.Main"
@@ -87,7 +87,7 @@ check "lib=library-on-classpath"
 check "Game exited with exit status: 0"
 
 echo "== launching with NeoForge"
-out="$("$mcl" launch e2e-1.0 --loader neoforge --loader-version 99.0.1 --offline Steve 2>&1)"
+out="$("$ferrite" launch e2e-1.0 --loader neoforge --loader-version 99.0.1 --offline Steve 2>&1)"
 echo "$out"
 check "Installing NeoForge 99.0.1 for Minecraft e2e-1.0"
 check "extracted 2 file(s) bundled in the installer"
@@ -102,11 +102,11 @@ check "Game exited with exit status: 0"
 if grep -q -- "--fail" "$work/http.log"; then echo "FAILED: server-only step ran" >&2; exit 1; fi
 
 echo "== launching a profile"
-"$mcl" profile create "E2E Fabric" e2e-1.0 --loader fabric --loader-version 0.1.0 \
-    --resolution 800x600 --memory 512 --jvm-arg -Dmcl.e2e=profile --game-arg --e2eFlag --game-arg on
-out="$("$mcl" profile list 2>&1)"
+"$ferrite" profile create "E2E Fabric" e2e-1.0 --loader fabric --loader-version 0.1.0 \
+    --resolution 800x600 --memory 512 --jvm-arg -Dferrite.e2e=profile --game-arg --e2eFlag --game-arg on
+out="$("$ferrite" profile list 2>&1)"
 check "\* E2E Fabric"
-out="$("$mcl" profile launch --offline Steve 2>&1)"
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
 echo "$out"
 check "Profile \"E2E Fabric\": e2e-1.0 Fabric 0.1.0"
 check "FAKE-FABRIC started"
@@ -116,29 +116,29 @@ check "--gameDir $work/root/instances/e2e-fabric"
 check "cwd=$work/root/instances/e2e-fabric"
 check "--width 800 --height 600"
 check "--e2eFlag on"
-check "prop.mcl.e2e=profile"
+check "prop.ferrite.e2e=profile"
 check "Game exited with exit status: 0"
-out="$("$mcl" profile show e2e-fabric 2>&1)"
+out="$("$ferrite" profile show e2e-fabric 2>&1)"
 if grep -q "Last played  never" <<<"$out"; then echo "FAILED: launch was not recorded" >&2; exit 1; fi
 
 echo "== relaunching with the mirror offline"
 kill "$server_pid"
 server_pid=""
-out="$("$mcl" launch e2e-1.0 --offline Alex 2>&1)"
+out="$("$ferrite" launch e2e-1.0 --offline Alex 2>&1)"
 check "using the cached version manifest"
 check "--username Alex"
 check "Game exited with exit status: 0"
-out="$("$mcl" launch e2e-1.0 --loader fabric --offline Alex 2>&1)"
+out="$("$ferrite" launch e2e-1.0 --loader fabric --offline Alex 2>&1)"
 check "Fabric metadata unavailable, using the installed fabric-loader-0.1.0-e2e-1.0"
 check "FAKE-FABRIC started"
 check "Game exited with exit status: 0"
-out="$("$mcl" launch e2e-1.0 --loader neoforge --offline Alex 2>&1)"
+out="$("$ferrite" launch e2e-1.0 --loader neoforge --offline Alex 2>&1)"
 echo "$out"
 check "NeoForge version list unavailable, using 99.0.1"
 check "installer step 1/1: already done"
 check "FAKE-NEOFORGE started"
 check "Game exited with exit status: 0"
-out="$("$mcl" profile launch "e2e fabric" --offline Alex 2>&1)"
+out="$("$ferrite" profile launch "e2e fabric" --offline Alex 2>&1)"
 check "FAKE-FABRIC started"
 check "--username Alex"
 check "Game exited with exit status: 0"

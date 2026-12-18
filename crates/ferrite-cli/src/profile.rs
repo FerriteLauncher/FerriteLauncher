@@ -1,4 +1,4 @@
-//! `mcl profile ...`: create, inspect, change, delete and launch profiles.
+//! `ferrite profile ...`: create, inspect, change, delete and launch profiles.
 
 use std::path::PathBuf;
 
@@ -62,7 +62,7 @@ pub enum ProfileAction {
         #[arg(long)]
         delete_game_dir: bool,
     },
-    /// Make a profile the default for `mcl profile launch`.
+    /// Make a profile the default for `ferrite profile launch`.
     Select { profile: String },
     /// Install (if needed) and start a profile (default: the selected one).
     Launch(Box<ProfileLaunchArgs>),
@@ -275,7 +275,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 return Ok(());
             }
             if list.profiles.is_empty() {
-                println!("No profiles. Create one with `mcl profile create <name> <version>`.");
+                println!("No profiles. Create one with `ferrite profile create <name> <version>`.");
             }
             let selected = store.selected()?;
             for p in &list.profiles {
@@ -326,7 +326,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 ..settings.edit()
             };
             if edit.is_empty() {
-                bail!("nothing to change; see `mcl profile edit --help`");
+                bail!("nothing to change; see `ferrite profile edit --help`");
             }
             warn_unknown_account(&launcher, settings.account.as_deref());
             let p = store.update(&profile, &edit)?;
@@ -358,9 +358,9 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
         ProfileAction::Launch(args) => {
             let profile = store.resolve(args.profile.as_deref()).with_context(|| {
                 if args.profile.is_none() {
-                    "pass a profile name or run `mcl profile select <name>`"
+                    "pass a profile name or run `ferrite profile select <name>`"
                 } else {
-                    "see `mcl profile list`"
+                    "see `ferrite profile list`"
                 }
             })?;
             cfg.apply_profile(&profile);
@@ -410,7 +410,7 @@ fn warn_unknown_account(launcher: &Launcher, account: Option<&str>) {
     if let Ok(accounts) = launcher.load_accounts() {
         if accounts.find(Some(account)).is_none() {
             eprintln!(
-                "warning: no stored account {account:?} yet; add it before launching (see `mcl accounts`)"
+                "warning: no stored account {account:?} yet; add it before launching (see `ferrite accounts`)"
             );
         }
     }

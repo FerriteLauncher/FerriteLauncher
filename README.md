@@ -66,26 +66,26 @@ all of them are tested without network access.
 | `ferrite-profile` | Launch profile model: settings, validation, ids, partial edits | No |
 | `ferrite-profiles` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
-| `ferrite-cli` | The `mcl` command line tool | All |
+| `ferrite-cli` | The `ferrite` command line tool | All |
 
 ## Usage
 
 ```sh
 cargo build --release
-target/release/mcl versions                 # release versions (--all for snapshots)
-target/release/mcl install 1.21.1           # download without starting
-target/release/mcl launch latest-release --offline Steve
-target/release/mcl launch 1.21.1 --memory 4096 --width 1280 --height 720
-target/release/mcl launch 1.21.1 --dry-run --offline Steve   # print the command line
-target/release/mcl java                     # list Java runtimes found
+target/release/ferrite versions                 # release versions (--all for snapshots)
+target/release/ferrite install 1.21.1           # download without starting
+target/release/ferrite launch latest-release --offline Steve
+target/release/ferrite launch 1.21.1 --memory 4096 --width 1280 --height 720
+target/release/ferrite launch 1.21.1 --dry-run --offline Steve   # print the command line
+target/release/ferrite java                     # list Java runtimes found
 ```
 
 Microsoft accounts (needed for online servers and Realms):
 
 ```sh
-target/release/mcl login --client-id <azure-application-id>
-target/release/mcl accounts                 # list, add-offline, select, remove
-target/release/mcl launch 1.21.1            # uses the selected account
+target/release/ferrite login --client-id <azure-application-id>
+target/release/ferrite accounts                 # list, add-offline, select, remove
+target/release/ferrite launch 1.21.1            # uses the selected account
 ```
 
 `login` prints a URL and a code. You open the URL in a browser, enter the
@@ -93,26 +93,26 @@ code and sign in there; the launcher never sees your password.
 
 Data goes to the platform data directory (`~/.local/share/modern-mc-launcher`
 on Linux, `~/Library/Application Support/modern-mc-launcher` on macOS,
-`%APPDATA%\modern-mc-launcher` on Windows). Use `--root` or `MCL_ROOT` to
+`%APPDATA%\modern-mc-launcher` on Windows). Use `--root` or `FERRITE_ROOT` to
 change it. `--manifest-url`, `--assets-url` and `--runtime-index-url` (or the
-`MCL_*` environment variables) point the launcher at a mirror.
+`FERRITE_*` environment variables) point the launcher at a mirror.
 
 Mod loaders:
 
 ```sh
-target/release/mcl loader list fabric --game 1.21.1     # loader versions (--all for betas)
-target/release/mcl loader list neoforge --game 1.21.1
-target/release/mcl loader install fabric 1.21.1         # prints the id to launch
-target/release/mcl loader install neoforge --loader-version 21.1.77
-target/release/mcl launch 1.21.1 --loader neoforge --offline Steve   # install and launch in one step
-target/release/mcl launch fabric-loader-0.16.9-1.21.1 --offline Steve
+target/release/ferrite loader list fabric --game 1.21.1     # loader versions (--all for betas)
+target/release/ferrite loader list neoforge --game 1.21.1
+target/release/ferrite loader install fabric 1.21.1         # prints the id to launch
+target/release/ferrite loader install neoforge --loader-version 21.1.77
+target/release/ferrite launch 1.21.1 --loader neoforge --offline Steve   # install and launch in one step
+target/release/ferrite launch fabric-loader-0.16.9-1.21.1 --offline Steve
 ```
 
 Without `--loader-version`, the newest stable loader for that Minecraft
 version is used. A loader install first installs the Minecraft version it
 is based on (and its Java runtime, which the NeoForge installer needs).
-`--fabric-meta-url` and `--neoforge-maven-url` (`MCL_FABRIC_META_URL`,
-`MCL_NEOFORGE_MAVEN_URL`) point at mirrors.
+`--fabric-meta-url` and `--neoforge-maven-url` (`FERRITE_FABRIC_META_URL`,
+`FERRITE_NEOFORGE_MAVEN_URL`) point at mirrors.
 
 How NeoForge is installed: the launcher downloads the NeoForge installer
 jar but never runs the installer's own program. It reads
@@ -127,16 +127,16 @@ profile JSON comes from the Fabric meta service.
 Profiles (saved launch settings, one game directory each by default):
 
 ```sh
-target/release/mcl profile create "Modded 1.21" 1.21.1 --loader fabric --memory 4096
-target/release/mcl profile create PvP 1.8.9 --game-dir shared --resolution 1280x720
-target/release/mcl profile list                  # * marks the selected profile
-target/release/mcl profile show "Modded 1.21"    # --json for scripts
-target/release/mcl profile edit pvp --loader neoforge --loader-version 21.1.77 --memory default
-target/release/mcl profile copy pvp "PvP test"   # settings only, not game files
-target/release/mcl profile select pvp
-target/release/mcl profile launch --offline Steve          # the selected profile
-target/release/mcl profile launch "Modded 1.21" --dry-run
-target/release/mcl profile delete "PvP test" --delete-game-dir
+target/release/ferrite profile create "Modded 1.21" 1.21.1 --loader fabric --memory 4096
+target/release/ferrite profile create PvP 1.8.9 --game-dir shared --resolution 1280x720
+target/release/ferrite profile list                  # * marks the selected profile
+target/release/ferrite profile show "Modded 1.21"    # --json for scripts
+target/release/ferrite profile edit pvp --loader neoforge --loader-version 21.1.77 --memory default
+target/release/ferrite profile copy pvp "PvP test"   # settings only, not game files
+target/release/ferrite profile select pvp
+target/release/ferrite profile launch --offline Steve          # the selected profile
+target/release/ferrite profile launch "Modded 1.21" --dry-run
+target/release/ferrite profile delete "PvP test" --delete-game-dir
 ```
 
 A profile stores the Minecraft version (or `latest-release` /
@@ -168,7 +168,7 @@ bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 The end-to-end test compiles a stand-in for the game (a
 `net.minecraft.client.main.Main` that prints what it received), serves a fake
 manifest, version JSON, libraries, natives, assets and Java runtime on
-`127.0.0.1`, runs `mcl launch` and checks that the game got the right
+`127.0.0.1`, runs `ferrite launch` and checks that the game got the right
 classpath, natives directory, asset directory, log configuration and
 arguments. It then stops the mirror and checks that relaunching works
 offline.
@@ -228,7 +228,7 @@ Functional limits:
   workaround argument.
 - **Natives are extracted to `versions/<id>/natives`**, so starting the
   same version twice at the same time is not supported.
-- **One game directory per launch** with `mcl launch` (use `--game-dir`).
+- **One game directory per launch** with `ferrite launch` (use `--game-dir`).
   Profiles (stage 1c) give each profile its own directory.
 - **Downloads are not resumed.** An interrupted file starts again from
   zero. Progress counts bytes of retried attempts twice.
