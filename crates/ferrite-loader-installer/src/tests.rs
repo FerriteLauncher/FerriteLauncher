@@ -190,6 +190,7 @@ fn installs_client_side() {
     // mappings that are still valid are not downloaded again.
     let patched = f.layout.library("test/loader/1.0/loader-1.0-client.jar");
     fs::remove_file(&patched).unwrap();
+    assert!(!installer.is_installed(&opened));
     let events = Mutex::new(Vec::new());
     installer
         .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|e| {
@@ -249,4 +250,30 @@ fn rejects_inconsistent_installers() {
         LoaderInstaller::open(&f.installer),
         Err(LoaderInstallError::Inconsistent(_))
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_reinstall_leaves_no_launchable_version() {
+    let mut f = fixture("loader-1.0");
+    let opened = LoaderInstaller::open(&f.installer).unwrap();
+    let installer = LoaderInstaller::new(
+        f.layout.clone(),
+        Downloader::new(Client::new(f.transport.clone())),
+    );
+    let java = fake_java(f.layout.root().parent().unwrap());
+    installer
+        .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|_| {})
+        .unwrap();
+    assert!(installer.is_installed(&opened));
+
+    // A produced file is lost, and redoing the install fails part way.
+    fs::remove_file(f.layout.library("test/loader/1.0/loader-1.0-client.jar")).unwrap();
+    fs::remove_file(f.layout.library(MAPPINGS_PATH)).unwrap();
+    f.vanilla.client_mappings = None;
+    installer
+        .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|_| {})
+        .unwrap_err();
+    assert!(!f.layout.version_json("loader-1.0").exists());
+    assert!(!installer.is_installed(&opened));
 }

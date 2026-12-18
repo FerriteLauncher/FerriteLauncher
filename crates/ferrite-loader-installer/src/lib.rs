@@ -167,6 +167,15 @@ impl LoaderInstaller {
             on_event(LoaderInstallEvent::AlreadyInstalled);
             return Ok(installer.id().to_owned());
         }
+        // An older install of the same version is being redone: take its
+        // version JSON away first, so an interrupted run is not mistaken
+        // for a complete one.
+        let path = self.layout.version_json(installer.id());
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => return Err(LoaderInstallError::Io { path, source }),
+        }
         let mut jar = Jar::open(&installer.path)?;
         self.prepare_libraries(&mut jar, installer, cancel, on_event)?;
         if cancel.is_cancelled() {
