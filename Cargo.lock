@@ -421,6 +421,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-confine"
+version = "0.1.0"
+dependencies = [
+ "ferrite-process",
+ "ferrite-sandbox",
+ "ferrite-sandbox-linux",
+ "ferrite-sandbox-macos",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-download"
 version = "0.1.0"
 dependencies = [

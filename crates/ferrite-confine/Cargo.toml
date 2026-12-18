@@ -1,0 +1,21 @@
+[package]
+name = "ferrite-confine"
+description = "Applies a sandbox policy to the game process with the backend of the running OS."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-sandbox.workspace = true
+ferrite-process.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ferrite-sandbox-linux.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ferrite-sandbox-macos.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
