@@ -8,16 +8,28 @@
 //! 1. [`ModManager::plan_install`] / [`ModManager::plan_update`] pick a
 //!    version for each mod, add the required dependencies, and check for
 //!    incompatible mods, file name clashes and files that may not be
-//!    downloaded.
+//!    downloaded. Dependencies come from two places: what the source
+//!    declares, and what the mod's own jar declares (`fabric.mod.json`,
+//!    `neoforge.mods.toml`). To read the jar, planning downloads each
+//!    planned file into a cache directory first.
 //! 2. [`ModManager::apply`] downloads every file with checksum checks,
 //!    and only when all of them arrived removes replaced files and writes
 //!    the record.
 //!
 //! The record of installed mods ([`ModManifest`]) is kept in
 //! `<game dir>/ferrite-mods.json`. Jar files in `mods/` that the record
-//! does not list are the user's own and are never changed or deleted.
+//! does not list are the user's own and are never changed or deleted, but
+//! the mods inside them count as installed: a dependency that such a jar
+//! already provides is not installed again.
+//!
+//! A mod id that a planned jar requires and nothing provides is looked up
+//! on every configured source (the needing mod's own source first) by its
+//! id as a project slug and then by searching for it; a candidate is only
+//! taken when its jar really contains that mod id. Ids that cannot be found
+//! are listed in [`InstallPlan::missing`].
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,14 +39,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 pub use ferrite_mod::{
     Channel, Dependency, DependencyKind, InstalledMod, ManifestError, ModFile, ModLoader,
-    ModManifest, ModProvider, ModSource, ModVersion, Project, ProviderError, SearchPage,
+    ModManifest, ModProvider, ModRef, ModSource, ModVersion, Project, ProviderError, SearchPage,
     SearchQuery, Target, is_safe_jar_name, pick_version,
 };
+use ferrite_mod_scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
 
 /// File name of the installed-mods record inside the game directory.
 pub const MANIFEST_FILE: &str = "ferrite-mods.json";
 /// Most mods one plan may contain (guards against dependency loops).
 pub const MAX_PLAN: usize = 128;
+/// Search results per source checked for a mod id that is not a slug.
+pub const SEARCH_CANDIDATES: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModsError {
@@ -152,6 +167,48 @@ pub struct PlannedMod {
     pub replaces: Option<InstalledMod>,
     /// Title of the mod that requires it, for dependencies.
     pub required_by: Option<String>,
+    /// Other projects (installed or planned, any source) that provide
+    /// mods this mod's jar requires.
+    pub needs: Vec<ModRef>,
+}
+
+/// A mod that a planned mod's jar requires, which is not installed and
+/// could not be found on any source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingDependency {
+    /// Mod id from the jar's metadata.
+    pub id: String,
+    /// Version range asked for (`*` for any).
+    pub range: String,
+    /// Titles of the planned mods that need it.
+    pub needed_by: Vec<String>,
+    /// Sources searched without finding it.
+    pub searched: Vec<ModSource>,
+    /// Sources that could not be searched, with the reason.
+    pub not_searched: Vec<(ModSource, String)>,
+}
+
+impl fmt::Display for MissingDependency {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} needs the mod `{}`",
+            self.needed_by.join(" and "),
+            self.id
+        )?;
+        if self.range != "*" {
+            write!(f, " ({})", self.range)?;
+        }
+        f.write_str(", which is not installed")?;
+        if !self.searched.is_empty() {
+            let names: Vec<&str> = self.searched.iter().map(|s| s.name()).collect();
+            write!(f, " and was not found on {}", names.join(" or "))?;
+        }
+        for (source, reason) in &self.not_searched {
+            write!(f, "; {source} could not be searched ({reason})")?;
+        }
+        f.write_str(". The game will not start until it is added")
+    }
 }
 
 /// Result of planning: what [`ModManager::apply`] will do.
@@ -166,6 +223,8 @@ pub struct InstallPlan {
     /// Things the user should know, such as a dependency that only has
     /// a beta version.
     pub notes: Vec<String>,
+    /// Mods that planned jars require and that no source has.
+    pub missing: Vec<MissingDependency>,
 }
 
 impl InstallPlan {
@@ -190,6 +249,7 @@ pub struct Removed {
 /// Mods of one game directory, for one target.
 pub struct ModManager {
     game_dir: PathBuf,
+    cache_dir: PathBuf,
     target: Target,
     providers: Vec<Arc<dyn ModProvider>>,
     downloader: Downloader,
@@ -202,12 +262,47 @@ impl ModManager {
         providers: Vec<Arc<dyn ModProvider>>,
         downloader: Downloader,
     ) -> Self {
+        let game_dir = game_dir.into();
         Self {
-            game_dir: game_dir.into(),
+            cache_dir: game_dir.join(".ferrite-mod-cache"),
+            game_dir,
             target,
             providers,
             downloader,
         }
+    }
+
+    /// Where planning keeps the files it downloads to read their
+    /// metadata (default: `.ferrite-mod-cache` in the game directory).
+    /// Installing takes the files from there instead of downloading them
+    /// again, and removes them.
+    pub fn with_cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.cache_dir = dir.into();
+        self
+    }
+
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
+    /// Cache file for `version`: named by its SHA-1 when the source gives
+    /// one, by source and version id otherwise.
+    fn cache_path(&self, version: &ModVersion) -> PathBuf {
+        let name = match &version.file.sha1 {
+            Some(h) if h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                format!("{}.jar", h.to_ascii_lowercase())
+            }
+            _ => {
+                let id: String = version
+                    .id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    .take(64)
+                    .collect();
+                format!("{}-{id}.jar", version.source.key())
+            }
+        };
+        self.cache_dir.join(name)
     }
 
     pub fn target(&self) -> &Target {
@@ -431,6 +526,7 @@ impl ModManager {
             if !dest.exists() {
                 created.push(dest.clone());
             }
+            self.copy_from_cache(&m.version, &dest);
             tasks.push(
                 DownloadTask::new(url, dest)
                     .sha1(file.sha1.clone())
@@ -449,6 +545,7 @@ impl ModManager {
         for m in &plan.mods {
             let mut entry = InstalledMod::new(&m.project, &m.version, &self.target, m.explicit);
             entry.installed_at = now;
+            entry.needs = m.needs.clone();
             if let Some(old) = manifest.get(entry.source, &entry.project_id) {
                 entry.explicit |= old.explicit;
                 if entry.slug.is_none() {
@@ -468,7 +565,37 @@ impl ModManager {
             installed.push(entry);
         }
         self.save_manifest(&manifest)?;
+        for m in &plan.mods {
+            let _ = fs::remove_file(self.cache_path(&m.version));
+        }
         Ok(installed)
+    }
+
+    /// Put the cached copy of `version`'s file at `dest` when it matches
+    /// the published SHA-1, so the download that follows is skipped.
+    /// Without a SHA-1 the cache is not trusted and the file is downloaded.
+    fn copy_from_cache(&self, version: &ModVersion, dest: &Path) {
+        let file = &version.file;
+        if file.sha1.is_none() {
+            return;
+        }
+        let wanted = |path: &Path| {
+            DownloadTask::new("", path)
+                .sha1(file.sha1.clone())
+                .size(file.size)
+        };
+        let cached = self.cache_path(version);
+        if ferrite_download::is_up_to_date(&wanted(dest))
+            || !ferrite_download::is_up_to_date(&wanted(&cached))
+        {
+            return;
+        }
+        let mut tmp = dest.as_os_str().to_owned();
+        tmp.push(".ferrite-part");
+        let tmp = PathBuf::from(tmp);
+        if fs::copy(&cached, &tmp).is_err() || fs::rename(&tmp, dest).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
     }
 
     /// Remove the installed mod named by `key` (project id, slug, title or
@@ -562,6 +689,24 @@ struct Planner<'a> {
     plan: InstallPlan,
     /// Planned mods whose dependencies are not looked at yet.
     pending: VecDeque<usize>,
+    /// The mods folder's jars plus the planned ones, by file name. Read
+    /// on first use.
+    index: Option<ModIndex>,
+    /// What each downloaded cache file contains.
+    scanned: HashMap<PathBuf, ScannedJar>,
+    /// Cache files this plan downloaded.
+    fetched: Vec<PathBuf>,
+    /// Mod ids already looked up on the sources.
+    looked_up: HashSet<String>,
+}
+
+/// Outcome of looking a mod id up on the sources.
+enum Lookup {
+    Found(Box<(Project, ModVersion)>),
+    NotFound {
+        searched: Vec<ModSource>,
+        not_searched: Vec<(ModSource, String)>,
+    },
 }
 
 impl<'a> Planner<'a> {
@@ -571,7 +716,146 @@ impl<'a> Planner<'a> {
             manifest,
             plan: InstallPlan::default(),
             pending: VecDeque::new(),
+            index: None,
+            scanned: HashMap::new(),
+            fetched: Vec::new(),
+            looked_up: HashSet::new(),
         }
+    }
+
+    fn loader(&self) -> ModLoader {
+        self.manager.target.loader
+    }
+
+    fn note(&mut self, note: String) {
+        if !self.plan.notes.contains(&note) {
+            self.plan.notes.push(note);
+        }
+    }
+
+    /// The index of mod jars, reading the mods folder the first time.
+    fn index(&mut self) -> &mut ModIndex {
+        if self.index.is_none() {
+            let dir = self.manager.mods_dir();
+            let index = match ferrite_mod_scan::scan_dir(&dir, self.loader()) {
+                Ok((index, errors)) => {
+                    for (file, e) in errors {
+                        self.note(format!(
+                            "could not read {file} to see which mods it contains: {e}"
+                        ));
+                    }
+                    index
+                }
+                Err(e) => {
+                    self.note(format!(
+                        "could not read the mods folder {}: {e}",
+                        dir.display()
+                    ));
+                    ModIndex::default()
+                }
+            };
+            self.index = Some(index);
+        }
+        self.index.as_mut().expect("index was just set")
+    }
+
+    /// Download `version`'s file into the cache (unless a verified copy is
+    /// there) and read its metadata. `None` when the file cannot be
+    /// downloaded or read; a note says why.
+    fn scan(&mut self, version: &ModVersion) -> Option<ScannedJar> {
+        let file = &version.file;
+        let url = file.url.as_ref()?;
+        if !is_safe_jar_name(&file.file_name) {
+            return None;
+        }
+        let path = self.manager.cache_path(version);
+        if let Some(jar) = self.scanned.get(&path) {
+            return Some(jar.clone());
+        }
+        let task = DownloadTask::new(url.clone(), &path)
+            .sha1(file.sha1.clone())
+            .size(file.size);
+        // Without a checksum a cached copy cannot be trusted.
+        if file.sha1.is_none() || !ferrite_download::is_up_to_date(&task) {
+            let _ = fs::remove_file(&path);
+            if let Err(e) = fs::create_dir_all(&self.manager.cache_dir) {
+                self.note(format!(
+                    "could not create {}: {e}",
+                    self.manager.cache_dir.display()
+                ));
+                return None;
+            }
+            let result = self
+                .manager
+                .downloader
+                .run(vec![task], &CancelToken::new(), &|_| {});
+            if let Err(e) = result {
+                self.note(format!(
+                    "could not download {} to read which mods it needs: {e}",
+                    file.file_name
+                ));
+                return None;
+            }
+            self.fetched.push(path.clone());
+        }
+        let jar = match ferrite_mod_scan::read_jar(&path, self.loader()) {
+            Ok(jar) => jar,
+            Err(e) => {
+                self.note(format!(
+                    "could not read {} to see which mods it needs: {e}",
+                    file.file_name
+                ));
+                ScannedJar::default()
+            }
+        };
+        self.scanned.insert(path, jar.clone());
+        Some(jar)
+    }
+
+    /// Read planned mod `i` and put it into the index in place of the file
+    /// it replaces.
+    fn read_planned(&mut self, i: usize) {
+        let version = self.plan.mods[i].version.clone();
+        let title = self.plan.mods[i].project.title.clone();
+        let jar = self.scan(&version).unwrap_or_default();
+        let file = version.file.file_name.clone();
+        let replaced = self.plan.mods[i]
+            .replaces
+            .as_ref()
+            .map(|o| o.file_name.clone());
+        let index = self.index();
+        if let Some(old) = replaced {
+            index.remove(&old);
+        }
+        let mut copies = Vec::new();
+        for m in &jar.mods {
+            if let Some(p) = index.provider_except(&m.id, &[&file]) {
+                copies.push(format!(
+                    "{title} contains the mod `{}`, which {} already provides; \
+                     the loader refuses to start with two copies of a mod",
+                    m.id, p.file
+                ));
+            }
+        }
+        index.insert(file, jar);
+        for c in copies {
+            self.note(c);
+        }
+    }
+
+    /// The file of an indexed jar that already provides every mod in
+    /// `jar`, if any.
+    fn already_provided(&mut self, jar: &ScannedJar) -> Option<String> {
+        if !jar.is_mod() {
+            return None;
+        }
+        let index = self.index();
+        let mut file = None;
+        for m in &jar.mods {
+            let p = index.provider(&m.id)?;
+            file.get_or_insert_with(|| p.file.to_owned());
+        }
+        file
     }
 
     fn planned(&self, source: ModSource, project_id: &str) -> bool {
@@ -609,6 +893,7 @@ impl<'a> Planner<'a> {
             explicit,
             replaces: existing.cloned(),
             required_by,
+            needs: Vec::new(),
         });
         self.pending.push_back(self.plan.mods.len() - 1);
         Ok(())
@@ -624,58 +909,324 @@ impl<'a> Planner<'a> {
         self.planned(source, project_id) || self.manifest.get(source, project_id).is_some()
     }
 
+    /// Add required dependencies until nothing is missing: first those the
+    /// sources declare, then those the planned jars declare.
     fn resolve_dependencies(&mut self, channel: Channel) -> Result<()> {
-        while let Some(i) = self.pending.pop_front() {
-            let parent = self.plan.mods[i].project.title.clone();
-            let source = self.plan.mods[i].project.source;
-            let deps = self.plan.mods[i].version.dependencies.clone();
-            for dep in deps {
-                match dep.kind {
-                    DependencyKind::Required => {}
-                    DependencyKind::Optional => {
-                        if !self.installed_or_planned(source, &dep.project_id) {
-                            self.plan.optional.push((
-                                source,
-                                dep.project_id.clone(),
-                                parent.clone(),
-                            ));
-                        }
-                        continue;
+        loop {
+            while let Some(i) = self.pending.pop_front() {
+                self.read_planned(i);
+                self.source_dependencies(i, channel)?;
+            }
+            if !self.jar_dependencies(channel)? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Dependencies of planned mod `i` that its source declares.
+    fn source_dependencies(&mut self, i: usize, channel: Channel) -> Result<()> {
+        let parent = self.plan.mods[i].project.title.clone();
+        let source = self.plan.mods[i].project.source;
+        let deps = self.plan.mods[i].version.dependencies.clone();
+        for dep in deps {
+            match dep.kind {
+                DependencyKind::Required => {}
+                DependencyKind::Optional => {
+                    if !self.installed_or_planned(source, &dep.project_id) {
+                        self.plan
+                            .optional
+                            .push((source, dep.project_id.clone(), parent.clone()));
                     }
-                    DependencyKind::Incompatible | DependencyKind::Embedded => continue,
-                }
-                if self.installed_or_planned(source, &dep.project_id) {
                     continue;
                 }
-                let m = self.manager;
-                let project = m.call(source, |p| p.project(&dep.project_id))?;
-                let pinned = match &dep.version_id {
-                    Some(v) => Some(m.call(source, |p| p.version(&project.id, v))?)
-                        .filter(|v| v.supports(&m.target)),
-                    None => None,
-                };
-                let version = match pinned {
-                    Some(v) => v,
-                    None => match m.newest(&project, channel) {
-                        Ok(v) => v,
-                        Err(ModsError::NoCompatibleVersion { .. }) if channel != Channel::Alpha => {
-                            let v = m.newest(&project, Channel::Alpha)?;
-                            self.plan.notes.push(format!(
-                                "{} (needed by {parent}) has only {} versions for {}",
-                                project.title, v.channel, m.target
-                            ));
-                            v
-                        }
-                        Err(e) => return Err(e),
-                    },
-                };
-                self.add(project, version, false, Some(parent.clone()))?;
+                DependencyKind::Incompatible | DependencyKind::Embedded => continue,
             }
+            if self.installed_or_planned(source, &dep.project_id) {
+                continue;
+            }
+            let m = self.manager;
+            let project = m.call(source, |p| p.project(&dep.project_id))?;
+            let pinned = match &dep.version_id {
+                Some(v) => Some(m.call(source, |p| p.version(&project.id, v))?)
+                    .filter(|v| v.supports(&m.target)),
+                None => None,
+            };
+            let version = match pinned {
+                Some(v) => v,
+                None => self.newest_for_dependency(&project, channel, &parent)?,
+            };
+            // The same mod may already be there from another source or
+            // as a jar the user added.
+            if let Some(jar) = self.scan(&version) {
+                if let Some(file) = self.already_provided(&jar) {
+                    self.note(format!(
+                        "{} (needed by {parent}) is not installed: {file} already contains it",
+                        project.title
+                    ));
+                    continue;
+                }
+            }
+            self.add(project, version, false, Some(parent.clone()))?;
         }
         Ok(())
     }
 
+    /// The newest version of a dependency in `channel`, falling back to
+    /// less stable ones with a note.
+    fn newest_for_dependency(
+        &mut self,
+        project: &Project,
+        channel: Channel,
+        parent: &str,
+    ) -> Result<ModVersion> {
+        let m = self.manager;
+        match m.newest(project, channel) {
+            Ok(v) => Ok(v),
+            Err(ModsError::NoCompatibleVersion { .. }) if channel != Channel::Alpha => {
+                let v = m.newest(project, Channel::Alpha)?;
+                self.note(format!(
+                    "{} (needed by {parent}) has only {} versions for {}",
+                    project.title, v.channel, m.target
+                ));
+                Ok(v)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Mods that planned jars require and nothing provides: look each one
+    /// up on the sources. Returns whether anything was added.
+    fn jar_dependencies(&mut self, channel: Channel) -> Result<bool> {
+        let loader = self.loader();
+        let unmet = self.index().unmet(loader);
+        let mut added = false;
+        for u in unmet {
+            let Some(parent) = self
+                .plan
+                .mods
+                .iter()
+                .position(|m| m.version.file.file_name.eq_ignore_ascii_case(&u.needed_by))
+            else {
+                // Only the mods being installed get their needs filled.
+                continue;
+            };
+            let title = self.plan.mods[parent].project.title.clone();
+            let r = &u.requirement;
+            if let Some((file, version)) = &u.found {
+                self.note(format!(
+                    "{title} needs `{}` {}, but {file} has version {version}",
+                    r.id, r.range
+                ));
+                continue;
+            }
+            if let Some(missing) = self.plan.missing.iter_mut().find(|m| m.id == r.id) {
+                if !missing.needed_by.contains(&title) {
+                    missing.needed_by.push(title);
+                }
+                continue;
+            }
+            if !self.looked_up.insert(r.id.clone()) {
+                continue;
+            }
+            let source = self.plan.mods[parent].project.source;
+            match self.look_up(r, source, channel) {
+                Lookup::Found(found) => {
+                    let (project, version) = *found;
+                    if self.plan.mods.len() >= MAX_PLAN {
+                        return Err(ModsError::PlanTooLarge);
+                    }
+                    self.add(project, version, false, Some(title))?;
+                    added = true;
+                }
+                Lookup::NotFound {
+                    searched,
+                    not_searched,
+                } => self.plan.missing.push(MissingDependency {
+                    id: r.id.clone(),
+                    range: r.range.to_string(),
+                    needed_by: vec![title],
+                    searched,
+                    not_searched,
+                }),
+            }
+        }
+        Ok(added)
+    }
+
+    /// Find a project whose jar contains mod id `r.id`, on `first` and
+    /// then on the other sources.
+    fn look_up(&mut self, r: &Requirement, first: ModSource, channel: Channel) -> Lookup {
+        let mut sources = vec![first];
+        for p in &self.manager.providers {
+            if !sources.contains(&p.source()) {
+                sources.push(p.source());
+            }
+        }
+        let mut searched = Vec::new();
+        let mut not_searched = Vec::new();
+        for source in sources {
+            match self.look_up_in(source, &r.id, channel) {
+                Ok(Some(found)) => return Lookup::Found(Box::new(found)),
+                Ok(None) => searched.push(source),
+                Err(reason) => not_searched.push((source, reason)),
+            }
+        }
+        Lookup::NotFound {
+            searched,
+            not_searched,
+        }
+    }
+
+    /// Try `id` (and `id` with `_` as `-`) as a project slug, then the
+    /// first search results for `id`.
+    fn look_up_in(
+        &mut self,
+        source: ModSource,
+        id: &str,
+        channel: Channel,
+    ) -> Result<Option<(Project, ModVersion)>, String> {
+        let m = self.manager;
+        let provider = m.provider(source).map_err(|e| e.to_string())?;
+        let mut tried = HashSet::new();
+        let mut keys = vec![id.to_owned()];
+        let dashed = id.replace('_', "-");
+        if dashed != id {
+            keys.push(dashed);
+        }
+        for key in keys {
+            let project = match provider.project(&key) {
+                Ok(p) => p,
+                Err(ProviderError::NotFound(_)) => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            if tried.insert(project.id.clone()) {
+                if let Some(v) = self.candidate(&project, id, channel)? {
+                    return Ok(Some((project, v)));
+                }
+            }
+        }
+        let mut query = SearchQuery::new(id, m.target.clone());
+        query.limit = 10;
+        let hits = provider.search(&query).map_err(|e| e.to_string())?.hits;
+        let mut checked = 0;
+        for project in hits {
+            if checked == SEARCH_CANDIDATES {
+                break;
+            }
+            if !tried.insert(project.id.clone()) {
+                continue;
+            }
+            checked += 1;
+            if let Some(v) = self.candidate(&project, id, channel)? {
+                return Ok(Some((project, v)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The newest fitting version of `project` if its jar contains mod id
+    /// `id` (as its own mod, a provided id or a bundled mod).
+    fn candidate(
+        &mut self,
+        project: &Project,
+        id: &str,
+        channel: Channel,
+    ) -> Result<Option<ModVersion>, String> {
+        if self.installed_or_planned(project.source, &project.id) {
+            return Ok(None);
+        }
+        let m = self.manager;
+        let versions = m
+            .provider(project.source)
+            .map_err(|e| e.to_string())?
+            .versions(&project.id, &m.target)
+            .map_err(|e| e.to_string())?;
+        let Some(version) = pick_version(&versions, &m.target, channel)
+            .or_else(|| pick_version(&versions, &m.target, Channel::Alpha))
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let contains = self
+            .scan(&version)
+            .is_some_and(|jar| jar.ids().any(|i| i == id));
+        if contains && version.channel > channel {
+            self.note(format!(
+                "{} has only {} versions for {}",
+                project.title, version.channel, m.target
+            ));
+        }
+        Ok(contains.then_some(version))
+    }
+
+    /// Record, for each planned mod, the other installed or planned
+    /// projects that provide what its jar requires, so they are not
+    /// removed as unused while it needs them.
+    fn link_needs(&mut self) {
+        let Some(index) = &self.index else { return };
+        let builtin = builtin_ids(self.loader());
+        let mut links = Vec::new();
+        for (i, m) in self.plan.mods.iter().enumerate() {
+            let file = &m.version.file.file_name;
+            let Some(jar) = index.get(file) else { continue };
+            let mut needs: Vec<ModRef> = Vec::new();
+            for r in &jar.requires {
+                if builtin.contains(&r.id.as_str()) {
+                    continue;
+                }
+                let Some(p) = index.provider(&r.id) else {
+                    continue;
+                };
+                if p.file.eq_ignore_ascii_case(file) {
+                    continue;
+                }
+                let owner = self
+                    .plan
+                    .mods
+                    .iter()
+                    .find(|o| o.version.file.file_name.eq_ignore_ascii_case(p.file))
+                    .map(|o| ModRef::new(o.project.source, o.project.id.clone()))
+                    .or_else(|| {
+                        self.manifest
+                            .mods
+                            .iter()
+                            .find(|o| o.file_name.eq_ignore_ascii_case(p.file))
+                            .map(|o| ModRef::new(o.source, o.project_id.clone()))
+                    });
+                let Some(owner) = owner else { continue };
+                let declared = owner.source == m.project.source
+                    && m.version
+                        .required_dependencies()
+                        .any(|d| d.project_id == owner.project_id);
+                if !declared && !needs.contains(&owner) {
+                    needs.push(owner);
+                }
+            }
+            links.push((i, needs));
+        }
+        for (i, needs) in links {
+            self.plan.mods[i].needs = needs;
+        }
+    }
+
+    /// Delete cache files downloaded for candidates that were not taken.
+    fn drop_unused_downloads(&mut self) {
+        let keep: HashSet<PathBuf> = self
+            .plan
+            .mods
+            .iter()
+            .map(|m| self.manager.cache_path(&m.version))
+            .collect();
+        for path in self.fetched.drain(..) {
+            if !keep.contains(&path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
     fn finish(mut self) -> Result<InstallPlan> {
+        self.link_needs();
+        self.drop_unused_downloads();
         self.plan.optional.retain(|(s, id, _)| {
             !self
                 .plan

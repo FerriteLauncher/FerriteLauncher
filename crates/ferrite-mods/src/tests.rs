@@ -8,20 +8,38 @@ use ferrite_net::memory::MemoryTransport;
 use super::*;
 
 /// In-memory mod source.
-#[derive(Default)]
 struct FakeProvider {
+    source: ModSource,
     projects: Mutex<HashMap<String, Project>>,
     versions: Mutex<Vec<ModVersion>>,
 }
 
+impl Default for FakeProvider {
+    fn default() -> Self {
+        Self::new(ModSource::Modrinth)
+    }
+}
+
 impl FakeProvider {
+    fn new(source: ModSource) -> Self {
+        Self {
+            source,
+            projects: Mutex::default(),
+            versions: Mutex::default(),
+        }
+    }
+
     fn project(&self, id: &str, title: &str) {
+        self.project_with_slug(id, title, &title.to_lowercase());
+    }
+
+    fn project_with_slug(&self, id: &str, title: &str, slug: &str) {
         self.projects.lock().unwrap().insert(
             id.to_owned(),
             Project {
-                source: ModSource::Modrinth,
+                source: self.source,
                 id: id.into(),
-                slug: Some(title.to_lowercase()),
+                slug: Some(slug.into()),
                 title: title.into(),
                 summary: String::new(),
                 author: None,
@@ -38,18 +56,25 @@ impl FakeProvider {
 
 impl ModProvider for FakeProvider {
     fn source(&self) -> ModSource {
-        ModSource::Modrinth
+        self.source
     }
 
     fn search(&self, query: &SearchQuery) -> Result<SearchPage, ProviderError> {
-        let hits: Vec<Project> = self
+        let text = query.text.to_lowercase();
+        let mut hits: Vec<Project> = self
             .projects
             .lock()
             .unwrap()
             .values()
-            .filter(|p| p.title.to_lowercase().contains(&query.text.to_lowercase()))
+            .filter(|p| {
+                p.title.to_lowercase().contains(&text)
+                    || p.slug
+                        .as_deref()
+                        .is_some_and(|s| s.contains(&text.replace('_', "-")))
+            })
             .cloned()
             .collect();
+        hits.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(SearchPage {
             total: Some(hits.len() as u64),
             hits,
@@ -97,30 +122,73 @@ struct Env {
     game: PathBuf,
     net: Arc<MemoryTransport>,
     fake: Arc<FakeProvider>,
+    /// A CurseForge stand-in; only used by [`env_two`] managers.
+    cf: Arc<FakeProvider>,
     manager: ModManager,
 }
 
 fn env() -> Env {
+    env_with(false)
+}
+
+/// A manager with a Modrinth and a CurseForge stand-in.
+fn env_two() -> Env {
+    env_with(true)
+}
+
+fn env_with(two_sources: bool) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let game = dir.path().join("game");
     let net = Arc::new(MemoryTransport::new());
     let fake = Arc::new(FakeProvider::default());
+    let cf = Arc::new(FakeProvider::new(ModSource::CurseForge));
     let downloader = Downloader::new(Client::new(net.clone()))
         .retries(0)
         .retry_delay(std::time::Duration::ZERO);
+    let mut providers = vec![fake.clone() as Arc<dyn ModProvider>];
+    if two_sources {
+        providers.push(cf.clone());
+    }
     let manager = ModManager::new(
         &game,
         Target::new("1.21.1", ModLoader::Fabric),
-        vec![fake.clone() as Arc<dyn ModProvider>],
+        providers,
         downloader,
-    );
+    )
+    .with_cache_dir(dir.path().join("cache"));
     Env {
         _dir: dir,
         game,
         net,
         fake,
+        cf,
         manager,
     }
+}
+
+/// A Fabric mod jar: `fabric.mod.json` with `depends`, plus nested jars.
+fn fabric_jar(id: &str, version: &str, depends: &[(&str, &str)], nested: &[Vec<u8>]) -> Vec<u8> {
+    use std::io::Write;
+    let depends: serde_json::Map<String, serde_json::Value> = depends
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), serde_json::Value::from(*v)))
+        .collect();
+    let jars: Vec<serde_json::Value> = (0..nested.len())
+        .map(|i| serde_json::json!({"file": format!("META-INF/jars/n{i}.jar")}))
+        .collect();
+    let meta = serde_json::json!({
+        "schemaVersion": 1, "id": id, "version": version, "depends": depends, "jars": jars,
+    });
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    zip.start_file("fabric.mod.json", opts).unwrap();
+    zip.write_all(meta.to_string().as_bytes()).unwrap();
+    for (i, n) in nested.iter().enumerate() {
+        zip.start_file(format!("META-INF/jars/n{i}.jar"), opts)
+            .unwrap();
+        zip.write_all(n).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
 }
 
 impl Env {
@@ -144,6 +212,45 @@ impl Env {
                 url: Some(url),
                 sha1: Some(bytes_sha1(body.as_bytes())),
                 size: Some(body.len() as u64),
+            },
+            dependencies: deps
+                .iter()
+                .map(|(p, kind)| Dependency {
+                    project_id: (*p).into(),
+                    version_id: None,
+                    kind: *kind,
+                })
+                .collect(),
+        });
+    }
+
+    /// Add a version of a project at `fake`'s source whose file is the
+    /// given jar.
+    fn jar_version(
+        &self,
+        fake: &FakeProvider,
+        project: &str,
+        id: &str,
+        deps: &[(&str, DependencyKind)],
+        jar: Vec<u8>,
+    ) {
+        let url = format!("https://cdn/{}/{project}/{id}.jar", fake.source.key());
+        self.net.route(&url, 200, jar.clone());
+        fake.version(ModVersion {
+            source: fake.source,
+            project_id: project.into(),
+            id: id.into(),
+            name: id.into(),
+            version_number: id.into(),
+            channel: Channel::Release,
+            game_versions: vec!["1.21.1".into()],
+            loaders: vec!["fabric".into()],
+            published: "2024-01".into(),
+            file: ModFile {
+                file_name: format!("{project}-{id}.jar"),
+                url: Some(url),
+                sha1: Some(bytes_sha1(&jar)),
+                size: Some(jar.len() as u64),
             },
             dependencies: deps
                 .iter()
@@ -428,4 +535,270 @@ fn search_uses_the_target() {
         e.manager.search(ModSource::CurseForge, "x", 10, 0),
         Err(ModsError::NoProvider(ModSource::CurseForge))
     ));
+}
+
+#[test]
+fn installs_dependencies_declared_only_in_the_jar() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake
+        .project_with_slug("CC", "Cloth Config", "cloth-config");
+    let alpha = fabric_jar(
+        "alpha",
+        "1.0",
+        &[
+            ("fabricloader", ">=0.15"),
+            ("minecraft", "1.21.1"),
+            ("cloth_config", ">=15"),
+        ],
+        &[],
+    );
+    e.jar_version(&e.fake, "A", "a1", &[], alpha);
+    e.jar_version(
+        &e.fake,
+        "CC",
+        "c1",
+        &[],
+        fabric_jar("cloth_config", "15.0.140", &[], &[]),
+    );
+
+    let plan = e.install("A").unwrap();
+    assert_eq!(titles(&plan), ["Alpha", "Cloth Config"]);
+    assert_eq!(plan.mods[1].required_by.as_deref(), Some("Alpha"));
+    assert!(plan.missing.is_empty(), "{:?}", plan.missing);
+    assert!(e.mod_file("CC-c1.jar").is_file());
+
+    // The jar link keeps the dependency from being removed as unused.
+    let manifest = e.manager.manifest().unwrap();
+    let a = manifest.get(ModSource::Modrinth, "A").unwrap();
+    assert_eq!(a.needs, [ModRef::new(ModSource::Modrinth, "CC")]);
+    let err = e
+        .manager
+        .remove("cloth config", None, false, false)
+        .unwrap_err();
+    assert!(matches!(err, ModsError::RequiredBy { .. }), "{err}");
+
+    // Files read during planning were taken from the cache, not fetched
+    // twice, and the cache was emptied.
+    assert_eq!(e.net.request_count("https://cdn/modrinth/A/a1.jar"), 1);
+    assert_eq!(e.net.request_count("https://cdn/modrinth/CC/c1.jar"), 1);
+    assert_eq!(fs::read_dir(e.manager.cache_dir()).unwrap().count(), 0);
+}
+
+#[test]
+fn hand_added_jars_count_as_installed() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("FAPI", "Fabric API");
+    let alpha = fabric_jar("alpha", "1.0", &[("fabric-api", "*")], &[]);
+    e.jar_version(
+        &e.fake,
+        "A",
+        "a1",
+        &[("FAPI", DependencyKind::Required)],
+        alpha,
+    );
+    e.jar_version(
+        &e.fake,
+        "FAPI",
+        "f1",
+        &[],
+        fabric_jar("fabric-api", "0.116.7", &[], &[]),
+    );
+    fs::create_dir_all(e.game.join("mods")).unwrap();
+    fs::write(
+        e.mod_file("fabric-api-own-build.jar"),
+        fabric_jar("fabric-api", "0.116.0", &[], &[]),
+    )
+    .unwrap();
+
+    let plan = e.install("A").unwrap();
+    assert_eq!(titles(&plan), ["Alpha"]);
+    assert!(
+        plan.notes.iter().any(
+            |n| n.contains("Fabric API (needed by Alpha) is not installed")
+                && n.contains("fabric-api-own-build.jar")
+        ),
+        "{:?}",
+        plan.notes
+    );
+    assert!(!e.mod_file("FAPI-f1.jar").exists());
+    // The unused candidate was removed from the cache.
+    assert_eq!(fs::read_dir(e.manager.cache_dir()).unwrap().count(), 0);
+}
+
+#[test]
+fn bundled_mods_satisfy_requirements() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    let lib = fabric_jar("tiny-lib", "2.0", &[], &[]);
+    let alpha = fabric_jar("alpha", "1.0", &[("tiny-lib", ">=2")], &[lib]);
+    e.jar_version(&e.fake, "A", "a1", &[], alpha);
+    let plan = e.install("A").unwrap();
+    assert_eq!(titles(&plan), ["Alpha"]);
+    assert!(plan.missing.is_empty());
+    assert!(plan.notes.is_empty(), "{:?}", plan.notes);
+}
+
+#[test]
+fn looks_up_jar_dependencies_on_other_sources() {
+    let e = env_two();
+    e.fake.project("A", "Alpha");
+    // Modrinth has a project with the slug, but it is another mod.
+    e.fake.project_with_slug("WRONG", "Unrelated", "lib-x");
+    e.jar_version(
+        &e.fake,
+        "WRONG",
+        "w1",
+        &[],
+        fabric_jar("unrelated", "1", &[], &[]),
+    );
+    e.cf.project_with_slug("777", "Lib X", "lib-x-fabric");
+    e.jar_version(
+        &e.cf,
+        "777",
+        "9001",
+        &[],
+        fabric_jar("lib_x", "3.1.0", &[], &[]),
+    );
+    let alpha = fabric_jar("alpha", "1.0", &[("lib_x", ">=3"), ("ghost", "*")], &[]);
+    e.jar_version(&e.fake, "A", "a1", &[], alpha);
+
+    let plan = e.install("A").unwrap();
+    assert_eq!(titles(&plan), ["Alpha", "Lib X"]);
+    assert_eq!(plan.mods[1].project.source, ModSource::CurseForge);
+    assert_eq!(plan.missing.len(), 1);
+    let ghost = &plan.missing[0];
+    assert_eq!(ghost.id, "ghost");
+    assert_eq!(ghost.needed_by, ["Alpha"]);
+    assert_eq!(ghost.searched, [ModSource::Modrinth, ModSource::CurseForge]);
+    let text = ghost.to_string();
+    assert!(
+        text.contains("Alpha needs the mod `ghost`")
+            && text.contains("not found on Modrinth or CurseForge"),
+        "{text}"
+    );
+    assert!(!e.mod_file("WRONG-w1.jar").exists());
+
+    let manifest = e.manager.manifest().unwrap();
+    assert_eq!(
+        manifest.get(ModSource::Modrinth, "A").unwrap().needs,
+        [ModRef::new(ModSource::CurseForge, "777")]
+    );
+    // Removing Alpha also removes the CurseForge library it pulled in.
+    let removed = e.manager.remove("alpha", None, false, true).unwrap();
+    assert_eq!(removed.mods.len(), 2);
+}
+
+#[test]
+fn the_same_mod_from_two_sources_is_installed_once() {
+    let e = env_two();
+    e.fake.project("A", "Alpha");
+    e.fake.project("LIB", "Lib");
+    e.cf.project("100", "Beta");
+    e.cf.project("200", "Lib on CurseForge");
+    e.jar_version(
+        &e.fake,
+        "A",
+        "a1",
+        &[("LIB", DependencyKind::Required)],
+        fabric_jar("alpha", "1", &[], &[]),
+    );
+    e.jar_version(
+        &e.fake,
+        "LIB",
+        "l1",
+        &[],
+        fabric_jar("lib", "1.0", &[], &[]),
+    );
+    e.jar_version(
+        &e.cf,
+        "100",
+        "1",
+        &[("200", DependencyKind::Required)],
+        fabric_jar("beta", "1", &[("lib", "*")], &[]),
+    );
+    e.jar_version(&e.cf, "200", "2", &[], fabric_jar("lib", "1.0", &[], &[]));
+    e.install("A").unwrap();
+
+    let plan = e
+        .manager
+        .plan_install(&InstallRequest::new(ModSource::CurseForge, "100"))
+        .unwrap();
+    assert_eq!(titles(&plan), ["Beta"]);
+    assert_eq!(
+        plan.mods[0].needs,
+        [ModRef::new(ModSource::Modrinth, "LIB")]
+    );
+    e.manager
+        .apply(&plan, &CancelToken::new(), &|_| {})
+        .unwrap();
+    assert!(!e.mod_file("200-2.jar").exists());
+}
+
+#[test]
+fn reports_versions_outside_the_declared_range() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.jar_version(
+        &e.fake,
+        "A",
+        "a1",
+        &[],
+        fabric_jar("alpha", "1", &[("lib", ">=2.0")], &[]),
+    );
+    fs::create_dir_all(e.game.join("mods")).unwrap();
+    fs::write(
+        e.mod_file("lib-1.5.jar"),
+        fabric_jar("lib", "1.5", &[], &[]),
+    )
+    .unwrap();
+    let plan = e.install("A").unwrap();
+    assert_eq!(titles(&plan), ["Alpha"]);
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n == "Alpha needs `lib` >=2.0, but lib-1.5.jar has version 1.5"),
+        "{:?}",
+        plan.notes
+    );
+}
+
+#[test]
+fn warns_about_a_second_copy_of_a_mod() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.jar_version(&e.fake, "A", "a1", &[], fabric_jar("alpha", "1", &[], &[]));
+    fs::create_dir_all(e.game.join("mods")).unwrap();
+    fs::write(
+        e.mod_file("alpha-own.jar"),
+        fabric_jar("alpha", "0.9", &[], &[]),
+    )
+    .unwrap();
+    let plan = e.install("A").unwrap();
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n.contains("which alpha-own.jar already provides")),
+        "{:?}",
+        plan.notes
+    );
+}
+
+#[test]
+fn no_deps_reads_no_jars() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.jar_version(
+        &e.fake,
+        "A",
+        "a1",
+        &[],
+        fabric_jar("alpha", "1", &[("ghost", "*")], &[]),
+    );
+    let mut request = InstallRequest::new(ModSource::Modrinth, "A");
+    request.dependencies = false;
+    let plan = e.manager.plan_install(&request).unwrap();
+    assert!(plan.missing.is_empty());
+    assert_eq!(e.net.request_count("https://cdn/modrinth/A/a1.jar"), 0);
 }

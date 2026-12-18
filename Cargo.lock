@@ -692,10 +692,12 @@ version = "0.1.0"
 dependencies = [
  "ferrite-download",
  "ferrite-mod",
+ "ferrite-mod-scan",
  "ferrite-net",
  "serde_json",
  "tempfile",
  "thiserror",
+ "zip",
 ]
 
 [[package]]
