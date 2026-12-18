@@ -5,7 +5,9 @@
 //!    version JSON from the jar and checks them. The caller then installs
 //!    the vanilla version the profile names (its client jar is an input
 //!    of the processors) and picks a Java runtime.
-//! 2. [`LoaderInstaller::finish`]
+//! 2. [`LoaderInstaller::finish`] returns at once when the same version
+//!    is already installed (its version JSON is unchanged and every file
+//!    the installer produces or bundles is present); otherwise it
 //!    * puts every library on disk: files embedded under `maven/` in the
 //!      installer are extracted, the processors' own libraries are
 //!      downloaded,
@@ -66,6 +68,8 @@ pub enum LoaderInstallError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoaderInstallEvent {
+    /// The version was installed earlier; nothing was done.
+    AlreadyInstalled,
     /// Libraries extracted from the installer.
     Extracted(usize),
     Download(Progress),
@@ -159,6 +163,10 @@ impl LoaderInstaller {
                 vanilla.client_jar.display()
             )));
         }
+        if self.is_installed(installer) {
+            on_event(LoaderInstallEvent::AlreadyInstalled);
+            return Ok(installer.id().to_owned());
+        }
         let mut jar = Jar::open(&installer.path)?;
         self.prepare_libraries(&mut jar, installer, cancel, on_event)?;
         if cancel.is_cancelled() {
@@ -174,6 +182,30 @@ impl LoaderInstaller {
         let path = self.layout.version_json(installer.id());
         write_file(&path, &installer.version_bytes)?;
         Ok(installer.id().to_owned())
+    }
+
+    /// Whether an earlier [`LoaderInstaller::finish`] of this installer
+    /// completed and its results are still in place: the version JSON is
+    /// the one in the installer (it is written last), and every game
+    /// library without a download URL (files the processors create or the
+    /// installer bundles) exists. Libraries with a URL are checked and
+    /// downloaded by the normal version install.
+    pub fn is_installed(&self, installer: &OpenedInstaller) -> bool {
+        let json = self.layout.version_json(installer.id());
+        if fs::read(&json).ok().as_deref() != Some(installer.version_bytes.as_slice()) {
+            return false;
+        }
+        installer
+            .version
+            .libraries
+            .iter()
+            .all(|lib| match library_file(lib) {
+                Ok(Some(file)) if file.url.is_empty() => {
+                    is_valid(&self.layout.library(&file.path), file.sha1.as_deref())
+                }
+                Ok(_) => true,
+                Err(_) => false,
+            })
     }
 
     fn prepare_libraries(

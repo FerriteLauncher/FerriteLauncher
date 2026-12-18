@@ -81,6 +81,10 @@ impl Printer {
                 eprintln!("  extracted {n} file(s) bundled in the installer");
             }
             LoaderEvent::Installer(LoaderInstallEvent::Extracted(_)) => {}
+            LoaderEvent::Installer(LoaderInstallEvent::AlreadyInstalled) => {
+                self.end_line();
+                eprintln!("  already installed");
+            }
             LoaderEvent::Installer(LoaderInstallEvent::Download(p)) => {
                 self.progress("installer libraries", p)
             }

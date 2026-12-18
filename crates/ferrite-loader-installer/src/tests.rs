@@ -170,7 +170,26 @@ fn installs_client_side() {
     // The game library with a URL is left to the normal install.
     assert_eq!(f.transport.request_count("http://m/not-used.jar"), 0);
 
-    // Second run: nothing to download, processor skipped.
+    // Second run: already installed, nothing runs.
+    let events = Mutex::new(Vec::new());
+    installer
+        .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|e| {
+            events.lock().unwrap().push(e)
+        })
+        .unwrap();
+    assert_eq!(
+        events.into_inner().unwrap(),
+        vec![LoaderInstallEvent::AlreadyInstalled]
+    );
+    assert_eq!(f.transport.request_count("http://m/dep.jar"), 1);
+    // The mappings were downloaded by the launcher, once.
+    assert_eq!(fs::read(f.layout.library(MAPPINGS_PATH)).unwrap(), MAPPINGS);
+    assert_eq!(f.transport.request_count(MAPPINGS_URL), 1);
+
+    // A produced file went missing: the install runs again, and the
+    // mappings that are still valid are not downloaded again.
+    let patched = f.layout.library("test/loader/1.0/loader-1.0-client.jar");
+    fs::remove_file(&patched).unwrap();
     let events = Mutex::new(Vec::new());
     installer
         .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|e| {
@@ -178,15 +197,11 @@ fn installs_client_side() {
         })
         .unwrap();
     let events = events.into_inner().unwrap();
-    assert!(
-        events.contains(&LoaderInstallEvent::Processor(ProcessorEvent::Skipped {
-            index: 0,
-            total: 1
-        }))
-    );
-    assert_eq!(f.transport.request_count("http://m/dep.jar"), 1);
-    // The mappings were downloaded by the launcher, once.
-    assert_eq!(fs::read(f.layout.library(MAPPINGS_PATH)).unwrap(), MAPPINGS);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        LoaderInstallEvent::Processor(ProcessorEvent::Started { .. })
+    )));
+    assert_eq!(fs::read(&patched).unwrap(), b"patched");
     assert_eq!(f.transport.request_count(MAPPINGS_URL), 1);
 }
 
