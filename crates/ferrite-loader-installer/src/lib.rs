@@ -13,8 +13,7 @@
 //!      downloaded,
 //!    * extracts the data files the profile points at (binary patches),
 //!    * runs the client processors, skipping the ones whose outputs are
-//!      already valid; the processor that downloads Mojang's mappings is
-//!      replaced by a download of the URL in the vanilla version JSON,
+//!      already valid,
 //!    * and finally writes `versions/<id>/<id>.json`, so a version only
 //!      appears once it can start.
 //!
@@ -28,10 +27,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress, file_sha1};
-use ferrite_install_profile::{DataValue, InstallProfile, ProfileError, ResolvedProcessor};
+use ferrite_install_profile::{DataValue, InstallProfile, ProfileError};
 use ferrite_jar::{Jar, JarError};
 use ferrite_maven::Coordinate;
-use ferrite_meta::{Download, Library, MetaError, VersionJson};
+use ferrite_meta::{Library, MetaError, VersionJson};
 use ferrite_paths::Layout;
 use ferrite_processors::{ProcessorError, ProcessorEvent};
 
@@ -50,8 +49,6 @@ pub enum LoaderInstallError {
     Processor(#[from] ProcessorError),
     #[error("downloading installer libraries failed")]
     Download(#[source] DownloadError),
-    #[error("downloading the Minecraft mappings failed")]
-    Mappings(#[source] DownloadError),
     #[error("installer is inconsistent: {0}")]
     Inconsistent(String),
     #[error("library {0} is neither bundled in the installer nor downloadable")]
@@ -97,19 +94,6 @@ impl OpenedInstaller {
     }
 }
 
-/// Files of the installed vanilla version that the processors need.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VanillaFiles {
-    /// The vanilla client jar of [`OpenedInstaller::minecraft`].
-    pub client_jar: PathBuf,
-    /// `downloads.client_mappings` of the vanilla version JSON. When
-    /// present, the installer's mappings download step is done by the
-    /// launcher with this URL and checksum instead of by the installer
-    /// tool, which would look the URL up in Mojang's version manifest
-    /// itself (ignoring mirrors and the launcher's network settings).
-    pub client_mappings: Option<Download>,
-}
-
 pub struct LoaderInstaller {
     layout: Layout,
     downloader: Downloader,
@@ -146,21 +130,21 @@ impl LoaderInstaller {
         })
     }
 
-    /// Run the client side of the installer. `vanilla` holds files of the
-    /// installed vanilla version of [`OpenedInstaller::minecraft`]; `java`
-    /// runs the processors.
+    /// Run the client side of the installer. `minecraft_jar` is the
+    /// vanilla client jar of [`OpenedInstaller::minecraft`]; `java` runs
+    /// the processors.
     pub fn finish(
         &self,
         installer: &OpenedInstaller,
-        vanilla: &VanillaFiles,
+        minecraft_jar: &Path,
         java: &Path,
         cancel: &CancelToken,
         on_event: &(dyn Fn(LoaderInstallEvent) + Sync),
     ) -> Result<String, LoaderInstallError> {
-        if !vanilla.client_jar.is_file() {
+        if !minecraft_jar.is_file() {
             return Err(LoaderInstallError::Inconsistent(format!(
                 "vanilla client jar {} is missing",
-                vanilla.client_jar.display()
+                minecraft_jar.display()
             )));
         }
         if self.is_installed(installer) {
@@ -183,8 +167,15 @@ impl LoaderInstaller {
         }
 
         let work = self.layout.temp_dir().join(installer.id());
-        let result =
-            self.run_processors(&mut jar, installer, vanilla, java, &work, cancel, on_event);
+        let result = self.run_processors(
+            &mut jar,
+            installer,
+            minecraft_jar,
+            java,
+            &work,
+            cancel,
+            on_event,
+        );
         let _ = fs::remove_dir_all(&work);
         result?;
 
@@ -271,25 +262,18 @@ impl LoaderInstaller {
         &self,
         jar: &mut Jar,
         installer: &OpenedInstaller,
-        vanilla: &VanillaFiles,
+        minecraft_jar: &Path,
         java: &Path,
         work: &Path,
         cancel: &CancelToken,
         on_event: &(dyn Fn(LoaderInstallEvent) + Sync),
     ) -> Result<(), LoaderInstallError> {
-        let tokens = self.tokens(jar, installer, &vanilla.client_jar, work)?;
+        let tokens = self.tokens(jar, installer, minecraft_jar, work)?;
         let processors = installer
             .profile
             .client_processors()
             .map(|p| p.resolve(&tokens, &self.layout))
             .collect::<Result<Vec<_>, _>>()?;
-        let processors = self.download_mappings(
-            processors,
-            &installer.profile.minecraft,
-            vanilla,
-            cancel,
-            on_event,
-        )?;
         fs::create_dir_all(work).map_err(|source| LoaderInstallError::Io {
             path: work.to_path_buf(),
             source,
@@ -298,48 +282,6 @@ impl LoaderInstaller {
             on_event(LoaderInstallEvent::Processor(e))
         })?;
         Ok(())
-    }
-
-    /// Download the client mappings for every processor that would only
-    /// download them, and return the processors still to run.
-    fn download_mappings(
-        &self,
-        processors: Vec<ResolvedProcessor>,
-        minecraft: &str,
-        vanilla: &VanillaFiles,
-        cancel: &CancelToken,
-        on_event: &(dyn Fn(LoaderInstallEvent) + Sync),
-    ) -> Result<Vec<ResolvedProcessor>, LoaderInstallError> {
-        let Some(mappings) = &vanilla.client_mappings else {
-            return Ok(processors);
-        };
-        let mut tasks = Vec::new();
-        let mut rest = Vec::new();
-        for p in processors {
-            match p.mojmaps_task() {
-                Some(t) if t.side == "client" && t.version == minecraft => {
-                    if !is_valid(&t.output, mappings.sha1.as_deref())
-                        && !tasks.iter().any(|d: &DownloadTask| d.dest == t.output)
-                    {
-                        tasks.push(
-                            DownloadTask::new(mappings.url.clone(), t.output)
-                                .sha1(mappings.sha1.clone())
-                                .size(mappings.size),
-                        );
-                    }
-                }
-                _ => rest.push(p),
-            }
-        }
-        self.downloader
-            .run(tasks, cancel, &|p| {
-                on_event(LoaderInstallEvent::Download(p.clone()))
-            })
-            .map_err(|e| match e {
-                DownloadError::Cancelled => LoaderInstallError::Cancelled,
-                e => LoaderInstallError::Mappings(e),
-            })?;
-        Ok(rest)
     }
 
     /// Built-in tokens plus the profile's client `data`, with installer

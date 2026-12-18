@@ -29,9 +29,7 @@ use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, I
 use ferrite_java::JavaInstall;
 use ferrite_jre::{JreError, RuntimeProvisioner};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player, QuickPlay};
-use ferrite_loaders::{
-    BoxError, InstalledVanilla, LoaderError, LoaderEvent, Loaders, VanillaFiles,
-};
+use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
 use ferrite_mod::ModProvider;
 pub use ferrite_mod::Target;
 use ferrite_modrinth::Modrinth;
@@ -332,7 +330,7 @@ impl Launcher {
                 request.minecraft = Some(manifest.resolve_alias(mc).to_owned());
             }
         }
-        let vanilla = |minecraft: &str| -> Result<InstalledVanilla, BoxError> {
+        let vanilla = |minecraft: &str| -> Result<(PathBuf, PathBuf), BoxError> {
             let installed =
                 self.installer()
                     .install(minecraft, &self.game_dir(), cancel, &|e| {
@@ -340,13 +338,7 @@ impl Launcher {
                     })?;
             let java = self.resolve_java(&installed, cancel, on_event)?;
             on_event(LaunchEvent::JavaSelected(java.clone()));
-            Ok(InstalledVanilla {
-                files: VanillaFiles {
-                    client_mappings: installed.version.client_mappings_download().cloned(),
-                    client_jar: installed.client_jar,
-                },
-                java: java.executable,
-            })
+            Ok((installed.client_jar, java.executable))
         };
         Ok(self.loaders().install(&request, &vanilla, cancel, &|e| {
             on_event(LaunchEvent::Loader(e))

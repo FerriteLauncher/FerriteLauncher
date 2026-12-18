@@ -201,12 +201,6 @@ impl VersionJson {
         self.downloads.get("client")
     }
 
-    /// Mojang's obfuscation mappings for the client (`client_mappings`),
-    /// published since 1.14.4.
-    pub fn client_mappings_download(&self) -> Option<&Download> {
-        self.downloads.get("client_mappings")
-    }
-
     /// Merge this (child) version onto its parent named by `inheritsFrom`.
     ///
     /// Scalar fields of the child win. Child libraries come first so that

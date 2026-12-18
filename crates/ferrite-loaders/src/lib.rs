@@ -20,7 +20,6 @@ use std::path::PathBuf;
 
 use ferrite_download::{CancelToken, DownloadError, Downloader, Progress};
 use ferrite_fabric::{FabricError, FabricMeta};
-pub use ferrite_loader_installer::VanillaFiles;
 use ferrite_loader_installer::{LoaderInstallError, LoaderInstallEvent, LoaderInstaller};
 use ferrite_meta::VersionJson;
 use ferrite_neoforge::{NeoForgeError, NeoForgeRepo};
@@ -132,16 +131,9 @@ pub enum LoaderError {
     },
 }
 
-/// What the caller provides for a vanilla version: its installed files
-/// and a Java executable to run installer steps with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstalledVanilla {
-    pub files: VanillaFiles,
-    pub java: PathBuf,
-}
-
-/// Installs a vanilla version and picks a Java runtime for it.
-pub type VanillaProvider<'a> = dyn Fn(&str) -> Result<InstalledVanilla, BoxError> + 'a;
+/// Supplies, for a vanilla version, its installed client jar and a Java
+/// executable to run installer steps with.
+pub type VanillaProvider<'a> = dyn Fn(&str) -> Result<(PathBuf, PathBuf), BoxError> + 'a;
 
 pub struct Loaders {
     client: Client,
@@ -290,17 +282,15 @@ impl Loaders {
             minecraft: minecraft.clone(),
         });
 
-        let vanilla = vanilla(&minecraft).map_err(|source| LoaderError::Vanilla {
+        let (client_jar, java) = vanilla(&minecraft).map_err(|source| LoaderError::Vanilla {
             kind: KIND,
             minecraft: minecraft.clone(),
             source,
         })?;
         let installer = LoaderInstaller::new(self.layout.clone(), self.downloader());
-        Ok(
-            installer.finish(&opened, &vanilla.files, &vanilla.java, cancel, &|e| {
-                on_event(LoaderEvent::Installer(e))
-            })?,
-        )
+        Ok(installer.finish(&opened, &client_jar, &java, cancel, &|e| {
+            on_event(LoaderEvent::Installer(e))
+        })?)
     }
 
     /// Newest NeoForge version with a cached installer whose installed
@@ -355,7 +345,7 @@ mod tests {
         (t, l)
     }
 
-    fn no_vanilla(_: &str) -> Result<InstalledVanilla, BoxError> {
+    fn no_vanilla(_: &str) -> Result<(PathBuf, PathBuf), BoxError> {
         Err("not expected".into())
     }
 

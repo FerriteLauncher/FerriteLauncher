@@ -285,47 +285,6 @@ impl Processor {
     }
 }
 
-/// The installer task that downloads Mojang's obfuscation mappings
-/// (`installertools --task DOWNLOAD_MOJMAPS`).
-pub const DOWNLOAD_MOJMAPS: &str = "DOWNLOAD_MOJMAPS";
-
-/// What a `DOWNLOAD_MOJMAPS` processor would fetch and where it would
-/// write it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MojmapsTask {
-    /// `client` or `server`.
-    pub side: String,
-    /// Minecraft version whose mappings are wanted.
-    pub version: String,
-    pub output: PathBuf,
-}
-
-impl ResolvedProcessor {
-    /// The value following `flag` in the arguments.
-    fn arg(&self, flag: &str) -> Option<&str> {
-        self.args
-            .iter()
-            .position(|a| a == flag)
-            .and_then(|i| self.args.get(i + 1))
-            .map(String::as_str)
-    }
-
-    /// If this processor only downloads Mojang's mappings, what it would
-    /// download. The installer tool fetches them through Mojang's version
-    /// manifest on its own; a launcher that already has the version JSON
-    /// can download the same file itself instead.
-    pub fn mojmaps_task(&self) -> Option<MojmapsTask> {
-        if self.arg("--task")? != DOWNLOAD_MOJMAPS {
-            return None;
-        }
-        Some(MojmapsTask {
-            side: self.arg("--side")?.to_owned(),
-            version: self.arg("--version")?.to_owned(),
-            output: PathBuf::from(self.arg("--output")?),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,53 +406,5 @@ mod tests {
             InstallProfile::from_slice(bad.as_bytes()),
             Err(ProfileError::InvalidVersionId(_))
         ));
-    }
-
-    #[test]
-    fn recognises_the_mappings_download_task() {
-        let p = |args: &[&str]| ResolvedProcessor {
-            jar: PathBuf::from("/t.jar"),
-            classpath: vec![],
-            args: args.iter().map(|a| a.to_string()).collect(),
-            outputs: vec![],
-        };
-        let task = p(&[
-            "--task",
-            "DOWNLOAD_MOJMAPS",
-            "--version",
-            "1.21.1",
-            "--side",
-            "client",
-            "--output",
-            "/r/m.txt",
-        ])
-        .mojmaps_task()
-        .unwrap();
-        assert_eq!(
-            task,
-            MojmapsTask {
-                side: "client".into(),
-                version: "1.21.1".into(),
-                output: PathBuf::from("/r/m.txt"),
-            }
-        );
-        assert_eq!(
-            p(&["--task", "MCP_DATA", "--output", "/x"]).mojmaps_task(),
-            None
-        );
-        // Without an output there is nothing to stand in for.
-        assert_eq!(
-            p(&[
-                "--task",
-                "DOWNLOAD_MOJMAPS",
-                "--version",
-                "1",
-                "--side",
-                "client"
-            ])
-            .mojmaps_task(),
-            None
-        );
-        assert_eq!(p(&["--input", "x"]).mojmaps_task(), None);
     }
 }
