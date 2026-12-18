@@ -8,7 +8,7 @@ use ferrite_download::CancelToken;
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
     GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModLoader, Profile, ProfileEdit,
-    Resolution,
+    Resolution, SandboxLevel,
 };
 
 use crate::{progress, resolve_session, start};
@@ -114,6 +114,10 @@ pub struct SettingArgs {
     /// Stored account to play as, or `default` for the selected account.
     #[arg(long)]
     account: Option<String>,
+    /// Isolate the game: `off`, `filesystem` (only its own files, network
+    /// allowed) or `strict` (filesystem, and no network).
+    #[arg(long)]
+    sandbox: Option<SandboxLevel>,
 }
 
 #[derive(Args)]
@@ -134,6 +138,9 @@ pub struct ProfileLaunchArgs {
     /// Start in demo mode.
     #[arg(long)]
     demo: bool,
+    /// Use this sandbox level for this launch instead of the profile's.
+    #[arg(long)]
+    sandbox: Option<SandboxLevel>,
     /// Print the command instead of starting the game.
     #[arg(long)]
     dry_run: bool,
@@ -256,6 +263,7 @@ impl SettingArgs {
             jvm_args: list(&self.jvm_args, self.clear_jvm_args),
             game_args: list(&self.game_args, self.clear_game_args),
             account: self.account.clone().map(|a| (a != "default").then_some(a)),
+            sandbox: self.sandbox,
             ..Default::default()
         }
     }
@@ -364,6 +372,9 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 }
             })?;
             cfg.apply_profile(&profile);
+            if let Some(level) = args.sandbox {
+                cfg.sandbox = level;
+            }
             cfg.demo = args.demo;
             cfg.quick_play = match (&args.server, &args.world) {
                 (Some(s), _) => Some(QuickPlay::Multiplayer(s.clone())),
@@ -462,6 +473,10 @@ fn show(launcher: &Launcher, p: &Profile) {
         ("JVM args", p.jvm_args.join(" ")),
         ("Game args", p.game_args.join(" ")),
         ("Account", or_default(p.account.clone())),
+        (
+            "Sandbox",
+            format!("{} ({})", p.sandbox, p.sandbox.description()),
+        ),
         (
             "Last played",
             p.last_played

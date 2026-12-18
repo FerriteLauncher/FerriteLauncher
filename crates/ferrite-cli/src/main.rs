@@ -17,6 +17,7 @@ use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
     JavaChoice, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest, Prepared,
+    SandboxLevel,
 };
 use ferrite_process::Stream;
 
@@ -96,6 +97,8 @@ enum Command {
     },
     /// List Java runtimes found on this machine.
     Java,
+    /// Show which sandbox levels this machine can enforce.
+    Sandbox,
 }
 
 #[derive(Subcommand)]
@@ -198,6 +201,10 @@ struct LaunchArgs {
     /// Extra JVM argument (repeatable).
     #[arg(long = "jvm-arg", allow_hyphen_values = true)]
     jvm_args: Vec<String>,
+    /// Isolate the game: `off` (default), `filesystem` (only its own
+    /// files, network allowed) or `strict` (filesystem, and no network).
+    #[arg(long, default_value_t = SandboxLevel::Off)]
+    sandbox: SandboxLevel,
     /// Print the command instead of starting the game.
     #[arg(long)]
     dry_run: bool,
@@ -290,6 +297,10 @@ fn run() -> Result<()> {
             cfg,
             action.unwrap_or(profile::ProfileAction::List { json: false }),
         ),
+        Command::Sandbox => {
+            sandbox_report();
+            Ok(())
+        }
         Command::Java => {
             let found = ferrite_java::discover(&[]);
             if found.is_empty() {
@@ -418,6 +429,7 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
     };
     cfg.extra_jvm_args = a.jvm_args.clone();
     cfg.extra_game_args = a.game_args.clone();
+    cfg.sandbox = a.sandbox;
 }
 
 fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
@@ -521,6 +533,24 @@ fn start(
         std::process::exit(status.code().unwrap_or(1));
     }
     Ok(())
+}
+
+fn sandbox_report() {
+    for level in SandboxLevel::ALL {
+        let s = ferrite_launcher::sandbox_support(level);
+        let state = if s.available {
+            "available"
+        } else {
+            "not available"
+        };
+        println!("{:<11} {state}: {}", level.key(), s.mechanism);
+        if level.is_enabled() {
+            println!("            {}", level.description());
+        }
+        for m in &s.missing {
+            println!("            not protected: {m}");
+        }
+    }
 }
 
 fn login(launcher: &Launcher, client_id: &str) -> Result<()> {
