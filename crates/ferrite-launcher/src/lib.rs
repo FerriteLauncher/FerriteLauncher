@@ -30,7 +30,8 @@ use ferrite_java::JavaInstall;
 use ferrite_jre::{JreError, RuntimeProvisioner};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player, QuickPlay};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
-use ferrite_mod::{ModProvider, Target};
+use ferrite_mod::ModProvider;
+pub use ferrite_mod::Target;
 use ferrite_modrinth::Modrinth;
 use ferrite_net::Client;
 use ferrite_paths::Layout;
@@ -45,8 +46,9 @@ pub use ferrite_confine::{
 pub use ferrite_install::Stage;
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
 pub use ferrite_mods::{
-    Channel, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest, ModSource,
-    ModVersion, ModsError, PlannedMod, Project, Removed, SearchPage, Update,
+    Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,
+    ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError, Removed, SearchPage,
+    Update,
 };
 pub use ferrite_profile::{
     GameDir, JavaSetting, LoaderSetting, ModLoader, Profile, ProfileEdit, ProfileError, Resolution,

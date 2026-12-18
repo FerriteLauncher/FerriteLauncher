@@ -107,6 +107,11 @@ impl Printer {
         }
     }
 
+    /// Progress of a plain download run.
+    pub fn download(&self, what: &str, p: &Progress) {
+        self.progress(what, p);
+    }
+
     fn progress(&self, what: &str, p: &Progress) {
         if p.total_files == 0 {
             return;

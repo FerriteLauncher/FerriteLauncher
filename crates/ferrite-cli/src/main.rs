@@ -1,6 +1,7 @@
 //! `ferrite`: command line front end. It only parses arguments and prints;
 //! all launcher logic lives in `ferrite-launcher`.
 
+mod mods;
 mod profile;
 mod progress;
 
@@ -50,6 +51,21 @@ struct Global {
     /// NeoForge maven repository URL (for mirrors).
     #[arg(long, global = true, env = "FERRITE_NEOFORGE_MAVEN_URL")]
     neoforge_maven_url: Option<String>,
+    /// Modrinth API base URL (for mirrors and tests).
+    #[arg(long, global = true, env = "FERRITE_MODRINTH_URL")]
+    modrinth_url: Option<String>,
+    /// CurseForge API base URL (for proxies and tests).
+    #[arg(long, global = true, env = "FERRITE_CURSEFORGE_URL")]
+    curseforge_url: Option<String>,
+    /// CurseForge API key. CurseForge answers only requests that carry
+    /// one; the launcher ships none.
+    #[arg(
+        long,
+        global = true,
+        env = "FERRITE_CURSEFORGE_API_KEY",
+        hide_env_values = true
+    )]
+    curseforge_api_key: Option<String>,
     /// Parallel downloads.
     #[arg(long, global = true, default_value_t = 16)]
     concurrency: usize,
@@ -94,6 +110,11 @@ enum Command {
     Profile {
         #[command(subcommand)]
         action: Option<profile::ProfileAction>,
+    },
+    /// Search Modrinth and CurseForge, and manage the mods of a profile.
+    Mod {
+        #[command(subcommand)]
+        action: mods::ModAction,
     },
     /// List Java runtimes found on this machine.
     Java,
@@ -245,6 +266,13 @@ fn config(global: &Global) -> Result<LauncherConfig> {
     if let Some(u) = &global.neoforge_maven_url {
         c.loader_endpoints.neoforge_maven_url = u.clone();
     }
+    if let Some(u) = &global.modrinth_url {
+        c.mod_endpoints.modrinth_url = u.clone();
+    }
+    if let Some(u) = &global.curseforge_url {
+        c.mod_endpoints.curseforge_url = u.clone();
+    }
+    c.mod_endpoints.curseforge_api_key = global.curseforge_api_key.clone();
     c.concurrency = global.concurrency;
     Ok(c)
 }
@@ -297,6 +325,7 @@ fn run() -> Result<()> {
             cfg,
             action.unwrap_or(profile::ProfileAction::List { json: false }),
         ),
+        Command::Mod { action } => mods::run(cfg, action),
         Command::Sandbox => {
             sandbox_report();
             Ok(())
