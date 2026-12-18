@@ -9,8 +9,10 @@ the filtering the real services do (loader, game version, API key).
 """
 
 import hashlib
+import io
 import json
 import sys
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -21,14 +23,27 @@ CF_KEY = "test-key"
 FILES = {}
 
 
+def fabric_jar(mod_id, version, depends=None):
+    """A jar with a fabric.mod.json, so the launcher can read its mod id
+    and the mods it requires."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("fabric.mod.json", json.dumps({
+            "schemaVersion": 1, "id": mod_id, "version": version, "depends": depends or {}}))
+    return buf.getvalue()
+
+
 def jar(name, body=None):
-    data = (body or f"fake jar {name}").encode()
-    FILES[name] = data
-    return data
+    """Serve a file under /files/<name>; by default a mod jar whose id is
+    the file name without its version."""
+    if body is None:
+        body = fabric_jar(name.rsplit("-", 1)[0].lower(), "1.0")
+    FILES[name] = body
+    return body
 
 
-def mr_version(vid, project, number, date, filename, loaders=("fabric",), deps=(), sha1=None, vtype="release"):
-    data = jar(filename.replace("/", "_"))
+def mr_version(vid, project, number, date, filename, loaders=("fabric",), deps=(), sha1=None, vtype="release", body=None):
+    data = jar(filename.replace("/", "_"), body)
     return {
         "id": vid,
         "project_id": project,
@@ -54,6 +69,9 @@ MR_PROJECTS = {
     "P2": {"id": "P2", "slug": "fablib", "title": "Fab Lib", "description": "Library", "downloads": 900, "project_type": "mod"},
     "P3": {"id": "P3", "slug": "badhash", "title": "Bad Hash", "description": "Wrong checksum", "downloads": 1, "project_type": "mod"},
     "P4": {"id": "P4", "slug": "evil", "title": "Evil Name", "description": "Escapes the folder", "downloads": 1, "project_type": "mod"},
+    "P5": {"id": "P5", "slug": "jardeps", "title": "Jar Deps", "description": "Needs mods only its jar names", "downloads": 1, "project_type": "mod"},
+    "P6": {"id": "P6", "slug": "cloth-config", "title": "Cloth Config", "description": "Config library", "downloads": 1, "project_type": "mod"},
+    "P7": {"id": "P7", "slug": "fabric-api", "title": "Fabric API", "description": "API", "downloads": 1, "project_type": "mod"},
 }
 MR_VERSIONS = [
     mr_version("v1", "P1", "1.0", "2024-01-01T00:00:00Z", "fastmod-1.0.jar",
@@ -63,11 +81,22 @@ MR_VERSIONS = [
     mr_version("l1", "P2", "1.0", "2024-01-01T00:00:00Z", "fablib-1.0.jar"),
     mr_version("b1", "P3", "1.0", "2024-01-01T00:00:00Z", "badhash-1.0.jar", sha1="0" * 40),
     mr_version("e1", "P4", "1.0", "2024-01-01T00:00:00Z", "../evil.jar"),
+    # Declares only Fabric API on the service; its jar also needs Cloth
+    # Config (Modrinth), cf_only_lib (CurseForge only) and a mod nobody has.
+    mr_version("j1", "P5", "1.0", "2024-01-01T00:00:00Z", "jardeps-1.0.jar",
+               deps=[{"project_id": "P7", "version_id": None, "dependency_type": "required"}],
+               body=fabric_jar("jardeps", "1.0", {"fabricloader": ">=0.15", "minecraft": "1.21.1",
+                                                  "fabric-api": "*", "cloth_config": ">=15",
+                                                  "cf_only_lib": "*", "ghost_mod": "*"})),
+    mr_version("c1", "P6", "15.0.140", "2024-01-01T00:00:00Z", "cloth-config-15.0.140.jar",
+               body=fabric_jar("cloth_config", "15.0.140")),
+    mr_version("f1", "P7", "0.116.7", "2024-01-01T00:00:00Z", "fabric-api-0.116.7.jar",
+               body=fabric_jar("fabric-api", "0.116.7")),
 ]
 
 
-def cf_file(fid, mod, name, deps=(), url=True):
-    data = jar(name)
+def cf_file(fid, mod, name, deps=(), url=True, body=None):
+    data = jar(name, body)
     return {
         "id": fid, "gameId": 432, "modId": mod, "isAvailable": True,
         "displayName": name[:-4], "fileName": name, "releaseType": 1, "fileStatus": 4,
@@ -89,10 +118,12 @@ def cf_mod(mid, slug, name, allow=True):
 
 
 CF_MODS = {100: cf_mod(100, "cf-mod", "CF Mod"), 200: cf_mod(200, "cf-lib", "CF Lib"),
-           300: cf_mod(300, "locked", "Locked Mod", allow=False)}
+           300: cf_mod(300, "locked", "Locked Mod", allow=False),
+           400: cf_mod(400, "cf-only-lib", "CF Only Lib")}
 CF_FILES = {100: [cf_file(1001, 100, "cf-mod-1.0.jar", deps=[200])],
             200: [cf_file(2001, 200, "cf-lib-1.0.jar")],
-            300: [cf_file(3001, 300, "locked-1.0.jar", url=False)]}
+            300: [cf_file(3001, 300, "locked-1.0.jar", url=False)],
+            400: [cf_file(4001, 400, "cf-only-lib-2.0.jar", body=fabric_jar("cf_only_lib", "2.0"))]}
 CF_LOADER = {"4": "fabric", "6": "neoforge"}
 
 

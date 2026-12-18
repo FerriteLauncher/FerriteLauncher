@@ -95,6 +95,31 @@ check "CF Mod"
 run mod add curseforge:cf-mod
 exists cf-mod-1.0.jar
 exists cf-lib-1.0.jar
+
+echo "== dependencies declared inside jars, across sources, and hand-added jars"
+python3 -I - "$mods/my-fabric-api.jar" <<'PY'
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": "fabric-api", "version": "0.116.0"}))
+PY
+run mod add jardeps
+check "Add Jar Deps 1.0"
+check "Add Cloth Config 15.0.140 \[release\] cloth-config-15.0.140.jar (required by Jar Deps)"
+check "Add CF Only Lib .* cf-only-lib-2.0.jar (required by Jar Deps)"
+check "Fabric API (needed by Jar Deps) is not installed: my-fabric-api.jar already contains it"
+check 'warning: Jar Deps needs the mod `ghost_mod`, which is not installed and was not found on Modrinth or CurseForge'
+exists jardeps-1.0.jar
+exists cloth-config-15.0.140.jar
+exists cf-only-lib-2.0.jar
+absent fabric-api-0.116.7.jar
+[ -z "$(ls -A "$work/root/cache/mods")" ] || { echo "FAILED: the mod cache was not emptied" >&2; exit 1; }
+fails mod remove cf-only-lib
+check "required by Jar Deps"
+run mod remove jardeps
+absent cloth-config-15.0.140.jar
+absent cf-only-lib-2.0.jar
+exists my-fabric-api.jar
+
 fails mod add curseforge:locked
 check "does not allow downloads outside CurseForge"
 check "https://www.curseforge.com/minecraft/mc-mods/locked"
