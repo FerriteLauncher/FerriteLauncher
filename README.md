@@ -12,6 +12,7 @@ the same crates.
 | --- | --- | --- |
 | 1 | Core crates and a CLI: install a version, pick Java, sign in, launch | Done |
 | 1b | Mod loaders: Fabric and NeoForge | Done |
+| 1c | Launch profiles: named, saved launch settings | Done |
 | 2 | gpui desktop UI on top of `mcl-launcher` | Not started |
 
 ## Crate layout
@@ -23,13 +24,13 @@ the CLI (and later the UI) is a binary.
 front ends   mcl-cli                       (stage 2: a gpui UI crate)
 facade       mcl-launcher
 pipelines    mcl-install   mcl-jre   mcl-accounts  mcl-loaders
-             mcl-loader-installer
+             mcl-loader-installer  mcl-profiles
 features     mcl-versions  mcl-libraries  mcl-assets  mcl-java
              mcl-auth  mcl-launch-args  mcl-process
              mcl-fabric  mcl-neoforge  mcl-processors  mcl-jar
 transport    mcl-download  mcl-net
 data         mcl-meta  mcl-maven  mcl-rules  mcl-paths
-             mcl-maven-metadata  mcl-install-profile
+             mcl-maven-metadata  mcl-install-profile  mcl-profile
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do no I/O,
@@ -62,6 +63,8 @@ all of them are tested without network access.
 | `mcl-processors` | Run installer processors (`java -cp ... Main`) and check their outputs | Runs `java` |
 | `mcl-loader-installer` | Install from a Forge-format installer jar: bundled libraries, downloads, processors, version JSON | Network, disk |
 | `mcl-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
+| `mcl-profile` | Launch profile model: settings, validation, ids, partial edits | No |
+| `mcl-profiles` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
 | `mcl-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `mcl-cli` | The `mcl` command line tool | All |
 
@@ -121,6 +124,40 @@ The version JSON is written last, so an interrupted install is not
 launchable and is redone on the next run. Fabric needs no installer: its
 profile JSON comes from the Fabric meta service.
 
+Profiles (saved launch settings, one game directory each by default):
+
+```sh
+target/release/mcl profile create "Modded 1.21" 1.21.1 --loader fabric --memory 4096
+target/release/mcl profile create PvP 1.8.9 --game-dir shared --resolution 1280x720
+target/release/mcl profile list                  # * marks the selected profile
+target/release/mcl profile show "Modded 1.21"    # --json for scripts
+target/release/mcl profile edit pvp --loader neoforge --loader-version 21.1.77 --memory default
+target/release/mcl profile copy pvp "PvP test"   # settings only, not game files
+target/release/mcl profile select pvp
+target/release/mcl profile launch --offline Steve          # the selected profile
+target/release/mcl profile launch "Modded 1.21" --dry-run
+target/release/mcl profile delete "PvP test" --delete-game-dir
+```
+
+A profile stores the Minecraft version (or `latest-release` /
+`latest-snapshot`), the mod loader and an optional pinned loader version,
+the game directory (`instance`: its own `instances/<id>`, `shared`: the
+launcher-wide `game`, or a path), the Java (`auto` or a path) and whether a
+runtime may be downloaded, maximum and initial memory, window size, extra
+JVM and game arguments, and the account to play as. On `edit`, only the
+flags given change; `default` resets a value (`--memory default`,
+`--account default`), `--loader none` removes the loader and
+`--loader-version latest` unpins it. Profiles are found by id or by name
+(ignoring case).
+
+Each profile is a file `profiles/<id>.json` under the data directory, and
+the selected profile is kept in `profiles/_state.json`. The id comes from
+the name when the profile is created and never changes, so renaming a
+profile keeps its files. Front ends use the same data through
+`mcl-launcher`: `Launcher::profiles()` returns the store,
+`LauncherConfig::apply_profile` takes over a profile's settings and
+`Launcher::prepare_profile` installs its version and loader.
+
 ## Testing
 
 ```sh
@@ -142,6 +179,12 @@ whose client processor patches a jar (with a server-only processor that
 must not run). The test launches both loaders, checks that the loader's
 main class started, the patched jar exists and the game received its
 arguments, then relaunches both with the mirror offline.
+
+Finally it creates a Fabric profile with its own game directory, window
+size, memory and extra arguments, launches the selected profile, checks
+that the game ran in `instances/<id>` with those settings and that the
+launch time was recorded, and launches the profile again with the mirror
+offline.
 
 ## Limitations
 
@@ -185,8 +228,8 @@ Functional limits:
   workaround argument.
 - **Natives are extracted to `versions/<id>/natives`**, so starting the
   same version twice at the same time is not supported.
-- **One game directory per launch**; there is no instance management yet
-  (use `--game-dir`).
+- **One game directory per launch** with `mcl launch` (use `--game-dir`).
+  Profiles (stage 1c) give each profile its own directory.
 - **Downloads are not resumed.** An interrupted file starts again from
   zero. Progress counts bytes of retried attempts twice.
 - **Quick Play:** `--world` and `--server` are supported; the Quick Play
@@ -238,6 +281,47 @@ Functional limits:
   (`versions/<id>/<id>.jar`), as the official launcher does, which costs
   disk space.
 
+### Stage 1c: launch profiles
+
+What was verified and what was not:
+
+- Creating, listing, editing, copying, selecting and deleting profiles is
+  covered by unit tests and was tried by hand with the CLI. Launching a
+  profile was verified end to end against the local fakes (Fabric, own
+  game directory, offline relaunch) on Linux x86_64. Launching a profile
+  against the real Mojang, Fabric or NeoForge servers was not tried, for
+  the same network reason as the earlier stages.
+
+Functional limits:
+
+- **No locking.** Two launcher processes changing profiles at the same
+  time do not corrupt files (each write replaces the file in one rename),
+  but the last write wins and the other change is lost. Name uniqueness is
+  checked when saving, so two processes creating the same name at the same
+  moment can both succeed.
+- **Floating versions.** `latest-release` and an unpinned loader version
+  are resolved at every launch, so the game that starts can change
+  without the profile changing. Pin a version to avoid that.
+- **Deleting keeps game files by default.** `--delete-game-dir` removes
+  only a profile's own `instances/<id>` directory; shared and custom
+  directories are never deleted. A kept directory is not reused: a new
+  profile with the same name gets a new id (`<name>-2`).
+- **Copying copies settings only**, not saves, mods or options.
+- **Ids are ASCII.** The id is made from the ASCII letters and digits of
+  the name; a name without any (for example a Japanese name) gets the id
+  `profile`, `profile-2`, and so on. Names themselves can use any script.
+- **Custom game directories must be absolute paths.** The CLI turns a
+  relative path into an absolute one when it is given.
+- **No per-profile mod, resource pack or world management**, no icons, no
+  import from other launchers and no export. Mods still go into the
+  profile's game directory by hand.
+- **Last played is stored as Unix seconds** and shown as such by the CLI.
+- A profile names its account by id or name; the account itself still
+  lives in `accounts.json`, and a profile that names a removed account
+  fails at launch until it is edited (`--account default`).
+- Broken profile files are reported and skipped by `list`, never rewritten
+  or deleted.
+
 ### Stage 2: gpui UI
 
 Not started. Known constraints will be recorded here once the UI exists.
@@ -273,6 +357,14 @@ Limits that come from a dependency rather than from this code:
 - **`regex`** has no look-around or back-references. An `os.version`
   pattern that uses them fails to compile and its rule is treated as not
   matching.
+- **`serde` cannot combine `flatten` with `deny_unknown_fields`.**
+  Profiles keep fields they do not know (so a newer launcher's settings
+  survive an older one), which means a misspelled field in a hand-edited
+  profile file is silently kept as an unknown field instead of being
+  reported.
+- **`std::path::absolute`** (used for `--game-dir` and `--java` paths) does
+  not resolve symlinks or `..` on Unix, so the stored path is the one
+  typed, made absolute, not a canonical path.
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
