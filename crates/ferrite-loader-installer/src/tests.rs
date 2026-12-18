@@ -31,14 +31,15 @@ fn tool_jar(dir: &Path) -> Vec<u8> {
     fs::read(p).unwrap()
 }
 
-/// A `java` that checks `--patch` exists and writes "patched" to `--out`.
+/// A `java` that checks `--patch` exists and writes "patched" to `--out`,
+/// and fails when asked to download mappings (as without network).
 #[cfg(unix)]
 fn fake_java(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("java");
     fs::write(
         &path,
-        "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --patch) cat \"$2\" >/dev/null || exit 9 ;;\n    --out) printf patched > \"$2\" ;;\n  esac\n  shift\ndone\necho processed\n",
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    DOWNLOAD_MOJMAPS) echo no network; exit 7 ;;\n    --patch) cat \"$2\" >/dev/null || exit 9 ;;\n    --out) printf patched > \"$2\" ;;\n  esac\n  shift\ndone\necho processed\n",
     )
     .unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -49,9 +50,13 @@ struct Fixture {
     _dir: tempfile::TempDir,
     installer: PathBuf,
     layout: Layout,
-    minecraft_jar: PathBuf,
+    vanilla: VanillaFiles,
     transport: Arc<MemoryTransport>,
 }
+
+const MAPPINGS: &[u8] = b"client mappings";
+const MAPPINGS_URL: &str = "http://m/client.txt";
+const MAPPINGS_PATH: &str = "test/mc/1.0/mc-1.0-mappings.txt";
 
 fn fixture(version_id: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
@@ -61,10 +66,13 @@ fn fixture(version_id: &str) -> Fixture {
         "data": {
             "PATCHED": {"client": "[test:loader:1.0:client]", "server": "[test:loader:1.0:server]"},
             "PATCHED_SHA": {"client": format!("'{}'", bytes_sha1(b"patched")), "server": "'x'"},
-            "BINPATCH": {"client": "/data/client.lzma", "server": "/data/server.lzma"}
+            "BINPATCH": {"client": "/data/client.lzma", "server": "/data/server.lzma"},
+            "MOJMAPS": {"client": "[test:mc:1.0:mappings@txt]", "server": "[test:mc-server:1.0:mappings@txt]"}
         },
         "processors": [
             {"sides": ["server"], "jar": "test:server-only:1", "args": []},
+            {"jar": "test:tool:1",
+             "args": ["--task", "DOWNLOAD_MOJMAPS", "--version", "1.0", "--side", "{SIDE}", "--output", "{MOJMAPS}"]},
             {"jar": "test:tool:1", "classpath": ["test:dep:1"],
              "args": ["--in", "{MINECRAFT_JAR}", "--patch", "{BINPATCH}", "--out", "{PATCHED}", "--side", "{SIDE}"],
              "outputs": {"{PATCHED}": "{PATCHED_SHA}"}}
@@ -104,11 +112,20 @@ fn fixture(version_id: &str) -> Fixture {
     fs::write(&minecraft_jar, b"vanilla").unwrap();
     let transport = Arc::new(MemoryTransport::new());
     transport.route("http://m/dep.jar", 200, dep);
+    transport.route(MAPPINGS_URL, 200, MAPPINGS.to_vec());
     Fixture {
         _dir: dir,
         installer,
         layout,
-        minecraft_jar,
+        vanilla: VanillaFiles {
+            client_jar: minecraft_jar,
+            client_mappings: Some(Download {
+                path: None,
+                sha1: Some(bytes_sha1(MAPPINGS)),
+                size: Some(MAPPINGS.len() as u64),
+                url: MAPPINGS_URL.into(),
+            }),
+        },
         transport,
     }
 }
@@ -127,13 +144,9 @@ fn installs_client_side() {
     let java = fake_java(f.layout.root().parent().unwrap());
     let events = Mutex::new(Vec::new());
     let id = installer
-        .finish(
-            &opened,
-            &f.minecraft_jar,
-            &java,
-            &CancelToken::new(),
-            &|e| events.lock().unwrap().push(e),
-        )
+        .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|e| {
+            events.lock().unwrap().push(e)
+        })
         .unwrap();
     assert_eq!(id, "loader-1.0");
     assert!(f.layout.version_json("loader-1.0").is_file());
@@ -160,13 +173,9 @@ fn installs_client_side() {
     // Second run: nothing to download, processor skipped.
     let events = Mutex::new(Vec::new());
     installer
-        .finish(
-            &opened,
-            &f.minecraft_jar,
-            &java,
-            &CancelToken::new(),
-            &|e| events.lock().unwrap().push(e),
-        )
+        .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|e| {
+            events.lock().unwrap().push(e)
+        })
         .unwrap();
     let events = events.into_inner().unwrap();
     assert!(
@@ -176,6 +185,46 @@ fn installs_client_side() {
         }))
     );
     assert_eq!(f.transport.request_count("http://m/dep.jar"), 1);
+    // The mappings were downloaded by the launcher, once.
+    assert_eq!(fs::read(f.layout.library(MAPPINGS_PATH)).unwrap(), MAPPINGS);
+    assert_eq!(f.transport.request_count(MAPPINGS_URL), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn runs_the_mappings_step_when_the_version_has_no_mappings_url() {
+    let mut f = fixture("loader-1.0");
+    f.vanilla.client_mappings = None;
+    let opened = LoaderInstaller::open(&f.installer).unwrap();
+    let installer = LoaderInstaller::new(
+        f.layout.clone(),
+        Downloader::new(Client::new(f.transport.clone())),
+    );
+    let java = fake_java(f.layout.root().parent().unwrap());
+    let err = installer
+        .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|_| {})
+        .unwrap_err();
+    assert!(matches!(err, LoaderInstallError::Processor(_)), "{err}");
+    assert_eq!(f.transport.request_count(MAPPINGS_URL), 0);
+    assert!(!f.layout.version_json("loader-1.0").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn reports_a_bad_mappings_download() {
+    let mut f = fixture("loader-1.0");
+    f.vanilla.client_mappings.as_mut().unwrap().sha1 = Some(bytes_sha1(b"other"));
+    let opened = LoaderInstaller::open(&f.installer).unwrap();
+    let installer = LoaderInstaller::new(
+        f.layout.clone(),
+        Downloader::new(Client::new(f.transport.clone())),
+    );
+    let java = fake_java(f.layout.root().parent().unwrap());
+    let err = installer
+        .finish(&opened, &f.vanilla, &java, &CancelToken::new(), &|_| {})
+        .unwrap_err();
+    assert!(matches!(err, LoaderInstallError::Mappings(_)), "{err}");
+    assert!(!f.layout.version_json("loader-1.0").exists());
 }
 
 #[test]
