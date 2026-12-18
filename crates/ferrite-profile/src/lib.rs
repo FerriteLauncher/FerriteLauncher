@@ -1,6 +1,6 @@
 //! Launch profiles: a named set of launch settings (Minecraft version,
 //! mod loader, game directory, Java, memory, window size, extra
-//! arguments, account, sandbox level).
+//! arguments, account, sandbox level, mods check before launch).
 //!
 //! This crate only holds the data model, its validation and the rules
 //! for editing it. It does no I/O: storing profiles is `ferrite-profiles`'
@@ -158,6 +158,60 @@ pub enum JavaSetting {
     Path { path: PathBuf },
 }
 
+/// What happens to the mods check before a launch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModCheck {
+    /// Check, and do not start the game when there are errors.
+    #[default]
+    Strict,
+    /// Check and show the problems, but start the game anyway.
+    Warn,
+    /// Do not check.
+    Off,
+}
+
+impl ModCheck {
+    pub const ALL: [ModCheck; 3] = [ModCheck::Strict, ModCheck::Warn, ModCheck::Off];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ModCheck::Strict => "strict",
+            ModCheck::Warn => "warn",
+            ModCheck::Off => "off",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            ModCheck::Strict => "check mods before launch, stop on errors",
+            ModCheck::Warn => "check mods before launch, only warn",
+            ModCheck::Off => "do not check mods before launch",
+        }
+    }
+}
+
+impl fmt::Display for ModCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.key())
+    }
+}
+
+impl FromStr for ModCheck {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        ModCheck::ALL
+            .into_iter()
+            .find(|m| m.key().eq_ignore_ascii_case(s))
+            .ok_or_else(|| format!("unknown mod check {s:?} (expected strict, warn or off)"))
+    }
+}
+
+fn is_strict(m: &ModCheck) -> bool {
+    *m == ModCheck::Strict
+}
+
 /// Game window size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resolution {
@@ -241,6 +295,9 @@ pub struct Profile {
     /// How strongly the game is isolated from the rest of the system.
     #[serde(default, skip_serializing_if = "is_off")]
     pub sandbox: SandboxLevel,
+    /// Whether the mods are checked before a launch.
+    #[serde(default, skip_serializing_if = "is_strict")]
+    pub mod_check: ModCheck,
     /// Unix time (seconds) the profile was created.
     #[serde(default)]
     pub created_at: u64,
@@ -271,6 +328,7 @@ impl Profile {
             game_args: Vec::new(),
             account: None,
             sandbox: SandboxLevel::Off,
+            mod_check: ModCheck::Strict,
             created_at: 0,
             last_played: None,
             extra: BTreeMap::new(),
@@ -462,6 +520,7 @@ pub struct ProfileEdit {
     pub game_args: Option<Vec<String>>,
     pub account: Option<Option<String>>,
     pub sandbox: Option<SandboxLevel>,
+    pub mod_check: Option<ModCheck>,
 }
 
 impl ProfileEdit {
@@ -525,6 +584,9 @@ impl ProfileEdit {
         }
         if let Some(level) = self.sandbox {
             p.sandbox = level;
+        }
+        if let Some(m) = self.mod_check {
+            p.mod_check = m;
         }
         p.validate()?;
         *profile = p;
@@ -754,6 +816,25 @@ mod tests {
         let back: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(back.sandbox, SandboxLevel::Strict);
         assert!(serde_json::from_str::<Profile>(&json.replace("strict", "maximum")).is_err());
+    }
+
+    #[test]
+    fn mod_check_setting() {
+        let mut p = sample();
+        assert_eq!(p.mod_check, ModCheck::Strict);
+        assert!(!serde_json::to_string(&p).unwrap().contains("mod_check"));
+        ProfileEdit {
+            mod_check: Some(ModCheck::Warn),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""mod_check":"warn""#));
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.mod_check, ModCheck::Warn);
+        assert_eq!("OFF".parse::<ModCheck>(), Ok(ModCheck::Off));
+        assert!("never".parse::<ModCheck>().is_err());
     }
 
     #[test]
