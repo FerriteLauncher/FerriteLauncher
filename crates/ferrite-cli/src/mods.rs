@@ -337,6 +337,9 @@ fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Result<usize> 
             source.key()
         );
     }
+    for missing in &plan.missing {
+        eprintln!("warning: {missing}");
+    }
     if dry_run || plan.is_empty() {
         return Ok(0);
     }
