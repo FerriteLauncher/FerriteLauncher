@@ -1,0 +1,124 @@
+//! Checking the mods of a game directory: on demand for a profile
+//! ([`Launcher::check_mods`]) and before a launch
+//! ([`Launcher::check_before_launch`]).
+
+use std::fs;
+use std::path::Path;
+
+use ferrite_loaders::LoaderKind;
+use ferrite_meta::VersionJson;
+use ferrite_mod_check::{Environment, Report};
+use ferrite_profile::{ModCheck, ModLoader, Profile};
+
+use crate::{JavaChoice, Launcher, LauncherError, Prepared, profile_loader};
+
+fn mod_loader(kind: LoaderKind) -> ModLoader {
+    match kind {
+        LoaderKind::Fabric => ModLoader::Fabric,
+        LoaderKind::NeoForge => ModLoader::NeoForge,
+    }
+}
+
+/// Read and check the `mods` folder of `game_dir`.
+fn check_dir(game_dir: &Path, env: &Environment) -> Result<Report, LauncherError> {
+    let dir = game_dir.join("mods");
+    let (index, unreadable) = ferrite_mod_scan::scan_dir(&dir, env.loader)
+        .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
+    Ok(ferrite_mod_check::check(&index, &unreadable, env))
+}
+
+impl Launcher {
+    /// The game a launch of `prepared` runs, as far as mods care. `None`
+    /// for a version without a mod loader.
+    pub fn mod_environment(&self, prepared: &Prepared) -> Option<Environment> {
+        let installed = &prepared.installed;
+        let loader = ferrite_loaders::installed_loader(&installed.version)?;
+        Some(Environment {
+            loader: mod_loader(loader.kind),
+            minecraft: loader.minecraft.or_else(|| installed.chain.last().cloned()),
+            loader_version: Some(loader.version),
+            fml_version: loader.fml_version,
+            java: Some(prepared.java.major),
+        })
+    }
+
+    /// Check the mods in the game directory for a launch of `prepared`,
+    /// as `mode` says: `Off` checks nothing, `Warn` returns the report,
+    /// `Strict` fails with [`LauncherError::ModCheckFailed`] when the
+    /// report has errors. Versions without a mod loader are not checked.
+    pub fn check_before_launch(
+        &self,
+        prepared: &Prepared,
+        mode: ModCheck,
+    ) -> Result<Option<Report>, LauncherError> {
+        if mode == ModCheck::Off {
+            return Ok(None);
+        }
+        let Some(env) = self.mod_environment(prepared) else {
+            return Ok(None);
+        };
+        let report = check_dir(&self.game_dir(), &env)?;
+        if mode == ModCheck::Strict && report.has_errors() {
+            return Err(LauncherError::ModCheckFailed(Box::new(report)));
+        }
+        Ok(Some(report))
+    }
+
+    /// Check the mods of `profile` now, without installing or downloading
+    /// anything: against the installed loader version (or the pinned one
+    /// when it is not installed yet) and the Java a launch would use.
+    /// Fails for profiles without a mod loader.
+    pub fn check_mods(&self, profile: &Profile) -> Result<Report, LauncherError> {
+        let target = self.mod_target(profile)?;
+        let (kind, pinned) = profile_loader(profile)
+            .ok_or_else(|| LauncherError::NoModLoader(profile.name.clone()))?;
+        let minecraft = target.game_version;
+        let installed = ferrite_loaders::installed_version_id(
+            &self.layout,
+            kind,
+            &minecraft,
+            pinned.as_deref(),
+        )
+        .and_then(|id| ferrite_loaders::read_installed_loader(&self.layout, &id));
+        let (loader_version, fml_version) = match installed {
+            Some(l) => (Some(l.version), l.fml_version),
+            None => (pinned, None),
+        };
+        let env = Environment {
+            loader: mod_loader(kind),
+            java: self.java_for_check(&minecraft),
+            minecraft: Some(minecraft),
+            loader_version,
+            fml_version,
+        };
+        check_dir(&profile.game_dir_path(&self.layout), &env)
+    }
+
+    /// The Java major version a launch of `minecraft` would use, without
+    /// downloading: the configured executable, an installed Mojang
+    /// runtime, a fitting system Java, or the version that would be
+    /// downloaded. `None` when that cannot be told.
+    fn java_for_check(&self, minecraft: &str) -> Option<u32> {
+        if let JavaChoice::Path(path) = &self.config.java {
+            return ferrite_java::probe(path).ok().map(|j| j.major);
+        }
+        let json = fs::read(self.layout.version_json(minecraft)).ok()?;
+        let json = VersionJson::from_slice(&json).ok()?;
+        let (required, component) = json
+            .java_version
+            .as_ref()
+            .map_or((8, "jre-legacy".to_owned()), |j| {
+                (j.major_version, j.component.clone())
+            });
+        if let Some(exe) = self.provisioner().installed(&component) {
+            if let Ok(java) = ferrite_java::probe(&exe) {
+                return Some(java.major);
+            }
+        }
+        let system = ferrite_java::discover(&[]);
+        if let Some(java) = ferrite_java::select(&system, required) {
+            return Some(java.major);
+        }
+        self.config.download_runtime.then_some(required)
+    }
+}

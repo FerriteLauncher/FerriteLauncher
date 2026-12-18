@@ -551,7 +551,10 @@ dependencies = [
  "ferrite-jre",
  "ferrite-launch-args",
  "ferrite-loaders",
+ "ferrite-meta",
  "ferrite-mod",
+ "ferrite-mod-check",
+ "ferrite-mod-scan",
  "ferrite-modrinth",
  "ferrite-mods",
  "ferrite-net",
@@ -563,6 +566,7 @@ dependencies = [
  "ferrite-sandbox",
  "tempfile",
  "thiserror",
+ "zip",
 ]
 
 [[package]]

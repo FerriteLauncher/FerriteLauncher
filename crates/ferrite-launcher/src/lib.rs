@@ -13,6 +13,12 @@
 //! through [`Launcher::mods`], which returns a `ferrite-mods`
 //! [`ModManager`] for the profile's game directory and target.
 //!
+//! The mods of a game directory are checked against each other and the
+//! game with [`Launcher::check_mods`] (on demand, installs nothing) and
+//! [`Launcher::check_before_launch`] (after [`Launcher::prepare`], as
+//! [`LauncherConfig::mod_check`] says), both returning a
+//! `ferrite-mod-check` [`ModCheckReport`].
+//!
 //! With [`LauncherConfig::sandbox`] set, the game is started inside the
 //! sandbox of `ferrite-sandbox` / `ferrite-confine`: [`Launcher::command`]
 //! builds the policy from the files of the launch and fails when the OS
@@ -45,14 +51,21 @@ pub use ferrite_confine::{
 };
 pub use ferrite_install::Stage;
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
+pub use ferrite_mod_check::{
+    CheckedJar, CheckedMod, Environment as ModEnvironment, Found, Issue as ModIssue,
+    Problem as ModProblem, Report as ModCheckReport, Severity,
+};
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,
     ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError, Removed, SearchPage,
     Update,
 };
 pub use ferrite_profile::{
-    GameDir, JavaSetting, LoaderSetting, ModLoader, Profile, ProfileEdit, ProfileError, Resolution,
+    GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, Profile, ProfileEdit, ProfileError,
+    Resolution,
 };
+
+mod mod_check;
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 pub use ferrite_sandbox::SandboxLevel;
 
@@ -122,6 +135,8 @@ pub struct LauncherConfig {
     pub concurrency: usize,
     /// Isolation of the game process.
     pub sandbox: SandboxLevel,
+    /// What [`Launcher::check_before_launch`] does.
+    pub mod_check: ModCheck,
 }
 
 impl LauncherConfig {
@@ -143,6 +158,7 @@ impl LauncherConfig {
             extra_game_args: Vec::new(),
             concurrency: 16,
             sandbox: SandboxLevel::Off,
+            mod_check: ModCheck::Strict,
         }
     }
 
@@ -167,6 +183,7 @@ impl LauncherConfig {
             .collect();
         self.extra_game_args = profile.game_args.clone();
         self.sandbox = profile.sandbox;
+        self.mod_check = profile.mod_check;
     }
 }
 
@@ -232,6 +249,14 @@ pub enum LauncherError {
     NoModLoader(String),
     #[error("could not find out which Minecraft version {alias:?} is: {message}")]
     VersionAlias { alias: String, message: String },
+    #[error("could not read the mods folder {path}")]
+    ModsFolder {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("the mods check found {}; the game was not started", .0.summary())]
+    ModCheckFailed(Box<ModCheckReport>),
     #[error("cancelled")]
     Cancelled,
 }
@@ -775,6 +800,7 @@ mod tests {
         assert_eq!(config.resolution, Some((1280, 720)));
         assert_eq!(config.extra_jvm_args, ["-Xms1024M", "-XX:+UseZGC"]);
         assert_eq!(config.sandbox, SandboxLevel::Strict);
+        assert_eq!(config.mod_check, ModCheck::Strict);
         assert_eq!(config.extra_game_args, ["--fullscreen"]);
         assert_eq!(
             profile_loader(&profile),
@@ -840,6 +866,70 @@ mod tests {
             .to_string();
         assert!(err.contains("no API key"), "{err}");
         assert!(net.requests().iter().all(|r| !r.url.contains("curseforge")));
+    }
+
+    #[test]
+    fn checks_the_mods_of_a_profile_without_installing() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = LauncherConfig::new(dir.path());
+        config.java = JavaChoice::Path(dir.path().join("no-java"));
+        let launcher = Launcher::new(config);
+        let layout = launcher.layout().clone();
+        let id = "fabric-loader-0.16.10-1.21.1";
+        std::fs::create_dir_all(layout.version_dir(id)).unwrap();
+        std::fs::write(
+            layout.version_json(id),
+            r#"{"id":"fabric-loader-0.16.10-1.21.1","inheritsFrom":"1.21.1",
+                "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.10"}]}"#,
+        )
+        .unwrap();
+
+        let mut profile = Profile::new("modded", "Modded", "1.21.1");
+        profile.loader = Some(LoaderSetting {
+            kind: ModLoader::Fabric,
+            version: None,
+        });
+        let mods = profile.game_dir_path(&layout).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(mods.join("a.jar")).unwrap());
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(
+            br#"{"id":"a","version":"1","depends":{"fabricloader":">=0.17",
+                 "minecraft":"1.21.x","java":">=21","b":"*"}}"#,
+        )
+        .unwrap();
+        zip.finish().unwrap();
+
+        let report = launcher.check_mods(&profile).unwrap();
+        assert_eq!(
+            report.environment.loader_version.as_deref(),
+            Some("0.16.10")
+        );
+        assert_eq!(report.environment.java, None);
+        let messages: Vec<String> = report.problems.iter().map(|p| p.message()).collect();
+        assert_eq!(
+            messages,
+            [
+                "requires b, which is not installed",
+                "requires fabricloader >=0.17, but Fabric Loader 0.16.10 is installed",
+                "required java >=21 could not be checked: the Java version is not known",
+            ]
+        );
+        assert_eq!(report.summary(), "2 errors, 1 warning");
+        let err = LauncherError::ModCheckFailed(Box::new(report)).to_string();
+        assert_eq!(
+            err,
+            "the mods check found 2 errors, 1 warning; the game was not started"
+        );
+
+        profile.loader = None;
+        assert!(matches!(
+            launcher.check_mods(&profile),
+            Err(LauncherError::NoModLoader(_))
+        ));
     }
 
     #[test]
