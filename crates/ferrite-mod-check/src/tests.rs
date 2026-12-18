@@ -1,0 +1,378 @@
+use ferrite_mod_scan::{
+    FORGE_MODS_TOML, JarError, LanguageLoader, ModEntry, NEOFORGE_MODS_TOML, ScannedJar,
+};
+
+use super::*;
+
+fn entry(id: &str, version: &str) -> ModEntry {
+    ModEntry {
+        id: id.into(),
+        version: Some(version.into()),
+        name: None,
+        provides: Vec::new(),
+    }
+}
+
+fn fabric(r: &str) -> VersionRange {
+    VersionRange::Fabric(vec![r.into()])
+}
+
+fn rel(kind: RelationKind, by: &str, id: &str, range: VersionRange) -> Relation {
+    Relation {
+        kind,
+        id: id.into(),
+        range,
+        by: by.into(),
+    }
+}
+
+fn jar(mods: Vec<ModEntry>, relations: Vec<Relation>) -> ScannedJar {
+    ScannedJar {
+        mods,
+        relations,
+        metadata_file: Some("fabric.mod.json"),
+        ..ScannedJar::default()
+    }
+}
+
+fn fabric_env() -> Environment {
+    Environment {
+        loader: ModLoader::Fabric,
+        minecraft: Some("1.21.1".into()),
+        loader_version: Some("0.16.10".into()),
+        fml_version: None,
+        java: Some(21),
+    }
+}
+
+fn kinds(report: &Report) -> Vec<(&str, Severity, &str)> {
+    report
+        .problems
+        .iter()
+        .map(|p| {
+            let kind = match &p.issue {
+                Issue::Missing { .. } => "missing",
+                Issue::RecommendedMissing { .. } => "recommended_missing",
+                Issue::OptionalMissing { .. } => "optional_missing",
+                Issue::WrongVersion { .. } => "wrong_version",
+                Issue::Incompatible { .. } => "incompatible",
+                Issue::Discouraged { .. } => "discouraged",
+                Issue::Unchecked { .. } => "unchecked",
+                Issue::LanguageLoader { .. } => "language_loader",
+                Issue::WrongLoader { .. } => "wrong_loader",
+                Issue::ForgeMod => "forge_mod",
+                Issue::NotAMod => "not_a_mod",
+                Issue::Unreadable { .. } => "unreadable",
+                Issue::Duplicate { .. } => "duplicate",
+            };
+            (p.file.as_str(), p.severity, kind)
+        })
+        .collect()
+}
+
+#[test]
+fn everything_fits() {
+    use RelationKind::*;
+    let mut index = ModIndex::default();
+    index.insert(
+        "modmenu.jar",
+        jar(
+            vec![entry("modmenu", "11.0.3")],
+            vec![
+                rel(Required, "modmenu", "minecraft", fabric("~1.21")),
+                rel(Required, "modmenu", "fabricloader", fabric(">=0.15")),
+                rel(Required, "modmenu", "java", fabric(">=21")),
+                rel(Required, "modmenu", "fabric-api", fabric("*")),
+                rel(Required, "modmenu", "placeholder-api", fabric(">=2.4")),
+                rel(Breaks, "modmenu", "old", fabric("*")),
+            ],
+        ),
+    );
+    let mut api = jar(vec![entry("fabric-api", "0.116.7+1.21.1")], Vec::new());
+    api.bundled.push(entry("placeholder-api", "2.4.2+1.21"));
+    index.insert("fabric-api.jar", api);
+    let report = check(&index, &[], &fabric_env());
+    assert_eq!(kinds(&report), []);
+    assert!(!report.has_errors());
+    assert_eq!(report.summary(), "no problems");
+    assert_eq!(report.jars.len(), 2);
+    assert_eq!(report.jars[0].file, "fabric-api.jar");
+    assert!(report.jars[0].mods[1].bundled);
+}
+
+#[test]
+fn missing_and_wrong_versions() {
+    use RelationKind::*;
+    let mut index = ModIndex::default();
+    index.insert(
+        "a.jar",
+        jar(
+            vec![entry("a", "1.0")],
+            vec![
+                rel(Required, "a", "minecraft", fabric("1.20.x")),
+                rel(Required, "a", "fabricloader", fabric(">=0.17")),
+                rel(Required, "a", "java", fabric(">=25")),
+                rel(Required, "a", "b", fabric(">=2")),
+                rel(Required, "a", "c", fabric("*")),
+                rel(Recommended, "a", "d", fabric("*")),
+                rel(Optional, "a", "e", fabric("*")),
+                rel(Optional, "a", "b", fabric(">=5")),
+            ],
+        ),
+    );
+    index.insert("b.jar", jar(vec![entry("b", "1.5")], Vec::new()));
+    let report = check(&index, &[], &fabric_env());
+    let k = kinds(&report);
+    assert_eq!(
+        k.iter().filter(|(_, s, _)| *s == Severity::Error).count(),
+        5,
+        "{k:?}"
+    );
+    assert!(k.contains(&("a.jar", Severity::Error, "missing")));
+    assert!(k.contains(&("a.jar", Severity::Warning, "recommended_missing")));
+    assert!(k.contains(&("a.jar", Severity::Info, "optional_missing")));
+    // Fabric does not check the version of a suggested mod.
+    assert_eq!(k.len(), 7, "{k:?}");
+    let messages: Vec<String> = report.problems.iter().map(Problem::message).collect();
+    assert!(
+        messages.contains(&"requires b >=2, but b 1.5 (b.jar) is installed".to_owned()),
+        "{messages:?}"
+    );
+    assert!(
+        messages.contains(&"requires minecraft 1.20.x, but Minecraft 1.21.1 is installed".into()),
+        "{messages:?}"
+    );
+    assert!(report.has_errors());
+    assert_eq!(report.summary(), "5 errors, 1 warning, 1 note");
+}
+
+#[test]
+fn provides_and_bundled_copies_count() {
+    use RelationKind::*;
+    let mut index = ModIndex::default();
+    index.insert(
+        "a.jar",
+        jar(
+            vec![entry("a", "1")],
+            vec![
+                rel(Required, "a", "alias", fabric(">=1")),
+                rel(Required, "a", "lib", fabric(">=2")),
+            ],
+        ),
+    );
+    let mut provider = entry("real", "3");
+    provider.provides.push("alias".into());
+    index.insert("real.jar", jar(vec![provider], Vec::new()));
+    // One old and one new copy of `lib`: the new one is enough.
+    let mut x = jar(vec![entry("x", "1")], Vec::new());
+    x.bundled.push(entry("lib", "1.0"));
+    index.insert("x.jar", x);
+    let mut y = jar(vec![entry("y", "1")], Vec::new());
+    y.bundled.push(entry("lib", "2.1"));
+    index.insert("y.jar", y);
+    assert_eq!(kinds(&check(&index, &[], &fabric_env())), []);
+}
+
+#[test]
+fn incompatible_and_discouraged() {
+    use RelationKind::*;
+    let mut index = ModIndex::default();
+    index.insert(
+        "a.jar",
+        jar(
+            vec![entry("a", "1")],
+            vec![
+                rel(Breaks, "a", "b", fabric("<2")),
+                rel(Breaks, "a", "c", fabric("*")),
+                rel(Conflicts, "a", "d", fabric("*")),
+                rel(Breaks, "a", "absent", fabric("*")),
+                rel(Breaks, "a", "fabricloader", fabric("<0.16")),
+            ],
+        ),
+    );
+    index.insert("b.jar", jar(vec![entry("b", "1.9")], Vec::new()));
+    index.insert("c.jar", jar(vec![entry("c", "5")], Vec::new()));
+    index.insert("d.jar", jar(vec![entry("d", "5")], Vec::new()));
+    let report = check(&index, &[], &fabric_env());
+    assert_eq!(
+        kinds(&report),
+        [
+            ("a.jar", Severity::Error, "incompatible"),
+            ("a.jar", Severity::Error, "incompatible"),
+            ("a.jar", Severity::Warning, "discouraged"),
+        ]
+    );
+}
+
+#[test]
+fn unknown_versions_are_not_guessed() {
+    use RelationKind::*;
+    let mut index = ModIndex::default();
+    let mut placeholder = entry("b", "1");
+    placeholder.version = None;
+    index.insert("b.jar", jar(vec![placeholder], Vec::new()));
+    index.insert(
+        "a.jar",
+        jar(
+            vec![entry("a", "1")],
+            vec![
+                rel(Required, "a", "b", fabric(">=1")),
+                rel(Required, "a", "minecraft", fabric(">=1.21")),
+                rel(Required, "a", "fabricloader", fabric(">=0.15")),
+                rel(Required, "a", "mixinextras", fabric("*")),
+            ],
+        ),
+    );
+    let env = Environment {
+        minecraft: Some("24w14a".into()),
+        loader_version: None,
+        ..fabric_env()
+    };
+    let report = check(&index, &[], &env);
+    assert_eq!(
+        kinds(&report),
+        [
+            ("a.jar", Severity::Warning, "unchecked"),
+            ("a.jar", Severity::Warning, "unchecked"),
+            ("a.jar", Severity::Warning, "unchecked"),
+        ]
+    );
+    assert!(!report.has_errors());
+}
+
+#[test]
+fn file_level_problems() {
+    let mut index = ModIndex::default();
+    let mut forge = jar(Vec::new(), Vec::new());
+    forge.metadata_file = None;
+    forge.other_loaders = vec!["NeoForge", "Forge"];
+    index.insert("forge-mod.jar", forge);
+    let mut plain = jar(Vec::new(), Vec::new());
+    plain.metadata_file = None;
+    index.insert("plain.jar", plain);
+    index.insert("one.jar", jar(vec![entry("dup", "1")], Vec::new()));
+    index.insert("two.jar", jar(vec![entry("dup", "2")], Vec::new()));
+    let unreadable = vec![(
+        "broken.jar".to_owned(),
+        ScanError::Jar(JarError::Zip {
+            path: "broken.jar".into(),
+            message: "bad".into(),
+        }),
+    )];
+    let report = check(&index, &unreadable, &fabric_env());
+    assert_eq!(
+        kinds(&report),
+        [
+            ("broken.jar", Severity::Error, "unreadable"),
+            ("forge-mod.jar", Severity::Warning, "wrong_loader"),
+            ("one.jar", Severity::Error, "duplicate"),
+            ("plain.jar", Severity::Info, "not_a_mod"),
+            ("two.jar", Severity::Error, "duplicate"),
+        ]
+    );
+    assert_eq!(
+        report.problems[1].message(),
+        "is a mod for NeoForge / Forge, not for this loader, and will not be loaded"
+    );
+    assert_eq!(
+        report.problems[2].message(),
+        "contains mod dup, which two.jar also contains; the loader refuses two copies"
+    );
+}
+
+fn neoforge_env(minecraft: &str) -> Environment {
+    Environment {
+        loader: ModLoader::NeoForge,
+        minecraft: Some(minecraft.into()),
+        loader_version: Some("21.1.268".into()),
+        fml_version: Some("4.0.42".into()),
+        java: Some(21),
+    }
+}
+
+fn neo_jar(mods: Vec<ModEntry>, relations: Vec<Relation>, file: &'static str) -> ScannedJar {
+    ScannedJar {
+        mods,
+        relations,
+        metadata_file: Some(file),
+        language: Some(LanguageLoader {
+            name: "javafml".into(),
+            range: VersionRange::Maven("[4,)".into()),
+        }),
+        ..ScannedJar::default()
+    }
+}
+
+#[test]
+fn neoforge_rules() {
+    use RelationKind::*;
+    let maven = |r: &str| VersionRange::Maven(r.into());
+    let mut index = ModIndex::default();
+    index.insert(
+        "jei.jar",
+        neo_jar(
+            vec![entry("jei", "19.21.0.247")],
+            vec![
+                rel(Required, "jei", "neoforge", maven("[21.1,)")),
+                rel(Required, "jei", "minecraft", maven("[1.21.1,1.21.2)")),
+                rel(Optional, "jei", "mezz_config", maven("[3,)")),
+                rel(Optional, "jei", "absent", maven("[1,)")),
+                rel(Breaks, "jei", "old", VersionRange::Any),
+            ],
+            NEOFORGE_MODS_TOML,
+        ),
+    );
+    index.insert(
+        "mezz.jar",
+        neo_jar(
+            vec![entry("mezz_config", "2.1")],
+            Vec::new(),
+            NEOFORGE_MODS_TOML,
+        ),
+    );
+    let mut old_lang = neo_jar(vec![entry("needs5", "1")], Vec::new(), NEOFORGE_MODS_TOML);
+    old_lang.language = Some(LanguageLoader {
+        name: "javafml".into(),
+        range: maven("[5,)"),
+    });
+    index.insert("needs5.jar", old_lang);
+    index.insert(
+        "forge.jar",
+        neo_jar(vec![entry("forgemod", "1")], Vec::new(), FORGE_MODS_TOML),
+    );
+    let report = check(&index, &[], &neoforge_env("1.21.1"));
+    assert_eq!(
+        kinds(&report),
+        [
+            ("forge.jar", Severity::Warning, "forge_mod"),
+            ("jei.jar", Severity::Error, "wrong_version"),
+            ("jei.jar", Severity::Info, "optional_missing"),
+            ("needs5.jar", Severity::Error, "language_loader"),
+        ]
+    );
+    // Minecraft 1.20.1 NeoForge still reads mods.toml.
+    let mut index = ModIndex::default();
+    index.insert(
+        "forge.jar",
+        neo_jar(vec![entry("forgemod", "1")], Vec::new(), FORGE_MODS_TOML),
+    );
+    assert_eq!(kinds(&check(&index, &[], &neoforge_env("1.20.1"))), []);
+}
+
+#[test]
+fn report_serializes() {
+    let mut index = ModIndex::default();
+    index.insert(
+        "a.jar",
+        jar(
+            vec![entry("a", "1")],
+            vec![rel(RelationKind::Required, "a", "b", fabric(">=1"))],
+        ),
+    );
+    let report = check(&index, &[], &fabric_env());
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["problems"][0]["kind"], "missing");
+    assert_eq!(json["problems"][0]["severity"], "error");
+    assert_eq!(json["problems"][0]["mod_id"], "a");
+    assert_eq!(json["environment"]["loader"], "fabric");
+}

@@ -649,6 +649,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-mod-check"
+version = "0.1.0"
+dependencies = [
+ "ferrite-mod-scan",
+ "ferrite-mod-version",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ferrite-mod-metadata"
 version = "0.1.0"
 dependencies = [

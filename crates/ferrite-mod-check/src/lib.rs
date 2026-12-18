@@ -1,0 +1,861 @@
+//! Check the mods of a `mods` folder the way the loader will.
+//!
+//! [`check`] takes a [`ModIndex`] (what each jar declares, from
+//! `ferrite-mod-scan`) and the [`Environment`] the game runs in (Minecraft,
+//! loader, FancyModLoader and Java versions) and reports, for every mod:
+//!
+//! - required mods that are missing, or present only at versions outside
+//!   the declared range (Minecraft, the loader and Java included);
+//! - mods declared incompatible (Fabric `breaks`, NeoForge
+//!   `incompatible`) or discouraged (`conflicts`, `discouraged`) that are
+//!   present in the declared range;
+//! - recommended and optional mods that are missing (as warnings and
+//!   information);
+//! - jars for another loader, jars that are no mod at all, jars that
+//!   cannot be read, and two jars with the same mod;
+//! - NeoForge language loader (`modLoader` / `loaderVersion`) ranges.
+//!
+//! A requirement is met when any copy of the mod (its own jar, a jar
+//! bundled in another mod, or a `provides` alias) fits the range. When a
+//! version or range cannot be compared, the result says so instead of
+//! guessing.
+//!
+//! This crate does no I/O.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use ferrite_mod_scan::{
+    IndexedJar, ModIndex, ModLoader, Relation, RelationKind, ScanError, VersionRange, builtin_ids,
+};
+use ferrite_mod_version::{compare, fabric_minecraft_version};
+use serde::Serialize;
+
+/// The game the mods are checked against. `None` means unknown, and
+/// requirements on it are reported as not checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Environment {
+    pub loader: ModLoader,
+    /// Minecraft version id (`1.21.1`, `1.21-pre1`, `24w14a`).
+    pub minecraft: Option<String>,
+    /// Fabric Loader or NeoForge version.
+    pub loader_version: Option<String>,
+    /// FancyModLoader version (NeoForge only), which `javafml` and
+    /// `lowcodefml` language loader ranges are checked against.
+    pub fml_version: Option<String>,
+    /// Java major version.
+    pub java: Option<u32>,
+}
+
+impl Environment {
+    pub fn new(loader: ModLoader) -> Self {
+        Self {
+            loader,
+            minecraft: None,
+            loader_version: None,
+            fml_version: None,
+            java: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    /// The loader refuses to start, or the mod cannot work.
+    Error,
+    /// The loader warns, or the result could not be checked.
+    Warning,
+    /// Nothing is wrong; something optional is missing.
+    Info,
+}
+
+impl Severity {
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+        }
+    }
+}
+
+impl fmt::Display for Severity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// One copy of a mod id that was found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Found {
+    /// The jar it is in; `None` for what the game itself provides
+    /// (Minecraft, the loader, Java).
+    pub file: Option<String>,
+    /// Display name (`fabric-api`, `Minecraft`, `NeoForge`, ...).
+    pub name: String,
+    pub version: Option<String>,
+    /// Bundled inside another mod's jar.
+    pub bundled: bool,
+}
+
+impl fmt::Display for Found {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)?;
+        match &self.version {
+            Some(v) => write!(f, " {v}")?,
+            None => f.write_str(" (version unknown)")?,
+        }
+        if let Some(file) = &self.file {
+            if self.bundled {
+                write!(f, " (bundled in {file})")?;
+            } else {
+                write!(f, " ({file})")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn relation_name<S: serde::Serializer>(kind: &RelationKind, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(kind.name())
+}
+
+/// What is wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Issue {
+    /// A required mod is not installed.
+    Missing { id: String, range: String },
+    /// A recommended mod is not installed.
+    RecommendedMissing { id: String, range: String },
+    /// An optional mod is not installed.
+    OptionalMissing { id: String, range: String },
+    /// The mod is installed, but no copy fits the range.
+    WrongVersion {
+        #[serde(serialize_with = "relation_name")]
+        relation: RelationKind,
+        id: String,
+        range: String,
+        found: Vec<Found>,
+    },
+    /// A mod declared incompatible is installed in the range.
+    Incompatible {
+        id: String,
+        range: String,
+        found: Vec<Found>,
+    },
+    /// A mod declared discouraged is installed in the range.
+    Discouraged {
+        id: String,
+        range: String,
+        found: Vec<Found>,
+    },
+    /// The version or the range could not be compared.
+    Unchecked {
+        #[serde(serialize_with = "relation_name")]
+        relation: RelationKind,
+        id: String,
+        range: String,
+        found: Vec<Found>,
+        reason: String,
+    },
+    /// The jar's mods file asks for a language loader that is missing or
+    /// outside the range.
+    LanguageLoader {
+        name: String,
+        range: String,
+        found: Option<Found>,
+    },
+    /// A jar for other loaders, which this loader does not load.
+    WrongLoader { loaders: Vec<String> },
+    /// A Forge `mods.toml`-only jar on NeoForge for Minecraft 1.20.5 or
+    /// later, which reads only `neoforge.mods.toml`.
+    ForgeMod,
+    /// A jar with no mod metadata for any known loader.
+    NotAMod,
+    /// The jar could not be read.
+    Unreadable { error: String },
+    /// The jar's mod is also the own mod of other jars.
+    Duplicate { id: String, files: Vec<String> },
+}
+
+/// One finding, about one jar (and one of its mods, when it is about a
+/// mod rather than the file).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub severity: Severity,
+    pub file: String,
+    /// The mod that declared the relation.
+    pub mod_id: Option<String>,
+    #[serde(flatten)]
+    pub issue: Issue,
+}
+
+fn with_range(id: &str, range: &str) -> String {
+    if range == "*" || range.is_empty() {
+        id.to_owned()
+    } else {
+        format!("{id} {range}")
+    }
+}
+
+fn list(found: &[Found]) -> String {
+    found
+        .iter()
+        .map(Found::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl Problem {
+    /// One line in English, without the file and mod (callers group by
+    /// those).
+    pub fn message(&self) -> String {
+        match &self.issue {
+            Issue::Missing { id, range } => {
+                format!("requires {}, which is not installed", with_range(id, range))
+            }
+            Issue::RecommendedMissing { id, range } => {
+                format!(
+                    "recommends {}, which is not installed",
+                    with_range(id, range)
+                )
+            }
+            Issue::OptionalMissing { id, range } => {
+                format!(
+                    "can use {} (optional, not installed)",
+                    with_range(id, range)
+                )
+            }
+            Issue::WrongVersion {
+                relation,
+                id,
+                range,
+                found,
+            } => {
+                let verb = match relation {
+                    RelationKind::Recommended => "recommends",
+                    RelationKind::Optional => "works with",
+                    _ => "requires",
+                };
+                format!(
+                    "{verb} {}, but {} is installed",
+                    with_range(id, range),
+                    list(found)
+                )
+            }
+            Issue::Incompatible { id, range, found } => format!(
+                "is incompatible with {}, and {} is installed",
+                with_range(id, range),
+                list(found)
+            ),
+            Issue::Discouraged { id, range, found } => format!(
+                "should not be used with {}, and {} is installed",
+                with_range(id, range),
+                list(found)
+            ),
+            Issue::Unchecked {
+                relation,
+                id,
+                range,
+                found,
+                reason,
+            } => {
+                let what = match relation {
+                    RelationKind::Required => "required",
+                    RelationKind::Recommended => "recommended",
+                    RelationKind::Optional => "optional",
+                    RelationKind::Breaks => "incompatible",
+                    RelationKind::Conflicts => "discouraged",
+                };
+                let found = if found.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (installed: {})", list(found))
+                };
+                format!(
+                    "{what} {}{found} could not be checked: {reason}",
+                    with_range(id, range)
+                )
+            }
+            Issue::LanguageLoader { name, range, found } => match found {
+                Some(f) => format!(
+                    "needs language loader {}, but {f} is installed",
+                    with_range(name, range)
+                ),
+                None => format!(
+                    "needs language loader {}, which is not installed",
+                    with_range(name, range)
+                ),
+            },
+            Issue::WrongLoader { loaders } => format!(
+                "is a mod for {}, not for this loader, and will not be loaded",
+                loaders.join(" / ")
+            ),
+            Issue::ForgeMod => "has only META-INF/mods.toml (a Forge mod); NeoForge for \
+                 Minecraft 1.20.5 and later does not load it"
+                .to_owned(),
+            Issue::NotAMod => "has no mod metadata for any known loader".to_owned(),
+            Issue::Unreadable { error } => format!("could not be read: {error}"),
+            Issue::Duplicate { id, files } => format!(
+                "contains mod {id}, which {} also contain{}; the loader refuses two copies",
+                files.join(", "),
+                if files.len() == 1 { "s" } else { "" }
+            ),
+        }
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.severity, self.file)?;
+        if let Some(id) = &self.mod_id {
+            write!(f, " [{id}]")?;
+        }
+        write!(f, " {}", self.message())
+    }
+}
+
+/// A mod found in a jar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckedMod {
+    pub id: String,
+    pub version: Option<String>,
+    pub name: Option<String>,
+    pub bundled: bool,
+}
+
+/// One jar of the folder and the mods in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckedJar {
+    pub file: String,
+    pub mods: Vec<CheckedMod>,
+}
+
+/// The result of [`check`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub environment: Environment,
+    /// Every jar, in file name order (unreadable ones with no mods).
+    pub jars: Vec<CheckedJar>,
+    /// Ordered by file, then severity.
+    pub problems: Vec<Problem>,
+}
+
+impl Report {
+    pub fn count(&self, severity: Severity) -> usize {
+        self.problems
+            .iter()
+            .filter(|p| p.severity == severity)
+            .count()
+    }
+
+    pub fn has_errors(&self) -> bool {
+        self.count(Severity::Error) > 0
+    }
+
+    /// Problems of `severity` or worse.
+    pub fn at_least(&self, severity: Severity) -> impl Iterator<Item = &Problem> {
+        self.problems.iter().filter(move |p| p.severity <= severity)
+    }
+
+    /// Problems about `file`, in report order.
+    pub fn for_file<'a>(&'a self, file: &'a str) -> impl Iterator<Item = &'a Problem> {
+        self.problems.iter().filter(move |p| p.file == file)
+    }
+
+    /// `"2 errors, 1 warning"`, or `"no problems"`.
+    pub fn summary(&self) -> String {
+        let part = |n: usize, word: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {word}")),
+            n => Some(format!("{n} {word}s")),
+        };
+        let parts: Vec<String> = [
+            part(self.count(Severity::Error), "error"),
+            part(self.count(Severity::Warning), "warning"),
+            part(self.count(Severity::Info), "note"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if parts.is_empty() {
+            "no problems".to_owned()
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
+/// Display name of an id the game itself provides.
+fn builtin_name(id: &str) -> &str {
+    match id {
+        "minecraft" => "Minecraft",
+        "java" => "Java",
+        "fabricloader" | "fabric-loader" => "Fabric Loader",
+        "neoforge" => "NeoForge",
+        "fml" | "javafml" | "lowcodefml" => "FancyModLoader",
+        "forge" => "Forge",
+        "mixinextras" => "MixinExtras",
+        other => other,
+    }
+}
+
+/// Whether a NeoForge profile for `minecraft` reads only
+/// `neoforge.mods.toml` (Minecraft 1.20.5 and later).
+fn neoforge_reads_only_new_file(minecraft: &str) -> bool {
+    ferrite_mod_version::is_comparable(minecraft)
+        && compare(minecraft, "1.20.5-") != std::cmp::Ordering::Less
+}
+
+struct Checker<'a> {
+    env: &'a Environment,
+    jars: Vec<&'a IndexedJar>,
+}
+
+/// How a version compares with a range, across copies.
+enum Fit {
+    Fits,
+    Outside,
+    Unknown(String),
+}
+
+impl Checker<'_> {
+    /// The version of a builtin id, written for comparing with `range`,
+    /// or why it is unknown.
+    fn builtin_version(&self, id: &str, range: &VersionRange) -> Result<String, String> {
+        let env = self.env;
+        let missing = |what: &str| Err(format!("the {what} version is not known"));
+        match id {
+            "minecraft" => {
+                let Some(mc) = &env.minecraft else {
+                    return missing("Minecraft");
+                };
+                match range {
+                    VersionRange::Fabric(_) => fabric_minecraft_version(mc).ok_or_else(|| {
+                        format!("Minecraft {mc} cannot be compared like Fabric Loader does")
+                    }),
+                    _ => Ok(mc.clone()),
+                }
+            }
+            "java" => env
+                .java
+                .map(|j| j.to_string())
+                .ok_or_else(|| "the Java version is not known".to_owned()),
+            "fabricloader" | "fabric-loader" | "neoforge" => match &env.loader_version {
+                Some(v) => Ok(v.clone()),
+                None => missing("loader"),
+            },
+            "fml" | "javafml" | "lowcodefml" => match &env.fml_version {
+                Some(v) => Ok(v.clone()),
+                None => missing("FancyModLoader"),
+            },
+            other => Err(format!(
+                "the version of {} is not known",
+                builtin_name(other)
+            )),
+        }
+    }
+
+    fn is_builtin(&self, id: &str) -> bool {
+        builtin_ids(self.env.loader).contains(&id)
+    }
+
+    /// Every copy of `id` in the folder.
+    fn copies(&self, id: &str) -> Vec<Found> {
+        let mut out = Vec::new();
+        for j in &self.jars {
+            for (m, bundled) in j
+                .jar
+                .mods
+                .iter()
+                .map(|m| (m, false))
+                .chain(j.jar.bundled.iter().map(|m| (m, true)))
+            {
+                if m.ids().any(|i| i == id) {
+                    let found = Found {
+                        file: Some(j.file.clone()),
+                        name: m.id.clone(),
+                        version: m.version.clone(),
+                        bundled,
+                    };
+                    if !out.contains(&found) {
+                        out.push(found);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The copies of `id` (or the game's own) and how they fit `range`.
+    fn fit(&self, id: &str, range: &VersionRange) -> (Vec<Found>, Option<Fit>) {
+        if self.is_builtin(id) {
+            let version = self.builtin_version(id, range);
+            let found = vec![Found {
+                file: None,
+                name: builtin_name(id).to_owned(),
+                version: match id {
+                    "minecraft" => self.env.minecraft.clone(),
+                    _ => version.clone().ok(),
+                },
+                bundled: false,
+            }];
+            if range.is_any() {
+                return (found, Some(Fit::Fits));
+            }
+            let fit = match version {
+                Ok(v) => match range.matches(&v) {
+                    Some(true) => Fit::Fits,
+                    Some(false) => Fit::Outside,
+                    None => Fit::Unknown(format!("{v} or the range cannot be compared")),
+                },
+                Err(reason) => Fit::Unknown(reason),
+            };
+            return (found, Some(fit));
+        }
+        let copies = self.copies(id);
+        if copies.is_empty() {
+            return (copies, None);
+        }
+        if range.is_any() {
+            return (copies, Some(Fit::Fits));
+        }
+        let mut unknown = None;
+        for c in &copies {
+            match c.version.as_deref().map(|v| range.matches(v)) {
+                Some(Some(true)) => return (copies, Some(Fit::Fits)),
+                Some(Some(false)) => {}
+                Some(None) => {
+                    unknown.get_or_insert_with(|| {
+                        format!(
+                            "version {} or the range cannot be compared",
+                            c.version.as_deref().unwrap_or_default()
+                        )
+                    });
+                }
+                None => {
+                    unknown
+                        .get_or_insert_with(|| format!("the version of {} is not known", c.name));
+                }
+            }
+        }
+        let fit = match unknown {
+            Some(reason) => Fit::Unknown(reason),
+            None => Fit::Outside,
+        };
+        (copies, Some(fit))
+    }
+
+    fn relation(&self, file: &str, r: &Relation) -> Option<Problem> {
+        let loader = self.env.loader;
+        let range = r.range.to_string();
+        let (found, fit) = self.fit(&r.id, &r.range);
+        let problem = |severity, issue| {
+            Some(Problem {
+                severity,
+                file: file.to_owned(),
+                mod_id: Some(r.by.clone()),
+                issue,
+            })
+        };
+        let unchecked = |severity, reason: String| {
+            problem(
+                severity,
+                Issue::Unchecked {
+                    relation: r.kind,
+                    id: r.id.clone(),
+                    range: range.clone(),
+                    found: found.clone(),
+                    reason,
+                },
+            )
+        };
+        let wrong = |severity| {
+            problem(
+                severity,
+                Issue::WrongVersion {
+                    relation: r.kind,
+                    id: r.id.clone(),
+                    range: range.clone(),
+                    found: found.clone(),
+                },
+            )
+        };
+        match (r.kind, fit) {
+            (RelationKind::Required, None) => problem(
+                Severity::Error,
+                Issue::Missing {
+                    id: r.id.clone(),
+                    range: range.clone(),
+                },
+            ),
+            (RelationKind::Required, Some(Fit::Outside)) => wrong(Severity::Error),
+            (RelationKind::Required, Some(Fit::Unknown(why))) => unchecked(Severity::Warning, why),
+
+            (RelationKind::Recommended, None) => problem(
+                Severity::Warning,
+                Issue::RecommendedMissing {
+                    id: r.id.clone(),
+                    range: range.clone(),
+                },
+            ),
+            (RelationKind::Recommended, Some(Fit::Outside)) => wrong(Severity::Warning),
+            (RelationKind::Recommended, Some(Fit::Unknown(why))) => unchecked(Severity::Info, why),
+
+            (RelationKind::Optional, None) => problem(
+                Severity::Info,
+                Issue::OptionalMissing {
+                    id: r.id.clone(),
+                    range: range.clone(),
+                },
+            ),
+            // NeoForge refuses an optional mod that is present at the
+            // wrong version; Fabric does not check `suggests`.
+            (RelationKind::Optional, Some(Fit::Outside)) if loader == ModLoader::NeoForge => {
+                wrong(Severity::Error)
+            }
+            (RelationKind::Optional, Some(Fit::Unknown(why))) if loader == ModLoader::NeoForge => {
+                unchecked(Severity::Info, why)
+            }
+
+            (RelationKind::Breaks, Some(Fit::Fits)) => problem(
+                Severity::Error,
+                Issue::Incompatible {
+                    id: r.id.clone(),
+                    range: range.clone(),
+                    found: found.clone(),
+                },
+            ),
+            (RelationKind::Breaks, Some(Fit::Unknown(why))) => unchecked(Severity::Warning, why),
+            (RelationKind::Conflicts, Some(Fit::Fits)) => problem(
+                Severity::Warning,
+                Issue::Discouraged {
+                    id: r.id.clone(),
+                    range: range.clone(),
+                    found: found.clone(),
+                },
+            ),
+            (RelationKind::Conflicts, Some(Fit::Unknown(why))) => unchecked(Severity::Info, why),
+            _ => None,
+        }
+    }
+
+    fn language(
+        &self,
+        file: &str,
+        mod_id: Option<&str>,
+        lang: &ferrite_mod_scan::LanguageLoader,
+    ) -> Option<Problem> {
+        let name = lang.name.as_str();
+        let range = lang.range.to_string();
+        let problem = |severity, issue| {
+            Some(Problem {
+                severity,
+                file: file.to_owned(),
+                mod_id: mod_id.map(str::to_owned),
+                issue,
+            })
+        };
+        let (found, fit) = if matches!(name, "javafml" | "lowcodefml") {
+            let found = Found {
+                file: None,
+                name: builtin_name(name).to_owned(),
+                version: self.env.fml_version.clone(),
+                bundled: false,
+            };
+            let fit = match &self.env.fml_version {
+                _ if lang.range.is_any() => Fit::Fits,
+                Some(v) => match lang.range.matches(v) {
+                    Some(true) => Fit::Fits,
+                    Some(false) => Fit::Outside,
+                    None => Fit::Unknown(format!("{v} or the range cannot be compared")),
+                },
+                None => Fit::Unknown("the FancyModLoader version is not known".to_owned()),
+            };
+            (Some(found), fit)
+        } else {
+            // Other language loaders (Kotlin for Forge, ...) are mods.
+            let copies = self.copies(name);
+            match self.fit(name, &lang.range) {
+                (_, None) => (None, Fit::Outside),
+                (_, Some(fit)) => (copies.into_iter().next(), fit),
+            }
+        };
+        match fit {
+            Fit::Fits => None,
+            Fit::Outside => problem(
+                Severity::Error,
+                Issue::LanguageLoader {
+                    name: name.to_owned(),
+                    range,
+                    found,
+                },
+            ),
+            Fit::Unknown(reason) => problem(
+                Severity::Warning,
+                Issue::Unchecked {
+                    relation: RelationKind::Required,
+                    id: name.to_owned(),
+                    range,
+                    found: found.into_iter().collect(),
+                    reason,
+                },
+            ),
+        }
+    }
+}
+
+/// Check the jars of `index` for `env`. `unreadable` are the jars that
+/// could not be read (as `ferrite_mod_scan::scan_dir` returns them).
+pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environment) -> Report {
+    let mut problems = Vec::new();
+    let mut jars: Vec<CheckedJar> = Vec::new();
+
+    // Jars the loader will not load at all.
+    let mut ignored: BTreeSet<&str> = BTreeSet::new();
+    let forge_only_ignored = env.loader == ModLoader::NeoForge
+        && env
+            .minecraft
+            .as_deref()
+            .is_some_and(neoforge_reads_only_new_file);
+    for j in index.jars() {
+        let jar = &j.jar;
+        let problem = |severity, issue| Problem {
+            severity,
+            file: j.file.clone(),
+            mod_id: None,
+            issue,
+        };
+        if forge_only_ignored && jar.metadata_file == Some(ferrite_mod_scan::FORGE_MODS_TOML) {
+            ignored.insert(&j.file);
+            problems.push(problem(Severity::Warning, Issue::ForgeMod));
+        } else if !jar.is_mod() && jar.bundled.is_empty() {
+            ignored.insert(&j.file);
+            if jar.other_loaders.is_empty() {
+                problems.push(problem(Severity::Info, Issue::NotAMod));
+            } else {
+                problems.push(problem(
+                    Severity::Warning,
+                    Issue::WrongLoader {
+                        loaders: jar.other_loaders.iter().map(|s| (*s).to_owned()).collect(),
+                    },
+                ));
+            }
+        }
+        jars.push(CheckedJar {
+            file: j.file.clone(),
+            mods: jar
+                .mods
+                .iter()
+                .map(|m| (m, false))
+                .chain(jar.bundled.iter().map(|m| (m, true)))
+                .map(|(m, bundled)| CheckedMod {
+                    id: m.id.clone(),
+                    version: m.version.clone(),
+                    name: m.name.clone(),
+                    bundled,
+                })
+                .collect(),
+        });
+    }
+    for (file, error) in unreadable {
+        let severity = match error {
+            // Not a zip file: the loader fails on it as well.
+            ScanError::Jar(_) => Severity::Error,
+            // A mods file this launcher cannot parse may still load.
+            ScanError::Metadata { .. } => Severity::Warning,
+        };
+        problems.push(Problem {
+            severity,
+            file: file.clone(),
+            mod_id: None,
+            issue: Issue::Unreadable {
+                error: error.to_string(),
+            },
+        });
+        jars.push(CheckedJar {
+            file: file.clone(),
+            mods: Vec::new(),
+        });
+    }
+
+    let checker = Checker {
+        env,
+        jars: index
+            .jars()
+            .iter()
+            .filter(|j| !ignored.contains(j.file.as_str()))
+            .collect(),
+    };
+
+    // The same mod as the own mod of two jars.
+    let mut owners: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for j in &checker.jars {
+        for m in &j.jar.mods {
+            let files = owners.entry(&m.id).or_default();
+            if !files.contains(&j.file.as_str()) {
+                files.push(&j.file);
+            }
+        }
+    }
+    for (id, files) in &owners {
+        if files.len() < 2 {
+            continue;
+        }
+        for file in files {
+            problems.push(Problem {
+                severity: Severity::Error,
+                file: (*file).to_owned(),
+                mod_id: Some((*id).to_owned()),
+                issue: Issue::Duplicate {
+                    id: (*id).to_owned(),
+                    files: files
+                        .iter()
+                        .filter(|f| *f != file)
+                        .map(|f| (*f).to_owned())
+                        .collect(),
+                },
+            });
+        }
+    }
+
+    for j in &checker.jars {
+        let mut seen: BTreeSet<(&str, &str, RelationKind)> = BTreeSet::new();
+        for r in &j.jar.relations {
+            // A mod naming one of its own ids (or a bundled copy naming
+            // the outer mod) is no relation to check.
+            if r.id == r.by || !seen.insert((&r.by, &r.id, r.kind)) {
+                continue;
+            }
+            if let Some(p) = checker.relation(&j.file, r) {
+                problems.push(p);
+            }
+        }
+        if env.loader == ModLoader::NeoForge {
+            if let Some(lang) = &j.jar.language {
+                let first = j.jar.mods.first().map(|m| m.id.as_str());
+                if let Some(p) = checker.language(&j.file, first, lang) {
+                    problems.push(p);
+                }
+            }
+        }
+    }
+
+    jars.sort_by(|a, b| a.file.cmp(&b.file));
+    problems.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then(a.severity.cmp(&b.severity))
+            .then(a.mod_id.cmp(&b.mod_id))
+    });
+    Report {
+        environment: env.clone(),
+        jars,
+        problems,
+    }
+}
+
+#[cfg(test)]
+mod tests;

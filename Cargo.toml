@@ -51,6 +51,7 @@ ferrite-mods = { path = "crates/ferrite-mods" }
 ferrite-mod-version = { path = "crates/ferrite-mod-version" }
 ferrite-mod-metadata = { path = "crates/ferrite-mod-metadata" }
 ferrite-mod-scan = { path = "crates/ferrite-mod-scan" }
+ferrite-mod-check = { path = "crates/ferrite-mod-check" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }
