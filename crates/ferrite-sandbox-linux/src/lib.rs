@@ -275,6 +275,7 @@ mod tests {
             } else {
                 SandboxLevel::Strict
             },
+            game_dir: PathBuf::new(),
             rules,
             network,
             env: vec![],

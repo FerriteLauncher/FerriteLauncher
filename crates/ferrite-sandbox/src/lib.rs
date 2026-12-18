@@ -156,6 +156,9 @@ pub struct PathRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
     pub level: SandboxLevel,
+    /// The game directory; backends that keep per-game state (the
+    /// Windows AppContainer) derive their name from it.
+    pub game_dir: PathBuf,
     pub rules: Vec<PathRule>,
     /// Whether IP networking stays available.
     pub network: bool,
@@ -558,6 +561,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
 
     Some(Policy {
         level,
+        game_dir: files.game_dir.clone(),
         rules: b.rules,
         network: !level.blocks_network(),
         env,
