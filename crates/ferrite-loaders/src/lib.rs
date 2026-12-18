@@ -26,6 +26,11 @@ use ferrite_neoforge::{NeoForgeError, NeoForgeRepo};
 use ferrite_net::Client;
 use ferrite_paths::Layout;
 
+mod installed;
+pub use installed::{
+    InstalledLoader, installed_loader, installed_version_id, read_installed_loader,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoaderKind {
     Fabric,
