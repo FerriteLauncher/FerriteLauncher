@@ -477,6 +477,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-git"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-install"
 version = "0.1.0"
 dependencies = [

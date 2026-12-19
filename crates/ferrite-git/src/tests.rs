@@ -1,0 +1,253 @@
+use super::*;
+
+/// A git that reads no user or system configuration, or `None` when git
+/// is not installed (the tests are then skipped).
+fn git(home: &Path) -> Option<Git> {
+    let empty = home.join("empty-gitconfig");
+    fs::write(&empty, "").unwrap();
+    let git = Git::default()
+        .with_env("GIT_CONFIG_GLOBAL", &empty)
+        .with_env("GIT_CONFIG_NOSYSTEM", "1")
+        .with_env("HOME", home);
+    match git.version() {
+        Ok(_) => Some(git),
+        Err(GitError::NotInstalled { .. }) => {
+            eprintln!("git is not installed; skipping");
+            None
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    repo: Repo,
+}
+
+fn fixture() -> Option<Fixture> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let git = git(&root)?;
+    let repo = Repo::new(git, root.join("repos/p.git"), root.join("instances/p"));
+    Some(Fixture {
+        _dir: dir,
+        root,
+        repo,
+    })
+}
+
+#[test]
+fn init_keeps_the_git_directory_outside_the_game_directory() {
+    let Some(f) = fixture() else { return };
+    assert!(!f.repo.exists());
+    assert!(f.repo.init().unwrap());
+    assert!(f.repo.exists());
+    assert!(!f.repo.work_tree().join(".git").exists());
+    assert_eq!(
+        fs::read_to_string(f.repo.work_tree().join(".gitignore")).unwrap(),
+        DEFAULT_GITIGNORE
+    );
+    // A second init changes nothing and keeps the user's .gitignore.
+    fs::write(f.repo.work_tree().join(".gitignore"), "mine\n").unwrap();
+    assert!(!f.repo.init().unwrap());
+    assert_eq!(
+        fs::read_to_string(f.repo.work_tree().join(".gitignore")).unwrap(),
+        "mine\n"
+    );
+    let head = fs::read_to_string(f.repo.git_dir().join("HEAD")).unwrap();
+    assert_eq!(head.trim(), "ref: refs/heads/main");
+}
+
+#[test]
+fn commits_only_when_something_changed() {
+    let Some(f) = fixture() else { return };
+    f.repo.init().unwrap();
+    let w = f.repo.work_tree();
+    fs::create_dir_all(w.join("mods")).unwrap();
+    fs::create_dir_all(w.join("logs")).unwrap();
+    fs::create_dir_all(w.join("saves/world")).unwrap();
+    fs::write(w.join("mods/a.jar"), "jar").unwrap();
+    fs::write(w.join("options.txt"), "fov:70").unwrap();
+    fs::write(w.join("logs/latest.log"), "log").unwrap();
+    fs::write(w.join("usercache.json"), "[]").unwrap();
+    fs::write(w.join("saves/world/level.dat"), "lvl").unwrap();
+    fs::write(w.join("saves/world/session.lock"), "lock").unwrap();
+
+    assert_eq!(f.repo.head().unwrap(), None);
+    assert_eq!(f.repo.commit_count().unwrap(), 0);
+    let first = f.repo.commit_all("first").unwrap().expect("a commit");
+    assert_eq!(first.subject, "first");
+    assert_eq!(first.hash.len(), 40);
+    assert!(f.repo.changes().unwrap().is_empty());
+
+    let tracked = f.repo.command().args(["ls-files"]).output().unwrap();
+    let tracked = String::from_utf8(tracked.stdout).unwrap();
+    let tracked: Vec<&str> = tracked.lines().collect();
+    assert_eq!(
+        tracked,
+        [
+            ".gitignore",
+            "mods/a.jar",
+            "options.txt",
+            "saves/world/level.dat"
+        ]
+    );
+
+    assert_eq!(f.repo.commit_all("nothing").unwrap(), None);
+    fs::write(w.join("logs/latest.log"), "another log").unwrap();
+    assert_eq!(f.repo.commit_all("ignored only").unwrap(), None);
+
+    fs::write(w.join("options.txt"), "fov:90").unwrap();
+    fs::remove_file(w.join("mods/a.jar")).unwrap();
+    assert_eq!(f.repo.changes().unwrap().len(), 2);
+    let second = f.repo.commit_all("second").unwrap().expect("a commit");
+    assert_ne!(second.hash, first.hash);
+    assert_eq!(f.repo.head().unwrap(), Some(second));
+    assert_eq!(f.repo.commit_count().unwrap(), 2);
+}
+
+#[test]
+fn commits_without_a_configured_identity() {
+    let Some(f) = fixture() else { return };
+    f.repo.init().unwrap();
+    fs::write(f.repo.work_tree().join("options.txt"), "x").unwrap();
+    f.repo.commit_all("c").unwrap().unwrap();
+    let out = f
+        .repo
+        .command()
+        .args(["log", "-1", "--format=%an <%ae>"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        format!("{FALLBACK_NAME} <{FALLBACK_EMAIL}>")
+    );
+}
+
+#[test]
+fn uses_the_configured_identity() {
+    let Some(f) = fixture() else { return };
+    f.repo.init().unwrap();
+    let st = f
+        .repo
+        .command()
+        .args(["config", "user.name", "Yuko"])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    fs::write(f.repo.work_tree().join("options.txt"), "x").unwrap();
+    f.repo.commit_all("c").unwrap().unwrap();
+    let out = f
+        .repo
+        .command()
+        .args(["log", "-1", "--format=%an <%ae>"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        format!("Yuko <{FALLBACK_EMAIL}>")
+    );
+}
+
+#[test]
+fn pushes_to_a_remote() {
+    let Some(f) = fixture() else { return };
+    f.repo.init().unwrap();
+    let bare = f.root.join("remote.git");
+    let st = Command::new("git")
+        .args(["init", "--quiet", "--bare"])
+        .arg(&bare)
+        .status()
+        .unwrap();
+    assert!(st.success());
+
+    assert!(matches!(
+        f.repo.push("origin"),
+        Err(GitError::NoRemote(r)) if r == "origin"
+    ));
+    let url = bare.to_str().unwrap();
+    f.repo.set_remote("origin", url).unwrap();
+    assert_eq!(f.repo.remote_url("origin").unwrap().as_deref(), Some(url));
+    assert!(matches!(
+        f.repo.push("origin"),
+        Err(GitError::NothingCommitted)
+    ));
+    fs::write(f.repo.work_tree().join("options.txt"), "x").unwrap();
+    let c = f.repo.commit_all("c").unwrap().unwrap();
+    f.repo.push("origin").unwrap();
+    let out = Command::new("git")
+        .arg(format!("--git-dir={url}"))
+        .args(["rev-parse", "refs/heads/main"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), c.hash);
+
+    // set_remote on an existing remote changes its URL.
+    f.repo.set_remote("origin", "/nowhere/at/all.git").unwrap();
+    fs::write(f.repo.work_tree().join("options.txt"), "y").unwrap();
+    f.repo.commit_all("d").unwrap().unwrap();
+    assert!(matches!(
+        f.repo.push("origin"),
+        Err(GitError::Failed { action, .. }) if action == "push"
+    ));
+    assert!(f.repo.remove_remote("origin").unwrap());
+    assert!(!f.repo.remove_remote("origin").unwrap());
+}
+
+#[test]
+fn missing_git_and_missing_repository_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = Git::new(dir.path().join("no-such-git"));
+    assert!(matches!(
+        missing.version(),
+        Err(GitError::NotInstalled { .. })
+    ));
+    let repo = Repo::new(missing, dir.path().join("r.git"), dir.path().join("w"));
+    assert!(matches!(repo.init(), Err(GitError::NotInstalled { .. })));
+
+    let Some(git) = git(dir.path()) else { return };
+    let repo = Repo::new(git, dir.path().join("x.git"), dir.path().join("w"));
+    assert!(matches!(
+        repo.commit_all("m"),
+        Err(GitError::NoRepository(_))
+    ));
+}
+
+#[test]
+fn drops_git_variables_that_point_elsewhere() {
+    let repo = Repo::new(Git::default(), "/r/p.git", "/w");
+    let cmd = repo.command();
+    let removed: Vec<_> = cmd
+        .get_envs()
+        .filter(|(_, v)| v.is_none())
+        .map(|(k, _)| k.to_str().unwrap().to_owned())
+        .collect();
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        assert!(removed.iter().any(|r| r == var), "{var}");
+    }
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+    assert_eq!(args, ["--git-dir=/r/p.git", "--work-tree=/w"]);
+}
+
+#[test]
+fn redacts_credentials_in_urls() {
+    assert_eq!(
+        redact_url("https://user:token@github.com/a/b.git"),
+        "https://***@github.com/a/b.git"
+    );
+    assert_eq!(
+        redact_url("https://github.com/a/b.git"),
+        "https://github.com/a/b.git"
+    );
+    assert_eq!(
+        redact_url("git@github.com:a/b.git"),
+        "git@github.com:a/b.git"
+    );
+    assert_eq!(redact_url("ssh://git@host/path@x"), "ssh://***@host/path@x");
+}
