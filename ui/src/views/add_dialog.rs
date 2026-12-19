@@ -1,15 +1,16 @@
-//! The Add mods dialog: search a source, choose a mod and its version,
-//! review the plan with its dependencies, then install it as a job.
+//! The Add mods / resource packs / shader packs dialog: search a source,
+//! choose a project and its version, review the plan (with dependencies
+//! for mods), then install it as a job.
 
 use ferrite_app::Problem;
 use ferrite_launcher::{
-    Channel, InstallPlan, InstallRequest, LauncherError, ModSource, ModVersion, Profile, Project,
-    SearchPage,
+    Channel, InstallPlan, InstallRequest, LauncherError, ModSource, ModVersion, PackAddRequest,
+    PackKind, PackPlan, Profile, Project, SearchPage,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -21,7 +22,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::mods_tab::{ModsTab, plan_panel, start_apply};
+use super::mods_tab::{plan_panel, start_apply};
+use super::packs_tab::{pack_plan_panel, start_pack_apply};
 use super::problem::problem_panel;
 use crate::background;
 use crate::state::AppState;
@@ -29,10 +31,49 @@ use crate::strings as s;
 
 const PAGE: u32 = 20;
 
-pub fn open(profile: &Profile, tab: WeakEntity<ModsTab>, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| AddModsView::new(profile, tab, window, cx));
+/// What the dialog adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Adding {
+    Mods,
+    Packs(PackKind),
+}
+
+impl Adding {
+    fn title(self) -> &'static str {
+        match self {
+            Adding::Mods => s::ADD_MODS,
+            Adding::Packs(PackKind::ResourcePack) => s::ADD_RESOURCE_PACKS,
+            Adding::Packs(PackKind::Shader) => s::ADD_SHADER_PACKS,
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Adding::Mods => s::SEARCH_MODS_PLACEHOLDER,
+            Adding::Packs(PackKind::ResourcePack) => s::SEARCH_RESOURCE_PACKS_PLACEHOLDER,
+            Adding::Packs(PackKind::Shader) => s::SEARCH_SHADERS_PLACEHOLDER,
+        }
+    }
+}
+
+enum Plan {
+    Mods(InstallPlan),
+    Packs(PackPlan),
+}
+
+impl Plan {
+    fn len(&self) -> usize {
+        match self {
+            Plan::Mods(p) => p.mods.len(),
+            Plan::Packs(p) => p.packs.len(),
+        }
+    }
+}
+
+pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| AddView::new(profile, what, window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::ADD_MODS).w(px(680.)).child(view.clone())
+        d.title(what.title()).w(px(680.)).child(view.clone())
     });
 }
 
@@ -42,9 +83,9 @@ struct Chosen {
     versions: Option<Vec<ModVersion>>,
 }
 
-pub struct AddModsView {
+pub struct AddView {
     profile: Profile,
-    tab: WeakEntity<ModsTab>,
+    what: Adding,
     source: ModSource,
     query: Entity<InputState>,
     results: Vec<Project>,
@@ -55,21 +96,20 @@ pub struct AddModsView {
     chosen: Option<Chosen>,
     version: Entity<SelectState<Vec<SharedString>>>,
     allow_beta: bool,
+    /// Mods: also install required dependencies.
     dependencies: bool,
-    plan: Option<InstallPlan>,
+    /// Packs: take versions made for any Minecraft version.
+    any_version: bool,
+    /// Packs: switch the pack on once it is added.
+    switch_on: bool,
+    plan: Option<Plan>,
     planning: bool,
     problem: Option<Problem>,
 }
 
-impl AddModsView {
-    fn new(
-        profile: &Profile,
-        tab: WeakEntity<ModsTab>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let query =
-            cx.new(|cx| InputState::new(window, cx).placeholder(s::SEARCH_MODS_PLACEHOLDER));
+impl AddView {
+    fn new(profile: &Profile, what: Adding, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(what.placeholder()));
         query.update(cx, |q, cx| q.focus(window, cx));
         cx.subscribe_in(&query, window, |this, _, e: &InputEvent, _, cx| {
             if let InputEvent::PressEnter { .. } = e {
@@ -80,7 +120,7 @@ impl AddModsView {
         let version = cx.new(|cx| SelectState::new(Vec::<SharedString>::new(), None, window, cx));
         let mut this = Self {
             profile: profile.clone(),
-            tab,
+            what,
             source: ModSource::Modrinth,
             query,
             results: Vec::new(),
@@ -91,11 +131,13 @@ impl AddModsView {
             version,
             allow_beta: false,
             dependencies: true,
+            any_version: false,
+            switch_on: true,
             plan: None,
             planning: false,
             problem: None,
         };
-        // An empty search lists the most popular mods that fit.
+        // An empty search lists the most popular ones that fit.
         this.search(false, cx);
         this
     }
@@ -103,19 +145,39 @@ impl AddModsView {
     fn search(&mut self, more: bool, cx: &mut Context<Self>) {
         let text = self.query.read(cx).value().trim().to_owned();
         let offset = if more { self.results.len() as u32 } else { 0 };
-        let (services, profile, source) =
-            (AppState::services(cx), self.profile.clone(), self.source);
+        let (services, profile, source, what, any) = (
+            AppState::services(cx),
+            self.profile.clone(),
+            self.source,
+            self.what,
+            self.any_version,
+        );
         type Found = (SearchPage, Vec<(ModSource, String)>);
         let work = background::run(move || -> Result<Found, LauncherError> {
-            let mods = services.launcher_for(&profile).mods(&profile)?;
-            let page = mods.search(source, &text, PAGE, offset)?;
-            let installed = mods
-                .manifest()?
-                .mods
-                .into_iter()
-                .map(|m| (m.source, m.project_id))
-                .collect();
-            Ok((page, installed))
+            let launcher = services.launcher_for(&profile);
+            match what {
+                Adding::Mods => {
+                    let mods = launcher.mods(&profile)?;
+                    let page = mods.search(source, &text, PAGE, offset)?;
+                    let installed = mods
+                        .manifest()?
+                        .mods
+                        .into_iter()
+                        .map(|m| (m.source, m.project_id))
+                        .collect();
+                    Ok((page, installed))
+                }
+                Adding::Packs(kind) => {
+                    let packs = launcher.packs(&profile)?;
+                    let page = packs.search(kind, source, &text, PAGE, offset, any)?;
+                    let installed = packs
+                        .manifest()?
+                        .of_kind(kind)
+                        .map(|p| (p.source, p.project_id.clone()))
+                        .collect();
+                    Ok((page, installed))
+                }
+            }
         });
         self.searching = true;
         self.problem = None;
@@ -162,10 +224,21 @@ impl AddModsView {
 
     fn choose(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
         let (services, profile) = (AppState::services(cx), self.profile.clone());
-        let (source, id) = (project.source, project.id.clone());
+        let (source, id, what, any) = (
+            project.source,
+            project.id.clone(),
+            self.what,
+            self.any_version,
+        );
         let work = background::run(move || -> Result<Vec<ModVersion>, LauncherError> {
-            let mods = services.launcher_for(&profile).mods(&profile)?;
-            Ok(mods.versions(source, &id)?.1)
+            let launcher = services.launcher_for(&profile);
+            match what {
+                Adding::Mods => Ok(launcher.mods(&profile)?.versions(source, &id)?.1),
+                Adding::Packs(kind) => Ok(launcher
+                    .packs(&profile)?
+                    .versions(kind, source, &id, any)?
+                    .1),
+            }
         });
         self.chosen = Some(Chosen {
             project,
@@ -219,21 +292,39 @@ impl AddModsView {
             .filter(|row| *row > 0)
             .and_then(|row| chosen.versions.as_ref()?.get(row - 1))
             .map(|v| v.id.clone());
-        let request = InstallRequest {
-            source: chosen.project.source,
-            project: chosen.project.id.clone(),
-            version: picked,
-            channel: if self.allow_beta {
-                Channel::Alpha
-            } else {
-                Channel::Release
-            },
-            dependencies: self.dependencies,
+        let channel = if self.allow_beta {
+            Channel::Alpha
+        } else {
+            Channel::Release
         };
+        let (source, project) = (chosen.project.source, chosen.project.id.clone());
+        let (what, dependencies, any_version) = (self.what, self.dependencies, self.any_version);
         let (services, profile) = (AppState::services(cx), self.profile.clone());
-        let work = background::run(move || -> Result<InstallPlan, LauncherError> {
-            let mods = services.launcher_for(&profile).mods(&profile)?;
-            Ok(mods.plan_install(&request)?)
+        let work = background::run(move || -> Result<Plan, LauncherError> {
+            let launcher = services.launcher_for(&profile);
+            match what {
+                Adding::Mods => {
+                    let request = InstallRequest {
+                        source,
+                        project,
+                        version: picked,
+                        channel,
+                        dependencies,
+                    };
+                    Ok(Plan::Mods(launcher.mods(&profile)?.plan_install(&request)?))
+                }
+                Adding::Packs(kind) => {
+                    let request = PackAddRequest {
+                        kind,
+                        source,
+                        project,
+                        version: picked,
+                        channel,
+                        any_version,
+                    };
+                    Ok(Plan::Packs(launcher.packs(&profile)?.plan_add(&request)?))
+                }
+            }
         });
         self.planning = true;
         self.problem = None;
@@ -258,8 +349,15 @@ impl AddModsView {
         let Some(plan) = self.plan.take() else {
             return;
         };
-        start_apply(&self.profile, plan, cx);
-        self.tab.update(cx, |_, cx| cx.notify()).ok();
+        match (plan, self.what) {
+            (Plan::Mods(plan), _) => {
+                start_apply(&self.profile, plan, cx);
+            }
+            (Plan::Packs(plan), Adding::Packs(kind)) => {
+                start_pack_apply(&self.profile, kind, plan, self.switch_on, cx);
+            }
+            (Plan::Packs(_), Adding::Mods) => {}
+        }
         window.close_dialog(cx);
     }
 
@@ -425,15 +523,29 @@ impl AddModsView {
                         cx.notify();
                     })),
             )
-            .child(
-                Checkbox::new("with-deps")
-                    .label(s::WITH_DEPENDENCIES)
-                    .checked(self.dependencies)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.dependencies = *checked;
-                        cx.notify();
-                    })),
-            )
+            .map(|d| match self.what {
+                Adding::Mods => d.child(
+                    Checkbox::new("with-deps")
+                        .label(s::WITH_DEPENDENCIES)
+                        .checked(self.dependencies)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.dependencies = *checked;
+                            cx.notify();
+                        })),
+                ),
+                Adding::Packs(kind) => d.child(
+                    Checkbox::new("switch-on")
+                        .label(match kind {
+                            PackKind::ResourcePack => s::SWITCH_ON_AFTER,
+                            PackKind::Shader => s::USE_AFTER,
+                        })
+                        .checked(self.switch_on)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.switch_on = *checked;
+                            cx.notify();
+                        })),
+                ),
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -460,7 +572,7 @@ impl AddModsView {
             )
     }
 
-    fn render_plan(&self, plan: &InstallPlan, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_plan(&self, plan: &Plan, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let busy = AppState::get(cx)
             .jobs
@@ -468,15 +580,21 @@ impl AddModsView {
             .profile_busy(&self.profile.id, cx);
         v_flex()
             .gap_3()
-            .child(div().text_sm().font_medium().child(s::PLAN_INTRO))
+            .child(div().text_sm().font_medium().child(match self.what {
+                Adding::Mods => s::PLAN_INTRO,
+                Adding::Packs(_) => s::PACK_PLAN_INTRO,
+            }))
             .child(
                 div()
-                    .id("mod-plan")
+                    .id("add-plan")
                     .max_h(px(360.))
                     .overflow_y_scroll()
-                    .child(plan_panel(plan, cx)),
+                    .map(|d| match plan {
+                        Plan::Mods(p) => d.child(plan_panel(p, cx)),
+                        Plan::Packs(p) => d.child(pack_plan_panel(p, cx)),
+                    }),
             )
-            .when(plan.is_empty(), |d| {
+            .when(plan.len() == 0, |d| {
                 d.child(
                     div()
                         .text_sm()
@@ -507,18 +625,21 @@ impl AddModsView {
                             })),
                     )
                     .child(
-                        Button::new("install-mods")
+                        Button::new("install-plan")
                             .primary()
                             .icon(Icon::new(IconName::Download))
-                            .label(s::install_n_mods(plan.mods.len()))
-                            .disabled(plan.is_empty() || busy)
+                            .label(match plan {
+                                Plan::Mods(p) => s::install_n_mods(p.mods.len()),
+                                Plan::Packs(p) => s::install_n_packs(p.packs.len()),
+                            })
+                            .disabled(plan.len() == 0 || busy)
                             .on_click(cx.listener(|this, _, window, cx| this.install(window, cx))),
                     ),
             )
     }
 }
 
-impl Render for AddModsView {
+impl Render for AddView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = v_flex().gap_3();
         if let Some(plan) = &self.plan {
@@ -562,6 +683,17 @@ impl Render for AddModsView {
                                 .on_click(cx.listener(|this, _, _, cx| this.search(false, cx))),
                         ),
                 )
+                .when(matches!(self.what, Adding::Packs(_)), |d| {
+                    d.child(
+                        Checkbox::new("any-version")
+                            .label(s::ANY_MINECRAFT_VERSION)
+                            .checked(self.any_version)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.any_version = *checked;
+                                this.search(false, cx);
+                            })),
+                    )
+                })
                 .child(self.render_results(cx));
         }
         if let Some(problem) = &self.problem {

@@ -1,10 +1,11 @@
 //! Views: the window layout, its pages and dialogs.
 
 pub mod accounts;
-pub mod add_mods;
+pub mod add_dialog;
 pub mod jobs;
 pub mod mods_tab;
 pub mod new_profile;
+pub mod packs_tab;
 pub mod play;
 pub mod problem;
 pub mod profile;

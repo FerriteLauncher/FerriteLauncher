@@ -1,7 +1,7 @@
 //! The page of one profile: header with the Play button, and its tabs.
 
 use ferrite_app::LogStream;
-use ferrite_launcher::{ModCheck, Profile, Severity};
+use ferrite_launcher::{ModCheck, PackKind, Profile, Severity};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
@@ -17,6 +17,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::mods_tab::ModsTab;
+use super::packs_tab::PacksTab;
 use super::play::{report_lines, start_install, start_play, stop_or_cancel};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
@@ -66,6 +67,8 @@ pub struct ProfileView {
     tab: ProfileTab,
     versions: Option<Entity<VersionsTab>>,
     mods: Option<Entity<ModsTab>>,
+    resource_packs: Option<Entity<PacksTab>>,
+    shaders: Option<Entity<PacksTab>>,
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output.
     console_len: usize,
@@ -82,6 +85,8 @@ impl ProfileView {
             tab: ProfileTab::Play,
             versions: None,
             mods: None,
+            resource_packs: None,
+            shaders: None,
             console: UniformListScrollHandle::new(),
             console_len: 0,
         }
@@ -475,6 +480,26 @@ impl Render for ProfileView {
                     .clone();
                 div()
                     .id("mods-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
+            ProfileTab::ResourcePacks | ProfileTab::Shaders => {
+                let kind = if self.tab == ProfileTab::Shaders {
+                    PackKind::Shader
+                } else {
+                    PackKind::ResourcePack
+                };
+                let slot = match kind {
+                    PackKind::Shader => &mut self.shaders,
+                    PackKind::ResourcePack => &mut self.resource_packs,
+                };
+                let tab = slot
+                    .get_or_insert_with(|| cx.new(|cx| PacksTab::new(&profile, kind, cx)))
+                    .clone();
+                div()
+                    .id("packs-scroll")
                     .size_full()
                     .overflow_y_scroll()
                     .child(tab)

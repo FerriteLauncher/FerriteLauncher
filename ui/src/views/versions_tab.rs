@@ -302,17 +302,27 @@ impl VersionsTab {
             multiple: false,
             prompt: Some(s::JAVA.into()),
         });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                this.update_in(cx, |this, window, cx| {
-                    this.java_path.update(cx, |i, cx| {
-                        i.set_value(path.display().to_string(), window, cx)
-                    });
+        cx.spawn_in(window, async move |this, cx| match paths.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update_in(cx, |this, window, cx| {
+                        this.java_path.update(cx, |i, cx| {
+                            i.set_value(path.display().to_string(), window, cx)
+                        });
+                    })
+                    .ok();
+                }
+            }
+            Ok(Err(e)) => {
+                this.update_in(cx, |_, window, cx| {
+                    window.push_notification(
+                        Notification::error(s::file_picker_failed(&e.to_string())),
+                        cx,
+                    )
                 })
                 .ok();
             }
+            _ => {}
         })
         .detach();
     }

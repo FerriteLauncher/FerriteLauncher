@@ -1,0 +1,960 @@
+//! The Resource packs and Shaders tabs: packs with on/off and order (or
+//! the shader pack in use), adding, updates, removing, and the shader mod
+//! that shader packs need.
+
+use std::path::PathBuf;
+
+use ferrite_app::Problem;
+use ferrite_app::flows::packs::{self, PackList, PackRow};
+use ferrite_download::Progress;
+use ferrite_launcher::{LauncherError, PackKind, PackPlan, PacksError, Profile, ShaderModPlan};
+use gpui::{
+    App, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::notification::Notification;
+use gpui_component::switch::Switch;
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
+    v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use super::add_dialog::{self, Adding};
+use super::mods_tab::{plan_panel, start_apply};
+use super::problem::problem_panel;
+use crate::background;
+use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
+use crate::state::AppState;
+use crate::strings as s;
+use crate::widgets::help;
+
+/// Download and install `plan` into `profile`, as a job; with `switch_on`
+/// the new packs are switched on (the first one on top).
+pub fn start_pack_apply(
+    profile: &Profile,
+    kind: PackKind,
+    plan: PackPlan,
+    switch_on: bool,
+    cx: &mut App,
+) -> Entity<Job> {
+    let services = AppState::services(cx);
+    let profile = profile.clone();
+    let spec = JobSpec {
+        kind: JobKind::Packs,
+        title: s::job_packs(&profile.name),
+        profile: Some(profile.id.clone()),
+        stop: None,
+    };
+    AppState::jobs(cx).update(cx, |jobs, cx| {
+        jobs.start(
+            spec,
+            move |r: &Reporter<Progress>| -> Result<usize, LauncherError> {
+                let launcher = services.launcher_for(&profile);
+                let files = packs::apply(&launcher, &profile, &plan, &r.cancel, &|p| {
+                    r.emit(p.clone())
+                })?;
+                if switch_on {
+                    let picked: Vec<String> = match kind {
+                        PackKind::ResourcePack => files.clone(),
+                        PackKind::Shader => files.iter().take(1).cloned().collect(),
+                    };
+                    for f in picked.iter().rev() {
+                        launcher.enable_pack(&profile, kind, f)?;
+                    }
+                }
+                Ok(files.len())
+            },
+            |job, p| job.progress.download(s::DOWNLOADING_PACKS, &p),
+            |job, result, _| match result {
+                Ok(n) => {
+                    job.notes.push(s::packs_installed(n));
+                    JobState::Succeeded
+                }
+                Err(LauncherError::Packs(PacksError::Download(
+                    ferrite_download::DownloadError::Cancelled,
+                ))) => JobState::Cancelled,
+                Err(e) => JobState::Failed(Problem::from_error(&e)),
+            },
+            cx,
+        )
+    })
+}
+
+/// The lines of a pack plan.
+pub fn pack_plan_panel(plan: &PackPlan, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let mut lines = Vec::new();
+    for p in &plan.packs {
+        let (title, to) = (&p.project.title, &p.version.version_number);
+        let mut text = match &p.replaces {
+            Some(old) if old.version_id != p.version.id => {
+                s::plan_update(title, &old.version_number, to)
+            }
+            Some(_) => s::plan_reinstall(title, to),
+            None => s::plan_add(title, to),
+        };
+        if p.version.file.url.is_none() {
+            text = format!("{text} ({})", s::MANUAL_DOWNLOAD_ONLY);
+        }
+        lines.push(text);
+    }
+    for p in &plan.unchanged {
+        lines.push(s::already_installed(&p.title, &p.version_number));
+    }
+    v_flex().gap_1().children(lines.into_iter().map(|line| {
+        h_flex()
+            .gap_2()
+            .text_sm()
+            .child(Icon::new(IconName::Dot).small())
+            .child(div().flex_1().min_w_0().child(line))
+            .text_color(theme.foreground)
+    }))
+}
+
+pub struct PacksTab {
+    id: String,
+    kind: PackKind,
+    list: Option<PackList>,
+    dir: Option<PathBuf>,
+    loading: bool,
+    problem: Option<Problem>,
+    updates: Option<(PackPlan, Vec<String>)>,
+    checking_updates: bool,
+    shader_plan: Option<ShaderModPlan>,
+    planning_shader: bool,
+    /// A setting change or removal is being written.
+    changing: bool,
+    /// A packs or mods job of this profile was running at the last look.
+    job_running: bool,
+}
+
+impl PacksTab {
+    pub fn new(profile: &Profile, kind: PackKind, cx: &mut Context<Self>) -> Self {
+        let state = AppState::get(cx);
+        let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
+        let mut version = profile.version.clone();
+        cx.observe(&profiles, move |this, _, cx| {
+            // Packs are picked for the Minecraft version.
+            if let Some(p) = this.profile(cx)
+                && p.version != version
+            {
+                version = p.version.clone();
+                this.reload(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&jobs, |this, jobs, cx| {
+            let running = jobs.read(cx).running(cx).any(|j| {
+                let j = j.read(cx);
+                matches!(j.kind, JobKind::Packs | JobKind::Mods)
+                    && j.profile.as_deref() == Some(this.id.as_str())
+            });
+            if this.job_running && !running {
+                this.reload(cx);
+            }
+            this.job_running = running;
+            cx.notify();
+        })
+        .detach();
+        let mut this = Self {
+            id: profile.id.clone(),
+            kind,
+            list: None,
+            dir: None,
+            loading: false,
+            problem: None,
+            updates: None,
+            checking_updates: false,
+            shader_plan: None,
+            planning_shader: false,
+            changing: false,
+            job_running: false,
+        };
+        this.reload(cx);
+        this
+    }
+
+    fn profile(&self, cx: &App) -> Option<Profile> {
+        AppState::get(cx).profiles.read(cx).get(&self.id).cloned()
+    }
+
+    fn busy(&self, cx: &App) -> bool {
+        self.changing || AppState::get(cx).jobs.read(cx).profile_busy(&self.id, cx)
+    }
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(profile) = self.profile(cx) else {
+            return;
+        };
+        let (services, kind) = (AppState::services(cx), self.kind);
+        let work = background::run(move || -> Result<(PackList, PathBuf), LauncherError> {
+            let launcher = services.launcher_for(&profile);
+            let dir = launcher.packs(&profile)?.dir(kind);
+            Ok((packs::list(&launcher, &profile, kind)?, dir))
+        });
+        self.loading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.loading = false;
+                match result {
+                    Ok(Ok((list, dir))) => {
+                        this.list = Some(list);
+                        this.dir = Some(dir);
+                        this.problem = None;
+                    }
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Run a quick change (switch, order, removal) off the UI thread, then
+    /// read the list again. `done` says what happened, if anything.
+    fn change(
+        &mut self,
+        work: impl FnOnce(
+            &ferrite_launcher::Launcher,
+            &Profile,
+        ) -> Result<Option<String>, LauncherError>
+        + Send
+        + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(profile) = self.profile(cx) else {
+            return;
+        };
+        let services = AppState::services(cx);
+        let task = background::run(move || work(&services.launcher_for(&profile), &profile));
+        self.changing = true;
+        self.problem = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                this.changing = false;
+                match result {
+                    Ok(Ok(Some(text))) => window.push_notification(Notification::success(text), cx),
+                    Ok(Ok(None)) => {}
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle(&mut self, row: &PackRow, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, kind) = (row.name.clone(), self.kind);
+        self.change(
+            move |l, p| {
+                if on {
+                    l.enable_pack(p, kind, &name)?;
+                } else {
+                    l.disable_pack(p, kind, Some(&name))?;
+                }
+                Ok(None)
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Move an enabled resource pack one place up (`-1`) or down (`1`).
+    fn shift(&mut self, name: &str, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = &self.list else { return };
+        let mut order = list.enabled.clone();
+        let Some(i) = order.iter().position(|n| n == name) else {
+            return;
+        };
+        let j = i as isize + by;
+        if j < 0 || j as usize >= order.len() {
+            return;
+        }
+        order.swap(i, j as usize);
+        self.change(
+            move |l, p| {
+                packs::set_order(l, p, &order)?;
+                Ok(None)
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self.profile(cx) else {
+            return;
+        };
+        let (services, kind) = (AppState::services(cx), self.kind);
+        let work = background::run(
+            move || -> Result<(Option<PackPlan>, Vec<String>), Problem> {
+                let p = services
+                    .launcher_for(&profile)
+                    .packs(&profile)
+                    .map_err(|e| Problem::from_error(&e))?;
+                let (check, plan) =
+                    packs::updates(&p, kind, &[]).map_err(|e| Problem::from_error(&e))?;
+                let notes = check
+                    .no_fit
+                    .iter()
+                    .map(|n| s::no_fit_yet(&n.title, p.game_version()))
+                    .collect();
+                Ok((plan, notes))
+            },
+        );
+        self.checking_updates = true;
+        self.updates = None;
+        self.problem = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            this.update_in(cx, |this, window, cx| {
+                this.checking_updates = false;
+                match result {
+                    Ok(Ok((Some(plan), notes))) => this.updates = Some((plan, notes)),
+                    Ok(Ok((None, notes))) => {
+                        window
+                            .push_notification(Notification::success(s::ALL_PACKS_UP_TO_DATE), cx);
+                        for n in notes {
+                            window.push_notification(Notification::info(n), cx);
+                        }
+                    }
+                    Ok(Err(p)) => this.problem = Some(p),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn add_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(s::ADD_FROM_FILE.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = paths.await;
+            this.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) => this.add_paths(paths, window, cx),
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => window.push_notification(
+                    Notification::error(s::file_picker_failed_drop(&e.to_string())),
+                    cx,
+                ),
+                Err(_) => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Copy `.zip` files (picked or dropped) into the pack folder and
+    /// switch them on.
+    fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if paths.is_empty() || self.busy(cx) {
+            return;
+        }
+        let kind = self.kind;
+        self.change(
+            move |l, p| {
+                let packs = l.packs(p)?;
+                let mut lines = Vec::new();
+                for path in &paths {
+                    let added = packs.add_local(kind, path)?;
+                    l.enable_pack(p, kind, &added.file_name)?;
+                    lines.push(match added.warning {
+                        Some(w) => format!("{} {w}", s::pack_copied(&added.file_name)),
+                        None => s::pack_copied(&added.file_name),
+                    });
+                }
+                Ok(Some(lines.join("\n")))
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn plan_shader_mod(&mut self, cx: &mut Context<Self>) {
+        let Some(profile) = self.profile(cx) else {
+            return;
+        };
+        let services = AppState::services(cx);
+        let work =
+            background::run(move || services.launcher_for(&profile).plan_shader_mod(&profile));
+        self.planning_shader = true;
+        self.problem = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.planning_shader = false;
+                match result {
+                    Ok(Ok(plan)) => this.shader_plan = Some(plan),
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn render_toolbar(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let busy = self.busy(cx);
+        let (p, kind) = (profile.clone(), self.kind);
+        let version = self
+            .list
+            .as_ref()
+            .map(|l| s::packs_for(&l.game_version))
+            .unwrap_or_default();
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                Button::new("add-packs")
+                    .primary()
+                    .icon(Icon::new(IconName::Plus))
+                    .label(match kind {
+                        PackKind::ResourcePack => s::ADD_RESOURCE_PACKS,
+                        PackKind::Shader => s::ADD_SHADER_PACKS,
+                    })
+                    .disabled(busy)
+                    .on_click(move |_, window, cx| {
+                        add_dialog::open(&p, Adding::Packs(kind), window, cx)
+                    }),
+            )
+            .child(
+                Button::new("add-pack-file")
+                    .outline()
+                    .icon(Icon::new(IconName::FileArchive))
+                    .label(s::ADD_FROM_FILE)
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.add_file(window, cx))),
+            )
+            .child(
+                Button::new("check-pack-updates")
+                    .outline()
+                    .icon(Icon::new(IconName::RefreshCw))
+                    .label(s::CHECK_UPDATES)
+                    .loading(self.checking_updates)
+                    .disabled(busy || self.checking_updates)
+                    .on_click(cx.listener(|this, _, window, cx| this.check_updates(window, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(version),
+            )
+            .when_some(self.dir.clone(), |d, dir| {
+                d.child(
+                    Button::new("open-pack-dir")
+                        .ghost()
+                        .icon(Icon::new(IconName::FolderOpen))
+                        .label(s::OPEN_MODS_FOLDER)
+                        .on_click(move |_, _, cx| {
+                            let _ = std::fs::create_dir_all(&dir);
+                            cx.open_with_system(&dir);
+                        }),
+                )
+            })
+    }
+
+    fn render_shader_state(
+        &self,
+        list: &PackList,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let theme = cx.theme().clone();
+        let support = list.shader.as_ref()?;
+        let busy = self.busy(cx);
+        let panel = |color: gpui::Hsla| {
+            v_flex()
+                .gap_2()
+                .p_3()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(color.opacity(0.5))
+                .bg(color.opacity(0.06))
+        };
+        if support.loader.is_none() {
+            return Some(
+                panel(theme.warning)
+                    .child(div().text_sm().child(s::SHADERS_NEED_LOADER))
+                    .into_any_element(),
+            );
+        }
+        if let Some(m) = support.shader_mod {
+            let any_on = list.rows.iter().any(|r| r.on);
+            return Some(
+                h_flex()
+                    .gap_3()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(s::shaders_load_through(m.name()))
+                    .when(!any_on, |d| d.child(s::SHADERS_ARE_OFF))
+                    .when(any_on, |d| {
+                        d.child(
+                            Button::new("shaders-off")
+                                .small()
+                                .ghost()
+                                .label(s::SHADERS_OFF)
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.change(
+                                        |l, p| {
+                                            l.disable_pack(p, PackKind::Shader, None)?;
+                                            Ok(None)
+                                        },
+                                        window,
+                                        cx,
+                                    )
+                                })),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        let mut body = panel(theme.primary).child(div().text_sm().child(s::SHADERS_NEED_MOD));
+        match &self.shader_plan {
+            None => {
+                body = body.child(
+                    h_flex().child(
+                        Button::new("plan-shader-mod")
+                            .small()
+                            .primary()
+                            .label(s::ADD_SHADER_MOD)
+                            .loading(self.planning_shader)
+                            .disabled(busy || self.planning_shader)
+                            .on_click(cx.listener(|this, _, _, cx| this.plan_shader_mod(cx))),
+                    ),
+                )
+            }
+            Some(plan) => {
+                body = body
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .child(s::shader_mod_plan(plan.shader_mod.name())),
+                    )
+                    .child(plan_panel(&plan.plan, cx))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("install-shader-mod")
+                                    .small()
+                                    .primary()
+                                    .icon(Icon::new(IconName::Download))
+                                    .label(s::install_n_mods(plan.plan.mods.len()))
+                                    .disabled(busy || plan.plan.is_empty())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let (Some(p), Some(plan)) =
+                                            (this.profile(cx), this.shader_plan.take())
+                                        {
+                                            start_apply(&p, plan.plan, cx);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("cancel-shader-mod")
+                                    .small()
+                                    .ghost()
+                                    .label(s::CANCEL)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.shader_plan = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+            }
+        }
+        Some(body.into_any_element())
+    }
+
+    fn render_row(
+        &self,
+        key: &str,
+        row: &PackRow,
+        position: Option<(usize, usize)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.theme().clone();
+        let busy = self.busy(cx);
+        let badge = |text: String, color: gpui::Hsla| {
+            div()
+                .px_1p5()
+                .rounded(px(4.))
+                .text_xs()
+                .text_color(color)
+                .bg(color.opacity(0.12))
+                .child(text)
+        };
+        let mut name = h_flex()
+            .gap_1p5()
+            .flex_wrap()
+            .child(div().text_sm().font_medium().child(row.title().to_owned()));
+        if row.installed.is_none() {
+            let what = if row.is_dir {
+                s::FOLDER
+            } else {
+                s::ADDED_BY_HAND
+            };
+            name = name.child(badge(what.into(), theme.muted_foreground));
+        }
+        if let Some(g) = &row.other_version {
+            name = name.child(badge(s::picked_for(g), theme.warning));
+        }
+        if row.any_version {
+            name = name.child(badge(s::ANY_VERSION_BADGE.into(), theme.muted_foreground));
+        }
+        if row.file_missing {
+            name = name.child(badge(s::FILE_MISSING.into(), theme.danger));
+        }
+        let (version, source) = match &row.installed {
+            Some(p) => (p.version_number.clone(), p.source.name().to_owned()),
+            None => (String::new(), String::new()),
+        };
+        let id = |what: &str| SharedString::from(format!("{what}-{key}"));
+        let control = match self.kind {
+            PackKind::ResourcePack => {
+                let r = row.clone();
+                Switch::new(id("switch"))
+                    .small()
+                    .checked(row.on)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, on: &bool, window, cx| {
+                        this.toggle(&r, *on, window, cx)
+                    }))
+                    .into_any_element()
+            }
+            PackKind::Shader if row.on => div()
+                .w(px(56.))
+                .text_xs()
+                .text_color(theme.success)
+                .child(s::IN_USE_SHADER)
+                .into_any_element(),
+            PackKind::Shader => {
+                let r = row.clone();
+                Button::new(id("use"))
+                    .xsmall()
+                    .outline()
+                    .w(px(56.))
+                    .label(s::USE_SHADER)
+                    .disabled(busy)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.toggle(&r, true, window, cx)),
+                    )
+                    .into_any_element()
+            }
+        };
+        let mut arrows = h_flex().w(px(52.)).gap_0p5();
+        if let Some((i, n)) = position {
+            let (up, down) = (row.name.clone(), row.name.clone());
+            arrows =
+                arrows
+                    .child(
+                        Button::new(id("up"))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::ChevronUp))
+                            .tooltip(s::MOVE_UP)
+                            .disabled(busy || i == 0)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.shift(&up, -1, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(id("down"))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::ChevronDown))
+                            .tooltip(s::MOVE_DOWN)
+                            .disabled(busy || i + 1 == n)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.shift(&down, 1, window, cx)
+                            })),
+                    );
+        }
+        let r = row.clone();
+        let tab = cx.entity().downgrade();
+        let kind = self.kind;
+        h_flex()
+            .gap_3()
+            .py_1p5()
+            .px_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(control)
+            .child(div().flex_1().min_w_0().child(name))
+            .child(
+                div()
+                    .w(px(150.))
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .overflow_x_hidden()
+                    .child(version),
+            )
+            .child(
+                div()
+                    .w(px(90.))
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(source),
+            )
+            .when(self.kind == PackKind::ResourcePack, |d| d.child(arrows))
+            .child(
+                Button::new(id("remove"))
+                    .xsmall()
+                    .ghost()
+                    .icon(Icon::new(IconName::Trash))
+                    .tooltip(s::REMOVE_PACK)
+                    .disabled(busy || row.is_dir)
+                    .on_click(move |_, window, cx| {
+                        open_remove(kind, r.clone(), tab.clone(), window, cx)
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_rows(&self, list: &PackList, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = cx.theme().clone();
+        if list.rows.is_empty() {
+            return v_flex()
+                .p_6()
+                .items_center()
+                .rounded(theme.radius)
+                .border_1()
+                .border_dashed()
+                .border_color(theme.border)
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(Icon::new(IconName::Image).large())
+                .child(match self.kind {
+                    PackKind::ResourcePack => s::NO_RESOURCE_PACKS,
+                    PackKind::Shader => s::NO_SHADER_PACKS,
+                })
+                .into_any_element();
+        }
+        let mut body = v_flex().gap_3();
+        match self.kind {
+            PackKind::ResourcePack => {
+                // On first, in their order; the rest below.
+                let on: Vec<&PackRow> = list
+                    .enabled
+                    .iter()
+                    .filter_map(|n| list.rows.iter().find(|r| &r.name == n))
+                    .collect();
+                let off: Vec<&PackRow> = list.rows.iter().filter(|r| !r.on).collect();
+                if !on.is_empty() {
+                    let n = on.len();
+                    let rows: Vec<_> = on
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| self.render_row(&format!("on{i}"), r, Some((i, n)), cx))
+                        .collect();
+                    body = body.child(
+                        v_flex()
+                            .child(div().text_sm().font_medium().child(s::ON_HIGHEST_FIRST))
+                            .child(help(s::PACKS_ON_HELP, cx))
+                            .children(rows),
+                    );
+                }
+                if !off.is_empty() {
+                    let rows: Vec<_> = off
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| self.render_row(&format!("off{i}"), r, None, cx))
+                        .collect();
+                    body = body.child(
+                        v_flex()
+                            .child(div().text_sm().font_medium().child(s::OFF))
+                            .children(rows),
+                    );
+                }
+            }
+            PackKind::Shader => {
+                let rows: Vec<_> = list
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| self.render_row(&format!("s{i}"), r, None, cx))
+                    .collect();
+                body = body.children(rows);
+            }
+        }
+        body.into_any_element()
+    }
+}
+
+impl Render for PacksTab {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let Some(profile) = self.profile(cx) else {
+            return div().into_any_element();
+        };
+        let mut body = v_flex()
+            .id("packs-drop")
+            .gap_4()
+            .min_h(px(400.))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.add_paths(paths.paths().to_vec(), window, cx)
+            }))
+            .child(self.render_toolbar(&profile, cx));
+        if self.busy(cx) && !self.changing {
+            body = body.child(
+                h_flex()
+                    .gap_2()
+                    .p_2()
+                    .rounded(theme.radius)
+                    .bg(theme.warning.opacity(0.1))
+                    .text_xs()
+                    .child(Icon::new(IconName::Lock).xsmall().text_color(theme.warning))
+                    .child(s::PACKS_LOCKED),
+            );
+        }
+        if let Some(problem) = &self.problem {
+            body = body.child(problem_panel("packs", problem, Some(&profile), cx));
+        }
+        if let Some(list) = self.list.clone()
+            && let Some(state) = self.render_shader_state(&list, cx)
+        {
+            body = body.child(state);
+        }
+        if let Some((plan, notes)) = &self.updates {
+            body = body.child(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.primary.opacity(0.5))
+                    .bg(theme.primary.opacity(0.06))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .child(s::updates_found(plan.packs.len())),
+                    )
+                    .child(pack_plan_panel(plan, cx))
+                    .children(notes.iter().map(|n| help(n.clone(), cx)))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("update-all-packs")
+                                    .small()
+                                    .primary()
+                                    .label(s::UPDATE_ALL)
+                                    .disabled(self.busy(cx))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let (Some(p), Some((plan, _))) =
+                                            (this.profile(cx), this.updates.take())
+                                        {
+                                            start_pack_apply(&p, this.kind, plan, false, cx);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("dismiss-pack-updates")
+                                    .small()
+                                    .ghost()
+                                    .label(s::DISMISS)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.updates = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        match self.list.clone() {
+            Some(list) => body = body.child(self.render_rows(&list, cx)),
+            None if self.loading => {
+                body = body.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(s::LOADING),
+                )
+            }
+            None => {}
+        }
+        body.into_any_element()
+    }
+}
+
+/// Ask before deleting a pack's file.
+fn open_remove(
+    kind: PackKind,
+    row: PackRow,
+    tab: WeakEntity<PacksTab>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let question = s::remove_pack_question(row.title());
+    window.open_dialog(cx, move |d, _, _| {
+        let (row, tab) = (row.clone(), tab.clone());
+        d.title(s::REMOVE_PACK)
+            .w(px(460.))
+            .child(div().text_sm().child(question.clone()))
+            .footer(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("remove-pack-cancel")
+                            .ghost()
+                            .label(s::CANCEL)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("remove-pack")
+                            .danger()
+                            .label(s::REMOVE)
+                            .on_click(move |_, window, cx| {
+                                let (row, title) = (row.clone(), row.title().to_owned());
+                                let (key, source) = match &row.installed {
+                                    Some(p) => (p.project_id.clone(), Some(p.source)),
+                                    None => (row.name.clone(), None),
+                                };
+                                tab.update(cx, |t, cx| {
+                                    t.change(
+                                        move |l, p| {
+                                            packs::remove(l, p, kind, &key, source)?;
+                                            Ok(Some(s::pack_removed(&title)))
+                                        },
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .ok();
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
+}

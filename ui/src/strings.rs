@@ -477,6 +477,99 @@ pub fn install_n_mods(n: usize) -> String {
     }
 }
 
+// Resource packs and shaders tabs
+pub const ADD_RESOURCE_PACKS: &str = "Add resource packs";
+pub const ADD_SHADER_PACKS: &str = "Add shader packs";
+pub const ADD_FROM_FILE: &str = "Add from file";
+pub const SEARCH_RESOURCE_PACKS_PLACEHOLDER: &str = "Search resource packs";
+pub const SEARCH_SHADERS_PLACEHOLDER: &str = "Search shader packs";
+pub const SWITCH_ON_AFTER: &str = "Switch it on after adding";
+pub const USE_AFTER: &str = "Use it after adding";
+pub const ANY_MINECRAFT_VERSION: &str = "Any Minecraft version";
+pub const PACK_PLAN_INTRO: &str = "These files are added to the pack folder:";
+pub const NO_RESOURCE_PACKS: &str =
+    "No resource packs yet. Add some from Modrinth or CurseForge, or from a .zip file.";
+pub const NO_SHADER_PACKS: &str =
+    "No shader packs yet. Add some from Modrinth or CurseForge, or from a .zip file.";
+pub const ON_HIGHEST_FIRST: &str = "On, highest priority first";
+pub const OFF: &str = "Off";
+pub const PACKS_ON_HELP: &str = "Packs higher in the list win where they change the same thing.";
+pub const ADDED_BY_HAND: &str = "Added by hand";
+pub const FOLDER: &str = "Folder";
+pub const ANY_VERSION_BADGE: &str = "Any version";
+pub const MOVE_UP: &str = "Move up";
+pub const MOVE_DOWN: &str = "Move down";
+pub const IN_USE_SHADER: &str = "In use";
+pub const USE_SHADER: &str = "Use";
+pub const SHADERS_OFF: &str = "Turn shaders off";
+pub const SHADERS_ARE_OFF: &str = "Shaders are off.";
+pub const SHADERS_NEED_LOADER: &str = "Shader packs load through a shader mod, which needs a mod loader. Choose Fabric or NeoForge in Versions & Java first.";
+pub const SHADERS_NEED_MOD: &str =
+    "Shader packs load through a shader mod such as Iris, which this profile does not have yet.";
+pub const ADD_SHADER_MOD: &str = "Add a shader mod";
+pub const REMOVE_PACK: &str = "Remove pack";
+pub const DOWNLOADING_PACKS: &str = "Downloading packs";
+pub const ALL_PACKS_UP_TO_DATE: &str = "All packs are up to date.";
+pub const PACKS_LOCKED: &str =
+    "The packs can be changed once the game and the profile's other jobs have finished.";
+
+pub fn file_picker_failed(why: &str) -> String {
+    format!("The file picker could not open ({why}).")
+}
+
+pub fn file_picker_failed_drop(why: &str) -> String {
+    format!(
+        "{} Drop the .zip file onto this tab instead.",
+        file_picker_failed(why)
+    )
+}
+
+pub fn packs_for(version: &str) -> String {
+    format!("For Minecraft {version}")
+}
+
+pub fn shaders_load_through(name: &str) -> String {
+    format!("Shader packs load through {name}.")
+}
+
+pub fn shader_mod_plan(name: &str) -> String {
+    format!("Adding {name} installs these mods:")
+}
+
+pub fn install_n_packs(n: usize) -> String {
+    match n {
+        1 => "Install 1 pack".into(),
+        n => format!("Install {n} packs"),
+    }
+}
+
+pub fn job_packs(profile: &str) -> String {
+    format!("Packs of {profile}")
+}
+
+pub fn packs_installed(n: usize) -> String {
+    match n {
+        1 => "1 pack installed.".into(),
+        n => format!("{n} packs installed."),
+    }
+}
+
+pub fn no_fit_yet(title: &str, version: &str) -> String {
+    format!("{title} has no version for Minecraft {version} yet; the one it has stays.")
+}
+
+pub fn remove_pack_question(title: &str) -> String {
+    format!("Remove {title} from this profile? Its file is deleted from the pack folder.")
+}
+
+pub fn pack_removed(title: &str) -> String {
+    format!("Removed {title}.")
+}
+
+pub fn pack_copied(name: &str) -> String {
+    format!("Added {name}.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

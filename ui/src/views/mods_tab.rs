@@ -380,7 +380,6 @@ impl ModsTab {
             .map(|l| s::mods_target(&l.target.to_string()))
             .unwrap_or_default();
         let p = profile.clone();
-        let tab = cx.entity().downgrade();
         h_flex()
             .gap_2()
             .flex_wrap()
@@ -391,7 +390,7 @@ impl ModsTab {
                     .label(s::ADD_MODS)
                     .disabled(busy)
                     .on_click(move |_, window, cx| {
-                        super::add_mods::open(&p, tab.clone(), window, cx)
+                        super::add_dialog::open(&p, super::add_dialog::Adding::Mods, window, cx)
                     }),
             )
             .child(

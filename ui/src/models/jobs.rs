@@ -20,6 +20,8 @@ pub enum JobKind {
     SignIn,
     /// Downloading mods into a profile.
     Mods,
+    /// Downloading resource packs or shader packs into a profile.
+    Packs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
