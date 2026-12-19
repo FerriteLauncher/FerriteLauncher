@@ -66,6 +66,12 @@ pub enum ProfileAction {
     Select { profile: String },
     /// Install (if needed) and start a profile (default: the selected one).
     Launch(Box<ProfileLaunchArgs>),
+    /// Keep the profile's game directory in git (commits before each
+    /// launch and after the game exits, optional push).
+    Git {
+        #[command(subcommand)]
+        action: crate::history::GitAction,
+    },
 }
 
 /// Settings shared by `create` and `edit`. Every flag is optional; on
@@ -366,7 +372,14 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 }
                 None => {}
             }
+            let repo = launcher.layout().profile_repo(&deleted.profile.id);
+            match deleted.repo {
+                Some(repo) => println!("Deleted its git history {}", repo.display()),
+                None if repo.exists() => println!("Its git history was kept: {}", repo.display()),
+                None => {}
+            }
         }
+        ProfileAction::Git { action } => return crate::history::run(&launcher, action),
         ProfileAction::Select { profile } => {
             let p = store.select(&profile)?;
             println!("Selected profile {:?}", p.name);
@@ -503,6 +516,14 @@ fn show(launcher: &Launcher, p: &Profile) {
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", ")
+            },
+        ),
+        (
+            "Git",
+            match &p.git {
+                None => "off".to_owned(),
+                Some(g) if g.push => format!("on, pushes to {}", g.remote),
+                Some(_) => "on".to_owned(),
             },
         ),
         (

@@ -86,12 +86,14 @@ impl Launcher {
             .validate()
             .map_err(ferrite_profiles::ProfilesError::from)?;
         let repo = self.profile_repo(&profile);
+        let has_remote =
+            remote_url.is_some() || (repo.exists() && repo.remote_url(&setting.remote)?.is_some());
+        if setting.push && !has_remote {
+            return Err(LauncherError::NoGitRemote(setting.remote));
+        }
         let created = repo.init()?;
         if let Some(url) = remote_url {
             repo.set_remote(&setting.remote, url)?;
-        }
-        if setting.push && repo.remote_url(&setting.remote)?.is_none() {
-            return Err(LauncherError::NoGitRemote(setting.remote));
         }
         store.save(&profile)?;
         let commit =
@@ -397,6 +399,7 @@ mod tests {
             Err(LauncherError::NoGitRemote(r)) if r == "origin"
         ));
         assert_eq!(store.get("a").unwrap().git, None, "not saved");
+        assert!(!launcher.layout().profile_repo("a").exists(), "not created");
 
         let url = bare_remote(&dir.path().join("remote.git"));
         let start = launcher.enable_history("A", push, Some(&url)).unwrap();

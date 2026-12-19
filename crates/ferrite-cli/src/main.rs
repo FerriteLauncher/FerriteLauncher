@@ -2,6 +2,7 @@
 //! all launcher logic lives in `ferrite-launcher`.
 
 mod check;
+mod history;
 mod mods;
 mod overrides;
 mod profile;
@@ -568,6 +569,7 @@ fn start(
     on_started();
     let status = game.wait()?;
     eprintln!("Game exited with {status}");
+    launcher.after_exit(status.code(), &|e: LaunchEvent| progress.launch(&e));
     if !status.success() {
         std::process::exit(status.code().unwrap_or(1));
     }
