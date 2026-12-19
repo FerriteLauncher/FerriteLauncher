@@ -316,6 +316,14 @@ pub trait ModProvider: Send + Sync {
 /// some OS refuses, and not hidden. File names come from the network, so
 /// this check is what keeps a download inside the folder.
 pub fn is_safe_jar_name(name: &str) -> bool {
+    is_safe_file_name(name, "jar")
+}
+
+/// Whether `name` is a plain file name ending in `.<extension>` (any
+/// case) that can be used directly inside a folder of the game
+/// directory: no directory parts, no characters that some OS refuses, no
+/// reserved Windows device name, and not hidden.
+pub fn is_safe_file_name(name: &str, extension: &str) -> bool {
     const RESERVED: &[&str] = &[
         "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
         "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
@@ -329,7 +337,10 @@ pub fn is_safe_jar_name(name: &str) -> bool {
         return false;
     }
     let lower = name.to_ascii_lowercase();
-    let Some(stem) = lower.strip_suffix(".jar") else {
+    let Some(stem) = lower
+        .strip_suffix(&extension.to_ascii_lowercase())
+        .and_then(|s| s.strip_suffix('.'))
+    else {
         return false;
     };
     let base = stem.split('.').next().unwrap_or(stem);
@@ -691,6 +702,17 @@ mod tests {
             assert!(!is_safe_jar_name(bad), "{bad:?}");
         }
         assert!(!is_safe_jar_name(&format!("{}.jar", "a".repeat(300))));
+    }
+
+    #[test]
+    fn safe_names_with_other_extensions() {
+        assert!(is_safe_file_name("Faithful 32x - 1.21.1.zip", "zip"));
+        assert!(is_safe_file_name("Pack.ZIP", "zip"));
+        assert!(!is_safe_file_name("pack.jar", "zip"));
+        assert!(!is_safe_file_name("zip", "zip"));
+        assert!(!is_safe_file_name("azip", "zip"));
+        assert!(!is_safe_file_name("../a.zip", "zip"));
+        assert!(!is_safe_file_name("aux.zip", "zip"));
     }
 
     #[test]

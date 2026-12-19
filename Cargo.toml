@@ -45,6 +45,7 @@ ferrite-sandbox-windows = { path = "crates/ferrite-sandbox-windows" }
 ferrite-confine = { path = "crates/ferrite-confine" }
 ferrite-url = { path = "crates/ferrite-url" }
 ferrite-mod = { path = "crates/ferrite-mod" }
+ferrite-pack = { path = "crates/ferrite-pack" }
 ferrite-modrinth = { path = "crates/ferrite-modrinth" }
 ferrite-curseforge = { path = "crates/ferrite-curseforge" }
 ferrite-mods = { path = "crates/ferrite-mods" }
