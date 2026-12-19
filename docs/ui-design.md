@@ -1,0 +1,451 @@
+# Stage 2 UI design
+
+This is the plan for Ferrite's desktop UI, written before any UI code. It
+says how the UI is split into crates, how it holds state, how long-running
+work reports back, which screens exist, and in which order to build them.
+Where there is a choice, it gives a recommendation and the reason.
+
+Decisions still open for the owner are collected at the end
+([Open decisions](#open-decisions)).
+
+## 1. What the UI has to expose
+
+Everything the CLI can do today (stages 1 to 1k), grouped the way a user
+thinks about it:
+
+| Area | What exists in the crates | CLI today |
+| --- | --- | --- |
+| Profiles | create, copy, edit, delete (optionally with the game dir), select, record played; `check_versions` before saving | `profile create/edit/copy/delete/select/show/list` |
+| Versions and loaders | version manifest (release/snapshot/old), installed versions, Fabric and NeoForge versions per Minecraft version | `versions`, `loader list/install` |
+| Install and launch | `prepare_profile` (install + Java), mods check before launch, `launch` with output lines, `after_exit` (git), `record_played` | `profile install`, `profile launch`, `launch` |
+| Java | auto / major version / path, runtime download on or off, installed runtimes, Java mismatch warning | `java`, profile `--java` |
+| Accounts | offline accounts, Microsoft device-code sign-in, tokens in the OS keychain, refresh on use, remove (and forget tokens) | `login`, `accounts` |
+| Mods | search Modrinth / CurseForge, versions, plan with dependencies, apply, list, untracked files, update check, remove (refuses when required unless forced), mods check | `mod search/versions/add/list/update/remove/check` |
+| Dependency overrides | list, add, remove `mod:dependency` | `profile overrides` |
+| Libraries | list with overrides, set version or local jar, add, remove, reset, probe downloads | `profile library` |
+| Resource packs and shaders | search, versions, add (remote or local `.zip`), switch on/off, update, remove, shader mod support and Iris/Oculus plan | `resourcepack`, `shader` |
+| Modpacks | open (file, Modrinth, CurseForge), plan, create profile, import, files blocked by the author, fill from a folder, status | `modpack import/status/fill` |
+| Sandbox | levels off / filesystem / strict, what this machine can enforce and what stays unprotected | `sandbox`, profile `--sandbox` |
+| Git history | enable (with remote), disable, status, commit, push, run any git command | `profile git` |
+| Settings | data root, mirrors, CurseForge API key, Microsoft client id, concurrency | global flags and `FERRITE_*` variables |
+
+## 2. gpui today, and what it means for us
+
+Facts checked on 2026-12-19 against the published crates:
+
+- **gpui 0.3.0** (crates.io, 2026-12-09) now lives in its own repository,
+  `zed-industries/gpui`, under Apache-2.0. It is pre-1.0 and says releases
+  can break the API.
+- **No minimum Rust version.** gpui tracks the latest stable Rust and makes
+  no MSRV promise. The workspace is at 1.85 (because of `keyring` 3.6), and
+  the local toolchain is 1.97.
+- **The platform layer is a separate crate.** Applications start with
+  `gpui_platform::application().run(|cx: &mut App| …)`. The default
+  features include both `wayland` and `x11`; Windows uses DirectX 11, macOS
+  Metal, Linux wgpu.
+- **Core model:** the `App` owns all state. State lives in `Entity<T>`;
+  an entity that implements `Render` is a view. `cx.notify()` asks for a
+  redraw, `cx.observe` / `cx.subscribe` / `cx.emit` connect entities,
+  `Global` types hold app-wide values. `AsyncApp` is the context that can
+  be held across `.await`, and every entity access through it is fallible
+  (the window may be gone).
+- **Executors:** `cx.spawn` runs a future on the main thread;
+  `cx.background_executor().spawn` runs a `Send` future on gpui's thread
+  pool. Dropping a `Task` cancels it; `.detach()` keeps it running.
+- **Platform services we need are there:** `prompt_for_paths` and
+  `prompt_for_new_path` (native file dialogs), `open_url`, clipboard,
+  `window_appearance` / `observe_window_appearance` (light or dark), file
+  drops (`ExternalPaths`), `list` and `uniform_list` (virtualised lists).
+- **Window icon:** `WindowOptions::icon` works on X11 only. On Wayland the
+  compositor takes the icon from the `.desktop` file that matches
+  `WindowOptions::app_id`; on Windows from the executable's resources; on
+  macOS from the app bundle.
+- **Text input:** gpui itself only ships an input *example*, not a widget.
+  **gpui-component 1.0.0** (longbridge, 2026-12-14, Apache-2.0) pins
+  `gpui = "=0.3.0"` and provides input, select, combobox, checkbox, switch,
+  radio, button, dialog, sheet, notification, popover, tooltip, tabs,
+  sidebar, table and virtual list with sorting, progress, spinner, badge,
+  tag, form, settings page, status bar, title bar and themes. It needs
+  `gpui_component::init(cx)` and a `Root` view at the top of each window
+  (for dialogs and notifications).
+- **Testing:** `#[gpui::test]` with `TestAppContext` (feature
+  `test-support`) runs entities and views without a display; a headless
+  context exists for rendering without a window.
+
+What follows from that:
+
+1. The UI crate gets its **own `rust-version`** (current stable) and pins
+   `gpui`, `gpui_platform` and `gpui-component` with `=` versions.
+   Upgrades are deliberate commits. The core crates keep 1.85, so the CLI
+   still builds on the older toolchain.
+2. **Blocking work never runs on gpui's executors.** The core crates are
+   blocking (`ureq`, the keychain's D-Bus client, `git`, `java` processes,
+   16-thread download pools). Running them inside a gpui task would hold a
+   gpui pool thread for minutes. They run on threads we own, and only
+   their events cross into gpui (section 5).
+3. **Use gpui-component** for widgets instead of writing our own text
+   input, dialogs and tables. Views reach it only through a small
+   `widgets` module, so a later swap or an upgrade touches one place.
+
+## 3. Crate layout
+
+```text
+front ends   ferrite-cli            ferrite-ui (gpui, binary)
+app layer    ferrite-app            (new, no gpui: services, jobs, settings, flows)
+facade       ferrite-launcher
+...          (unchanged)
+```
+
+### 3.1 New crate `ferrite-app`
+
+A front-end-neutral layer between `ferrite-launcher` and the two front
+ends. It has no gpui dependency, so everything in it is tested like the
+rest of the workspace, and the CLI uses it too (one behaviour, two front
+ends).
+
+| Module | Contents |
+| --- | --- |
+| `services` | `Services`: data root, base `LauncherConfig`, one shared HTTP `Client`, the `TokenStore`, app settings. `launcher_for(&Profile)` builds a `Launcher` with the profile applied (the config is per profile today). `Send + Sync`, cloned into worker threads. |
+| `settings` | `AppSettings` stored in `<root>/settings.json`: mirrors, concurrency, Microsoft client id, theme, last window size. The CurseForge API key goes into the keychain (service `ferrite`, entry `curseforge-api-key`), not into the file. |
+| `jobs` | Job runner: `JobId`, `JobKind`, `JobEvent`, `JobHandle { cancel, events }`, one OS thread per job, event channel. |
+| `progress` | Folds `LaunchEvent`, `InstallEvent`, `LoaderEvent`, download `Progress` and `ImportEvent` into one `JobProgress { stage, label, done, total, bytes }`. The CLI's printer can draw from it too. |
+| `flows` | The multi-step operations that are in the CLI today, without printing (see 3.2). |
+| `problems` | `Problem { title, detail, causes, hint }` from a `LauncherError`, with a hint *kind* (`SignInAgain`, `InstallFirst`, `ChooseJava`, `OpenPage(url)`, `SetCurseForgeKey`, `AddRemote`…) that each front end words itself. |
+| `log` | A bounded line buffer for game output (ring buffer, default 100 000 lines) and an optional log file per launch. |
+
+### 3.2 What moves out of `ferrite-cli`
+
+The CLI's own comment says it "only parses arguments and prints", but some
+decisions live there today and the UI needs the same ones:
+
+| Today in the CLI | Moves to | Why |
+| --- | --- | --- |
+| `resolve_session` (find account, refresh, save the updated account) | `ferrite-app::flows::session` | The UI must save a refreshed account the same way. |
+| The launch sequence in `start` and `profile launch`: session, `prepare_profile`, mods check gate, `launch`, `record_played`, wait, `after_exit` | `flows::play` emitting `PlayEvent`s (`Progress`, `CheckReport`, `Started { pid }`, `Line`, `Exited { code }`, `History`) | The order matters (account before downloads, git after exit), so it is written once. |
+| `check::before_launch` (Strict / Warn / Off) | `flows::play` returns the report; the front end decides how to show it | The CLI prints, the UI asks. |
+| `check_versions` with `--force` | `flows::profile::save_checked` returning `Saved` or `NeedsConfirmation(VersionCheck)` | `--force` becomes "Save anyway" in the UI. |
+| `after_version_change` notes | `flows::profile` returning a list of `Note`s | Same notes in both front ends. |
+| Modpack import, `default_downloads()`, fill | `flows::modpack` | Same steps and the same Downloads lookup. |
+| Microsoft login (`start_device_code`, `poll_until_done`, keychain check) | `flows::login` using `poll_once` in a loop that checks a `CancelToken` | The UI needs a Cancel button; `poll_until_done` cannot be cancelled. |
+| Plan-then-apply for mods and packs (`apply` helpers) | `flows::mods`, `flows::packs` | The UI shows the plan, then applies it. |
+
+The CLI keeps argument parsing, text output, `--dry-run` / `--force`
+flags and exit codes.
+
+### 3.3 Small changes in `ferrite-launcher`
+
+- **Error texts that name CLI commands** (`pass --java`, `run ferrite login
+  again`, `install it with ferrite profile install`, `give one with
+  --remote`) become neutral; the CLI adds its command hints from the
+  `problems` hint kind. Otherwise the UI would tell users to type commands.
+- **Stopping the game.** `GameProcess::wait` takes `self`, and `kill` needs
+  `&mut self`. The play flow therefore polls `try_wait` (every 200 ms) and
+  checks a stop flag, so the UI's Stop button works and `after_exit` still
+  runs after a stop.
+- Confirm that `Launcher` is `Send` (it holds a `Mutex` and an
+  `Arc<dyn TokenStore>`, both fine) and keep it that way with a compile
+  test, because the play flow moves it into a thread for the whole game
+  session (the pending git push lives inside it).
+
+### 3.4 New crate `ferrite-ui`
+
+The gpui binary. Only views, view state and wiring; no launcher logic.
+
+```text
+crates/ferrite-ui/
+  Cargo.toml          rust-version = current stable, gpui pinned
+  build.rs            Windows: embed assets/icons/ferrite.ico
+  src/
+    main.rs           start gpui, load settings, open the main window
+    app_state.rs      AppState (Global): Arc<Services>, model entities
+    models/           entities without views
+      profiles.rs     ProfilesModel: list, selection, reload
+      accounts.rs     AccountsModel
+      jobs.rs         JobsModel, Job (progress, log, state)
+      catalog.rs      CatalogModel: version manifest, loader versions (cached per session)
+      settings.rs     SettingsModel
+    views/
+      shell.rs        window layout: sidebar, content, status bar, Root
+      sidebar.rs
+      profile/        header.rs, play.rs, mods.rs, packs.rs, versions.rs,
+                      libraries.rs, advanced.rs, history.rs, console.rs
+      dialogs/        new_profile.rs, import_modpack.rs, sign_in.rs,
+                      add_content.rs, confirm.rs, problem.rs
+      settings.rs, accounts.rs, jobs.rs
+    widgets/          thin wrappers around gpui-component
+    theme.rs          Ferrite colours on top of gpui-component's theme
+    assets.rs         embedded SVG/PNG (AssetSource)
+    actions.rs        gpui actions and key bindings
+```
+
+Name: crate `ferrite-ui`; the binary is `ferrite-ui` while it is built, and
+the packaged app is called "Ferrite" (section 9).
+
+## 4. State
+
+Three kinds of state, kept apart:
+
+1. **Domain data on disk** (profiles, accounts, mods record, packs record,
+   settings). The files stay the source of truth, as for the CLI. The UI
+   never edits them directly; it calls `ferrite-app` on a job thread and
+   then reloads the affected model.
+2. **Model entities** (`ProfilesModel`, `AccountsModel`, `JobsModel`,
+   `CatalogModel`, `SettingsModel`) hold the last loaded copy and emit
+   events. They live in `AppState`, a gpui `Global`, so any view can reach
+   them.
+3. **View state** (text in an input, the selected tab, scroll position,
+   search results of an open dialog) lives in the view entity and is
+   dropped with it.
+
+Rules:
+
+- Views `observe` models and re-render; they never cache domain data
+  across renders.
+- After a job that changed files finishes, the job's completion handler
+  reloads exactly the models it touched (`ProfilesModel` after a profile
+  edit, the profile's mods list after a mod change).
+- When the window regains focus, profiles and accounts are reloaded, so
+  changes made with the CLI at the same time show up. No file watcher in
+  the first version.
+- Reads are small but still disk I/O. Loading profiles, accounts and a
+  mods record also runs on a job thread (marked "quiet": no row in the jobs
+  list). Only reading `settings.json` at start-up happens on the main
+  thread.
+
+## 5. Long-running jobs
+
+### 5.1 Running
+
+```text
+view action ──▶ JobsModel::start(kind, closure)
+                    │  spawns std::thread "ferrite-job-<id>"
+                    ▼
+            ferrite-app flow (blocking) ──events──▶ async channel
+                                                       │
+        cx.spawn (main thread) ◀───────────────────────┘
+            drains the channel, updates Job entity, cx.notify()
+```
+
+- One OS thread per job. The download pool inside the core crates keeps
+  its own 16 threads, so the job thread mostly waits.
+- The channel is `async-channel` (one small crate): the job thread uses
+  `send_blocking`, the gpui side `recv().await` inside `cx.spawn`, and the
+  CLI uses `recv_blocking`.
+- **Coalescing:** the receiving task drains everything that is waiting,
+  keeps only the newest progress per stage, appends all log lines and
+  warnings, then notifies once. That caps redraws at the frame rate even
+  when 16 download threads report per file.
+- The `Task` that drains the channel is owned by the `Job` entity, so
+  closing its views does not stop the job, and the job finishes even if no
+  view watches it.
+
+### 5.2 The `Job` entity
+
+```text
+Job {
+  id, kind (Install | Play | ModAdd | ModUpdate | PackAdd | ImportModpack
+            | SignIn | GitPush | …),
+  profile: Option<ProfileId>,
+  state: Queued | Running | Succeeded | Failed(Problem) | Cancelled,
+  progress: JobProgress,          // stage, fraction, bytes
+  warnings: Vec<String>,
+  log: LogBuffer,                 // Play jobs only
+  cancel: CancelToken,
+}
+```
+
+### 5.3 Cancelling
+
+- Downloads, installs, processors, mods, packs and modpack import already
+  take a `CancelToken`; Cancel sets it, and the job ends as `Cancelled`.
+- Sign-in polls with `poll_once` and checks the token between polls.
+- A running game has **Stop** instead of Cancel: the play flow kills the
+  process (section 3.3), then still runs `after_exit` so the git history
+  is committed.
+- Closing the window while jobs run asks first. Quitting cancels the jobs
+  and waits for them up to a few seconds; a running game is left running
+  (it is a separate process) unless the user chooses to stop it.
+
+### 5.4 Who may run at the same time
+
+The core crates were written for one CLI process at a time, so the UI
+keeps the same assumption for anything that writes:
+
+- **Per profile:** one writing job at a time (install, mods, packs,
+  libraries, edit, import, git). While the game of a profile runs, its
+  mods, packs and settings are read-only in the UI, with a banner saying
+  why.
+- **Shared files** (`versions/`, `libraries/`, `assets/`, `runtimes/`):
+  installs of the same Minecraft version are serialised by a lock keyed
+  on the version id. Different versions can install in parallel.
+- Searches and other reads run freely.
+
+## 6. Screens and navigation
+
+### 6.1 Window layout
+
+```text
+┌──────────────┬───────────────────────────────────────────────┐
+│ [icon] Ferrite│  Profile header: name · 1.21.1 · Fabric 0.16  │
+│              │  [ ▶ Play ]  last played · sandbox · account   │
+│ Profiles     ├───────────────────────────────────────────────┤
+│  ● Vanilla   │  Tabs: Play | Mods | Resource packs | Shaders  │
+│  ● Create    │        | Versions & Java | Advanced | History  │
+│  ● FO 6.5    │                                               │
+│              │  (tab content)                                │
+│ + New        │                                               │
+│ ⇩ Import pack│                                               │
+├──────────────┤                                               │
+│ (avatar) Steve ▾│                                            │
+│ ⚙ Settings   │                                               │
+├──────────────┴───────────────────────────────────────────────┤
+│ status bar: 2 jobs running · downloading assets 64%   [Jobs] │
+└──────────────────────────────────────────────────────────────┘
+```
+
+- **Sidebar:** profiles (recently played first, a loader badge each),
+  "New profile", "Import modpack", the account switcher, Settings.
+- **Main area:** the selected profile. There is no separate home page;
+  with no profiles, the main area shows an empty state with "New profile"
+  and "Import modpack".
+- **Status bar:** running jobs and the newest progress; it opens the jobs
+  panel (a sheet) with every job, its warnings and errors.
+
+Navigation is one `Route` held in a `Navigator` entity:
+`Profile { id, tab } | Settings | Accounts`. No back stack; dialogs and
+sheets sit on top.
+
+### 6.2 Profile tabs
+
+| Tab | Contents | Built on |
+| --- | --- | --- |
+| Play | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
+| Mods | table of installed mods (name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Remove; dependency overrides in a section below | `flows::mods`, mods check |
+| Resource packs | list with on/off switches and order, Add (search or local `.zip`, also by drag and drop), update, remove | `flows::packs` |
+| Shaders | shader mod state (Iris / Oculus / none for this version), pick the active shader pack, add, update, remove | `flows::packs`, `shader_support` |
+| Versions & Java | Minecraft version picker, loader and loader version, Java (auto / version / path with file dialog), runtime download switch, memory, window size; "Install now" | `flows::profile::save_checked` |
+| Advanced | sandbox level with what this machine enforces and what stays unprotected, mods check mode, game directory, JVM and game arguments, libraries (list, set, add, remove, reset) | `sandbox_support`, library overrides |
+| History | git on/off, remote, last commit and changes, Commit now, Push now | history API |
+
+### 6.3 Dialogs
+
+- **New profile:** name, version (releases by default, a switch for
+  snapshots and old versions), loader and its version, game directory
+  (own / shared / folder). Version problems show inline before saving.
+- **Import modpack:** source (file picker or dropped file, or search
+  Modrinth / CurseForge modpacks), then a preview of the plan (Minecraft
+  and loader version, file count and size, optional files with switches),
+  the profile name, Import, and at the end the blocked-files step
+  (section 7).
+- **Add mods / packs:** search with source filter, results list, a version
+  picker per result, then the plan with dependencies ("also installs …")
+  and Confirm.
+- **Microsoft sign-in:** checks the keychain first, shows the code with a
+  Copy button and "Open sign-in page" (`open_url`), waits with a spinner,
+  Cancel at any time.
+- **Accounts:** list, select, add offline, remove (with the keychain
+  outcome).
+- **Settings:** data folder (read-only, with "Open"), Microsoft client id,
+  CurseForge API key (stored in the keychain), concurrency, theme, and a
+  collapsed "Mirrors" section for the endpoint URLs.
+
+## 7. Errors and confirmation-style flows
+
+Where things show:
+
+| Situation | Shown as |
+| --- | --- |
+| Invalid input in a form (name, version, path) | inline under the field; Save disabled |
+| A job failed in the background | notification with the problem title and a "Details" button; the job row keeps the full cause chain with Copy |
+| A job failed in an open dialog | inline at the bottom of the dialog, the dialog stays open |
+| `LaunchEvent::Warning`, sandbox warnings, Java mismatch | collected on the job, a warning badge, and a banner on the Play tab |
+| Problems with a fix | the hint becomes a button: "Sign in again", "Install", "Open page", "Set CurseForge key", "Choose Java" |
+
+The CLI's confirmation-style flags map to explicit steps:
+
+| CLI | UI |
+| --- | --- |
+| `--dry-run` | a preview step in the dialog (plan or new profile shown first, then Confirm). Always shown for mod, pack and modpack plans. |
+| `--force` after a failed version check | the errors are listed, Save stays the main button only when the check passed; otherwise a secondary "Save anyway" |
+| Mods check `Strict` failing before launch | a dialog with the report grouped by mod, "Open Mods", and "Start anyway" (once, like `--skip-mod-check`) |
+| `mod remove` of a mod others require | a confirmation naming the mods that need it, with "Also remove unused dependencies" |
+| `profile delete` | a confirmation with an unchecked "Also delete the game folder (saves, mods, options)" when the profile has its own folder |
+| CurseForge files the author keeps on CurseForge | a list with "Open page" per file, "Look in Downloads again" (fill) and the folder used; the profile can be played once all are in place |
+| Keychain not working before sign-in | the sign-in dialog stops with the problem before any code is shown |
+| Git push failed after the game | a warning notification; the commit itself is kept |
+
+## 8. Theme and icon
+
+- **Colours** come from the icon's palette, set as gpui-component theme
+  tokens in `theme.rs`, never written in views:
+  - accent `#E8914A` (rust orange), pressed `#CF6223`, highlight `#FFC766`
+    (the glowing notch) for focus rings and progress;
+  - dark surfaces from the icon tile, `#16171B` and `#30323A`;
+  - a light theme with the same accent on neutral greys.
+- **Light or dark** follows the system (`window_appearance`), with an
+  override in Settings.
+- **Fonts:** the system UI font. Japanese and other CJK text needs font
+  fallback to work; this is checked on all three systems at the first
+  milestone, since mod names and profile names can be in any script.
+- **Icon in the UI:** `ferrite-mark.svg` (the block without the tile) in
+  the sidebar header and empty states, embedded through an `AssetSource`.
+- **Icon of the app:**
+  - Linux: `WindowOptions::app_id = "ferrite"`, a `ferrite.desktop` with
+    `Icon=ferrite`, and the `linux/hicolor` tree installed; on X11 also
+    `WindowOptions::icon` from `png/ferrite-256.png`.
+  - Windows: `ferrite.ico` embedded by `build.rs`.
+  - macOS: `ferrite.icns` in the `.app` bundle.
+
+## 9. Packaging (later)
+
+Packaging is its own step after the screens work: an `.app` bundle on
+macOS, a portable `.exe` plus installer on Windows, a `.desktop` file with
+icons (and later Flatpak or AppImage) on Linux. Unsigned macOS builds hit
+the keychain prompt described under "Because of library", so signing
+matters there.
+
+## 10. Testing
+
+| Layer | How |
+| --- | --- |
+| `ferrite-app` | ordinary unit tests with the in-memory `Transport` and temp dirs: flows, progress folding, problem mapping, job runner (cancel, coalescing, per-profile lock). |
+| CLI on top of `ferrite-app` | the existing `tests/e2e/*.sh` must pass unchanged after the move; they are the guard that behaviour did not change. |
+| Models and views | `#[gpui::test]` with `TestAppContext`: a fake `Services` (pointing at a temp root and the in-memory transport) drives jobs; tests check that events reach `Job`, that models reload after a job, that forms block invalid input, that routes change. |
+| Whole app | an end-to-end run against the same fake mirror and fake Modrinth / CurseForge servers the CLI tests use (`FERRITE_ROOT` and the mirror variables work for the UI too), driven by a test that opens the window, creates a profile, launches the fake game and reads its console. Runs under X11 (Xvfb) and a headless Wayland compositor in CI. |
+| Real services | a manual checklist with screenshots, like the earlier real-server test of the CLI, on Linux X11 and Wayland, and on Windows and macOS when available. |
+
+## 11. Staged plan
+
+Each step ends with tests green and a commit per change.
+
+| Step | Scope | Done when |
+| --- | --- | --- |
+| 2a | `ferrite-app`: services, settings, jobs, progress, problems, flows; CLI moved onto it; neutral error texts | `cargo test --workspace` and all e2e scripts pass; the CLI behaves as before |
+| 2b | `ferrite-ui` skeleton: gpui start-up, theme, icon, window, sidebar with profiles, empty state, settings page (read and save) | runs on Linux X11 and Wayland; CJK text renders |
+| 2c | Jobs and Play: install with progress, launch, console, Stop, mods-check dialog, jobs panel; accounts (offline and Microsoft sign-in) | the fake game starts from the UI and its output shows; a real game starts on Linux |
+| 2d | Profiles: new, edit (Versions & Java with the version check), copy, delete | every profile setting the CLI has can be changed |
+| 2e | Mods tab and dependency overrides | search, add with plan, update, remove, check against the fake APIs |
+| 2f | Resource packs and shaders tabs | same, plus switching packs and the shader mod |
+| 2g | Modpack import dialog, including blocked files | the e2e packs import from the UI |
+| 2h | Advanced (sandbox, libraries, arguments) and History tabs | everything in section 1 is reachable |
+| 2i | Packaging per OS; README "Stage 2" limitations filled in | installable builds on each OS |
+
+## Open decisions
+
+1. **Component library:** use gpui-component (recommended; it has the
+   input, dialogs, tables and themes we need, and pins the same gpui), or
+   build our own widgets on bare gpui (more control, much more work).
+2. **UI language:** English only at first (recommended, with all text
+   in one place so a Japanese translation can follow), or Japanese and
+   English from the start.
+3. **Microsoft client id:** the CLI requires `--client-id`. The UI either
+   asks the user to enter one in Settings (works today), or ships one
+   once the project has its own approved Azure application.
+4. **CurseForge API key:** stored in the keychain from Settings
+   (recommended), or kept like the CLI (environment variable only).
+5. **Where the console lives:** a Play tab in the profile (recommended
+   first), or a separate window per running game (gpui supports several
+   windows; can be added later).
+6. **Toolchain:** the UI crate on the latest stable Rust while the core
+   stays on 1.85 (recommended), or raise the whole workspace (which would
+   also allow `keyring` 4).
