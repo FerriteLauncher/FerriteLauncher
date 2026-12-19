@@ -1061,6 +1061,16 @@ name = "ferrite-mod-version"
 version = "0.1.0"
 
 [[package]]
+name = "ferrite-modpack"
+version = "0.1.0"
+dependencies = [
+ "ferrite-profile",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-modrinth"
 version = "0.1.0"
 dependencies = [

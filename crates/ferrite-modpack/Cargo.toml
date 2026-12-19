@@ -1,0 +1,13 @@
+[package]
+name = "ferrite-modpack"
+description = "Format-independent modpack model: what a pack installs, its loader, safe file paths, allowed download hosts and the record of an imported pack."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-profile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

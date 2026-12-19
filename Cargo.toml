@@ -57,6 +57,7 @@ ferrite-loader-overrides = { path = "crates/ferrite-loader-overrides" }
 ferrite-git = { path = "crates/ferrite-git" }
 ferrite-library-override = { path = "crates/ferrite-library-override" }
 ferrite-library-patch = { path = "crates/ferrite-library-patch" }
+ferrite-modpack = { path = "crates/ferrite-modpack" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }
