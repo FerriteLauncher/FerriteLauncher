@@ -151,7 +151,34 @@ out="$("$ferrite" profile launch --offline Steve 2>&1)"
 echo "$out"
 check "recommends not_here, which is not installed"
 check "FAKE-GAME started"
-rm -r "$pmods"
+
+echo "== dependency overrides"
+modjar strict.jar '{"schemaVersion": 1, "id": "strict_mod", "version": "1.0", "depends": {"fabricloader": ">=0.1.0", "missing_lib": "*"}}'
+jar_sum="$(sha256sum "$pmods/strict.jar")"
+if out="$("$ferrite" profile launch --offline Steve 2>&1)"; then echo "$out"; echo "FAILED: launch should stop on the missing dependency" >&2; exit 1; fi
+check "requires missing_lib, which is not installed"
+"$ferrite" mod override add strict_mod:missing_lib --profile e2e-fabric
+out="$("$ferrite" mod check --profile e2e-fabric 2>&1)"
+echo "$out"
+check "strict_mod:missing_lib"
+check "dropped 1 relation (strict.jar)"
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
+echo "$out"
+check "Dependency overrides: strict_mod:missing_lib"
+check "Fabric Loader 0.1.0 reads dependency overrides only from version 0.12.12"
+check "FAKE-GAME started"
+overrides_file="$work/root/instances/e2e-fabric/config/fabric_loader_dependencies.json"
+head -c 30 "$overrides_file" | grep -q '"version": 1' || { echo "FAILED: version is not the first key" >&2; exit 1; }
+grep -q '"missing_lib": "\*"' "$overrides_file" || { cat "$overrides_file"; echo "FAILED: override not written" >&2; exit 1; }
+[ -f "$work/root/instances/e2e-fabric/ferrite-dependency-overrides.json" ] || { echo "FAILED: no state file" >&2; exit 1; }
+[ "$(sha256sum "$pmods/strict.jar")" = "$jar_sum" ] || { echo "FAILED: the mod jar changed" >&2; exit 1; }
+"$ferrite" mod override remove strict_mod:missing_lib --profile e2e-fabric
+out="$("$ferrite" profile launch --offline Steve --skip-mod-check 2>&1)"
+echo "$out"
+check "FAKE-GAME started"
+if grep -q "missing_lib" "$overrides_file"; then cat "$overrides_file"; echo "FAILED: override was not removed" >&2; exit 1; fi
+if [ -e "$work/root/instances/e2e-fabric/ferrite-dependency-overrides.json" ]; then echo "FAILED: state file left" >&2; exit 1; fi
+rm -r "$pmods" "$work/root/instances/e2e-fabric/config"
 
 echo "== launching sandboxed profiles"
 echo "do not read" > "$work/secret.txt"
