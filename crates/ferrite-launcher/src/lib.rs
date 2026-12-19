@@ -271,7 +271,7 @@ pub enum LaunchEvent {
 pub enum LauncherError {
     #[error(transparent)]
     Install(#[from] InstallError),
-    #[error("Java runtime: {0}")]
+    #[error("Java runtime")]
     Runtime(#[from] JreError),
     #[error("the Java at {path} could not be used")]
     Java {
