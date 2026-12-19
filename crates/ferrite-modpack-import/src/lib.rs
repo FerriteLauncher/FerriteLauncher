@@ -12,7 +12,9 @@
 //!    ([`ImportPlan::left_out`]).
 //! 2. [`apply`] downloads the files with checksum checks into an empty
 //!    game directory, copies the overrides on top, and writes the
-//!    installed-mods record (`ferrite-mods.json`) and the pack record
+//!    installed-mods record (`ferrite-mods.json`), the installed-packs
+//!    record for resource packs and shaders (`ferrite-packs.json`) and the
+//!    pack record
 //!    ([`RECORD_FILE`]). When something fails, the game directory is left
 //!    as empty as it was.
 //!
@@ -39,6 +41,7 @@ pub use ferrite_modpack::{
     PackPath, PackRecord, Side, is_allowed_download, url_origin,
 };
 use ferrite_modrinth::Modrinth;
+use ferrite_pack::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
 
 /// File name of the pack record inside the game directory.
 pub const RECORD_FILE: &str = "ferrite-modpack.json";
@@ -157,6 +160,9 @@ pub struct ImportPlan {
     /// Entries for the installed-mods record, for files in `mods/` that a
     /// source knows.
     pub records: Vec<InstalledMod>,
+    /// Entries for the installed-packs record, for files in
+    /// `resourcepacks/` and `shaderpacks/` that a source knows.
+    pub pack_records: Vec<InstalledPack>,
     /// Things the user should know.
     pub notes: Vec<String>,
     /// Memory the pack's author recommends, in MiB.
@@ -207,6 +213,7 @@ pub fn plan(
         override_dirs: archive.pack().override_dirs(),
         override_files,
         records: Vec::new(),
+        pack_records: Vec::new(),
         notes: Vec::new(),
         recommended_ram_mb: None,
         project_id: None,
@@ -269,19 +276,32 @@ fn recordable(f: &PackFile) -> bool {
     f.path.is_in("mods") && is_safe_jar_name(f.path.file_name()) && f.sha1.is_some()
 }
 
+/// The kind of pack a file directly in `resourcepacks/` or `shaderpacks/`
+/// is, when it can be recorded.
+fn pack_kind(f: &PackFile) -> Option<PackKind> {
+    PackKind::ALL.into_iter().find(|k| {
+        f.path.is_in(k.folder()) && is_safe_pack_name(f.path.file_name()) && f.sha1.is_some()
+    })
+}
+
 fn record_modrinth(plan: &mut ImportPlan, modrinth: &Modrinth, target: Option<&Target>) {
-    let Some(target) = target else { return };
-    let jars: Vec<&PackFile> = plan.files.iter().filter(|f| recordable(f)).collect();
-    if jars.is_empty() {
+    // Mods are recorded for the pack's loader; packs need none.
+    let wanted: Vec<&PackFile> = plan
+        .files
+        .iter()
+        .filter(|f| (target.is_some() && recordable(f)) || pack_kind(f).is_some())
+        .collect();
+    if wanted.is_empty() {
         return;
     }
-    let hashes: Vec<String> = jars.iter().filter_map(|f| f.sha1.clone()).collect();
+    let hashes: Vec<String> = wanted.iter().filter_map(|f| f.sha1.clone()).collect();
     let found = match modrinth.versions_by_sha1(&hashes) {
         Ok(found) => found,
         Err(e) => {
             plan.notes.push(format!(
-                "could not ask Modrinth which mods the pack's files are ({e}); they are \
-                 installed, but `ferrite mod list` and `ferrite mod update` will not know them"
+                "could not ask Modrinth which mods and packs the pack's files are ({e}); they \
+                 are installed, but `ferrite mod list` / `ferrite mod update` (and the same for \
+                 resource packs and shaders) will not know them"
             ));
             return;
         }
@@ -299,20 +319,32 @@ fn record_modrinth(plan: &mut ImportPlan, modrinth: &Modrinth, target: Option<&T
             HashMap::new()
         }
     };
+    let minecraft = plan.info.minecraft.clone();
     let mut seen = HashSet::new();
-    for f in jars {
+    let mut records = Vec::new();
+    let mut pack_records = Vec::new();
+    for f in wanted {
         let Some(version) = f.sha1.as_ref().and_then(|h| found.get(h)) else {
             continue;
         };
-        if !seen.insert(version.project_id.clone()) {
+        let kind = pack_kind(f);
+        if !seen.insert((kind, version.project_id.clone())) {
             continue;
         }
         let project = projects
             .get(&version.project_id)
             .cloned()
             .unwrap_or_else(|| bare_project(version));
-        plan.records.push(record(&project, version, target, f));
+        match (kind, target) {
+            (Some(kind), _) => {
+                pack_records.push(pack_record(kind, &project, version, &minecraft, f))
+            }
+            (None, Some(target)) => records.push(record(&project, version, target, f)),
+            (None, None) => {}
+        }
     }
+    plan.records.extend(records);
+    plan.pack_records.extend(pack_records);
 }
 
 fn bare_project(version: &ModVersion) -> Project {
@@ -335,6 +367,20 @@ fn record(
     file: &PackFile,
 ) -> InstalledMod {
     let mut entry = InstalledMod::new(project, version, target, true);
+    entry.file_name = file.path.file_name().to_owned();
+    entry.sha1 = file.sha1.clone();
+    entry.installed_at = now_unix();
+    entry
+}
+
+fn pack_record(
+    kind: PackKind,
+    project: &Project,
+    version: &ModVersion,
+    minecraft: &str,
+    file: &PackFile,
+) -> InstalledPack {
+    let mut entry = InstalledPack::new(kind, project, version, Some(minecraft.to_owned()));
     entry.file_name = file.path.file_name().to_owned();
     entry.sha1 = file.sha1.clone();
     entry.installed_at = now_unix();
@@ -439,6 +485,11 @@ fn plan_curseforge(
                     .push(record(&p.project, version, target, &file));
             }
         }
+        if let (Some(kind), Some(p)) = (pack_kind(&file), project) {
+            let minecraft = plan.info.minecraft.clone();
+            plan.pack_records
+                .push(pack_record(kind, &p.project, version, &minecraft, &file));
+        }
         plan.files.push(file);
     }
     if !missing.is_empty() {
@@ -529,6 +580,27 @@ fn install(
         write_json(
             &game_dir.join(ferrite_mods::MANIFEST_FILE),
             &serde_json::to_value(&manifest).expect("manifest serializes"),
+        )?;
+    }
+
+    let mut packs = PackManifest::default();
+    for entry in &plan.pack_records {
+        let path = game_dir.join(entry.kind.folder()).join(&entry.file_name);
+        let intact = entry.sha1.as_deref().is_some_and(|want| {
+            ferrite_download::file_sha1(&path).is_ok_and(|have| have.eq_ignore_ascii_case(want))
+        });
+        if intact
+            && packs
+                .get(entry.kind, entry.source, &entry.project_id)
+                .is_none()
+        {
+            packs.upsert(entry.clone());
+        }
+    }
+    if !packs.packs.is_empty() {
+        write_json(
+            &game_dir.join(ferrite_packs::MANIFEST_FILE),
+            &serde_json::to_value(&packs).expect("manifest serializes"),
         )?;
     }
 

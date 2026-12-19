@@ -1097,6 +1097,8 @@ dependencies = [
  "ferrite-mods",
  "ferrite-mrpack",
  "ferrite-net",
+ "ferrite-pack",
+ "ferrite-packs",
  "serde_json",
  "tempfile",
  "thiserror",

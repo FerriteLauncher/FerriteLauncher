@@ -161,12 +161,20 @@ fn modrinth_pack(env: &Env) -> PathBuf {
     env.t.route(
         &format!("{MR}/version_files"),
         200,
-        json!({ sha1(a): mr_version("va", "PA", "a.jar", a) }).to_string(),
+        json!({
+            sha1(a): mr_version("va", "PA", "a.jar", a),
+            sha1(rp): mr_version("vr", "PR", "rp.zip", rp),
+        })
+        .to_string(),
     );
     env.t.route(
-        &format!("{MR}/projects?ids={}", ferrite_url_encode(r#"["PA"]"#)),
+        &format!("{MR}/projects?ids={}", ferrite_url_encode(r#"["PA","PR"]"#)),
         200,
-        json!([{"id": "PA", "slug": "mod-a", "title": "Mod A", "project_type": "mod"}]).to_string(),
+        json!([
+            {"id": "PA", "slug": "mod-a", "title": "Mod A", "project_type": "mod"},
+            {"id": "PR", "slug": "rp", "title": "Nice Pack", "project_type": "resourcepack"},
+        ])
+        .to_string(),
     );
     env.zip(
         "pack.mrpack",
@@ -230,6 +238,10 @@ fn imports_a_modrinth_pack() {
     assert_eq!(plan.records.len(), 1);
     assert_eq!(plan.records[0].title, "Mod A");
     assert_eq!(plan.records[0].file_name, "a.jar");
+    assert_eq!(plan.pack_records.len(), 1);
+    assert_eq!(plan.pack_records[0].kind, PackKind::ResourcePack);
+    assert_eq!(plan.pack_records[0].title, "Nice Pack");
+    assert_eq!(plan.pack_records[0].game_version.as_deref(), Some("1.21.1"));
 
     let record = env.import(&pack, &plan).unwrap();
     let game = env.game();
@@ -252,6 +264,9 @@ fn imports_a_modrinth_pack() {
     assert_eq!(manifest.mods.len(), 1);
     assert_eq!(manifest.mods[0].source, ModSource::Modrinth);
     assert!(manifest.mods[0].explicit);
+    let packs = ferrite_packs::read_manifest(&game).unwrap();
+    assert_eq!(packs.packs.len(), 1);
+    assert_eq!(packs.packs[0].file_name, "rp.zip");
 
     // A second import into the same directory is refused.
     assert!(matches!(
@@ -529,12 +544,17 @@ fn imports_a_curseforge_pack() {
     assert_eq!(plan.records.len(), 1);
     assert_eq!(plan.records[0].source, ModSource::CurseForge);
     assert_eq!(plan.records[0].version_id, "11");
+    assert_eq!(plan.pack_records.len(), 1);
+    assert_eq!(plan.pack_records[0].kind, PackKind::Shader);
+    assert_eq!(plan.pack_records[0].source, ModSource::CurseForge);
 
     let record = env.import(&pack, &plan).unwrap();
     let game = env.game();
     assert!(game.join("mods/jei.jar").exists());
     assert!(game.join("mods/extra.jar").exists());
     assert!(game.join("shaderpacks/shader.zip").exists());
+    let packs = ferrite_packs::read_manifest(&game).unwrap();
+    assert_eq!(packs.of_kind(PackKind::Shader).count(), 1);
     assert!(!game.join("mods/locked.jar").exists());
     assert_eq!(record.blocked.len(), 1);
     assert_eq!(record.format, PackFormat::CurseForge);
