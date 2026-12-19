@@ -14,7 +14,7 @@ use ferrite_mod::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, Target,
 };
-use ferrite_net::{Client, Request};
+use ferrite_net::{Body, Client, Request};
 use ferrite_url::UrlBuilder;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -25,6 +25,14 @@ pub const API_URL: &str = "https://api.curseforge.com";
 pub const MINECRAFT_GAME_ID: u32 = 432;
 /// Class (section) id of Minecraft Java Edition mods.
 pub const MODS_CLASS_ID: u32 = 6;
+/// Class id of resource packs.
+pub const RESOURCE_PACKS_CLASS_ID: u32 = 12;
+/// Class id of shader packs.
+pub const SHADERS_CLASS_ID: u32 = 6552;
+/// Class id of modpacks.
+pub const MODPACKS_CLASS_ID: u32 = 4471;
+/// Most ids sent in one request.
+const BATCH: usize = 100;
 /// Largest page size the API accepts.
 pub const MAX_PAGE_SIZE: u32 = 50;
 /// `index + pageSize` may not exceed this.
@@ -81,6 +89,20 @@ impl CurseForge {
     }
 
     fn get<T: DeserializeOwned>(&self, url: String, what: &str) -> Result<T, ProviderError> {
+        self.send(Request::get(url), what)
+    }
+
+    fn post<T: DeserializeOwned>(
+        &self,
+        url: String,
+        body: &serde_json::Value,
+        what: &str,
+    ) -> Result<T, ProviderError> {
+        let body = serde_json::to_vec(body).expect("JSON serializes");
+        self.send(Request::post(url, Body::Json(body)), what)
+    }
+
+    fn send<T: DeserializeOwned>(&self, request: Request, what: &str) -> Result<T, ProviderError> {
         let key = self.api_key.as_deref().ok_or_else(|| ProviderError::NotConfigured {
             source_name: "CurseForge",
             message: "no API key was given, and the CurseForge API answers only requests that carry one".into(),
@@ -88,7 +110,7 @@ impl CurseForge {
         let response = self
             .client
             .send_json(
-                Request::get(&url)
+                request
                     .header("Accept", "application/json")
                     .header("x-api-key", key),
             )
@@ -125,9 +147,13 @@ impl CurseForge {
     }
 
     fn search_url(&self) -> UrlBuilder {
+        self.class_search_url(MODS_CLASS_ID)
+    }
+
+    fn class_search_url(&self, class_id: u32) -> UrlBuilder {
         self.url(&["v1", "mods", "search"])
             .query("gameId", MINECRAFT_GAME_ID.to_string())
-            .query("classId", MODS_CLASS_ID.to_string())
+            .query("classId", class_id.to_string())
     }
 
     fn mod_by_id(&self, id: &str) -> Result<RawMod, ProviderError> {
@@ -137,12 +163,103 @@ impl CurseForge {
     }
 
     fn mod_by_slug(&self, slug: &str) -> Result<RawMod, ProviderError> {
-        let url = self.search_url().query("slug", slug).build();
+        self.by_slug(slug, MODS_CLASS_ID)
+    }
+
+    fn by_slug(&self, slug: &str, class_id: u32) -> Result<RawMod, ProviderError> {
+        let url = self.class_search_url(class_id).query("slug", slug).build();
         let raw: Data<Vec<RawMod>> = self.get(url, &format!("CurseForge mod {slug:?}"))?;
         raw.data
             .into_iter()
             .find(|m| m.slug.eq_ignore_ascii_case(slug))
             .ok_or_else(|| ProviderError::NotFound(format!("CurseForge mod {slug:?}")))
+    }
+}
+
+/// A CurseForge project with its class (mods, resource packs, shaders
+/// and so on; see the `*_CLASS_ID` constants).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassifiedProject {
+    pub project: Project,
+    pub class_id: Option<u32>,
+}
+
+/// Modpacks and batch lookups, used to import modpacks.
+impl CurseForge {
+    /// A modpack project by id or slug.
+    pub fn modpack(&self, id_or_slug: &str) -> Result<Project, ProviderError> {
+        let raw = if numeric_id(id_or_slug, "modpack").is_ok() {
+            self.mod_by_id(id_or_slug)?
+        } else {
+            self.by_slug(id_or_slug, MODPACKS_CLASS_ID)?
+        };
+        if raw.class_id.is_some_and(|c| c != MODPACKS_CLASS_ID) {
+            return Err(ProviderError::NotFound(format!(
+                "CurseForge modpack {id_or_slug:?} (the project is not a modpack)"
+            )));
+        }
+        Ok(project(raw))
+    }
+
+    /// The files of a modpack (by project id) that can be imported, in any
+    /// order: server packs and files CurseForge marks as unavailable are
+    /// left out.
+    pub fn modpack_files(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError> {
+        numeric_id(project_id, "modpack")?;
+        let mut out = Vec::new();
+        let mut index = 0;
+        loop {
+            let url = self
+                .url(&["v1", "mods", project_id, "files"])
+                .query("index", index.to_string())
+                .query("pageSize", MAX_PAGE_SIZE.to_string())
+                .build();
+            let raw: Paged<RawFile> =
+                self.get(url, &format!("CurseForge files of modpack {project_id}"))?;
+            let count = raw.data.len() as u32;
+            out.extend(
+                raw.data
+                    .into_iter()
+                    .filter(|f| f.is_available != Some(false) && f.is_server_pack != Some(true))
+                    .map(convert),
+            );
+            index += count;
+            let total = raw.pagination.and_then(|p| p.total_count).unwrap_or(0);
+            if count == 0 || u64::from(index) >= total || index >= MAX_FILES {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Files by id, of any project. Ids CurseForge does not know are left
+    /// out. A file whose author does not allow downloads through other
+    /// applications has no URL.
+    pub fn files(&self, ids: &[u64]) -> Result<Vec<ModVersion>, ProviderError> {
+        let mut out = Vec::new();
+        for chunk in ids.chunks(BATCH) {
+            let url = self.url(&["v1", "mods", "files"]).build();
+            let body = serde_json::json!({ "fileIds": chunk });
+            let raw: Data<Vec<RawFile>> = self.post(url, &body, "CurseForge files")?;
+            out.extend(raw.data.into_iter().map(convert));
+        }
+        Ok(out)
+    }
+
+    /// Projects by id, with their class. Ids CurseForge does not know are
+    /// left out.
+    pub fn projects(&self, ids: &[u64]) -> Result<Vec<ClassifiedProject>, ProviderError> {
+        let mut out = Vec::new();
+        for chunk in ids.chunks(BATCH) {
+            let url = self.url(&["v1", "mods"]).build();
+            let body = serde_json::json!({ "modIds": chunk });
+            let raw: Data<Vec<RawMod>> = self.post(url, &body, "CurseForge projects")?;
+            out.extend(raw.data.into_iter().map(|m| ClassifiedProject {
+                class_id: m.class_id,
+                project: project(m),
+            }));
+        }
+        Ok(out)
     }
 }
 
@@ -375,6 +492,8 @@ struct RawFile {
     mod_id: u64,
     #[serde(default)]
     is_available: Option<bool>,
+    #[serde(default)]
+    is_server_pack: Option<bool>,
     display_name: String,
     file_name: String,
     #[serde(default)]
@@ -579,5 +698,71 @@ mod tests {
         let v = c.version("10", "1").unwrap();
         assert_eq!(v.channel, Channel::Alpha);
         assert_eq!(v.project_id, "10");
+    }
+
+    #[test]
+    fn modpacks_and_their_files() {
+        let (t, c) = provider(Some("k"));
+        let mut pack = mod_json(11, "pack");
+        pack["classId"] = json!(4471);
+        t.route(
+            &format!("{API}/v1/mods/search?gameId=432&classId=4471&slug=pack"),
+            200,
+            json!({"data": [pack.clone()]}).to_string(),
+        );
+        t.route(
+            &format!("{API}/v1/mods/10"),
+            200,
+            json!({"data": mod_json(10, "jei")}).to_string(),
+        );
+        assert_eq!(c.modpack("pack").unwrap().id, "11");
+        assert!(matches!(c.modpack("10"), Err(ProviderError::NotFound(_))));
+        let mut server = file_json(2, 1, "2024-02-01T00:00:00Z", Some("https://edge/2.zip"));
+        server["isServerPack"] = json!(true);
+        t.route(
+            &format!("{API}/v1/mods/11/files?index=0&pageSize=50"),
+            200,
+            json!({"data": [file_json(1, 1, "2024-01-01T00:00:00Z", Some("https://edge/1.zip")), server],
+                "pagination": {"totalCount": 2}})
+            .to_string(),
+        );
+        let files = c.modpack_files("11").unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].id, "1");
+    }
+
+    #[test]
+    fn batch_lookups() {
+        let (t, c) = provider(Some("k"));
+        t.route(
+            &format!("{API}/v1/mods/files"),
+            200,
+            json!({"data": [file_json(1, 1, "d", None)]}).to_string(),
+        );
+        let mut shader = mod_json(20, "shader");
+        shader["classId"] = json!(6552);
+        t.route(
+            &format!("{API}/v1/mods"),
+            200,
+            json!({"data": [mod_json(10, "jei"), shader]}).to_string(),
+        );
+        let files = c.files(&[1, 9]).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].file.url, None);
+        let projects = c.projects(&[10, 20]).unwrap();
+        assert_eq!(projects[0].class_id, Some(MODS_CLASS_ID));
+        assert_eq!(projects[1].class_id, Some(SHADERS_CLASS_ID));
+        let requests = t.requests();
+        let body = |i: usize| match &requests[i].body {
+            Body::Json(b) => serde_json::from_slice::<serde_json::Value>(b).unwrap(),
+            _ => panic!("JSON body expected"),
+        };
+        assert_eq!(body(0), json!({"fileIds": [1, 9]}));
+        assert_eq!(body(1), json!({"modIds": [10, 20]}));
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.headers.contains(&("x-api-key".into(), "k".into())))
+        );
     }
 }
