@@ -1,6 +1,7 @@
 //! Launch profiles: a named set of launch settings (Minecraft version,
 //! mod loader, game directory, Java, memory, window size, extra
-//! arguments, account, sandbox level, mods check before launch).
+//! arguments, account, sandbox level, mods check before launch, git
+//! history of the game directory).
 //!
 //! This crate only holds the data model, its validation and the rules
 //! for editing it. It does no I/O: storing profiles is `ferrite-profiles`'
@@ -31,6 +32,8 @@ pub const MAX_ID_LEN: usize = 64;
 pub const MEMORY_RANGE_MB: (u32, u32) = (128, 1024 * 1024);
 /// Largest accepted window width or height.
 pub const MAX_RESOLUTION: u32 = 16384;
+/// Git remote a profile pushes to unless it names another one.
+pub const DEFAULT_GIT_REMOTE: &str = "origin";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProfileError {
@@ -64,6 +67,12 @@ pub enum ProfileError {
     UnsupportedSchema(u32),
     #[error("dependency override: {0}")]
     DependencyOverride(#[from] OverrideError),
+    #[error("invalid git remote name {0:?} (use letters, digits, '.', '_' and '-')")]
+    InvalidGitRemote(String),
+    #[error(
+        "git history needs a game directory of the profile's own; the shared one holds other profiles' files"
+    )]
+    GitOnSharedDir,
 }
 
 /// Mod loaders a profile can use.
@@ -242,6 +251,67 @@ impl FromStr for Resolution {
     }
 }
 
+/// Git history of a profile's game directory. Ferrite commits the
+/// directory before each launch and after the game exits, when anything
+/// changed, and can push those commits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitSetting {
+    /// Push after each automatic commit.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub push: bool,
+    /// Remote to push to. Its URL is kept in the repository, not in the
+    /// profile, so credentials in it never end up in a commit.
+    #[serde(
+        default = "default_git_remote",
+        skip_serializing_if = "is_default_git_remote"
+    )]
+    pub remote: String,
+}
+
+impl Default for GitSetting {
+    fn default() -> Self {
+        Self {
+            push: false,
+            remote: DEFAULT_GIT_REMOTE.to_owned(),
+        }
+    }
+}
+
+impl GitSetting {
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        if is_valid_git_remote(&self.remote) {
+            Ok(())
+        } else {
+            Err(ProfileError::InvalidGitRemote(self.remote.clone()))
+        }
+    }
+}
+
+/// Whether `name` can be used as a git remote name. Stricter than git
+/// itself, so that a name can never be read as an option or a path.
+pub fn is_valid_git_remote(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with(['-', '.'])
+        && !name.ends_with(".lock")
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn default_git_remote() -> String {
+    DEFAULT_GIT_REMOTE.to_owned()
+}
+
+fn is_default_git_remote(r: &String) -> bool {
+    r == DEFAULT_GIT_REMOTE
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 fn default_schema() -> u32 {
     SCHEMA_VERSION
 }
@@ -306,6 +376,9 @@ pub struct Profile {
     /// `mods` are left as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependency_overrides: Vec<DependencyOverride>,
+    /// Git history of the game directory; off when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitSetting>,
     /// Unix time (seconds) the profile was created.
     #[serde(default)]
     pub created_at: u64,
@@ -338,6 +411,7 @@ impl Profile {
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
             dependency_overrides: Vec::new(),
+            git: None,
             created_at: 0,
             last_played: None,
             extra: BTreeMap::new(),
@@ -402,7 +476,22 @@ impl Profile {
         for o in &self.dependency_overrides {
             o.validate()?;
         }
+        if let Some(git) = &self.git {
+            git.validate()?;
+            if self.game_dir == GameDir::Shared {
+                return Err(ProfileError::GitOnSharedDir);
+            }
+        }
         Ok(())
+    }
+
+    /// The profile as it is written into its git history: without the
+    /// time of the last launch, which changes on every launch.
+    pub fn history_snapshot(&self) -> Profile {
+        Profile {
+            last_played: None,
+            ..self.clone()
+        }
     }
 
     /// The dependency overrides, as a set.
@@ -443,11 +532,13 @@ impl Profile {
 
     /// A copy with a new id and name and no play history. The game
     /// directory setting is kept, so a profile with its own directory
-    /// gets a new, empty one.
+    /// gets a new, empty one. Git history is off in the copy: its
+    /// repository and remote belong to the original.
     pub fn duplicate(&self, id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             name: name.into(),
+            git: None,
             created_at: 0,
             last_played: None,
             ..self.clone()
@@ -832,6 +923,52 @@ mod tests {
             ("copy", 0, None)
         );
         assert_eq!(d.loader, p.loader);
+    }
+
+    #[test]
+    fn git_setting() {
+        let mut p = sample();
+        assert!(!serde_json::to_string(&p).unwrap().contains("git"));
+        p.git = Some(GitSetting::default());
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""git":{}"#), "{json}");
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.git, Some(GitSetting::default()));
+        p.git = Some(GitSetting {
+            push: true,
+            remote: "backup".into(),
+        });
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(
+            json.contains(r#""git":{"push":true,"remote":"backup"}"#),
+            "{json}"
+        );
+        p.validate().unwrap();
+
+        for bad in ["", "-x", ".x", "a b", "a/b", "a..b", "x.lock", "a\nb"] {
+            p.git = Some(GitSetting {
+                push: false,
+                remote: bad.into(),
+            });
+            assert!(
+                matches!(p.validate(), Err(ProfileError::InvalidGitRemote(_))),
+                "{bad:?}"
+            );
+        }
+
+        p.git = Some(GitSetting::default());
+        p.game_dir = GameDir::Shared;
+        assert_eq!(p.validate(), Err(ProfileError::GitOnSharedDir));
+        p.game_dir = GameDir::Custom {
+            path: PathBuf::from("/games/mine"),
+        };
+        p.validate().unwrap();
+
+        p.last_played = Some(7);
+        let snap = p.history_snapshot();
+        assert_eq!(snap.last_played, None);
+        assert_eq!(snap.git, p.git);
+        assert_eq!(p.duplicate("c", "C").git, None);
     }
 
     #[test]

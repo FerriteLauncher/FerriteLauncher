@@ -17,6 +17,7 @@
 //!   profiles/<id>.json         (launch profiles)
 //!   profiles/_state.json       (selected profile)
 //!   instances/<id>/            (per-profile game directories)
+//!   repos/<id>.git/            (git history of a profile, when enabled)
 //!   tmp/                       (installer scratch space)
 //! ```
 //!
@@ -174,6 +175,18 @@ impl Layout {
     pub fn instance_dir(&self, id: &str) -> PathBuf {
         self.instances_dir().join(id)
     }
+
+    /// Directory holding the git repositories of profiles.
+    pub fn repos_dir(&self) -> PathBuf {
+        self.root.join("repos")
+    }
+
+    /// Git directory of profile `id`. It is kept outside the game
+    /// directory, so a sandboxed game, which may write to its game
+    /// directory, cannot change the repository's hooks or settings.
+    pub fn profile_repo(&self, id: &str) -> PathBuf {
+        self.repos_dir().join(format!("{id}.git"))
+    }
 }
 
 /// Whether `id` can be used as a version directory name.
@@ -256,6 +269,7 @@ mod tests {
             PathBuf::from("/r/profiles/_state.json")
         );
         assert_eq!(l.instance_dir("pvp"), PathBuf::from("/r/instances/pvp"));
+        assert_eq!(l.profile_repo("pvp"), PathBuf::from("/r/repos/pvp.git"));
     }
 
     #[test]
