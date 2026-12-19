@@ -63,7 +63,7 @@ all of them are tested without network access.
 | `ferrite-java` | Find installed Java runtimes, read their version, pick one | Runs `java` |
 | `ferrite-jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
 | `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
-| `ferrite-accounts` | Store accounts (and refresh tokens) in a JSON file | Disk |
+| `ferrite-accounts` | Store accounts in a JSON file and their tokens in the OS keychain | Disk, keychain |
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
 | `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output | Process |
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
@@ -122,6 +122,15 @@ target/release/ferrite launch 1.21.1            # uses the selected account
 
 `login` prints a URL and a code. You open the URL in a browser, enter the
 code and sign in there; the launcher never sees your password.
+
+The account's tokens (the Minecraft access token and the Microsoft refresh
+token) are kept in the system keychain: the login keychain on macOS,
+Credential Manager on Windows, and the Secret Service (GNOME Keyring,
+KWallet) on Linux. They appear there under the service `ferrite` as
+`<uuid>/access-token` and `<uuid>/refresh-token`. `accounts.json` holds only
+the name, UUID, token expiry and client id. `login` checks that the
+keychain works before it shows the code, and `accounts remove` deletes the
+account's entries. Offline accounts have no tokens and need no keychain.
 
 Data goes to the platform data directory (`~/.local/share/ferrite`
 on Linux, `~/Library/Application Support/ferrite` on macOS,
@@ -621,8 +630,27 @@ Functional limits:
   applications it has approved call the Minecraft services API, so no client
   id is bundled. Without one, use offline mode.
 - **Offline mode** works for singleplayer and offline-mode servers only.
-- **Tokens are stored in plain JSON** (`accounts.json`, owner-only
-  permissions on Unix). The OS keychain is not used.
+- **Microsoft accounts need a system keychain.** There is no fallback to
+  a file: on Linux without a running Secret Service (a server or a
+  minimal desktop without GNOME Keyring or KWallet, or no D-Bus session
+  bus) `ferrite login` stops with an error before the sign-in starts.
+  Offline accounts still work there.
+- **Tokens written by earlier versions are not moved.** Before the
+  keychain was used, `accounts.json` held the tokens itself. Such a file
+  is rewritten without them the first time it is read, and its Microsoft
+  accounts need `ferrite login` again.
+- **The keychain was tested on Linux only** (GNOME Keyring through
+  `dbus-run-session`, with the real `keyring` backend). On macOS and
+  Windows the token store compiles and the Windows `ferrite.exe` links, but
+  neither was run.
+- **Keychain entries are shared between data directories.** They are named
+  by the account's UUID only, so two data directories (`--root`) signed in
+  to the same account use the same tokens, and removing the account in one
+  of them signs the other out too.
+- The game still receives the Minecraft access token on its command line
+  (`--accessToken`), as with every launcher, so other programs of the same
+  user can see it while the game runs. The refresh token never reaches the
+  game.
 - **Java selection:** an exact major version match is preferred. For
   versions that need Java 16 or newer, a newer Java is accepted; versions
   that need Java 8 only accept Java 8. If nothing fits, the Java runtime
@@ -780,7 +808,11 @@ Linux (Landlock + seccomp):
 - **UNIX sockets by path are open on kernels before Linux 7.1** (Landlock
   ABI 9). The game can then talk to the D-Bus session bus (which can start
   programs outside the sandbox through systemd), an SSH or GPG agent, and
-  similar services. This is the biggest gap on current kernels; the
+  similar services. Through the bus it can also ask the Secret Service for
+  the account tokens (and any other secret in an unlocked keyring), which
+  it cannot do with `accounts.json`; this was checked on Linux 6.18
+  (Landlock ABI 7), where a confined process connected to a socket outside
+  its rules. This is the biggest gap on current kernels; the
   launcher warns about it at every launch.
 - **Strict mode still resolves names** through a local resolver socket
   (systemd-resolved, nscd), so a mod can leak data in DNS queries on such
@@ -825,6 +857,10 @@ macOS (Seatbelt through `sandbox-exec`):
   reachable; through them a mod may still be able to start programs that
   are not sandboxed (for example with the `open` command). Treat it as
   weaker than Linux.
+- The keychain is one of those services. Its entries for the account
+  tokens allow only the `ferrite` program to read them without asking, so
+  a mod that asks through Java should make macOS show a password prompt
+  for `java`. This was not tried on a Mac.
 
 Windows (AppContainer + job object):
 
@@ -868,6 +904,9 @@ Windows (AppContainer + job object):
   preferences store in the registry cannot be written, which Java reports
   as a warning.
 - Needs Windows 8 or later.
+- Whether a game in the AppContainer can read Credential Manager, which
+  holds the account tokens, was not checked. The launcher grants the
+  container no capability for it.
 
 All systems:
 
@@ -1230,6 +1269,29 @@ Not started. Known constraints will be recorded here once the UI exists.
 ### Because of library
 
 Limits that come from a dependency rather than from this code:
+
+- **`keyring` 3.6** stores the account tokens. Version 4 needs Rust 1.88,
+  above this workspace's 1.85. On Linux it uses its blocking D-Bus
+  Secret Service client with a vendored libdbus (built from C sources, so
+  no `libdbus-1-dev` is needed and no async runtime is pulled in). The
+  Linux kernel keyring backend is not used, because it forgets the tokens
+  at reboot.
+- **GNOME Keyring gives secrets to any program on the session bus** once
+  the keyring is unlocked (the usual state after logging in). It does
+  not tell programs apart, so on Linux the tokens are as reachable to
+  your other programs as an owner-only file was; only the sandbox case
+  above got worse.
+- **Windows credentials hold at most 2560 bytes.** Each token has its own
+  entry, stored as UTF-8, so a token longer than that fails to save with an
+  error. Real tokens are shorter.
+- **macOS asks again after the program changes.** A keychain entry trusts
+  the program that created it; an unsigned `ferrite` that was rebuilt or
+  updated counts as a different program, so macOS is likely to ask for
+  the login password once before it hands over the tokens (not tried).
+- **On a system `keyring` has no backend for** (anything but macOS,
+  Windows, Linux and the BSDs) it silently keeps secrets in memory only.
+  The check before `login` writes and reads a test entry, so the sign-in
+  stops there instead of losing the tokens.
 
 - **libxcb connects to X11 through an abstract socket** and falls back to
   the path socket (`/tmp/.X11-unix/X<n>`) only when the abstract one does
