@@ -662,6 +662,94 @@ pub fn mismatched_file(path: &str, found: &str) -> String {
     format!("{found} has the name of {path} but other contents; it was not used.")
 }
 
+// Advanced tab
+pub const SANDBOX: &str = "Sandbox";
+pub const SANDBOX_HELP: &str = "Limits what the game and its mods can reach on this computer.";
+pub const SANDBOX_OFF: &str = "Off";
+pub const SANDBOX_FILES: &str = "Files";
+pub const SANDBOX_STRICT: &str = "Files and network";
+pub const SANDBOX_UNAVAILABLE: &str =
+    "Not available on this computer; the game would not start with this level.";
+pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
+pub const MODS_CHECK: &str = "Mods check";
+pub const MODS_CHECK_STRICT: &str = "Stop on errors";
+pub const MODS_CHECK_WARN: &str = "Only warn";
+pub const MODS_CHECK_OFF: &str = "Off";
+pub const JVM_ARGS: &str = "JVM arguments";
+pub const GAME_ARGS: &str = "Game arguments";
+pub const ARGS_HELP: &str = "One argument per line. Memory is set in Versions & Java.";
+pub const LIBRARIES: &str = "Libraries";
+pub const LIBRARIES_HELP: &str = "Use another version of a library, a jar of your own, leave one out or add one. The changes apply at the next launch.";
+pub const LIBRARIES_NOT_INSTALLED: &str = "Install the profile to see the libraries it uses.";
+pub const SHOW_LIBRARIES: &str = "Show libraries";
+pub const HIDE_LIBRARIES: &str = "Hide libraries";
+pub const LIBRARY_OVERRIDES: &str = "Library changes";
+pub const NO_LIBRARY_OVERRIDES: &str = "No changes.";
+pub const RESET: &str = "Reset";
+pub const RESET_ALL: &str = "Reset all";
+pub const LIB_USE_VERSION: &str = "Use version";
+pub const LIB_USE_JAR: &str = "Use a jar";
+pub const LIB_LEAVE_OUT: &str = "Leave out";
+pub const LIB_ADD: &str = "Add";
+pub const LIB_KEY_PLACEHOLDER: &str = "group:artifact, e.g. org.lwjgl:lwjgl";
+pub const LIB_ADD_PLACEHOLDER: &str = "group:artifact:version";
+pub const LIB_VERSION_PLACEHOLDER: &str = "Version, e.g. 3.3.4";
+pub const LIB_JAR_PLACEHOLDER: &str = "Full path of the .jar file";
+pub const LIB_REPO_PLACEHOLDER: &str = "Maven repository URL (optional)";
+pub const APPLY: &str = "Apply";
+pub const CHANGED_BY_OVERRIDE: &str = "changed";
+
+pub fn libraries_of(version: &str, n: usize) -> String {
+    format!("{n} libraries of {version}")
+}
+
+// History tab
+pub const HISTORY_SWITCH: &str = "Keep a git history of the game folder";
+pub const HISTORY_HELP: &str = "Ferrite commits the game folder before each launch and after the game exits, so you can go back to an earlier state with git.";
+pub const HISTORY_OFF_KEPT: &str =
+    "The history is off. Turning it on again continues the same history.";
+pub const REMOTE_URL: &str = "Remote";
+pub const REMOTE_URL_PLACEHOLDER: &str = "URL of a git repository to push to";
+pub const SET_REMOTE: &str = "Set remote";
+pub const PUSH_AFTER_COMMIT: &str = "Push after each commit";
+pub const COMMIT_MESSAGE_PLACEHOLDER: &str = "Commit message (optional)";
+pub const COMMIT_NOW: &str = "Commit now";
+pub const PUSH_NOW: &str = "Push now";
+pub const NO_COMMITS: &str = "No commits yet.";
+pub const NO_CHANGES: &str = "No changes since the last commit.";
+pub const NO_REMOTE: &str = "No remote set.";
+pub const NOTHING_TO_COMMIT: &str = "Nothing changed since the last commit.";
+
+pub fn commits_count(n: u64) -> String {
+    match n {
+        1 => "1 commit".into(),
+        n => format!("{n} commits"),
+    }
+}
+
+pub fn last_commit(hash: &str, subject: &str, when: &str) -> String {
+    format!("Last: {hash} {subject} ({when})")
+}
+
+pub fn changes_count(n: usize) -> String {
+    match n {
+        1 => "1 path changed since the last commit:".into(),
+        n => format!("{n} paths changed since the last commit:"),
+    }
+}
+
+pub fn committed(hash: &str) -> String {
+    format!("Committed {hash}.")
+}
+
+pub fn pushed_to(remote: &str) -> String {
+    format!("Pushed to {remote}.")
+}
+
+pub fn commit_by_hand(profile: &str) -> String {
+    format!("Commit of {profile} by hand")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

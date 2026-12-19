@@ -16,6 +16,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::advanced_tab::AdvancedTab;
+use super::history_tab::HistoryTab;
 use super::mods_tab::ModsTab;
 use super::packs_tab::PacksTab;
 use super::play::{report_lines, start_install, start_play, stop_or_cancel};
@@ -69,6 +71,8 @@ pub struct ProfileView {
     mods: Option<Entity<ModsTab>>,
     resource_packs: Option<Entity<PacksTab>>,
     shaders: Option<Entity<PacksTab>>,
+    advanced: Option<Entity<AdvancedTab>>,
+    history: Option<Entity<HistoryTab>>,
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output.
     console_len: usize,
@@ -87,6 +91,8 @@ impl ProfileView {
             mods: None,
             resource_packs: None,
             shaders: None,
+            advanced: None,
+            history: None,
             console: UniformListScrollHandle::new(),
             console_len: 0,
         }
@@ -311,6 +317,7 @@ impl ProfileView {
                     .bg(theme.warning.opacity(0.1))
                     .children(job.warnings.iter().map(|w| {
                         h_flex()
+                            .items_start()
                             .gap_2()
                             .text_xs()
                             .child(
@@ -318,7 +325,7 @@ impl ProfileView {
                                     .xsmall()
                                     .text_color(theme.warning),
                             )
-                            .child(w.clone())
+                            .child(div().flex_1().min_w_0().child(w.clone()))
                     })),
             );
         }
@@ -449,7 +456,6 @@ fn empty_console(cx: &App) -> impl IntoElement {
 
 impl Render for ProfileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
         let Some(profile) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
             return div().into_any_element();
         };
@@ -505,11 +511,30 @@ impl Render for ProfileView {
                     .child(tab)
                     .into_any_element()
             }
-            _ => div()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(s::NOT_YET)
-                .into_any_element(),
+            ProfileTab::Advanced => {
+                let tab = self
+                    .advanced
+                    .get_or_insert_with(|| cx.new(|cx| AdvancedTab::new(&profile, window, cx)))
+                    .clone();
+                div()
+                    .id("advanced-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
+            ProfileTab::History => {
+                let tab = self
+                    .history
+                    .get_or_insert_with(|| cx.new(|cx| HistoryTab::new(&profile, window, cx)))
+                    .clone();
+                div()
+                    .id("history-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
         };
 
         let tabs = TabBar::new("profile-tabs")
@@ -519,6 +544,31 @@ impl Render for ProfileView {
             .children(ProfileTab::ALL.iter().map(|t| Tab::new().label(t.label())))
             .on_click(cx.listener(|this, index: &usize, _, cx| {
                 this.tab = ProfileTab::ALL[*index];
+                // The game folder may have changed while the tab was
+                // hidden (the game, another program, the file manager).
+                match this.tab {
+                    ProfileTab::Mods => {
+                        if let Some(t) = &this.mods {
+                            t.update(cx, |t, cx| t.reload(cx));
+                        }
+                    }
+                    ProfileTab::ResourcePacks | ProfileTab::Shaders => {
+                        let tab = if this.tab == ProfileTab::Shaders {
+                            &this.shaders
+                        } else {
+                            &this.resource_packs
+                        };
+                        if let Some(t) = tab {
+                            t.update(cx, |t, cx| t.reload(cx));
+                        }
+                    }
+                    ProfileTab::History => {
+                        if let Some(t) = &this.history {
+                            t.update(cx, |t, cx| t.reload(cx));
+                        }
+                    }
+                    _ => {}
+                }
                 cx.notify();
             }));
 
