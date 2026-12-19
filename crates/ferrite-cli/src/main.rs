@@ -597,6 +597,9 @@ fn sandbox_report() {
 }
 
 fn login(launcher: &Launcher, client_id: &str) -> Result<()> {
+    // The tokens go to the system keychain; find out before the player
+    // signs in whether that will work.
+    launcher.check_token_store()?;
     let auth = launcher.microsoft_auth(client_id);
     let code = auth.start_device_code()?;
     eprintln!();
@@ -610,11 +613,7 @@ fn login(launcher: &Launcher, client_id: &str) -> Result<()> {
     let login = auth.login_minecraft(&msa)?;
     let mut accounts = launcher.load_accounts()?;
     let name = login.session.name.clone();
-    accounts.upsert(Account::Microsoft {
-        session: login.session,
-        refresh_token: login.refresh_token,
-        client_id: client_id.to_owned(),
-    });
+    launcher.add_microsoft_account(&mut accounts, login, client_id)?;
     launcher.save_accounts(&accounts)?;
     println!("Signed in as {name}.");
     Ok(())
@@ -655,9 +654,17 @@ fn accounts(launcher: &Launcher, action: AccountsAction) -> Result<()> {
             accounts.selected = Some(id);
         }
         AccountsAction::Remove { account } => {
-            accounts
+            let removed = accounts
                 .remove(&account)
                 .with_context(|| format!("no account {account:?}"))?;
+            launcher.save_accounts(&accounts)?;
+            if let Err(e) = launcher.forget_tokens(&removed) {
+                eprintln!(
+                    "warning: {} was removed, but its tokens could not be deleted from the keychain: {e}",
+                    removed.name()
+                );
+            }
+            return Ok(());
         }
     }
     launcher.save_accounts(&accounts)?;

@@ -255,10 +255,7 @@ mod tests {
         let store = Keychain::new("ferrite-test");
         store.check().unwrap();
         store.save("test-account", &tokens(Some("r"))).unwrap();
-        assert_eq!(
-            store.load("test-account").unwrap(),
-            Some(tokens(Some("r")))
-        );
+        assert_eq!(store.load("test-account").unwrap(), Some(tokens(Some("r"))));
         store.delete("test-account").unwrap();
         assert_eq!(store.load("test-account").unwrap(), None);
     }

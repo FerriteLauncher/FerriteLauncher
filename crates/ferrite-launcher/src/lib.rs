@@ -32,8 +32,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ferrite_accounts::{Account, Accounts, AccountsError};
-use ferrite_auth::{AuthError, MicrosoftAuth, OfflineError, Session};
+use ferrite_accounts::{
+    Account, Accounts, AccountsError, Keychain, MicrosoftProfile, TokenStore, TokenStoreError,
+    Tokens,
+};
+use ferrite_auth::{AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Session};
 use ferrite_curseforge::CurseForge;
 use ferrite_download::{CancelToken, Downloader, Progress};
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
@@ -294,6 +297,10 @@ pub enum LauncherError {
     #[error(transparent)]
     Accounts(#[from] AccountsError),
     #[error(transparent)]
+    Tokens(#[from] TokenStoreError),
+    #[error("no stored sign-in for {0} in the keychain; run `ferrite login` again")]
+    SignInAgain(String),
+    #[error(transparent)]
     Profiles(#[from] ProfilesError),
     #[error(transparent)]
     Sandbox(#[from] SandboxError),
@@ -377,6 +384,8 @@ pub struct Launcher {
     env: Environment,
     /// The push started before the current game, if any.
     pending_push: Mutex<Option<history::PendingPush>>,
+    /// Where Microsoft account tokens are kept.
+    tokens: Arc<dyn TokenStore>,
 }
 
 impl Launcher {
@@ -395,7 +404,15 @@ impl Launcher {
             layout,
             env: Environment::current(),
             pending_push: Mutex::new(None),
+            tokens: Arc::new(Keychain::default()),
         }
+    }
+
+    /// Keep account tokens in `store` instead of the system keychain
+    /// (tests, or programs that must not touch the keychain).
+    pub fn with_token_store(mut self, store: Arc<dyn TokenStore>) -> Self {
+        self.tokens = store;
+        self
     }
 
     pub fn config(&self) -> &LauncherConfig {
@@ -842,8 +859,15 @@ impl Launcher {
 
     // ---- accounts ----------------------------------------------------
 
+    /// The stored accounts. A file from an earlier version that still
+    /// holds tokens is rewritten without them; those accounts then need
+    /// `ferrite login` again.
     pub fn load_accounts(&self) -> Result<Accounts, LauncherError> {
-        Ok(Accounts::load(&self.layout.accounts_file())?)
+        let accounts = Accounts::load(&self.layout.accounts_file())?;
+        if accounts.plaintext_tokens {
+            self.save_accounts(&accounts)?;
+        }
+        Ok(accounts)
     }
 
     pub fn save_accounts(&self, accounts: &Accounts) -> Result<(), LauncherError> {
@@ -854,6 +878,42 @@ impl Launcher {
         MicrosoftAuth::new(self.client.clone(), client_id)
     }
 
+    /// Fail if account tokens cannot be stored, before a sign-in starts.
+    pub fn check_token_store(&self) -> Result<(), LauncherError> {
+        Ok(self.tokens.check()?)
+    }
+
+    /// Store the tokens of a finished sign-in and add (or replace) its
+    /// account in `accounts`, selected. Save `accounts` afterwards.
+    pub fn add_microsoft_account(
+        &self,
+        accounts: &mut Accounts,
+        login: MicrosoftLogin,
+        client_id: &str,
+    ) -> Result<(), LauncherError> {
+        let account = Account::Microsoft {
+            session: MicrosoftProfile::of(&login.session),
+            client_id: client_id.to_owned(),
+        };
+        self.tokens.save(
+            &account.id(),
+            &Tokens {
+                access_token: login.session.access_token,
+                refresh_token: login.refresh_token,
+            },
+        )?;
+        accounts.upsert(account);
+        Ok(())
+    }
+
+    /// Delete the stored tokens of an account that was removed.
+    pub fn forget_tokens(&self, account: &Account) -> Result<(), LauncherError> {
+        match account {
+            Account::Offline { .. } => Ok(()),
+            Account::Microsoft { .. } => Ok(self.tokens.delete(&account.id())?),
+        }
+    }
+
     /// A usable session for `account`, refreshing Microsoft tokens when
     /// they have expired. Returns the account to store if it changed.
     pub fn session_for(
@@ -862,25 +922,31 @@ impl Launcher {
     ) -> Result<(Session, Option<Account>), LauncherError> {
         match account {
             Account::Offline { name } => Ok((ferrite_auth::offline(name)?, None)),
-            Account::Microsoft {
-                session,
-                refresh_token,
-                client_id,
-            } => {
+            Account::Microsoft { session, client_id } => {
+                let id = account.id();
+                let Some(tokens) = self.tokens.load(&id)? else {
+                    return Err(LauncherError::SignInAgain(session.name.clone()));
+                };
                 if !session.is_expired(ferrite_auth::now_unix()) {
-                    return Ok((session.clone(), None));
+                    return Ok((session.session(tokens.access_token), None));
                 }
-                let Some(refresh_token) = refresh_token else {
+                let Some(refresh_token) = tokens.refresh_token else {
                     return Err(AuthError::Expired.into());
                 };
                 let login = self
                     .microsoft_auth(client_id)
-                    .login_with_refresh_token(refresh_token)?;
+                    .login_with_refresh_token(&refresh_token)?;
                 let updated = Account::Microsoft {
-                    session: login.session.clone(),
-                    refresh_token: login.refresh_token,
+                    session: MicrosoftProfile::of(&login.session),
                     client_id: client_id.clone(),
                 };
+                self.tokens.save(
+                    &updated.id(),
+                    &Tokens {
+                        access_token: login.session.access_token.clone(),
+                        refresh_token: login.refresh_token,
+                    },
+                )?;
                 Ok((login.session, Some(updated)))
             }
         }
@@ -1170,5 +1236,156 @@ mod tests {
             ..ModEndpoints::default()
         };
         assert!(!format!("{endpoints:?}").contains("secret-key"));
+    }
+
+    fn account_launcher(
+        dir: &Path,
+    ) -> (
+        Launcher,
+        Arc<ferrite_net::memory::MemoryTransport>,
+        Arc<ferrite_accounts::MemoryStore>,
+    ) {
+        let net = Arc::new(ferrite_net::memory::MemoryTransport::new());
+        let store = Arc::new(ferrite_accounts::MemoryStore::new());
+        let launcher = Launcher::with_client(LauncherConfig::new(dir), Client::new(net.clone()))
+            .with_token_store(store.clone());
+        (launcher, net, store)
+    }
+
+    fn login(expires_at: u64) -> MicrosoftLogin {
+        MicrosoftLogin {
+            session: Session {
+                name: "Notch".into(),
+                uuid: "069a79f444e94726a5befca90e38aaf5".into(),
+                access_token: "mc-access".into(),
+                user_type: ferrite_auth::UserType::Msa,
+                xuid: Some("2535".into()),
+                expires_at: Some(expires_at),
+            },
+            refresh_token: Some("ms-refresh".into()),
+        }
+    }
+
+    #[test]
+    fn tokens_go_to_the_store_not_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, _net, store) = account_launcher(dir.path());
+        let mut accounts = launcher.load_accounts().unwrap();
+        let far = ferrite_auth::now_unix() + 3600;
+        launcher
+            .add_microsoft_account(&mut accounts, login(far), "client")
+            .unwrap();
+        launcher.save_accounts(&accounts).unwrap();
+
+        let text = std::fs::read_to_string(launcher.layout.accounts_file()).unwrap();
+        assert!(
+            !text.contains("mc-access") && !text.contains("ms-refresh"),
+            "{text}"
+        );
+        assert_eq!(store.ids(), ["069a79f444e94726a5befca90e38aaf5"]);
+
+        let accounts = launcher.load_accounts().unwrap();
+        let account = accounts.find(None).unwrap();
+        let (session, updated) = launcher.session_for(account).unwrap();
+        assert_eq!(session.access_token, "mc-access");
+        assert_eq!(session.user_type, ferrite_auth::UserType::Msa);
+        assert_eq!(session.xuid.as_deref(), Some("2535"));
+        assert!(updated.is_none());
+
+        launcher.forget_tokens(account).unwrap();
+        assert!(store.ids().is_empty());
+        assert!(matches!(
+            launcher.session_for(account),
+            Err(LauncherError::SignInAgain(name)) if name == "Notch"
+        ));
+    }
+
+    #[test]
+    fn expired_tokens_are_refreshed_into_the_store() {
+        use ferrite_auth::microsoft::{MC_LOGIN_URL, MC_PROFILE_URL, TOKEN_URL, XBL_URL, XSTS_URL};
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, net, store) = account_launcher(dir.path());
+        let mut accounts = Accounts::default();
+        launcher
+            .add_microsoft_account(&mut accounts, login(1), "client")
+            .unwrap();
+        net.route(
+            TOKEN_URL,
+            200,
+            br#"{"access_token":"msa","refresh_token":"ms-refresh-2","expires_in":3600}"#.to_vec(),
+        );
+        net.route(
+            XBL_URL,
+            200,
+            br#"{"Token":"xbl","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec(),
+        );
+        net.route(
+            XSTS_URL,
+            200,
+            br#"{"Token":"xsts","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec(),
+        );
+        net.route(
+            MC_LOGIN_URL,
+            200,
+            br#"{"access_token":"mc-access-2","expires_in":86400}"#.to_vec(),
+        );
+        net.route(
+            MC_PROFILE_URL,
+            200,
+            br#"{"id":"069a79f444e94726a5befca90e38aaf5","name":"Notch"}"#.to_vec(),
+        );
+
+        let (session, updated) = launcher.session_for(accounts.find(None).unwrap()).unwrap();
+        assert_eq!(session.access_token, "mc-access-2");
+        let Some(Account::Microsoft {
+            session: profile,
+            client_id,
+        }) = updated
+        else {
+            panic!("expected an updated Microsoft account");
+        };
+        assert_eq!(client_id, "client");
+        assert!(!profile.is_expired(ferrite_auth::now_unix()));
+        let tokens = store
+            .load("069a79f444e94726a5befca90e38aaf5")
+            .unwrap()
+            .unwrap();
+        assert_eq!(tokens.access_token, "mc-access-2");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("ms-refresh-2"));
+    }
+
+    #[test]
+    fn tokens_left_by_earlier_versions_are_removed_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, _net, store) = account_launcher(dir.path());
+        let path = launcher.layout.accounts_file();
+        std::fs::write(
+            &path,
+            r#"{"accounts":[{"kind":"microsoft","session":{"name":"Alex","uuid":"u1",
+            "access_token":"old-access","user_type":"msa","expires_at":99999999999},
+            "refresh_token":"old-refresh","client_id":"c"}],"selected":"u1"}"#,
+        )
+        .unwrap();
+        let accounts = launcher.load_accounts().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("old-"), "{text}");
+        assert!(store.ids().is_empty());
+        assert!(matches!(
+            launcher.session_for(accounts.find(None).unwrap()),
+            Err(LauncherError::SignInAgain(_))
+        ));
+    }
+
+    #[test]
+    fn offline_accounts_need_no_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, _net, store) = account_launcher(dir.path());
+        let account = Account::Offline {
+            name: "Steve".into(),
+        };
+        let (session, _) = launcher.session_for(&account).unwrap();
+        assert_eq!(session.user_type, ferrite_auth::UserType::Legacy);
+        launcher.forget_tokens(&account).unwrap();
+        assert!(store.ids().is_empty());
     }
 }
