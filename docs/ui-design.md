@@ -5,8 +5,10 @@ says how the UI is split into crates, how it holds state, how long-running
 work reports back, which screens exist, and in which order to build them.
 Where there is a choice, it gives a recommendation and the reason.
 
-Decisions still open for the owner are collected at the end
-([Open decisions](#open-decisions)).
+The owner took every recommendation ([Decisions](#decisions)), and the UI
+has since been built in steps 2a to 2i. Where the code ended up differing
+from this plan, the section says so; what was and was not tried is listed
+under "Stage 2: gpui UI" in the README's Limitations.
 
 ## 1. What the UI has to expose
 
@@ -79,7 +81,12 @@ What follows from that:
 1. The UI crate gets its **own `rust-version`** (current stable) and pins
    `gpui`, `gpui_platform` and `gpui-component` with `=` versions.
    Upgrades are deliberate commits. The core crates keep 1.85, so the CLI
-   still builds on the older toolchain.
+   still builds on the older toolchain. *As built:* a separate
+   `rust-version` was not enough, because gpui also needs newer versions
+   of dependencies the core crates share (`icu` 2.4 needs Rust 1.88), and
+   one `Cargo.lock` would have raised them for the core crates too. The UI
+   is therefore its own workspace in `ui/` (root `Cargo.toml` excludes it)
+   with its own lock file and `rust-version = "1.100"`.
 2. **Blocking work never runs on gpui's executors.** The core crates are
    blocking (`ureq`, the keychain's D-Bus client, `git`, `java` processes,
    16-thread download pools). Running them inside a gpui task would hold a
@@ -106,9 +113,10 @@ Decided by the owner: on Linux the UI assumes a Wayland session.
 - **Window decorations:** GNOME's compositor draws no server-side title
   bars, so the window asks for client-side decorations and draws its own
   title bar (gpui-component's `TitleBar`) with move, resize and the window
-  buttons. On compositors that offer server-side decorations (KDE, most
-  wlroots ones) the same title bar is used, so the window looks the same
-  everywhere.
+  buttons. *As built:* on compositors that insist on server-side
+  decorations (sway was tried) gpui-component's title bar hides its window
+  buttons and the compositor's own decorations are used for closing and
+  resizing; the rest of the title bar looks the same.
 - **Icon:** Wayland has no per-window icon. The compositor matches
   `WindowOptions::app_id` (`ferrite`) to `ferrite.desktop`, which names
   the icon. Without an installed `.desktop` file (for example
@@ -190,31 +198,40 @@ flags and exit codes.
 The gpui binary. Only views, view state and wiring; no launcher logic.
 
 ```text
-crates/ferrite-ui/
-  Cargo.toml          rust-version = current stable, gpui pinned
+ui/                   its own workspace (see section 2), not under crates/
+  Cargo.toml          rust-version = "1.100", gpui and gpui-component pinned
+  Cargo.lock
   build.rs            Windows: embed assets/icons/ferrite.ico
+  linux/ferrite.desktop
   src/
-    main.rs           start gpui, load settings, open the main window
-    app_state.rs      AppState (Global): Arc<Services>, model entities
-    models/           entities without views
+    main.rs           Wayland check, load settings, start gpui, open the window
+    state.rs          AppState (Global): Services, settings, model entities
+    background.rs     run short blocking work on a thread, await the result
+    strings.rs        every user-facing text (for a later translation)
+    models/
       profiles.rs     ProfilesModel: list, selection, reload
       accounts.rs     AccountsModel
-      jobs.rs         JobsModel, Job (progress, log, state)
+      jobs.rs         JobsModel, Job (progress, log, state), per-profile busy check
       catalog.rs      CatalogModel: version manifest, loader versions (cached per session)
-      settings.rs     SettingsModel
     views/
-      shell.rs        window layout: sidebar, content, status bar, Root
-      sidebar.rs
-      profile/        header.rs, play.rs, mods.rs, packs.rs, versions.rs,
-                      libraries.rs, advanced.rs, history.rs, console.rs
-      dialogs/        new_profile.rs, import_modpack.rs, sign_in.rs,
-                      add_content.rs, confirm.rs, problem.rs
+      shell.rs        window layout: title bar, sidebar, content, status bar
+      profile.rs      profile header and tabs
+      play.rs, mods_tab.rs, packs_tab.rs (resource packs and shaders),
+      versions_tab.rs, advanced_tab.rs (sandbox, arguments, libraries),
+      history_tab.rs  the tabs
+      new_profile.rs, profile_actions.rs (copy, delete), version_fields.rs
+      add_dialog.rs   search and plan for mods, resource packs and shaders
+      import_modpack.rs  import dialog and the missing-files dialog
+      problem.rs      error dialog with the hint's button
       settings.rs, accounts.rs, jobs.rs
-    widgets/          thin wrappers around gpui-component
+    widgets.rs        small shared pieces on top of gpui-component
     theme.rs          Ferrite colours on top of gpui-component's theme
     assets.rs         embedded SVG/PNG (AssetSource)
-    actions.rs        gpui actions and key bindings
 ```
+
+Settings live in `AppState` rather than a model entity of their own, and
+there are no custom gpui actions or key bindings yet; the console is part
+of the Play tab.
 
 Name: crate `ferrite-ui`; the binary is `ferrite-ui` while it is built, and
 the packaged app is called "Ferrite" (section 9).
@@ -434,13 +451,25 @@ The CLI's confirmation-style flags map to explicit steps:
   - Windows: `ferrite.ico` embedded by `build.rs`.
   - macOS: `ferrite.icns` in the `.app` bundle.
 
-## 9. Packaging (later)
+## 9. Packaging
 
 Packaging is its own step after the screens work: an `.app` bundle on
 macOS, a portable `.exe` plus installer on Windows, a `.desktop` file with
 icons (and later Flatpak or AppImage) on Linux. Unsigned macOS builds hit
 the keychain prompt described under "Because of library", so signing
 matters there.
+
+*As built* (step 2i), each script builds both programs in release mode:
+
+| OS | Script | Result |
+| --- | --- | --- |
+| Linux | `packaging/linux/install.sh` | binaries, `.desktop` entry (with `Exec` pointing at the installed program) and hicolor icons under `~/.local`, `PREFIX` or `DESTDIR`; `--uninstall` |
+| macOS | `packaging/macos/bundle.sh` | `dist/macos/Ferrite.app` (Info.plist, `ferrite.icns`, the command inside `Contents/MacOS`) and a zip; signed with `SIGN_IDENTITY`, ad hoc otherwise |
+| Windows | `packaging/windows/package.ps1` + `ferrite.iss` | portable zip, and an Inno Setup installer (per user by default) when `iscc` is installed; `ui/build.rs` embeds the icon and release builds use the windows subsystem |
+
+Only the Linux script was run (into a temporary prefix); the macOS and
+Windows ones were written without access to those systems. Flatpak,
+AppImage, notarization and code signing on Windows are still to do.
 
 ## 10. Testing
 
@@ -468,7 +497,16 @@ Each step ends with tests green and a commit per change.
 | 2h | Advanced (sandbox, libraries, arguments) and History tabs | everything in section 1 is reachable |
 | 2i | Packaging per OS; README "Stage 2" limitations filled in | installable builds on each OS |
 
-## Open decisions
+State (December 2026): all steps are built, with a commit per change and
+the tests and e2e scripts green after each. Every "Done when" was checked
+on Linux under a headless sway session against the fake servers, with
+these exceptions: GNOME and KDE were not tried (2b), no real game was
+started from the window (2c, only the fake game), and Windows and macOS
+builds were neither made nor run (2i).
+
+## Decisions
+
+The owner chose the recommended answer to each question below.
 
 1. **Component library:** use gpui-component (recommended; it has the
    input, dialogs, tables and themes we need, and pins the same gpui), or
