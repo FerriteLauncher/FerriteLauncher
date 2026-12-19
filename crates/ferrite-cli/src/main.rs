@@ -3,6 +3,7 @@
 
 mod check;
 mod mods;
+mod overrides;
 mod profile;
 mod progress;
 

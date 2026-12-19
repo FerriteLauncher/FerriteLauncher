@@ -93,6 +93,12 @@ pub enum ModAction {
         #[arg(long)]
         json: bool,
     },
+    /// Dependency overrides: make the loader ignore what a mod declares
+    /// about another mod, without changing the mod's jar.
+    Override {
+        #[command(subcommand)]
+        action: crate::overrides::OverrideAction,
+    },
     /// Remove a mod from the profile.
     Remove {
         /// Name, slug, project id or file name of the installed mod.
@@ -191,6 +197,7 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             verbose,
             json,
         } => check(&launcher, profile.as_deref(), verbose, json),
+        ModAction::Override { action } => crate::overrides::run(&launcher, action),
         ModAction::Remove {
             r#mod,
             profile,

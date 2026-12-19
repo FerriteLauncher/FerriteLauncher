@@ -494,6 +494,18 @@ fn show(launcher: &Launcher, p: &Profile) {
             format!("{} ({})", p.mod_check, p.mod_check.description()),
         ),
         (
+            "Overrides",
+            if p.dependency_overrides.is_empty() {
+                "none".to_owned()
+            } else {
+                p.dependency_overrides
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
+        ),
+        (
             "Last played",
             p.last_played
                 .map(|t| format!("{t} (Unix time)"))

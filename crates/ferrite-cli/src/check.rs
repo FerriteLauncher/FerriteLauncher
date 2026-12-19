@@ -84,6 +84,22 @@ pub fn print(report: &ModCheckReport, verbose: bool) {
     } else {
         report.count(Severity::Info)
     };
+    if !report.overrides.is_empty() {
+        println!("Dependency overrides");
+        for u in &report.overrides {
+            let mut files: Vec<&str> = u.dropped.iter().map(|d| d.file.as_str()).collect();
+            files.dedup();
+            let what = match u.dropped.len() {
+                0 => "nothing to drop".to_owned(),
+                1 => format!("dropped 1 relation ({})", files.join(", ")),
+                n => format!("dropped {n} relations ({})", files.join(", ")),
+            };
+            println!("  {:<32} {what}", u.what.to_string());
+            if let Some(note) = u.note(report.environment.loader) {
+                println!("    {note}");
+            }
+        }
+    }
     let mut summary = format!("{} jar(s) checked: {}", report.jars.len(), report.summary());
     if hidden > 0 {
         summary.push_str(&format!(
