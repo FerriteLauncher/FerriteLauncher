@@ -1,0 +1,14 @@
+[package]
+name = "ferrite-dep-override"
+description = "Dependency overrides: which relations of which mods the loader should ignore."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
