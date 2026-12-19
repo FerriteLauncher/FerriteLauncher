@@ -773,6 +773,7 @@ dependencies = [
 name = "ferrite-profile"
 version = "0.1.0"
 dependencies = [
+ "ferrite-dep-override",
  "ferrite-paths",
  "ferrite-sandbox",
  "serde",

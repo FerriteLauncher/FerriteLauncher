@@ -16,6 +16,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+pub use ferrite_dep_override::{DependencyOverride, OverrideError, Overrides};
 use ferrite_paths::Layout;
 pub use ferrite_sandbox::SandboxLevel;
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,8 @@ pub enum ProfileError {
     EmptyAccount,
     #[error("profile file format {0} is newer than this launcher supports ({SCHEMA_VERSION})")]
     UnsupportedSchema(u32),
+    #[error("dependency override: {0}")]
+    DependencyOverride(#[from] OverrideError),
 }
 
 /// Mod loaders a profile can use.
@@ -298,6 +301,11 @@ pub struct Profile {
     /// Whether the mods are checked before a launch.
     #[serde(default, skip_serializing_if = "is_strict")]
     pub mod_check: ModCheck,
+    /// Relations of mods that the loader is told to ignore, written to
+    /// the loader's own override file before each launch. The jars in
+    /// `mods` are left as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependency_overrides: Vec<DependencyOverride>,
     /// Unix time (seconds) the profile was created.
     #[serde(default)]
     pub created_at: u64,
@@ -329,6 +337,7 @@ impl Profile {
             account: None,
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
+            dependency_overrides: Vec::new(),
             created_at: 0,
             last_played: None,
             extra: BTreeMap::new(),
@@ -390,7 +399,33 @@ impl Profile {
         if self.account.as_deref().is_some_and(|a| a.trim().is_empty()) {
             return Err(ProfileError::EmptyAccount);
         }
+        for o in &self.dependency_overrides {
+            o.validate()?;
+        }
         Ok(())
+    }
+
+    /// The dependency overrides, as a set.
+    pub fn overrides(&self) -> Overrides {
+        self.dependency_overrides.iter().cloned().collect()
+    }
+
+    /// Add an override. Returns `false` when it was already there.
+    pub fn add_override(&mut self, o: DependencyOverride) -> Result<bool, ProfileError> {
+        o.validate()?;
+        if self.dependency_overrides.contains(&o) {
+            return Ok(false);
+        }
+        self.dependency_overrides.push(o);
+        self.dependency_overrides.sort();
+        Ok(true)
+    }
+
+    /// Remove an override. Returns `false` when it was not there.
+    pub fn remove_override(&mut self, o: &DependencyOverride) -> bool {
+        let before = self.dependency_overrides.len();
+        self.dependency_overrides.retain(|x| x != o);
+        self.dependency_overrides.len() != before
     }
 
     /// The game directory this profile uses.
@@ -816,6 +851,42 @@ mod tests {
         let back: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(back.sandbox, SandboxLevel::Strict);
         assert!(serde_json::from_str::<Profile>(&json.replace("strict", "maximum")).is_err());
+    }
+
+    #[test]
+    fn dependency_overrides_setting() {
+        let mut p = Profile::new("a", "A", "1.21.1");
+        assert!(
+            !serde_json::to_string(&p)
+                .unwrap()
+                .contains("dependency_overrides")
+        );
+        let o = DependencyOverride::new("sodium", "minecraft").unwrap();
+        assert!(p.add_override(o.clone()).unwrap());
+        assert!(!p.add_override(o.clone()).unwrap());
+        assert!(
+            p.add_override(DependencyOverride::new("a", "fabric-api").unwrap())
+                .unwrap()
+        );
+        assert_eq!(p.dependency_overrides[0].mod_id, "a");
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""dependency_overrides":[{"mod":"a","dependency":"fabric-api"}"#));
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p);
+        assert!(p.overrides().drops("sodium", "minecraft"));
+        assert!(p.remove_override(&o));
+        assert!(!p.remove_override(&o));
+
+        p.dependency_overrides.push(DependencyOverride {
+            mod_id: "Bad".into(),
+            dependency: "x".into(),
+        });
+        assert!(matches!(
+            p.validate(),
+            Err(ProfileError::DependencyOverride(OverrideError::InvalidId(
+                _
+            )))
+        ));
     }
 
     #[test]
