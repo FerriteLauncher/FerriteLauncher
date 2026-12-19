@@ -178,7 +178,29 @@ echo "$out"
 check "FAKE-GAME started"
 if grep -q "missing_lib" "$overrides_file"; then cat "$overrides_file"; echo "FAILED: override was not removed" >&2; exit 1; fi
 if [ -e "$work/root/instances/e2e-fabric/ferrite-dependency-overrides.json" ]; then echo "FAILED: state file left" >&2; exit 1; fi
-rm -r "$pmods" "$work/root/instances/e2e-fabric/config"
+rm "$pmods/strict.jar"
+
+echo "== any-version dependency overrides"
+modjar ranged.jar '{"schemaVersion": 1, "id": "ranged_mod", "version": "1.0", "depends": {"needs_new_loader": ">=5.0"}}'
+if out="$("$ferrite" profile launch --offline Steve 2>&1)"; then echo "$out"; echo "FAILED: launch should stop on the version range" >&2; exit 1; fi
+check "requires needs_new_loader >=5.0, but needs_new_loader 1.0"
+"$ferrite" mod override add ranged_mod:needs_new_loader --mode any-version --profile e2e-fabric
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
+echo "$out"
+check "Dependency overrides: ranged_mod:needs_new_loader (any version)"
+check "FAKE-GAME started"
+python3 -I - "$overrides_file" <<'PY'
+import json, sys
+o = json.load(open(sys.argv[1]))["overrides"]["ranged_mod"]
+assert o["-depends"] == {"needs_new_loader": "*"}, o
+assert o["+depends"] == {"needs_new_loader": "*"}, o
+assert "+suggests" not in o and o["-breaks"] == {"needs_new_loader": "*"}, o
+PY
+rm "$pmods/needs-new-loader.jar"
+if out="$("$ferrite" profile launch --offline Steve 2>&1)"; then echo "$out"; echo "FAILED: the requirement should be kept" >&2; exit 1; fi
+check "requires needs_new_loader, which is not installed"
+"$ferrite" mod override remove ranged_mod:needs_new_loader --profile e2e-fabric
+rm -r "$pmods" "$work/root/instances/e2e-fabric/config" "$work/root/instances/e2e-fabric/ferrite-dependency-overrides.json"
 
 echo "== launching sandboxed profiles"
 echo "do not read" > "$work/secret.txt"
