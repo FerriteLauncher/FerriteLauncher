@@ -30,6 +30,15 @@ public class Main {
             }
         }
         System.err.println("FAKE-GAME stderr line");
+        if (System.getProperty("ferrite.e2e.stayMillis") != null) {
+            // Keep running for a while, like a real game (for stopping it
+            // from the launcher).
+            long until = System.currentTimeMillis() + Long.parseLong(System.getProperty("ferrite.e2e.stayMillis"));
+            for (int tick = 1; System.currentTimeMillis() < until; tick++) {
+                Thread.sleep(500);
+                System.out.println("FAKE-GAME tick " + tick);
+            }
+        }
     }
 
     // Reports what the process may touch, for the sandbox end-to-end checks.
