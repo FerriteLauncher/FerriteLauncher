@@ -139,15 +139,12 @@ pub fn parse(bytes: &[u8]) -> Result<Mrpack, PackError> {
         if !seen.insert(path.key()) {
             return Err(invalid(format!("the pack lists {path} twice")));
         }
+        // Packs in the wild also write "unknown" (and other values); a
+        // file is only left out when it is clearly not for the client.
         let side = match f.env.and_then(|e| e.client).as_deref() {
-            None | Some("required") => Side::Required,
             Some("optional") => Side::Optional,
             Some("unsupported") => Side::Unsupported,
-            Some(other) => {
-                return Err(invalid(format!(
-                    "{path}: unknown client environment {other:?}"
-                )));
-            }
+            _ => Side::Required,
         };
         let sha1 = hash(&f.hashes, "sha1", 40);
         let sha512 = hash(&f.hashes, "sha512", 128);
@@ -282,7 +279,6 @@ mod tests {
                 "a".repeat(40),
                 "a".repeat(128)
             ),
-            file("mods/a.jar", r#""env":{"client":"sometimes"},"#),
         ] {
             assert!(parse(index(&files, deps).as_bytes()).is_err(), "{files}");
         }
@@ -299,6 +295,16 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn unknown_environments_count_as_required() {
+        let f = file(
+            "mods/a.jar",
+            r#""env":{"client":"unknown","server":"unknown"},"#,
+        );
+        let pack = parse(index(&f, r#""minecraft":"1.21.1""#).as_bytes()).unwrap();
+        assert_eq!(pack.files[0].side, Side::Required);
     }
 
     #[test]
