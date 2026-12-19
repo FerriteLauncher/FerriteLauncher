@@ -1224,8 +1224,8 @@ Limits that come from a dependency rather than from this code:
   system without git gets a warning instead of a history. Commits made
   without a configured `user.name` / `user.email` are made as `Ferrite
   <ferrite@localhost>`. A configured setting that needs input (for example
-  commit signing that asks for a passphrase) makes the commit fail with a
-  warning.
+  commit signing that asks for a passphrase) can hold up the launch while
+  it waits, or make the commit fail with a warning.
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
