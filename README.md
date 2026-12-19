@@ -16,6 +16,7 @@ the same crates.
 | 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS, Windows) |
 | 1e | Mods: search Modrinth and CurseForge, add, update and remove mods of a profile | Done, unverified against the real services |
 | 1f | Mods check: every jar's required mods, versions and incompatibilities, on demand and before each launch | Done |
+| 1g | Dependency overrides: make the loader ignore what a mod declares about another mod, without changing its jar | Done, unverified with the real loaders |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -28,7 +29,7 @@ front ends   ferrite-cli   (stage 2: a gpui UI crate)
 facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
-             ferrite-mods
+             ferrite-mods  ferrite-loader-overrides
 features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-auth  ferrite-launch-args  ferrite-process
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
@@ -39,7 +40,7 @@ transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
              ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
-             ferrite-mod-metadata
+             ferrite-mod-metadata  ferrite-dep-override
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -85,7 +86,9 @@ all of them are tested without network access.
 | `ferrite-mod-version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
 | `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |
 | `ferrite-mod-scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
-| `ferrite-mod-check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars | No |
+| `ferrite-mod-check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
+| `ferrite-dep-override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |
+| `ferrite-loader-overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
@@ -300,7 +303,42 @@ target/release/ferrite profile launch "Modded 1.21" --skip-mod-check # this laun
 - `warn`: everything is printed and the game starts anyway.
 - `off`: no check.
 
-`--skip-mod-check` turns the check off for one launch. Reading the jars
+`--skip-mod-check` turns the check off for one launch.
+
+Some mods declare stricter requirements than they need (a Minecraft range
+that leaves out a release they work on, a mod that is only needed for one
+feature), and the loader refuses to start. A dependency override tells the
+loader to ignore what one mod declares about another, without changing the
+mod's jar:
+
+```sh
+target/release/ferrite mod override add create:flywheel          # <mod>:<dependency>, several allowed
+target/release/ferrite mod override add sodium:minecraft --profile "Modded 1.21"
+target/release/ferrite mod override list
+target/release/ferrite mod override remove create:flywheel
+```
+
+An override drops every relation the mod declares on the other id:
+required, recommended, optional, incompatible and discouraged. Overrides
+are saved in the profile. Right before each launch the launcher writes
+them into the loader's own override file in the game directory, which
+both loaders support for exactly this purpose:
+
+- Fabric Loader (0.12.12 and later): `config/fabric_loader_dependencies.json`,
+  as `"-depends": {"<dependency>": "*"}` and the same for the other kinds.
+- NeoForge (FancyModLoader 4 and later, that is NeoForge for Minecraft
+  1.21.1 and later): `dependencyOverrides.<mod> = ["-<dependency>"]` in
+  `config/fml.toml`.
+
+The jars in `mods/` stay as they were downloaded. Entries written by hand
+in those files are kept; what the launcher wrote is recorded in
+`<game dir>/ferrite-dependency-overrides.json` and taken out again at the
+next launch when the override is removed, when the profile switches loader,
+or when another profile (or a vanilla launch) uses the same game directory.
+The launch prints `Dependency overrides: ...`, and warns when the installed
+loader is too old to read the file. The mods check (on demand and before a
+launch) applies the same overrides and lists what each one dropped, and
+which ones do nothing. Reading the jars
 takes well under a second for a typical folder (0.16 s with a debug
 build for four mods, including Fabric API's 50 bundled modules).
 
@@ -367,7 +405,11 @@ an installed mod, in text and as JSON. It needs only python3 and cargo.
 `tests/e2e/run.sh` also puts jars into a Fabric profile's `mods` folder
 and checks that a launch stops on an error (and the game does not
 start), that `--skip-mod-check` and `--mod-check warn` start it anyway,
-and that a missing recommended mod only warns.
+and that a missing recommended mod only warns. Then a jar that requires a
+mod that is not installed stops the launch, `ferrite mod override add`
+lets it start, the override file has `version` as its first key, the jar
+is unchanged, and removing the override takes the entry out again at the
+next launch.
 
 ## Limitations
 
@@ -829,6 +871,49 @@ Functional limits:
 - **The check before a launch reads the folder once.** Jars that the game
   or another program adds while it starts are not checked.
 
+### Stage 1g: dependency overrides
+
+What was verified:
+
+- Unit tests for the file edits (new files, files with entries and
+  comments written by hand, inline tables, broken files, symbolic links,
+  loader switches) and for the mods check with overrides;
+  `tests/e2e/run.sh` with the fake Fabric loader (see Testing).
+- The file formats were taken from the loaders' source: Fabric Loader's
+  `DependencyOverrides` (present since 0.12.12) and FancyModLoader's
+  `FMLConfig` and `ModSorter` (read from the 1.0.1, 2.0.17, 3.0.45, 4.0.45
+  and 13.0.2 jars: only 4 and later have `dependencyOverrides`).
+
+Not verified: a real Fabric Loader or NeoForge reading the written files
+and starting a game with them. The fake loaders in the end-to-end test
+ignore the files.
+
+Functional limits:
+
+- **Only dropping is offered.** Both loaders can also add relations
+  (Fabric `+depends`, NeoForge `"+dep"` for load order) and Fabric can
+  replace a whole kind; the launcher writes only removals. A version range
+  cannot be widened; the whole relation goes.
+- **Overrides go by mod id.** They apply to every copy of the mod,
+  bundled ones included, and to nothing else; a jar that declares several
+  mods needs one override per mod.
+- **The files are written at launch, not when an override changes.** A
+  removed override stays in the loader's file until the next launch from
+  this launcher (a launch stopped by the mods check does not get that
+  far). Another launcher started in between still sees it.
+- **Hand-written entries identical to the launcher's** cannot be told
+  apart from them and are removed together.
+- **A broken override file stops the launch.** When the JSON or TOML
+  cannot be read, the launcher refuses to overwrite it and names the file.
+- **Symbolic links are refused, but there is a window.** The game can
+  write in its game directory, so a link at `config` or at the file is
+  refused instead of followed. The check and the write are not atomic, so
+  a game still running in the same directory could swap a link in between.
+- **Older loaders ignore the file.** Fabric Loader before 0.12.12 and
+  NeoForge before Minecraft 1.21.1 (FancyModLoader 1 to 3) do not read
+  overrides; the launch warns and the game fails as before. When
+  FancyModLoader's version is not known, no warning is printed.
+
 ### Stage 2: gpui UI
 
 Not started. Known constraints will be recorded here once the UI exists.
@@ -954,6 +1039,20 @@ Limits that come from a dependency rather than from this code:
 - **Modrinth asks for contact information in the User-Agent.** The
   launcher sends only `ferrite/<version>`, because the project has no
   public address yet and the user's details are never sent.
+- **NeoForge warns about overrides for mods that are not installed.**
+  FancyModLoader reports an override whose mod, or whose dependency, is
+  unknown as a loading warning, which can show on the start-up screen.
+  Dropping a requirement on a mod that is not installed (the usual reason
+  for an override) therefore starts the game with that warning. The mods
+  check says so for each such override.
+- **FancyModLoader rewrites `fml.toml` on every start** (through
+  NightConfig, replacing the file). Comments and layout that the launcher
+  keeps with `toml_edit` may be changed by the game afterwards; the values
+  stay.
+- **Fabric Loader needs `version` as the first key** of
+  `fabric_loader_dependencies.json` and rejects other root keys, so the
+  launcher rewrites the file in that order (pretty-printed, keys sorted)
+  instead of keeping its original layout.
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
