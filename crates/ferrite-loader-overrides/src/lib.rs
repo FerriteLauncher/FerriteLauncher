@@ -7,6 +7,9 @@
 //! - NeoForge: `dependencyOverrides` in `config/fml.toml` (see
 //!   [`neoforge`]).
 //!
+//! [`plan()`] turns the overrides (and, for "any version", what the mods
+//! declare) into entries for the launching loader's file.
+//!
 //! The jars in `mods` are never changed. What the launcher wrote is
 //! recorded in [`STATE_FILE`] in the game directory, so a later
 //! [`sync`] removes exactly those entries again (when the override is
@@ -22,12 +25,15 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use ferrite_dep_override::{DependencyOverride, Overrides};
+use ferrite_dep_override::DependencyOverride;
 use ferrite_profile::ModLoader;
 use serde::{Deserialize, Serialize};
 
 pub mod fabric;
 pub mod neoforge;
+pub mod plan;
+
+pub use plan::{Declared, Plan, plan};
 
 /// What the launcher wrote, relative to the game directory.
 pub const STATE_FILE: &str = "ferrite-dependency-overrides.json";
@@ -69,32 +75,31 @@ fn io_err(path: &Path) -> impl FnOnce(io::Error) -> SyncError + '_ {
     }
 }
 
-/// The overrides the launcher wrote into each loader's file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct State {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub fabric: Vec<DependencyOverride>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub neoforge: Vec<DependencyOverride>,
+/// The state file: what the launcher wrote into each loader's file.
+#[derive(Serialize, Deserialize)]
+struct StateFile {
+    version: u32,
+    #[serde(flatten)]
+    plan: Plan,
 }
 
-impl State {
-    fn for_loader(&self, loader: ModLoader) -> &Vec<DependencyOverride> {
-        match loader {
-            ModLoader::Fabric => &self.fabric,
-            ModLoader::NeoForge => &self.neoforge,
-        }
-    }
+const STATE_VERSION: u32 = 2;
 
-    fn for_loader_mut(&mut self, loader: ModLoader) -> &mut Vec<DependencyOverride> {
-        match loader {
-            ModLoader::Fabric => &mut self.fabric,
-            ModLoader::NeoForge => &mut self.neoforge,
-        }
-    }
+/// The first state files listed overrides (all removals), not entries.
+#[derive(Deserialize)]
+struct LegacyState {
+    #[serde(default)]
+    fabric: Vec<DependencyOverride>,
+    #[serde(default)]
+    neoforge: Vec<DependencyOverride>,
+}
 
-    fn is_empty(&self) -> bool {
-        self.fabric.is_empty() && self.neoforge.is_empty()
+impl Plan {
+    fn for_loader(&self, loader: ModLoader) -> (Vec<fabric::Entry>, Vec<neoforge::Entry>) {
+        match loader {
+            ModLoader::Fabric => (self.fabric.clone(), Vec::new()),
+            ModLoader::NeoForge => (Vec::new(), self.neoforge.clone()),
+        }
     }
 }
 
@@ -130,57 +135,47 @@ pub fn file_for(loader: ModLoader) -> &'static str {
     }
 }
 
-fn edit_for(
-    loader: ModLoader,
-    text: Option<&str>,
-    remove: &[DependencyOverride],
-    add: &[DependencyOverride],
-) -> std::result::Result<Option<String>, FileError> {
-    match loader {
-        ModLoader::Fabric => fabric::edit(text, remove, add),
-        ModLoader::NeoForge => neoforge::edit(text, remove, add),
-    }
-}
-
 /// What [`sync`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncReport {
     /// Files that were written, relative to the game directory.
     pub written: Vec<&'static str>,
-    /// Overrides now in effect for the launching loader.
-    pub active: Vec<DependencyOverride>,
 }
 
-/// Make the override files in `game_dir` hold exactly `overrides` for
-/// `loader` (and nothing the launcher wrote earlier for any loader).
-/// `loader` is `None` for a game without a mod loader, which removes
-/// everything the launcher wrote.
-pub fn sync(
-    game_dir: &Path,
-    loader: Option<ModLoader>,
-    overrides: &Overrides,
-) -> Result<SyncReport> {
+/// Make the override files in `game_dir` hold exactly the entries of
+/// `plan` for `loader` (see [`plan()`]), and nothing else the launcher
+/// wrote earlier for any loader. `loader` is `None` for a game without a
+/// mod loader, which removes everything the launcher wrote.
+pub fn sync(game_dir: &Path, loader: Option<ModLoader>, plan: &Plan) -> Result<SyncReport> {
     let state_path = game_dir.join(STATE_FILE);
     let old = read_state(&state_path)?;
-    let mut new = State::default();
+    let new = match loader {
+        Some(l) => {
+            let (fabric, neoforge) = plan.for_loader(l);
+            Plan { fabric, neoforge }
+        }
+        None => Plan::default(),
+    };
     let mut report = SyncReport::default();
-    if let Some(l) = loader {
-        *new.for_loader_mut(l) = overrides.iter().cloned().collect();
-        report.active = new.for_loader(l).clone();
-    }
     if old.is_empty() && new.is_empty() {
         return Ok(report);
     }
 
     for l in ModLoader::ALL {
-        let (remove, add) = (old.for_loader(l), new.for_loader(l));
-        if remove.is_empty() && add.is_empty() {
-            continue;
-        }
         let rel = file_for(l);
         let path = game_dir.join(rel);
-        let text = read_text(game_dir, &path)?;
-        if let Some(out) = edit_for(l, text.as_deref(), remove, add)? {
+        let changed = match l {
+            ModLoader::Fabric if !(old.fabric.is_empty() && new.fabric.is_empty()) => {
+                let text = read_text(game_dir, &path)?;
+                fabric::edit(text.as_deref(), &old.fabric, &new.fabric)?
+            }
+            ModLoader::NeoForge if !(old.neoforge.is_empty() && new.neoforge.is_empty()) => {
+                let text = read_text(game_dir, &path)?;
+                neoforge::edit(text.as_deref(), &old.neoforge, &new.neoforge)?
+            }
+            _ => None,
+        };
+        if let Some(out) = changed {
             write_file(game_dir, &path, out.as_bytes())?;
             report.written.push(rel);
         }
@@ -193,24 +188,49 @@ pub fn sync(
             Err(e) => return Err(io_err(&state_path)(e)),
         }
     } else if new != old {
-        let bytes = serde_json::to_vec_pretty(&new).expect("state serializes");
+        let file = StateFile {
+            version: STATE_VERSION,
+            plan: new,
+        };
+        let bytes = serde_json::to_vec_pretty(&file).expect("state serializes");
         write_file(game_dir, &state_path, &bytes)?;
     }
     Ok(report)
 }
 
-/// The overrides the launcher last wrote in `game_dir`.
-pub fn read_written(game_dir: &Path) -> Result<State> {
+/// The entries the launcher last wrote in `game_dir`.
+pub fn read_written(game_dir: &Path) -> Result<Plan> {
     read_state(&game_dir.join(STATE_FILE))
 }
 
-fn read_state(path: &Path) -> Result<State> {
+fn read_state(path: &Path) -> Result<Plan> {
     let Some(text) = read_regular(path)? else {
-        return Ok(State::default());
+        return Ok(Plan::default());
     };
-    serde_json::from_str(&text).map_err(|source| SyncError::State {
+    let err = |source| SyncError::State {
         path: path.to_owned(),
         source,
+    };
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(err)?;
+    if value.get("version").is_some() {
+        let file: StateFile = serde_json::from_value(value).map_err(err)?;
+        return Ok(file.plan);
+    }
+    let legacy: LegacyState = serde_json::from_value(value).map_err(err)?;
+    let none = Declared::default();
+    let fabric = plan::plan(
+        ModLoader::Fabric,
+        &legacy.fabric.into_iter().collect(),
+        &none,
+    );
+    let neoforge = plan::plan(
+        ModLoader::NeoForge,
+        &legacy.neoforge.into_iter().collect(),
+        &none,
+    );
+    Ok(Plan {
+        fabric: fabric.fabric,
+        neoforge: neoforge.neoforge,
     })
 }
 
