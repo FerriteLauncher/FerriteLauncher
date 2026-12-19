@@ -2,6 +2,7 @@
 
 pub mod login;
 pub mod mods;
+pub mod packs;
 pub mod play;
 pub mod profile;
 pub mod session;

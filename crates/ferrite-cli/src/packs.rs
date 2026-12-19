@@ -14,6 +14,7 @@ use ferrite_launcher::{
 
 use crate::mods::{parse_channel, parse_source, split_source, truncate};
 use crate::progress;
+use ferrite_app::flows;
 
 #[derive(Subcommand)]
 pub enum PackAction {
@@ -208,18 +209,11 @@ pub fn run(cfg: LauncherConfig, kind: PackKind, action: PackAction) -> Result<()
             profile,
             source,
         } => {
-            let (profile, packs) = open(&launcher, profile.as_deref())?;
-            let file = match packs.remove(kind, &pack, source)? {
-                RemovedPack::Recorded(p) => {
-                    println!("Removed {} {}", p.title, p.version_number);
-                    p.file_name
-                }
-                RemovedPack::Local(l) => {
-                    println!("Removed {}", l.name);
-                    l.name
-                }
-            };
-            launcher.forget_pack(&profile, kind, &file)?;
+            let (profile, _) = open(&launcher, profile.as_deref())?;
+            match flows::packs::remove(&launcher, &profile, kind, &pack, source)? {
+                RemovedPack::Recorded(p) => println!("Removed {} {}", p.title, p.version_number),
+                RemovedPack::Local(l) => println!("Removed {}", l.name),
+            }
             Ok(())
         }
     };
@@ -408,7 +402,7 @@ fn add(
             any_version: common.any_version,
         };
         let plan = packs.plan_add(&request)?;
-        added.extend(apply(launcher, &profile, &packs, &plan, options.dry_run)?);
+        added.extend(apply(launcher, &profile, &plan, options.dry_run)?);
     }
     if kind == PackKind::Shader {
         shader_mod(launcher, &profile, options)?;
@@ -506,7 +500,6 @@ fn warn_shader_support(support: &ShaderSupport) {
 fn apply(
     launcher: &Launcher,
     profile: &Profile,
-    packs: &PackManager,
     plan: &PackPlan,
     dry_run: bool,
 ) -> Result<Vec<String>> {
@@ -531,27 +524,28 @@ fn apply(
         return Ok(files);
     }
     let printer = progress::Printer::new();
-    let installed = packs.apply(plan, &CancelToken::new(), &|p| printer.download("packs", p))?;
+    let installed = flows::packs::apply(launcher, profile, plan, &CancelToken::new(), &|p| {
+        printer.download("packs", p)
+    })?;
     printer.finish();
-    launcher.carry_pack_settings(profile, plan)?;
-    files.extend(installed.into_iter().map(|p| p.file_name));
+    files.extend(installed);
     Ok(files)
 }
 
 fn list(launcher: &Launcher, kind: PackKind, profile: Option<&str>, json: bool) -> Result<()> {
     let (profile, packs) = open(launcher, profile)?;
-    let manifest = packs.manifest()?;
-    let local = packs.local_packs(kind)?;
-    let on: Vec<String> = match kind {
-        PackKind::ResourcePack => launcher.enabled_resource_packs(&profile)?,
-        PackKind::Shader => {
-            let sel = launcher.shader_selection(&profile)?;
-            sel.pack.filter(|_| sel.enabled).into_iter().collect()
-        }
-    };
     if json {
+        let on: Vec<String> = match kind {
+            PackKind::ResourcePack => launcher.enabled_resource_packs(&profile)?,
+            PackKind::Shader => {
+                let sel = launcher.shader_selection(&profile)?;
+                sel.pack.filter(|_| sel.enabled).into_iter().collect()
+            }
+        };
+        let manifest = packs.manifest()?;
         let recorded: Vec<_> = manifest.of_kind(kind).collect();
-        let local: Vec<_> = local
+        let local: Vec<_> = packs
+            .local_packs(kind)?
             .iter()
             .map(|l| serde_json::json!({"name": l.name, "folder": l.is_dir}))
             .collect();
@@ -563,29 +557,35 @@ fn list(launcher: &Launcher, kind: PackKind, profile: Option<&str>, json: bool) 
         );
         return Ok(());
     }
+    let list = flows::packs::list(launcher, &profile, kind)?;
     println!(
         "{}s of {} (Minecraft {}):",
         capital(kind),
         profile.name,
-        packs.game_version()
+        list.game_version
     );
-    let is_on = |name: &str| on.iter().any(|o| o == name);
-    let mark = |name: &str| if is_on(name) { "on " } else { "   " };
-    let mut any = false;
-    for p in manifest.of_kind(kind) {
-        any = true;
+    for row in &list.rows {
+        let mark = if row.on { "on " } else { "   " };
+        let Some(p) = &row.installed else {
+            let what = if row.is_dir {
+                "folder"
+            } else {
+                "added by hand"
+            };
+            println!("  {mark} {:<28} {what}", truncate(&row.name, 28));
+            continue;
+        };
         let mut notes = Vec::new();
-        match &p.game_version {
-            Some(g) if g != packs.game_version() => {
-                notes.push(format!(
-                    "picked for {g}; run `ferrite {} update`",
-                    command(kind)
-                ));
-            }
-            None => notes.push("any Minecraft version".to_owned()),
-            _ => {}
+        if let Some(g) = &row.other_version {
+            notes.push(format!(
+                "picked for {g}; run `ferrite {} update`",
+                command(kind)
+            ));
         }
-        if !packs.dir(kind).join(&p.file_name).is_file() {
+        if row.any_version {
+            notes.push("any Minecraft version".to_owned());
+        }
+        if row.file_missing {
             notes.push("file missing; add it again".to_owned());
         }
         let notes = if notes.is_empty() {
@@ -594,34 +594,27 @@ fn list(launcher: &Launcher, kind: PackKind, profile: Option<&str>, json: bool) 
             format!("  ({})", notes.join(", "))
         };
         println!(
-            "  {} {:<28} {:<20} {:<10} {}{notes}",
-            mark(&p.file_name),
+            "  {mark} {:<28} {:<20} {:<10} {}{notes}",
             truncate(&p.title, 28),
             truncate(&p.version_number, 20),
             p.source.key(),
             p.file_name
         );
     }
-    for l in &local {
-        any = true;
-        let what = if l.is_dir { "folder" } else { "added by hand" };
-        println!("  {} {:<28} {what}", mark(&l.name), truncate(&l.name, 28));
-    }
-    if !any {
+    if list.rows.is_empty() {
         println!(
             "  none yet; find some with `ferrite {} search <text>`",
             command(kind)
         );
     }
-    if kind == PackKind::ResourcePack && !on.is_empty() {
-        println!("On, highest priority first: {}", on.join(", "));
+    if kind == PackKind::ResourcePack && !list.enabled.is_empty() {
+        println!("On, highest priority first: {}", list.enabled.join(", "));
     }
-    if kind == PackKind::Shader {
-        let support = launcher.shader_support(&profile)?;
+    if let Some(support) = &list.shader {
         if let Some(m) = support.shader_mod {
             println!("Shader mod: {}", m.name());
         }
-        warn_shader_support(&support);
+        warn_shader_support(support);
     }
     Ok(())
 }
@@ -634,21 +627,7 @@ fn update(
     check: bool,
 ) -> Result<()> {
     let (profile, packs) = open(launcher, profile)?;
-    let manifest = packs.manifest()?;
-    for name in names {
-        match manifest.find(kind, name, None).len() {
-            0 => bail!("no installed {kind} matches {name:?}"),
-            1 => {}
-            _ => bail!("{name:?} matches several installed {kind}s; use the project id"),
-        }
-    }
-    let mut result = packs.check_updates(Some(kind))?;
-    if !names.is_empty() {
-        result
-            .updates
-            .retain(|u| names.iter().any(|n| u.installed.matches(n)));
-        result.no_fit.retain(|p| names.iter().any(|n| p.matches(n)));
-    }
+    let (result, plan) = flows::packs::updates(&packs, kind, names)?;
     for p in &result.no_fit {
         eprintln!(
             "note: {} has no version for Minecraft {} yet; the one for {} stays",
@@ -657,12 +636,11 @@ fn update(
             p.game_version.as_deref().unwrap_or("?")
         );
     }
-    if result.updates.is_empty() {
+    let Some(plan) = plan else {
         println!("All {kind}s of {} are up to date.", profile.name);
         return Ok(());
-    }
-    let plan = packs.plan_update(&result.updates)?;
-    apply(launcher, &profile, &packs, &plan, check)?;
+    };
+    apply(launcher, &profile, &plan, check)?;
     if !check {
         println!(
             "{} {kind}(s) updated in {}.",
