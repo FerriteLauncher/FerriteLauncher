@@ -65,8 +65,8 @@ pub use ferrite_mods::{
     Update,
 };
 pub use ferrite_profile::{
-    DependencyOverride, GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, OverrideError,
-    Overrides, Profile, ProfileEdit, ProfileError, Resolution,
+    DependencyOverride, GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, OverrideChange,
+    OverrideError, OverrideMode, Overrides, Profile, ProfileEdit, ProfileError, Resolution,
 };
 
 mod mod_check;
@@ -820,7 +820,12 @@ mod tests {
         assert_eq!(config.sandbox, SandboxLevel::Strict);
         assert_eq!(config.mod_check, ModCheck::Strict);
         assert_eq!(config.extra_game_args, ["--fullscreen"]);
-        assert!(config.dependency_overrides.drops("create", "flywheel"));
+        assert!(
+            config
+                .dependency_overrides
+                .get("create", "flywheel")
+                .is_some()
+        );
         assert_eq!(
             profile_loader(&profile),
             Some((LoaderKind::NeoForge, Some("21.1.77".into())))

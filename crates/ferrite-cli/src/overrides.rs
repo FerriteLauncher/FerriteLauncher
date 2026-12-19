@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use ferrite_launcher::{DependencyOverride, Launcher, Profile, overrides_file_for};
+use ferrite_launcher::{DependencyOverride, Launcher, OverrideChange, Profile, overrides_file_for};
 
 #[derive(Subcommand)]
 pub enum OverrideAction {
@@ -82,10 +82,10 @@ pub fn run(launcher: &Launcher, action: OverrideAction) -> Result<()> {
         } => {
             let mut p = profile(launcher, key.as_deref())?;
             for o in parse(&overrides)? {
-                if p.add_override(o.clone())? {
-                    println!("Added {o}");
-                } else {
-                    println!("{o} is already there");
+                match p.add_override(o.clone())? {
+                    OverrideChange::Added => println!("Added {o}"),
+                    OverrideChange::Changed => println!("Changed {o}"),
+                    OverrideChange::Unchanged => println!("{o} is already there"),
                 }
             }
             launcher.profiles().save(&p)?;

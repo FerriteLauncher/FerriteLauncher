@@ -16,7 +16,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-pub use ferrite_dep_override::{DependencyOverride, OverrideError, Overrides};
+pub use ferrite_dep_override::{DependencyOverride, OverrideError, OverrideMode, Overrides};
 use ferrite_paths::Layout;
 pub use ferrite_sandbox::SandboxLevel;
 use serde::{Deserialize, Serialize};
@@ -410,21 +410,31 @@ impl Profile {
         self.dependency_overrides.iter().cloned().collect()
     }
 
-    /// Add an override. Returns `false` when it was already there.
-    pub fn add_override(&mut self, o: DependencyOverride) -> Result<bool, ProfileError> {
+    /// Add an override, or change the mode of the one for the same pair
+    /// of mods.
+    pub fn add_override(&mut self, o: DependencyOverride) -> Result<OverrideChange, ProfileError> {
         o.validate()?;
-        if self.dependency_overrides.contains(&o) {
-            return Ok(false);
+        if let Some(old) = self
+            .dependency_overrides
+            .iter_mut()
+            .find(|x| x.same_pair(&o))
+        {
+            if old.mode == o.mode {
+                return Ok(OverrideChange::Unchanged);
+            }
+            old.mode = o.mode;
+            return Ok(OverrideChange::Changed);
         }
         self.dependency_overrides.push(o);
         self.dependency_overrides.sort();
-        Ok(true)
+        Ok(OverrideChange::Added)
     }
 
-    /// Remove an override. Returns `false` when it was not there.
+    /// Remove the override for the pair of mods `o` names, whatever its
+    /// mode. Returns `false` when there was none.
     pub fn remove_override(&mut self, o: &DependencyOverride) -> bool {
         let before = self.dependency_overrides.len();
-        self.dependency_overrides.retain(|x| x != o);
+        self.dependency_overrides.retain(|x| !x.same_pair(o));
         self.dependency_overrides.len() != before
     }
 
@@ -468,6 +478,15 @@ impl Profile {
             }) => format!("{kind} (latest)"),
         }
     }
+}
+
+/// What [`Profile::add_override`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverrideChange {
+    Added,
+    /// The pair was there with another mode, which was replaced.
+    Changed,
+    Unchanged,
 }
 
 /// Check a display name.
@@ -862,24 +881,37 @@ mod tests {
                 .contains("dependency_overrides")
         );
         let o = DependencyOverride::new("sodium", "minecraft").unwrap();
-        assert!(p.add_override(o.clone()).unwrap());
-        assert!(!p.add_override(o.clone()).unwrap());
-        assert!(
+        assert_eq!(p.add_override(o.clone()).unwrap(), OverrideChange::Added);
+        assert_eq!(
+            p.add_override(o.clone()).unwrap(),
+            OverrideChange::Unchanged
+        );
+        assert_eq!(
             p.add_override(DependencyOverride::new("a", "fabric-api").unwrap())
-                .unwrap()
+                .unwrap(),
+            OverrideChange::Added
         );
         assert_eq!(p.dependency_overrides[0].mod_id, "a");
         let json = serde_json::to_string(&p).unwrap();
         assert!(json.contains(r#""dependency_overrides":[{"mod":"a","dependency":"fabric-api"}"#));
         let back: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, p);
-        assert!(p.overrides().drops("sodium", "minecraft"));
+        assert!(p.overrides().get("sodium", "minecraft").is_some());
+        let any =
+            DependencyOverride::with_mode("sodium", "minecraft", OverrideMode::AnyVersion).unwrap();
+        assert_eq!(
+            p.add_override(any.clone()).unwrap(),
+            OverrideChange::Changed
+        );
+        assert_eq!(p.dependency_overrides.len(), 2);
+        assert!(p.dependency_overrides.contains(&any));
         assert!(p.remove_override(&o));
         assert!(!p.remove_override(&o));
 
         p.dependency_overrides.push(DependencyOverride {
             mod_id: "Bad".into(),
             dependency: "x".into(),
+            mode: OverrideMode::Remove,
         });
         assert!(matches!(
             p.validate(),
