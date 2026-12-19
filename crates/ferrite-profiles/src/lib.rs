@@ -82,6 +82,8 @@ pub struct Deleted {
     pub profile: Profile,
     /// The game directory, if it was deleted too.
     pub game_dir: Option<PathBuf>,
+    /// The git history of the game directory, if it was deleted too.
+    pub repo: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -231,7 +233,9 @@ impl ProfileStore {
     /// Delete the profile `key`. With `delete_game_dir`, its game
     /// directory is removed too, but only when the profile has a
     /// directory of its own (`instances/<id>`); shared and custom
-    /// directories are never deleted.
+    /// directories are never deleted. The git history of the game
+    /// directory (`repos/<id>.git`) goes with it: it is deleted only
+    /// when the game directory is.
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
         let profile = self.find(key)?;
         let was_selected = self.read_state()?.selected.as_deref() == Some(profile.id.as_str());
@@ -256,9 +260,25 @@ impl ProfileStore {
                 }
             }
         }
+        let mut repo = None;
+        if delete_game_dir && profile.game_dir.is_owned() {
+            let dir = self.layout.profile_repo(&profile.id);
+            match fs::remove_dir_all(&dir) {
+                Ok(()) => repo = Some(dir),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(ProfilesError::GameDir {
+                        id: profile.id,
+                        path: dir,
+                        source,
+                    });
+                }
+            }
+        }
         Ok(Deleted {
             profile,
             game_dir: removed,
+            repo,
         })
     }
 
@@ -307,7 +327,9 @@ impl ProfileStore {
     /// directory uses, so a new profile never adopts old game files.
     fn free_id(&self, name: &str) -> String {
         ferrite_profile::unique_id(name, |id| {
-            self.layout.profile_file(id).exists() || self.layout.instance_dir(id).exists()
+            self.layout.profile_file(id).exists()
+                || self.layout.instance_dir(id).exists()
+                || self.layout.profile_repo(id).exists()
         })
     }
 }
@@ -486,9 +508,22 @@ mod tests {
 
         let b_dir = b.game_dir_path(s.layout());
         fs::create_dir_all(&b_dir).unwrap();
+        let b_repo = s.layout().profile_repo(&b.id);
+        fs::create_dir_all(&b_repo).unwrap();
         let gone = s.delete(&b.id, true).unwrap();
         assert_eq!(gone.game_dir, Some(b_dir.clone()));
+        assert_eq!(gone.repo, Some(b_repo.clone()));
         assert!(!b_dir.exists());
+        assert!(!b_repo.exists());
+
+        // A kept repository also keeps its id from being reused.
+        let c = s.create("C", "1.21", &ProfileEdit::default()).unwrap();
+        fs::create_dir_all(s.layout().profile_repo(&c.id)).unwrap();
+        assert_eq!(s.delete("C", false).unwrap().repo, None);
+        assert_eq!(
+            s.create("C", "1.21", &ProfileEdit::default()).unwrap().id,
+            "c-2"
+        );
         assert!(matches!(s.get(&b.id), Err(ProfilesError::NotFound(_))));
     }
 
