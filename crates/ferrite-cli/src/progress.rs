@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use ferrite_download::Progress;
 use ferrite_install::{InstallEvent, Stage};
-use ferrite_launcher::LaunchEvent;
+use ferrite_launcher::{HistoryEvent, LaunchEvent};
 use ferrite_loader_installer::LoaderInstallEvent;
 use ferrite_loaders::LoaderEvent;
 use ferrite_processors::ProcessorEvent;
@@ -46,6 +46,16 @@ impl Printer {
             LaunchEvent::DependencyOverrides(list) => {
                 self.end_line();
                 eprintln!("Dependency overrides: {}", list.join(", "));
+            }
+            LaunchEvent::History(e) => {
+                self.end_line();
+                match e {
+                    HistoryEvent::Committed(c) => {
+                        eprintln!("History: committed {} {:?}", c.short_hash(), c.subject)
+                    }
+                    HistoryEvent::Unchanged => eprintln!("History: nothing changed"),
+                    HistoryEvent::Pushed(remote) => eprintln!("History: pushed to {remote}"),
+                }
             }
             LaunchEvent::Warning(w) => {
                 self.end_line();

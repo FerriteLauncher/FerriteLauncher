@@ -23,9 +23,14 @@
 //! sandbox of `ferrite-sandbox` / `ferrite-confine`: [`Launcher::command`]
 //! builds the policy from the files of the launch and fails when the OS
 //! cannot enforce it, so a sandboxed profile never starts unprotected.
+//!
+//! A profile with a git setting has its game directory committed by
+//! [`Launcher::launch`] right before the game starts and by
+//! [`Launcher::after_exit`] once it has exited (see the `history` module
+//! and [`Launcher::enable_history`]).
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ferrite_accounts::{Account, Accounts, AccountsError};
 use ferrite_auth::{AuthError, MicrosoftAuth, OfflineError, Session};
@@ -49,6 +54,7 @@ use ferrite_sandbox::{GameFiles, Host};
 pub use ferrite_confine::{
     Sandbox, SandboxError, Support as SandboxSupport, support as sandbox_support,
 };
+pub use ferrite_git::{CommitInfo, DEFAULT_GITIGNORE, Git, GitError, Repo, redact_url};
 pub use ferrite_install::Stage;
 pub use ferrite_loader_overrides::{
     STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
@@ -66,14 +72,16 @@ pub use ferrite_mods::{
     Update,
 };
 pub use ferrite_profile::{
-    DependencyOverride, GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, OverrideError,
-    Overrides, Profile, ProfileEdit, ProfileError, Resolution,
+    DEFAULT_GIT_REMOTE, DependencyOverride, GameDir, GitSetting, JavaSetting, LoaderSetting,
+    ModCheck, ModLoader, OverrideError, Overrides, Profile, ProfileEdit, ProfileError, Resolution,
 };
 
+mod history;
 mod mod_check;
 mod overrides;
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 pub use ferrite_sandbox::SandboxLevel;
+pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
 
 pub const LAUNCHER_NAME: &str = "ferrite";
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -146,6 +154,11 @@ pub struct LauncherConfig {
     /// Mod relations the loader is told to ignore
     /// ([`Launcher::apply_dependency_overrides`]).
     pub dependency_overrides: Overrides,
+    /// The git program used for profile histories.
+    pub git: Git,
+    /// The profile whose game directory is committed before the launch
+    /// and after the game exits; `None` for no git history.
+    pub history: Option<Profile>,
 }
 
 impl LauncherConfig {
@@ -169,11 +182,14 @@ impl LauncherConfig {
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
+            git: Git::default(),
+            history: None,
         }
     }
 
     /// Take over the launch settings of `profile`: game directory, Java,
-    /// memory, window size, extra arguments and sandbox level. Settings that are not
+    /// memory, window size, extra arguments, sandbox level, mods check,
+    /// dependency overrides and git history. Settings that are not
     /// part of a profile (endpoints, Quick Play, demo mode) stay as they
     /// are.
     pub fn apply_profile(&mut self, profile: &Profile) {
@@ -195,6 +211,7 @@ impl LauncherConfig {
         self.sandbox = profile.sandbox;
         self.mod_check = profile.mod_check;
         self.dependency_overrides = profile.overrides();
+        self.history = profile.git.is_some().then(|| profile.clone());
     }
 }
 
@@ -223,6 +240,8 @@ pub enum LaunchEvent {
     Launching(Vec<String>),
     /// Dependency overrides written for this launch (`mod:dependency`).
     DependencyOverrides(Vec<String>),
+    /// Git history of the profile's game directory.
+    History(HistoryEvent),
     Warning(String),
 }
 
@@ -272,6 +291,16 @@ pub enum LauncherError {
     Overrides(#[from] ferrite_loader_overrides::SyncError),
     #[error("the mods check found {}; the game was not started", .0.summary())]
     ModCheckFailed(Box<ModCheckReport>),
+    #[error("git history")]
+    Git(#[from] GitError),
+    #[error("git remote {0:?} has no URL; give one with --remote")]
+    NoGitRemote(String),
+    #[error("could not write the profile's settings to {path}")]
+    Snapshot {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("cancelled")]
     Cancelled,
 }
@@ -295,6 +324,8 @@ pub struct Launcher {
     client: Client,
     layout: Layout,
     env: Environment,
+    /// The push started before the current game, if any.
+    pending_push: Mutex<Option<history::PendingPush>>,
 }
 
 impl Launcher {
@@ -312,6 +343,7 @@ impl Launcher {
             client,
             layout,
             env: Environment::current(),
+            pending_push: Mutex::new(None),
         }
     }
 
@@ -598,7 +630,9 @@ impl Launcher {
         Ok(Some(ferrite_confine::prepare(&policy)?))
     }
 
-    /// Start the game, after writing the dependency overrides.
+    /// Start the game, after writing the dependency overrides and
+    /// committing the profile's game directory (when it has git history).
+    /// Call [`Launcher::after_exit`] once the game has exited.
     pub fn launch(
         &self,
         prepared: &Prepared,
@@ -608,6 +642,7 @@ impl Launcher {
     ) -> Result<GameProcess, LauncherError> {
         let command = self.command(prepared, session)?;
         self.apply_dependency_overrides(prepared, on_event)?;
+        self.history_before_launch(on_event);
         let isolation = match &command.sandbox {
             Some(sandbox) => {
                 on_event(LaunchEvent::Sandboxed(sandbox.summary()));

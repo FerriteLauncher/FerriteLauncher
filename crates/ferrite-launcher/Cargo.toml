@@ -31,6 +31,8 @@ ferrite-mod-check.workspace = true
 ferrite-loader-overrides.workspace = true
 ferrite-modrinth.workspace = true
 ferrite-curseforge.workspace = true
+ferrite-git.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
