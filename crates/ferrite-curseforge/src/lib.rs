@@ -1,4 +1,5 @@
-//! CurseForge as a [`ModProvider`], through the CurseForge Core API
+//! CurseForge as a [`ModProvider`] and a [`PackProvider`] (resource packs
+//! and shaders), through the CurseForge Core API
 //! (<https://docs.curseforge.com/rest-api/>).
 //!
 //! Every request needs an API key in the `x-api-key` header. Keys are
@@ -15,6 +16,7 @@ use ferrite_mod::{
     ProviderError, SearchPage, SearchQuery, Target,
 };
 use ferrite_net::{Body, Client, Request};
+use ferrite_pack::{PackKind, PackProvider, PackQuery};
 use ferrite_url::UrlBuilder;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -173,6 +175,134 @@ impl CurseForge {
             .into_iter()
             .find(|m| m.slug.eq_ignore_ascii_case(slug))
             .ok_or_else(|| ProviderError::NotFound(format!("CurseForge mod {slug:?}")))
+    }
+}
+
+impl CurseForge {
+    /// The available files of a project, filtered on the server by
+    /// Minecraft version and loader when given, up to [`MAX_FILES`].
+    fn available_files(
+        &self,
+        project_id: &str,
+        game_version: Option<&str>,
+        loader: Option<u32>,
+        what: &str,
+    ) -> Result<Vec<ModVersion>, ProviderError> {
+        let mut out = Vec::new();
+        let mut index = 0;
+        loop {
+            let mut url = self.url(&["v1", "mods", project_id, "files"]);
+            if let Some(game) = game_version {
+                url = url.query("gameVersion", game);
+            }
+            if let Some(loader) = loader {
+                url = url.query("modLoaderType", loader.to_string());
+            }
+            let url = url
+                .query("index", index.to_string())
+                .query("pageSize", MAX_PAGE_SIZE.to_string())
+                .build();
+            let raw: Paged<RawFile> =
+                self.get(url, &format!("CurseForge files of {what} {project_id}"))?;
+            let count = raw.data.len() as u32;
+            out.extend(
+                raw.data
+                    .into_iter()
+                    .filter(|f| f.is_available != Some(false))
+                    .map(convert),
+            );
+            index += count;
+            let total = raw.pagination.and_then(|p| p.total_count).unwrap_or(0);
+            if count == 0 || u64::from(index) >= total || index >= MAX_FILES {
+                break;
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// CurseForge's class id for a pack kind.
+pub fn pack_class_id(kind: PackKind) -> u32 {
+    match kind {
+        PackKind::ResourcePack => RESOURCE_PACKS_CLASS_ID,
+        PackKind::Shader => SHADERS_CLASS_ID,
+    }
+}
+
+impl PackProvider for CurseForge {
+    fn source(&self) -> ModSource {
+        ModSource::CurseForge
+    }
+
+    fn search_packs(&self, query: &PackQuery) -> Result<SearchPage, ProviderError> {
+        let index = query.offset.min(MAX_RESULT_WINDOW - 1);
+        let size = query
+            .limit
+            .clamp(1, MAX_PAGE_SIZE)
+            .min(MAX_RESULT_WINDOW - index);
+        let mut url = self
+            .class_search_url(pack_class_id(query.kind))
+            .query("searchFilter", &query.text);
+        if let Some(game) = &query.game_version {
+            url = url.query("gameVersion", game);
+        }
+        let url = url
+            // 2 = popularity.
+            .query("sortField", "2")
+            .query("sortOrder", "desc")
+            .query("index", index.to_string())
+            .query("pageSize", size.to_string())
+            .build();
+        let raw: Paged<RawMod> = self.get(url, &format!("CurseForge {} search", query.kind))?;
+        Ok(SearchPage {
+            total: raw.pagination.and_then(|p| p.total_count),
+            hits: raw.data.into_iter().map(project).collect(),
+        })
+    }
+
+    fn pack_project(&self, kind: PackKind, id_or_slug: &str) -> Result<Project, ProviderError> {
+        let class = pack_class_id(kind);
+        let raw = if numeric_id(id_or_slug, kind.key()).is_ok() {
+            self.mod_by_id(id_or_slug)?
+        } else {
+            self.by_slug(id_or_slug, class)?
+        };
+        if raw.class_id.is_some_and(|c| c != class) {
+            return Err(ProviderError::NotFound(format!(
+                "CurseForge {kind} {id_or_slug:?} (the project is not a {kind})"
+            )));
+        }
+        Ok(project(raw))
+    }
+
+    fn pack_versions(
+        &self,
+        kind: PackKind,
+        project_id: &str,
+        game_version: Option<&str>,
+    ) -> Result<Vec<ModVersion>, ProviderError> {
+        numeric_id(project_id, kind.key())?;
+        let files = self.available_files(project_id, game_version, None, kind.key())?;
+        Ok(files
+            .into_iter()
+            .map(|mut v| {
+                // Loader tags on CurseForge describe mods, not pack
+                // formats; they say nothing about whether a pack fits.
+                v.loaders.clear();
+                v
+            })
+            .filter(|v| kind.accepts(v, game_version))
+            .collect())
+    }
+
+    fn pack_version(
+        &self,
+        project_id: &str,
+        version_id: &str,
+    ) -> Result<ModVersion, ProviderError> {
+        let mut v = ModProvider::version(self, project_id, version_id)?;
+        v.loaders.clear();
+        Ok(v)
     }
 }
 
@@ -393,33 +523,13 @@ impl ModProvider for CurseForge {
         target: &Target,
     ) -> Result<Vec<ModVersion>, ProviderError> {
         numeric_id(project_id, "mod")?;
-        let mut out = Vec::new();
-        let mut index = 0;
-        loop {
-            let url = self
-                .url(&["v1", "mods", project_id, "files"])
-                .query("gameVersion", &target.game_version)
-                .query("modLoaderType", loader_type(target.loader).to_string())
-                .query("index", index.to_string())
-                .query("pageSize", MAX_PAGE_SIZE.to_string())
-                .build();
-            let raw: Paged<RawFile> =
-                self.get(url, &format!("CurseForge files of mod {project_id}"))?;
-            let count = raw.data.len() as u32;
-            out.extend(
-                raw.data
-                    .into_iter()
-                    .filter(|f| f.is_available != Some(false))
-                    .map(convert)
-                    .filter(|v| v.supports(target)),
-            );
-            index += count;
-            let total = raw.pagination.and_then(|p| p.total_count).unwrap_or(0);
-            if count == 0 || u64::from(index) >= total || index >= MAX_FILES {
-                break;
-            }
-        }
-        Ok(out)
+        let files = self.available_files(
+            project_id,
+            Some(&target.game_version),
+            Some(loader_type(target.loader)),
+            "mod",
+        )?;
+        Ok(files.into_iter().filter(|v| v.supports(target)).collect())
     }
 
     fn version(&self, project_id: &str, version_id: &str) -> Result<ModVersion, ProviderError> {
@@ -594,6 +704,63 @@ mod tests {
         assert_eq!(page.hits[0].author.as_deref(), Some("alice"));
         let req = &t.requests()[0];
         assert!(req.headers.contains(&("x-api-key".into(), "secret".into())));
+    }
+
+    #[test]
+    fn packs_by_class() {
+        let (t, c) = provider(Some("k"));
+        let url = format!(
+            "{API}/v1/mods/search?gameId=432&classId=6552&searchFilter=bsl&gameVersion=1.21.1\
+             &sortField=2&sortOrder=desc&index=0&pageSize=20"
+        );
+        let mut shader = mod_json(30, "bsl");
+        shader["classId"] = json!(6552);
+        t.route(
+            &url,
+            200,
+            json!({"data": [shader.clone()], "pagination": {"totalCount": 1}}).to_string(),
+        );
+        let q = PackQuery::new(PackKind::Shader, "bsl", Some("1.21.1".into()));
+        assert_eq!(c.search_packs(&q).unwrap().hits[0].id, "30");
+
+        t.route(
+            &format!("{API}/v1/mods/30"),
+            200,
+            json!({ "data": shader }).to_string(),
+        );
+        assert_eq!(c.pack_project(PackKind::Shader, "30").unwrap().id, "30");
+        assert!(matches!(
+            c.pack_project(PackKind::ResourcePack, "30"),
+            Err(ProviderError::NotFound(_))
+        ));
+
+        let files = format!("{API}/v1/mods/30/files?index=0&pageSize=50");
+        let mut f = file_json(5, 1, "2024-01-01", Some("https://edge/bsl.zip"));
+        f["modId"] = json!(30);
+        f["fileName"] = json!("BSL_v10.zip");
+        let mut old = file_json(6, 1, "2023-01-01", None);
+        old["gameVersions"] = json!(["1.20.1"]);
+        t.route(
+            &files,
+            200,
+            json!({"data": [f, old], "pagination": {"totalCount": 2}}).to_string(),
+        );
+        let any = c.pack_versions(PackKind::Shader, "30", None).unwrap();
+        assert_eq!(any.len(), 2);
+        assert!(any[0].loaders.is_empty(), "mod loader tags are dropped");
+        let files_121 = format!("{API}/v1/mods/30/files?gameVersion=1.21.1&index=0&pageSize=50");
+        t.route(
+            &files_121,
+            200,
+            json!({"data": [file_json(5, 1, "2024-01-01", None), {
+                "id": 6, "modId": 30, "displayName": "x", "fileName": "x.zip",
+                "gameVersions": ["1.20.1"]}], "pagination": {"totalCount": 2}})
+            .to_string(),
+        );
+        let fit = c
+            .pack_versions(PackKind::Shader, "30", Some("1.21.1"))
+            .unwrap();
+        assert_eq!(fit.len(), 1, "a file without the version is left out");
     }
 
     #[test]
