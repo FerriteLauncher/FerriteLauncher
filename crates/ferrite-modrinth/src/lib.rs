@@ -1,4 +1,5 @@
-//! Modrinth as a [`ModProvider`], through the public API v2
+//! Modrinth as a [`ModProvider`] and a [`PackProvider`] (resource packs
+//! and shaders), through the public API v2
 //! (<https://docs.modrinth.com/api/>).
 //!
 //! Only read endpoints are used, and none needs a token: search, project,
@@ -10,6 +11,7 @@ use ferrite_mod::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, Target,
 };
+use ferrite_pack::{PackKind, PackProvider, PackQuery};
 use std::collections::BTreeMap;
 
 use ferrite_net::{Body, Client, Request};
@@ -351,6 +353,113 @@ impl ModProvider for Modrinth {
     }
 }
 
+/// Modrinth's project type for a pack kind.
+fn project_type(kind: PackKind) -> &'static str {
+    match kind {
+        PackKind::ResourcePack => "resourcepack",
+        PackKind::Shader => "shader",
+    }
+}
+
+impl PackProvider for Modrinth {
+    fn source(&self) -> ModSource {
+        ModSource::Modrinth
+    }
+
+    fn search_packs(&self, query: &PackQuery) -> Result<SearchPage, ProviderError> {
+        let kind = project_type(query.kind);
+        // Facets: an outer list is AND, an inner list is OR. Loaders are
+        // also categories; resource packs all share one, so only shaders
+        // are narrowed to the formats Iris loads.
+        let mut facets = vec![vec![format!("project_type:{kind}")]];
+        if query.kind == PackKind::Shader {
+            facets.push(
+                query
+                    .kind
+                    .loaders()
+                    .iter()
+                    .map(|l| format!("categories:{l}"))
+                    .collect(),
+            );
+        }
+        if let Some(game) = &query.game_version {
+            facets.push(vec![format!("versions:{game}")]);
+        }
+        let url = self
+            .url(&["search"])
+            .query("query", &query.text)
+            .query(
+                "facets",
+                serde_json::to_string(&facets).expect("strings serialize"),
+            )
+            .query("index", "relevance")
+            .query("limit", query.limit.clamp(1, MAX_LIMIT).to_string())
+            .query("offset", query.offset.to_string())
+            .build();
+        let raw: RawSearch = self.get(url, &format!("Modrinth {} search", query.kind))?;
+        Ok(SearchPage {
+            total: raw.total_hits,
+            hits: raw
+                .hits
+                .into_iter()
+                .map(|h| Project {
+                    source: ModSource::Modrinth,
+                    page_url: Some(format!(
+                        "{SITE_URL}/{kind}/{}",
+                        ferrite_url::encode_component(&h.slug)
+                    )),
+                    id: h.project_id,
+                    slug: Some(h.slug),
+                    title: h.title,
+                    summary: h.description,
+                    author: h.author,
+                    downloads: h.downloads,
+                })
+                .collect(),
+        })
+    }
+
+    fn pack_project(&self, kind: PackKind, id_or_slug: &str) -> Result<Project, ProviderError> {
+        let raw = self.raw_project(id_or_slug)?;
+        let wanted = project_type(kind);
+        if raw.project_type.as_deref().is_some_and(|t| t != wanted) {
+            return Err(ProviderError::NotFound(format!(
+                "Modrinth {kind} {id_or_slug:?} (it is a {})",
+                raw.project_type.unwrap_or_default()
+            )));
+        }
+        Ok(project_from(raw, wanted))
+    }
+
+    fn pack_versions(
+        &self,
+        kind: PackKind,
+        project_id: &str,
+        game_version: Option<&str>,
+    ) -> Result<Vec<ModVersion>, ProviderError> {
+        let mut url = self
+            .url(&["project", project_id, "version"])
+            .query("loaders", json_list(kind.loaders()));
+        if let Some(game) = game_version {
+            url = url.query("game_versions", json_list(&[game]));
+        }
+        let raw: Vec<RawVersion> =
+            self.get(url.build(), &format!("Modrinth versions of {project_id}"))?;
+        raw.into_iter()
+            .map(|v| self.convert(v))
+            .filter(|v| v.as_ref().map_or(true, |v| kind.accepts(v, game_version)))
+            .collect()
+    }
+
+    fn pack_version(
+        &self,
+        project_id: &str,
+        version_id: &str,
+    ) -> Result<ModVersion, ProviderError> {
+        ModProvider::version(self, project_id, version_id)
+    }
+}
+
 #[derive(Deserialize)]
 struct RawSearch {
     hits: Vec<RawHit>,
@@ -450,6 +559,7 @@ mod tests {
 
     use ferrite_mod::{ModLoader, pick_version};
     use ferrite_net::memory::MemoryTransport;
+    use ferrite_pack::{PackKind, PackQuery};
     use serde_json::json;
 
     use super::*;
@@ -635,6 +745,75 @@ mod tests {
             Err(ProviderError::BadResponse { .. })
         ));
         assert_eq!(m.version("OTHER", "v9").unwrap().channel, Channel::Release);
+    }
+
+    #[test]
+    fn searches_packs_by_kind() {
+        let (t, m) = provider();
+        let shader_url = format!(
+            "{API}/search?query=compl&facets={}&index=relevance&limit=20&offset=0",
+            ferrite_url::encode_component(
+                r#"[["project_type:shader"],["categories:iris","categories:optifine"],["versions:1.21.1"]]"#
+            )
+        );
+        t.route(
+            &shader_url,
+            200,
+            json!({"hits": [{"project_id": "HV", "slug": "complementary", "title": "Compl"}],
+                "total_hits": 1})
+            .to_string(),
+        );
+        let q = PackQuery::new(PackKind::Shader, "compl", Some("1.21.1".into()));
+        let page = m.search_packs(&q).unwrap();
+        assert_eq!(
+            page.hits[0].page_url.as_deref(),
+            Some("https://modrinth.com/shader/complementary")
+        );
+
+        let rp_url = format!(
+            "{API}/search?query=&facets={}&index=relevance&limit=20&offset=0",
+            ferrite_url::encode_component(r#"[["project_type:resourcepack"]]"#)
+        );
+        t.route(&rp_url, 200, json!({"hits": []}).to_string());
+        let q = PackQuery::new(PackKind::ResourcePack, "", None);
+        assert!(m.search_packs(&q).unwrap().hits.is_empty());
+    }
+
+    #[test]
+    fn pack_projects_and_versions() {
+        let (t, m) = provider();
+        t.route(
+            &format!("{API}/project/faithful"),
+            200,
+            json!({"id": "RP", "slug": "faithful", "title": "Faithful", "project_type": "resourcepack"})
+                .to_string(),
+        );
+        let p = m.pack_project(PackKind::ResourcePack, "faithful").unwrap();
+        assert_eq!(
+            p.page_url.as_deref(),
+            Some("https://modrinth.com/resourcepack/faithful")
+        );
+        assert!(matches!(
+            m.pack_project(PackKind::Shader, "faithful"),
+            Err(ProviderError::NotFound(_))
+        ));
+
+        let url = format!(
+            "{API}/project/SH/version?loaders={}&game_versions={}",
+            ferrite_url::encode_component(r#"["iris","optifine"]"#),
+            ferrite_url::encode_component(r#"["1.21.1"]"#)
+        );
+        let mut a = version_json("a", "SH", "release", "2024-01-01T00:00:00Z", json!([]));
+        a["loaders"] = json!(["iris", "optifine"]);
+        a["files"][1]["filename"] = json!("Shader_a.zip");
+        let mut b = version_json("b", "SH", "release", "2024-02-01T00:00:00Z", json!([]));
+        b["loaders"] = json!(["canvas"]);
+        t.route(&url, 200, json!([a, b]).to_string());
+        let versions = m
+            .pack_versions(PackKind::Shader, "SH", Some("1.21.1"))
+            .unwrap();
+        assert_eq!(versions.len(), 1, "the Canvas-only version does not fit");
+        assert_eq!(versions[0].file.file_name, "Shader_a.zip");
     }
 
     #[test]

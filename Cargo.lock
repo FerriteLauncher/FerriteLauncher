@@ -1105,6 +1105,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-mod",
  "ferrite-net",
+ "ferrite-pack",
  "ferrite-url",
  "serde",
  "serde_json",

@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-modrinth"
-description = "Modrinth API v2 client: search mods and list compatible versions."
+description = "Modrinth API v2 client: search mods, resource packs and shaders and list compatible versions."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-mod.workspace = true
+ferrite-pack.workspace = true
 ferrite-net.workspace = true
 ferrite-url.workspace = true
 serde.workspace = true
