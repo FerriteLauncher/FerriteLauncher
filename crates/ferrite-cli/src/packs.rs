@@ -393,7 +393,7 @@ fn add(
             let local = packs.add_local(kind, path)?;
             println!("Copied {} into {}", local.file_name, kind.folder());
             if let Some(w) = &local.warning {
-                eprintln!("warning: {} {w}", local.file_name);
+                eprintln!("warning: {}: {w}", local.file_name);
             }
             added.push(local.file_name);
             continue;

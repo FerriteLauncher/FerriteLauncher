@@ -170,11 +170,12 @@ impl CurseForge {
 
     fn by_slug(&self, slug: &str, class_id: u32) -> Result<RawMod, ProviderError> {
         let url = self.class_search_url(class_id).query("slug", slug).build();
-        let raw: Data<Vec<RawMod>> = self.get(url, &format!("CurseForge mod {slug:?}"))?;
+        let what = format!("CurseForge {} {slug:?}", class_name(class_id));
+        let raw: Data<Vec<RawMod>> = self.get(url, &what)?;
         raw.data
             .into_iter()
             .find(|m| m.slug.eq_ignore_ascii_case(slug))
-            .ok_or_else(|| ProviderError::NotFound(format!("CurseForge mod {slug:?}")))
+            .ok_or(ProviderError::NotFound(what))
     }
 }
 
@@ -303,6 +304,17 @@ impl PackProvider for CurseForge {
         let mut v = ModProvider::version(self, project_id, version_id)?;
         v.loaders.clear();
         Ok(v)
+    }
+}
+
+/// What a project of a class is called in messages.
+fn class_name(class_id: u32) -> &'static str {
+    match class_id {
+        MODS_CLASS_ID => "mod",
+        RESOURCE_PACKS_CLASS_ID => "resource pack",
+        SHADERS_CLASS_ID => "shader pack",
+        MODPACKS_CLASS_ID => "modpack",
+        _ => "project",
     }
 }
 

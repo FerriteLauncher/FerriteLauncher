@@ -1,5 +1,6 @@
 """Fake Modrinth (API v2) and CurseForge (Core API v1) servers for the
-end-to-end tests of `ferrite mod` and `ferrite modpack`.
+end-to-end tests of `ferrite mod`, `ferrite modpack`, `ferrite resourcepack`
+and `ferrite shader`.
 
 Usage: python3 -I fake_mod_api.py <port>
 
@@ -14,7 +15,7 @@ import json
 import sys
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 PORT = int(sys.argv[1])
 BASE = f"http://127.0.0.1:{PORT}"
@@ -42,7 +43,8 @@ def jar(name, body=None):
     return body
 
 
-def mr_version(vid, project, number, date, filename, loaders=("fabric",), deps=(), sha1=None, vtype="release", body=None):
+def mr_version(vid, project, number, date, filename, loaders=("fabric",), deps=(), sha1=None, vtype="release", body=None,
+               games=("1.21.1",)):
     data = jar(filename.replace("/", "_"), body)
     return {
         "id": vid,
@@ -50,11 +52,11 @@ def mr_version(vid, project, number, date, filename, loaders=("fabric",), deps=(
         "name": f"{project} {number}",
         "version_number": number,
         "version_type": vtype,
-        "game_versions": ["1.21.1"],
+        "game_versions": list(games),
         "loaders": list(loaders),
         "date_published": date,
         "files": [{
-            "url": f"{BASE}/files/{filename.replace('/', '_')}",
+            "url": f"{BASE}/files/{quote(filename.replace('/', '_'))}",
             "filename": filename,
             "primary": True,
             "size": len(data),
@@ -95,7 +97,7 @@ MR_VERSIONS = [
 ]
 
 
-def cf_file(fid, mod, name, deps=(), url=True, body=None):
+def cf_file(fid, mod, name, deps=(), url=True, body=None, games=("1.21.1", "Fabric", "Client")):
     data = jar(name, body)
     return {
         "id": fid, "gameId": 432, "modId": mod, "isAvailable": True,
@@ -104,7 +106,7 @@ def cf_file(fid, mod, name, deps=(), url=True, body=None):
                    {"value": hashlib.md5(data).hexdigest(), "algo": 2}],
         "fileDate": "2024-03-01T00:00:00Z", "fileLength": len(data),
         "downloadUrl": f"{BASE}/files/{name}" if url else None,
-        "gameVersions": ["1.21.1", "Fabric", "Client"],
+        "gameVersions": list(games),
         "dependencies": [{"modId": d, "relationType": 3} for d in deps],
     }
 
@@ -193,6 +195,45 @@ CF_MODS[500] = dict(cf_mod(500, "cf-pack", "CF Pack"), classId=4471)
 CF_FILES[500] = [dict(cf_file(5001, 500, "cf-pack-2.0.zip", body=CF_PACK), gameVersions=["1.21.1"])]
 
 
+def pack_zip(*names):
+    """A zip with these (empty) files: `pack.mcmeta` makes a resource pack,
+    `shaders/...` a shader pack."""
+    return zip_bytes({n: "{}" for n in names})
+
+
+# Resource packs and shaders. Pixel Pack has an older and a newer version
+# for 1.21.1 and one for 1.21.4 only; Sky Shader has an Iris version and a
+# newer Canvas-only one (not for Iris). Iris is the shader mod.
+MR_PROJECTS["R1"] = {"id": "R1", "slug": "pixel-pack", "title": "Pixel Pack", "description": "Textures",
+                     "downloads": 10, "project_type": "resourcepack"}
+MR_PROJECTS["S1"] = {"id": "S1", "slug": "sky-shader", "title": "Sky Shader", "description": "Shiny",
+                     "downloads": 20, "project_type": "shader"}
+MR_PROJECTS["IR"] = {"id": "IR", "slug": "iris", "title": "Iris Shaders", "description": "Shader mod",
+                     "downloads": 30, "project_type": "mod"}
+MR_VERSIONS += [
+    mr_version("r1", "R1", "1.0", "2024-01-01T00:00:00Z", "Pixel Pack 1.0.zip", loaders=("minecraft",),
+               body=pack_zip("pack.mcmeta")),
+    mr_version("r2", "R1", "2.0", "2024-02-01T00:00:00Z", "Pixel Pack 2.0.zip", loaders=("minecraft",),
+               body=pack_zip("pack.mcmeta", "assets/x")),
+    mr_version("r3", "R1", "3.0", "2024-03-01T00:00:00Z", "Pixel Pack 3.0.zip", loaders=("minecraft",),
+               body=pack_zip("pack.mcmeta", "assets/y"), games=("1.21.4",)),
+    mr_version("s1", "S1", "1.0", "2024-01-01T00:00:00Z", "Sky_v1.zip", loaders=("iris", "optifine"),
+               body=pack_zip("shaders/final.fsh")),
+    mr_version("s2", "S1", "2.0", "2024-06-01T00:00:00Z", "Sky_canvas.zip", loaders=("canvas",),
+               body=pack_zip("pipelines/x.json")),
+    mr_version("i1", "IR", "1.8.0", "2024-01-01T00:00:00Z", "iris-1.8.0.jar",
+               body=fabric_jar("iris", "1.8.0")),
+    # The resource pack of the Modrinth modpack below, so the import can
+    # record it.
+    mr_version("rp1", "R2", "1.0", "2024-01-01T00:00:00Z", "pack-rp.zip", loaders=("minecraft",),
+               body=b"resource pack"),
+]
+MR_PROJECTS["R2"] = {"id": "R2", "slug": "pack-rp", "title": "Pack RP", "description": "From a pack",
+                     "downloads": 1, "project_type": "resourcepack"}
+CF_MODS[600] = dict(cf_mod(600, "cf-rp", "CF Resource Pack"), classId=12)
+CF_FILES[600] = [cf_file(6001, 600, "cf-rp-1.0.zip", body=pack_zip("pack.mcmeta"), games=("1.21.1",))]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         sys.stderr.write("%s\n" % (args[0] % args[1:]))
@@ -251,14 +292,16 @@ class Handler(BaseHTTPRequestHandler):
         if p == ["search"]:
             facets = json.loads(q["facets"])
             flat = [f for group in facets for f in group]
-            loader = next(f.split(":", 1)[1] for f in flat if f.startswith("categories:"))
-            game = next(f.split(":", 1)[1] for f in flat if f.startswith("versions:"))
+            kind = next(f.split(":", 1)[1] for f in flat if f.startswith("project_type:"))
+            loaders = [f.split(":", 1)[1] for f in flat if f.startswith("categories:")]
+            game = next((f.split(":", 1)[1] for f in flat if f.startswith("versions:")), None)
             text = q.get("query", "").lower()
             hits = []
             for proj in MR_PROJECTS.values():
                 vs = [v for v in MR_VERSIONS if v["project_id"] == proj["id"]
-                      and loader in v["loaders"] and game in v["game_versions"]]
-                if vs and text in proj["title"].lower():
+                      and (not loaders or any(l in v["loaders"] for l in loaders))
+                      and (game is None or game in v["game_versions"])]
+                if proj["project_type"] == kind and vs and text in proj["title"].lower():
                     hits.append({"project_id": proj["id"], "slug": proj["slug"], "title": proj["title"],
                                  "description": proj["description"], "author": "dev",
                                  "downloads": proj["downloads"]})
@@ -273,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
                 loaders = json.loads(q.get("loaders", "[]"))
                 games = json.loads(q.get("game_versions", "[]"))
                 vs = [v for v in MR_VERSIONS if v["project_id"] == proj["id"]
-                      and all(l in v["loaders"] for l in loaders)
+                      and (not loaders or any(l in v["loaders"] for l in loaders))
                       and all(g in v["game_versions"] for g in games)]
                 return self.send(200, vs)
         if len(p) == 2 and p[0] == "version":
@@ -283,16 +326,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def curseforge(self, p, q):
         if p == ["mods", "search"]:
-            assert q["gameId"] == "432" and q["classId"] in ("6", "4471")
+            assert q["gameId"] == "432" and q["classId"] in ("6", "12", "4471", "6552")
             if "slug" in q:
                 data = [m for m in CF_MODS.values() if m["slug"] == q["slug"]
                         and str(m["classId"]) == q["classId"]]
                 return self.send(200, {"data": data, "pagination": {"totalCount": len(data)}})
-            loader = CF_LOADER[q["modLoaderType"]]
+            loader = CF_LOADER.get(q.get("modLoaderType", ""), "")
             text = q.get("searchFilter", "").lower()
             data = [m for mid, m in CF_MODS.items() if text in m["name"].lower()
-                    and any(q["gameVersion"] in f["gameVersions"]
-                            and loader in [g.lower() for g in f["gameVersions"]] for f in CF_FILES[mid])]
+                    and str(m["classId"]) == q["classId"]
+                    and any(("gameVersion" not in q or q["gameVersion"] in f["gameVersions"])
+                            and (not loader or loader in [g.lower() for g in f["gameVersions"]])
+                            for f in CF_FILES[mid])]
             return self.send(200, {"data": data, "pagination": {"index": 0, "pageSize": 50,
                                                                  "resultCount": len(data), "totalCount": len(data)}})
         if len(p) >= 2 and p[0] == "mods" and p[1].isdigit() and int(p[1]) in CF_MODS:
