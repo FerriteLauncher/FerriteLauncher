@@ -210,6 +210,14 @@ impl Installer {
         Ok(self.repository().resolve(id, None)?.json)
     }
 
+    /// The version `id` merged with its parents: from disk, or downloaded
+    /// (version metadata only) and kept.
+    pub fn version_json(&self, id: &str) -> Result<VersionJson, InstallError> {
+        let repo = self.repository();
+        let manifest = repo.manifest().ok().map(|(m, _)| m);
+        Ok(repo.resolve(id, manifest.as_ref())?.json)
+    }
+
     /// Versions with a JSON file on disk.
     pub fn installed_versions(&self) -> Vec<String> {
         self.repository().installed_ids()

@@ -82,10 +82,12 @@ mod history;
 mod libraries;
 mod mod_check;
 mod overrides;
+mod versions;
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 pub use ferrite_sandbox::SandboxLevel;
 pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
+pub use versions::VersionCheck;
 
 pub const LAUNCHER_NAME: &str = "ferrite";
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
