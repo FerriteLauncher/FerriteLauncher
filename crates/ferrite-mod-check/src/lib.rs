@@ -22,11 +22,16 @@
 //! for several mods of one jar is reported once. When a version or range
 //! cannot be compared, the result says so instead of guessing.
 //!
+//! Dependency overrides (see `ferrite-dep-override`) are applied the way
+//! the loaders apply them: a relation a mod declares on an overridden id
+//! is not checked, and the report says which overrides took effect.
+//!
 //! This crate does no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use ferrite_dep_override::{DependencyOverride, Overrides};
 use ferrite_mod_scan::{
     IndexedJar, ModIndex, ModLoader, Relation, RelationKind, ScanError, VersionRange, builtin_ids,
 };
@@ -339,6 +344,61 @@ pub struct CheckedJar {
     pub mods: Vec<CheckedMod>,
 }
 
+/// A relation that was not checked because of an override.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Dropped {
+    pub file: String,
+    #[serde(serialize_with = "relation_name")]
+    pub relation: RelationKind,
+    pub range: String,
+}
+
+/// What one dependency override did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OverrideUse {
+    #[serde(rename = "override")]
+    pub what: DependencyOverride,
+    /// The relations it dropped, in file order.
+    pub dropped: Vec<Dropped>,
+    /// Whether the mod it is for is installed (and loaded).
+    pub mod_installed: bool,
+    /// Whether the mod it names is installed, or provided by the game.
+    pub dependency_installed: bool,
+}
+
+impl OverrideUse {
+    /// A sentence about an override that does nothing or that the loader
+    /// complains about, or `None` when it works quietly.
+    pub fn note(&self, loader: ModLoader) -> Option<String> {
+        let o = &self.what;
+        if !self.mod_installed {
+            return Some(format!(
+                "{} is not installed, so the override {o} does nothing{}",
+                o.mod_id,
+                if loader == ModLoader::NeoForge {
+                    " (NeoForge warns about it at start)"
+                } else {
+                    ""
+                }
+            ));
+        }
+        if self.dropped.is_empty() {
+            return Some(format!(
+                "{} declares nothing about {}, so the override {o} does nothing",
+                o.mod_id, o.dependency
+            ));
+        }
+        if !self.dependency_installed && loader == ModLoader::NeoForge {
+            return Some(format!(
+                "{} is not installed; NeoForge warns at start that the override {o} names an \
+                 unknown mod, but loads {} without it",
+                o.dependency, o.mod_id
+            ));
+        }
+        None
+    }
+}
+
 /// The result of [`check`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
@@ -347,6 +407,9 @@ pub struct Report {
     pub jars: Vec<CheckedJar>,
     /// Ordered by file, then severity.
     pub problems: Vec<Problem>,
+    /// The dependency overrides and what each did, in override order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<OverrideUse>,
 }
 
 impl Report {
@@ -810,6 +873,17 @@ fn merge(problems: Vec<Problem>, index: &ModIndex) -> Vec<Problem> {
 /// Check the jars of `index` for `env`. `unreadable` are the jars that
 /// could not be read (as `ferrite_mod_scan::scan_dir` returns them).
 pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environment) -> Report {
+    check_with(index, unreadable, env, &Overrides::default())
+}
+
+/// [`check`], with relations dropped by `overrides` left out.
+pub fn check_with(
+    index: &ModIndex,
+    unreadable: &[(String, ScanError)],
+    env: &Environment,
+    overrides: &Overrides,
+) -> Report {
+    let mut dropped: BTreeMap<&DependencyOverride, Vec<Dropped>> = BTreeMap::new();
     let mut problems = Vec::new();
     let mut jars: Vec<CheckedJar> = Vec::new();
 
@@ -935,6 +1009,17 @@ pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environ
             if !checker.loads(j, &r.by) {
                 continue;
             }
+            if let Some(o) = overrides
+                .iter()
+                .find(|o| o.mod_id == r.by && o.dependency == r.id)
+            {
+                dropped.entry(o).or_default().push(Dropped {
+                    file: j.file.clone(),
+                    relation: r.kind,
+                    range: r.range.to_string(),
+                });
+                continue;
+            }
             if let Some(p) = checker.relation(&j.file, r) {
                 problems.push(p);
             }
@@ -957,10 +1042,28 @@ pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environ
             .then(a.mod_id.cmp(&b.mod_id))
     });
     let problems = merge(problems, index);
+    let overrides = overrides
+        .iter()
+        .map(|o| OverrideUse {
+            dropped: dropped.remove(o).unwrap_or_default(),
+            mod_installed: checker.jars.iter().any(|j| {
+                j.jar
+                    .mods
+                    .iter()
+                    .chain(&j.jar.bundled)
+                    .any(|m| m.id == o.mod_id)
+                    && checker.loads(j, &o.mod_id)
+            }),
+            dependency_installed: checker.is_builtin(&o.dependency)
+                || !checker.copies(&o.dependency).is_empty(),
+            what: o.clone(),
+        })
+        .collect();
     Report {
         environment: env.clone(),
         jars,
         problems,
+        overrides,
     }
 }
 

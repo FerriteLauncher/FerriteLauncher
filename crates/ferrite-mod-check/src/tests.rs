@@ -478,3 +478,93 @@ fn report_serializes() {
     assert_eq!(json["problems"][0]["mod_id"], "a");
     assert_eq!(json["environment"]["loader"], "fabric");
 }
+
+fn ov(m: &str, d: &str) -> DependencyOverride {
+    DependencyOverride::new(m, d).unwrap()
+}
+
+#[test]
+fn overrides_drop_relations_like_the_loader() {
+    let mut index = ModIndex::default();
+    index.insert(
+        "strict.jar",
+        jar(
+            vec![entry("strict", "1.0")],
+            vec![
+                rel(
+                    RelationKind::Required,
+                    "strict",
+                    "minecraft",
+                    fabric("1.21"),
+                ),
+                rel(RelationKind::Required, "strict", "missing-lib", fabric("*")),
+                rel(RelationKind::Breaks, "strict", "other", fabric("*")),
+            ],
+        ),
+    );
+    index.insert("other.jar", jar(vec![entry("other", "2.0")], vec![]));
+
+    let plain = check(&index, &[], &fabric_env());
+    assert_eq!(plain.count(Severity::Error), 3, "{:?}", kinds(&plain));
+    assert!(plain.overrides.is_empty());
+
+    let overrides = Overrides::new([
+        ov("strict", "minecraft"),
+        ov("strict", "missing-lib"),
+        ov("strict", "other"),
+        ov("other", "nothing"),
+        ov("absent", "x"),
+    ]);
+    let report = check_with(&index, &[], &fabric_env(), &overrides);
+    assert!(report.problems.is_empty(), "{:?}", kinds(&report));
+
+    let uses: Vec<_> = report
+        .overrides
+        .iter()
+        .map(|u| {
+            (
+                u.what.to_string(),
+                u.dropped.len(),
+                u.mod_installed,
+                u.dependency_installed,
+            )
+        })
+        .collect();
+    assert_eq!(
+        uses,
+        [
+            ("absent:x".to_owned(), 0, false, false),
+            ("other:nothing".to_owned(), 0, true, false),
+            ("strict:minecraft".to_owned(), 1, true, true),
+            ("strict:missing-lib".to_owned(), 1, true, false),
+            ("strict:other".to_owned(), 1, true, true),
+        ]
+    );
+    assert_eq!(report.overrides[2].dropped[0].file, "strict.jar");
+
+    let notes: Vec<_> = report
+        .overrides
+        .iter()
+        .map(|u| u.note(ModLoader::NeoForge))
+        .collect();
+    assert!(
+        notes[0]
+            .as_deref()
+            .unwrap()
+            .contains("absent is not installed")
+    );
+    assert!(
+        notes[1]
+            .as_deref()
+            .unwrap()
+            .contains("declares nothing about nothing")
+    );
+    assert_eq!(notes[2], None);
+    assert!(
+        notes[3]
+            .as_deref()
+            .unwrap()
+            .contains("NeoForge warns at start")
+    );
+    assert_eq!(report.overrides[3].note(ModLoader::Fabric), None);
+}
