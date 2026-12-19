@@ -303,7 +303,9 @@ target/release/ferrite profile launch "Modded 1.21" --skip-mod-check # this laun
 - `warn`: everything is printed and the game starts anyway.
 - `off`: no check.
 
-`--skip-mod-check` turns the check off for one launch.
+`--skip-mod-check` turns the check off for one launch. Reading the jars
+takes well under a second for a typical folder (0.16 s with a debug
+build for four mods, including Fabric API's 50 bundled modules).
 
 Some mods declare stricter requirements than they need (a Minecraft range
 that leaves out a release they work on, a mod that is only needed for one
@@ -313,22 +315,41 @@ mod's jar:
 
 ```sh
 target/release/ferrite mod override add create:flywheel          # <mod>:<dependency>, several allowed
-target/release/ferrite mod override add sodium:minecraft --profile "Modded 1.21"
+target/release/ferrite mod override add sodium:minecraft --mode any-version --profile "Modded 1.21"
 target/release/ferrite mod override list
 target/release/ferrite mod override remove create:flywheel
 ```
 
-An override drops every relation the mod declares on the other id:
-required, recommended, optional, incompatible and discouraged. Overrides
-are saved in the profile. Right before each launch the launcher writes
-them into the loader's own override file in the game directory, which
-both loaders support for exactly this purpose:
+Each override has a mode (adding a pair again with another `--mode`
+changes it):
 
-- Fabric Loader (0.12.12 and later): `config/fabric_loader_dependencies.json`,
-  as `"-depends": {"<dependency>": "*"}` and the same for the other kinds.
+- `remove` (default): every relation the mod declares on the other id is
+  dropped: required, recommended, optional, incompatible and discouraged,
+  and with them the load order the mod asked for.
+- `any-version`: the mod keeps needing (or recommending, or optionally
+  using) the other mod and keeps its load order, but any version is
+  accepted. Incompatible and discouraged entries on that id are dropped,
+  since "incompatible with any version" would rule the mod out.
+
+Overrides are saved in the profile. Right before each launch the launcher
+writes them into the loader's own override file in the game directory,
+which both loaders support for exactly this purpose:
+
+- Fabric Loader (0.12.12 and later): `config/fabric_loader_dependencies.json`.
+  `remove` writes `"-depends": {"<dependency>": "*"}` and the same for the
+  other kinds. `any-version` writes `-<kind>` and `+<kind>` with `*` for
+  each kind the mod declares on that id (so an optional mod does not
+  become required), plus `-breaks` and `-conflicts`.
 - NeoForge (FancyModLoader 4 and later, that is NeoForge for Minecraft
   1.21.1 and later): `dependencyOverrides.<mod> = ["-<dependency>"]` in
-  `config/fml.toml`.
+  `config/fml.toml`. For `any-version`, the load order the mod declares is
+  written back: `AFTER` as `"+<dependency>"` in the mod's list, `BEFORE`
+  as `<dependency> = ["+<mod>"]`. FancyModLoader cannot keep a requirement
+  while ignoring its range, so on NeoForge `any-version` keeps the load
+  order but no longer requires the other mod to be present.
+
+For `any-version` the launcher reads the jars in `mods/` at launch to see
+what the mod declares.
 
 The jars in `mods/` stay as they were downloaded. Entries written by hand
 in those files are kept; what the launcher wrote is recorded in
@@ -338,9 +359,7 @@ or when another profile (or a vanilla launch) uses the same game directory.
 The launch prints `Dependency overrides: ...`, and warns when the installed
 loader is too old to read the file. The mods check (on demand and before a
 launch) applies the same overrides and lists what each one dropped, and
-which ones do nothing. Reading the jars
-takes well under a second for a typical folder (0.16 s with a debug
-build for four mods, including Fabric API's 50 bundled modules).
+which ones do nothing.
 
 CurseForge needs an API key. CurseForge gives keys to applications
 through its developer console (<https://console.curseforge.com/>), and
@@ -409,7 +428,10 @@ and that a missing recommended mod only warns. Then a jar that requires a
 mod that is not installed stops the launch, `ferrite mod override add`
 lets it start, the override file has `version` as its first key, the jar
 is unchanged, and removing the override takes the entry out again at the
-next launch.
+next launch. Last, a jar whose range on an installed mod is too new stops
+the launch, an `any-version` override lets it start with `-depends` and
+`+depends` written, and removing the other mod stops the launch again,
+because the requirement itself is kept.
 
 ## Limitations
 
@@ -883,7 +905,6 @@ What was verified:
   `DependencyOverrides` (present since 0.12.12) and FancyModLoader's
   `FMLConfig` and `ModSorter` (read from the 1.0.1, 2.0.17, 3.0.45, 4.0.45
   and 13.0.2 jars: only 4 and later have `dependencyOverrides`).
-
 - The real loaders' own readers, run on files the launcher wrote
   (December 2026). Fabric Loader 0.16.14's `DependencyOverrides` with its
   metadata parser: a mod with `depends` on `fabricloader >=99`,
@@ -894,6 +915,11 @@ What was verified:
   also had settings of the user, rewrites the file as it does on every
   start, and the launcher then edits that rewritten file and removes its
   entries again, which FancyModLoader reads as no overrides.
+- `any-version` with the same loaders: Fabric Loader keeps `depends lib
+  *` and `suggests opt *` (from `>=99` and `<0.1`), drops `breaks lib`
+  and removes `fabricloader`. FancyModLoader reads `create = ["-flywheel",
+  "-jei", "-minecraft", "+flywheel"]` and `jei = ["+create"]` as three
+  removals and two load-after entries.
 
 Not verified: a game started with overrides by a real Fabric Loader or
 NeoForge (the loading step that uses them, `ModSorter` on NeoForge, was
@@ -902,10 +928,12 @@ files.
 
 Functional limits:
 
-- **Only dropping is offered.** Both loaders can also add relations
-  (Fabric `+depends`, NeoForge `"+dep"` for load order) and Fabric can
-  replace a whole kind; the launcher writes only removals. A version range
-  cannot be widened; the whole relation goes.
+- **A range can only be dropped or opened to any version.** A wider but
+  still limited range (say `>=1.20` instead of `>=1.21`) cannot be set,
+  and new relations cannot be added.
+- **`any-version` reads the jars at launch.** What it writes depends on
+  what the mods in `mods/` declare when the game starts; a mod added
+  afterwards gets it at the next launch.
 - **Overrides go by mod id.** They apply to every copy of the mod,
   bundled ones included, and to nothing else; a jar that declares several
   mods needs one override per mod.
@@ -1051,6 +1079,14 @@ Limits that come from a dependency rather than from this code:
 - **Modrinth asks for contact information in the User-Agent.** The
   launcher sends only `ferrite/<version>`, because the project has no
   public address yet and the user's details are never sent.
+- **FancyModLoader can only drop a dependency or add a "load after".**
+  There is no way to keep a NeoForge requirement and change its range, so
+  `any-version` on NeoForge drops the requirement and writes the declared
+  load order back; a missing mod is then no longer reported by NeoForge
+  (the mods check says so). A `BEFORE` order is written as the other mod
+  loading after this one, which FancyModLoader reports as an unknown
+  target when the other mod is not installed, so such entries are left
+  out then.
 - **NeoForge warns about overrides for mods that are not installed.**
   FancyModLoader reports an override whose mod, or whose dependency, is
   unknown as a loading warning, which can show on the start-up screen.
