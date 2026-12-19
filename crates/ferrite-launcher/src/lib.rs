@@ -50,10 +50,14 @@ pub use ferrite_confine::{
     Sandbox, SandboxError, Support as SandboxSupport, support as sandbox_support,
 };
 pub use ferrite_install::Stage;
+pub use ferrite_loader_overrides::{
+    STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
+    file_for as overrides_file_for,
+};
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
 pub use ferrite_mod_check::{
-    CheckedJar, CheckedMod, Environment as ModEnvironment, Found, Issue as ModIssue,
-    Problem as ModProblem, Report as ModCheckReport, Severity,
+    CheckedJar, CheckedMod, Dropped, Environment as ModEnvironment, Found, Issue as ModIssue,
+    OverrideUse, Problem as ModProblem, Report as ModCheckReport, Severity,
 };
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,
@@ -61,11 +65,12 @@ pub use ferrite_mods::{
     Update,
 };
 pub use ferrite_profile::{
-    GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, Profile, ProfileEdit, ProfileError,
-    Resolution,
+    DependencyOverride, GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, OverrideError,
+    Overrides, Profile, ProfileEdit, ProfileError, Resolution,
 };
 
 mod mod_check;
+mod overrides;
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 pub use ferrite_sandbox::SandboxLevel;
 
@@ -137,6 +142,9 @@ pub struct LauncherConfig {
     pub sandbox: SandboxLevel,
     /// What [`Launcher::check_before_launch`] does.
     pub mod_check: ModCheck,
+    /// Mod relations the loader is told to ignore
+    /// ([`Launcher::apply_dependency_overrides`]).
+    pub dependency_overrides: Overrides,
 }
 
 impl LauncherConfig {
@@ -159,6 +167,7 @@ impl LauncherConfig {
             concurrency: 16,
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
+            dependency_overrides: Overrides::default(),
         }
     }
 
@@ -184,6 +193,7 @@ impl LauncherConfig {
         self.extra_game_args = profile.game_args.clone();
         self.sandbox = profile.sandbox;
         self.mod_check = profile.mod_check;
+        self.dependency_overrides = profile.overrides();
     }
 }
 
@@ -210,6 +220,8 @@ pub enum LaunchEvent {
     Sandboxed(String),
     /// The command about to run, with the access token redacted.
     Launching(Vec<String>),
+    /// Dependency overrides written for this launch (`mod:dependency`).
+    DependencyOverrides(Vec<String>),
     Warning(String),
 }
 
@@ -255,6 +267,8 @@ pub enum LauncherError {
         #[source]
         source: std::io::Error,
     },
+    #[error("dependency overrides")]
+    Overrides(#[from] ferrite_loader_overrides::SyncError),
     #[error("the mods check found {}; the game was not started", .0.summary())]
     ModCheckFailed(Box<ModCheckReport>),
     #[error("cancelled")]
@@ -583,7 +597,7 @@ impl Launcher {
         Ok(Some(ferrite_confine::prepare(&policy)?))
     }
 
-    /// Start the game.
+    /// Start the game, after writing the dependency overrides.
     pub fn launch(
         &self,
         prepared: &Prepared,
@@ -592,6 +606,7 @@ impl Launcher {
         on_line: Arc<LineHandler>,
     ) -> Result<GameProcess, LauncherError> {
         let command = self.command(prepared, session)?;
+        self.apply_dependency_overrides(prepared, on_event)?;
         let isolation = match &command.sandbox {
             Some(sandbox) => {
                 on_event(LaunchEvent::Sandboxed(sandbox.summary()));
@@ -787,6 +802,9 @@ mod tests {
         profile.jvm_args = vec!["-XX:+UseZGC".into()];
         profile.game_args = vec!["--fullscreen".into()];
         profile.sandbox = SandboxLevel::Strict;
+        profile
+            .add_override(DependencyOverride::new("create", "flywheel").unwrap())
+            .unwrap();
 
         let mut config = LauncherConfig::new("/root");
         config.apply_profile(&profile);
@@ -802,6 +820,7 @@ mod tests {
         assert_eq!(config.sandbox, SandboxLevel::Strict);
         assert_eq!(config.mod_check, ModCheck::Strict);
         assert_eq!(config.extra_game_args, ["--fullscreen"]);
+        assert!(config.dependency_overrides.drops("create", "flywheel"));
         assert_eq!(
             profile_loader(&profile),
             Some((LoaderKind::NeoForge, Some("21.1.77".into())))
@@ -924,6 +943,16 @@ mod tests {
             err,
             "the mods check found 2 errors, 1 warning; the game was not started"
         );
+
+        for o in ["a:b", "a:fabricloader"] {
+            profile
+                .add_override(DependencyOverride::parse(o).unwrap())
+                .unwrap();
+        }
+        let report = launcher.check_mods(&profile).unwrap();
+        assert_eq!(report.summary(), "1 warning");
+        assert_eq!(report.overrides.len(), 2);
+        assert!(report.overrides.iter().all(|u| u.dropped.len() == 1));
 
         profile.loader = None;
         assert!(matches!(

@@ -28,6 +28,7 @@ ferrite-mods.workspace = true
 ferrite-meta.workspace = true
 ferrite-mod-scan.workspace = true
 ferrite-mod-check.workspace = true
+ferrite-loader-overrides.workspace = true
 ferrite-modrinth.workspace = true
 ferrite-curseforge.workspace = true
 thiserror.workspace = true

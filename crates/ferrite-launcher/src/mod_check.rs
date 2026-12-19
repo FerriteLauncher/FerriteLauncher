@@ -8,23 +8,33 @@ use std::path::Path;
 use ferrite_loaders::LoaderKind;
 use ferrite_meta::VersionJson;
 use ferrite_mod_check::{Environment, Report};
-use ferrite_profile::{ModCheck, ModLoader, Profile};
+use ferrite_profile::{ModCheck, ModLoader, Overrides, Profile};
 
 use crate::{JavaChoice, Launcher, LauncherError, Prepared, profile_loader};
 
-fn mod_loader(kind: LoaderKind) -> ModLoader {
+pub(crate) fn mod_loader(kind: LoaderKind) -> ModLoader {
     match kind {
         LoaderKind::Fabric => ModLoader::Fabric,
         LoaderKind::NeoForge => ModLoader::NeoForge,
     }
 }
 
-/// Read and check the `mods` folder of `game_dir`.
-fn check_dir(game_dir: &Path, env: &Environment) -> Result<Report, LauncherError> {
+/// Read and check the `mods` folder of `game_dir`, with the relations
+/// `overrides` drop left out.
+fn check_dir(
+    game_dir: &Path,
+    env: &Environment,
+    overrides: &Overrides,
+) -> Result<Report, LauncherError> {
     let dir = game_dir.join("mods");
     let (index, unreadable) = ferrite_mod_scan::scan_dir(&dir, env.loader)
         .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
-    Ok(ferrite_mod_check::check(&index, &unreadable, env))
+    Ok(ferrite_mod_check::check_with(
+        &index,
+        &unreadable,
+        env,
+        overrides,
+    ))
 }
 
 impl Launcher {
@@ -42,7 +52,8 @@ impl Launcher {
         })
     }
 
-    /// Check the mods in the game directory for a launch of `prepared`,
+    /// Check the mods in the game directory for a launch of `prepared`
+    /// (with the configured dependency overrides applied),
     /// as `mode` says: `Off` checks nothing, `Warn` returns the report,
     /// `Strict` fails with [`LauncherError::ModCheckFailed`] when the
     /// report has errors. Versions without a mod loader are not checked.
@@ -57,7 +68,7 @@ impl Launcher {
         let Some(env) = self.mod_environment(prepared) else {
             return Ok(None);
         };
-        let report = check_dir(&self.game_dir(), &env)?;
+        let report = check_dir(&self.game_dir(), &env, &self.config.dependency_overrides)?;
         if mode == ModCheck::Strict && report.has_errors() {
             return Err(LauncherError::ModCheckFailed(Box::new(report)));
         }
@@ -91,7 +102,11 @@ impl Launcher {
             loader_version,
             fml_version,
         };
-        check_dir(&profile.game_dir_path(&self.layout), &env)
+        check_dir(
+            &profile.game_dir_path(&self.layout),
+            &env,
+            &profile.overrides(),
+        )
     }
 
     /// The Java major version a launch of `minecraft` would use, without

@@ -43,6 +43,10 @@ impl Printer {
                 self.end_line();
                 eprintln!("Launching: {}", cmd.join(" "));
             }
+            LaunchEvent::DependencyOverrides(list) => {
+                self.end_line();
+                eprintln!("Dependency overrides: {}", list.join(", "));
+            }
             LaunchEvent::Warning(w) => {
                 self.end_line();
                 eprintln!("warning: {w}");
