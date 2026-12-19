@@ -18,6 +18,7 @@ the same crates.
 | 1f | Mods check: every jar's required mods, versions and incompatibilities, on demand and before each launch | Done |
 | 1g | Dependency overrides: make the loader ignore what a mod declares about another mod, without changing its jar | Done; real loaders read the files, games not started with them |
 | 1h | Git history: keep a profile's whole game directory in git, committed before each launch and after the game exits, optionally pushed | Done (Linux, with the git command) |
+| 1i | Changing what a profile runs: Minecraft and loader versions (checked before saving), the Java version, and the version's libraries (another version, a local jar, left out, added) | Done |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -36,12 +37,12 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
              ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
              ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
-             ferrite-mod-scan  ferrite-mod-check
+             ferrite-mod-scan  ferrite-mod-check  ferrite-library-patch
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
              ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
-             ferrite-mod-metadata  ferrite-dep-override
+             ferrite-mod-metadata  ferrite-dep-override  ferrite-library-override
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -60,7 +61,7 @@ all of them are tested without network access.
 | `ferrite-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
 | `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
 | `ferrite-java` | Find installed Java runtimes, read their version, pick one | Runs `java` |
-| `ferrite-jre` | Download the Java runtime that Mojang publishes for a version | Network, disk |
+| `ferrite-jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
 | `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
 | `ferrite-accounts` | Store accounts (and refresh tokens) in a JSON file | Disk |
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
@@ -90,6 +91,8 @@ all of them are tested without network access.
 | `ferrite-mod-check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
 | `ferrite-dep-override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |
 | `ferrite-loader-overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
+| `ferrite-library-override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
+| `ferrite-library-patch` | Apply library overrides to a version's libraries and to the JVM arguments that name library files (NeoForge's module path) | No |
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
@@ -171,8 +174,9 @@ target/release/ferrite profile delete "PvP test" --delete-game-dir
 A profile stores the Minecraft version (or `latest-release` /
 `latest-snapshot`), the mod loader and an optional pinned loader version,
 the game directory (`instance`: its own `instances/<id>`, `shared`: the
-launcher-wide `game`, or a path), the Java (`auto` or a path) and whether a
-runtime may be downloaded, maximum and initial memory, window size, extra
+launcher-wide `game`, or a path), the Java (`auto`, a Java version such as
+`21`, or a path) and whether a runtime may be downloaded, changes to the
+version's libraries, maximum and initial memory, window size, extra
 JVM and game arguments, and the account to play as. On `edit`, only the
 flags given change; `default` resets a value (`--memory default`,
 `--account default`), `--loader none` removes the loader and
@@ -186,6 +190,77 @@ profile keeps its files. Front ends use the same data through
 `ferrite-launcher`: `Launcher::profiles()` returns the store,
 `LauncherConfig::apply_profile` takes over a profile's settings and
 `Launcher::prepare_profile` installs its version and loader.
+
+Changing what an existing profile runs:
+
+```sh
+target/release/ferrite profile edit "Modded 1.21" --version 1.21.4      # checked before it is saved
+target/release/ferrite profile edit "Modded 1.21" --loader-version 0.16.14
+target/release/ferrite profile edit "Modded 1.21" --java 21             # a Java version, `auto` or a path
+target/release/ferrite profile install "Modded 1.21"                    # download it now instead of at launch
+target/release/ferrite profile library list --profile "Modded 1.21"     # * marks what an override put there
+target/release/ferrite profile library set org.lwjgl:lwjgl 3.3.4 --repo https://repo1.maven.org/maven2/ --profile "Modded 1.21"
+target/release/ferrite profile library set org.ow2.asm:asm 9.11.1 --profile neo     # from the same repository
+target/release/ferrite profile library set com.example:lib --file ./lib-patched.jar --profile "Modded 1.21"
+target/release/ferrite profile library add org.example:extra:1.0 --repo https://maven.example.org/ --profile "Modded 1.21"
+target/release/ferrite profile library remove org.example:unwanted --profile "Modded 1.21"
+target/release/ferrite profile library reset org.lwjgl:lwjgl --profile "Modded 1.21"   # or --all
+```
+
+When `create` or `edit` changes the Minecraft version, the loader or its
+version, or Java, the launcher first checks the result against the version
+manifest and the loader's version list: an unknown Minecraft version, a
+loader that does not support it, or a pinned loader version that does not
+exist (or, for NeoForge, is for another Minecraft version) stops the edit
+and nothing is saved; `--force` saves anyway. A Java version or Java path
+that is not the one the Minecraft version asks for only warns. Without a
+network, the checks that need one are skipped with a warning.
+
+Changing the Minecraft version of a NeoForge profile unpins its NeoForge
+version (every NeoForge build is made for one Minecraft version) unless
+`--loader-version` is given in the same edit; the newest NeoForge for the
+new version is used. A pinned Fabric Loader stays, because it runs on
+many Minecraft versions. The new version and loader are installed at the
+next launch or with `ferrite profile install`; the old ones stay on disk
+for other profiles. After the change the CLI says how many of the
+profile's mods were added for the old version (`ferrite mod update` gets
+versions for the new one; the mods check before the launch catches the
+rest) and reminds you of library overrides, which may not fit the new
+version.
+
+`--java 21` (also `java21`, or `1.8` for Java 8) makes the profile run on
+exactly that Java version, whatever the Minecraft version asks for: an
+installed Mojang runtime of that version, then a Java found on the system,
+then Mojang's runtime of that version downloaded (unless downloads are
+off for the profile). Mojang publishes Java 8, 16, 17, 21 and 25 runtimes
+(not every one for every platform). `--java auto` goes back to what the
+version asks for, and a path still picks one executable. `ferrite launch
+--java 21` works the same for one launch.
+
+Library overrides change the libraries of the version a profile launches
+(the game's own and its mod loader's), and are applied every time it is
+installed or launched; the files in `libraries/` that other profiles use
+are not touched. `set` names a library as `group:artifact` (the jar and
+all its natives) or `group:artifact:classifier` (only that one). A new
+version is downloaded from the repository the library came from, or from
+`--repo`; its checksum is taken from the `.sha1` file the repository
+publishes next to the jar, and a jar with none is downloaded unchecked
+with a warning. `--file` copies a jar into
+`libraries/ferrite-local/<sha1>/` and checks that SHA-1 before each launch;
+it replaces only the jar without a classifier, or the one whose classifier
+is named. `remove` leaves a library out and `add` puts a new one at the
+end of the classpath (from Mojang's library server unless `--repo` is
+given). JVM arguments that name a replaced jar by path, like NeoForge's
+module path (`-p`), are changed to the new path. When the version is
+installed, `set`, `add` and `remove` say right away when an override
+matches no library, would leave out a module-path jar, or names a version
+the repository does not have. Overrides are kept in the profile
+(`library_overrides`), one per library.
+
+Front ends use the same pieces: `Launcher::check_versions` for the checks
+before saving, `JavaSetting::Version` for a Java version,
+`Profile::set_library_override` and `Launcher::profile_libraries` for the
+libraries, and `Launcher::prepare_profile` to install.
 
 Sandbox (keeps untrusted mods away from the rest of your files):
 
@@ -485,6 +560,18 @@ mod that is not installed stops the launch, `ferrite mod override add`
 lets it start, the override file has `version` as its first key, the jar
 is unchanged, and removing the override takes the entry out again at the
 next launch.
+
+For changing what a profile runs, `tests/e2e/run.sh` serves a second game
+version, a second version of the game's library (with a `.sha1` file) and
+an extra library (without). It checks that edits with an unknown version,
+an unknown loader version or a loader without support are refused and
+leave the profile as it was, that a version change installs and launches
+the new version, that a NeoForge pin is released by a forced version
+change, that `--java` with the system's Java version starts the game on
+it and an unknown Java version stops the launch with a clear error, and
+that library overrides change the classpath the game sees (a replaced
+library, an added one, a removed natives library, a local jar) and go
+away with `reset --all`.
 
 For git history, `tests/e2e/run.sh` turns it on for a profile with a
 local bare repository as the remote, edits a file, and launches a fake
@@ -1072,6 +1159,70 @@ Functional limits:
   collide on git's index lock; the second commit then fails with a
   warning.
 
+### Stage 1i: changing versions, Java and libraries
+
+What was verified:
+
+- Unit tests for the Java runtime lookup by version, the Java choice
+  (exact version from installed runtimes, no downloads), the library
+  override model and patching (versions for every classifier, one
+  classifier, local jars, removal, additions, old-style natives, module
+  path arguments), the installer with overrides (checksums from `.sha1`,
+  changed local jars) and the version checks against fake services.
+- `tests/e2e/run.sh` with the fake game: refused edits (unknown Minecraft
+  and loader versions, a loader without support), a version change and
+  `ferrite profile install`, a NeoForge pin released by a version change,
+  a Java version that is found and one that does not exist, and library
+  overrides (a newer library with its checksum, an added one without, a
+  removed natives library, a local jar, an unknown version, an override
+  that matches nothing, reset).
+- Against the real servers on Linux x86_64: the edit checks against
+  Mojang's manifest, Fabric meta and the NeoForge maven (unknown
+  Minecraft version, Fabric Loader version that does not exist, a pinned
+  NeoForge version for another Minecraft version, the NeoForge pin
+  released on a change to 1.21.4); NeoForge 21.1.268 for 1.21.1 with
+  `org.ow2.asm:asm` set to 9.11.1 from the NeoForge maven reached the
+  texture loading of the title screen with the new jar on the module path;
+  vanilla 1.21.1 with `--java 25` downloaded Mojang's Java 25 runtime and
+  reached the same point (no window under Xvfb, see stage 1). Maven
+  Central could not be reached from the test machine, so `--repo` was
+  only tried against the fakes.
+
+Not verified: macOS and Windows; replacing LWJGL or other natives in a
+real game; Fabric with library overrides in a real game.
+
+Functional limits:
+
+- **Library overrides are not checked for compatibility.** The launcher
+  does not know whether a game or mod works with another version of a
+  library; a wrong one shows up as a crash at start. Libraries that belong
+  together (all of LWJGL, all of ASM) have to be set one by one.
+- **Repositories only have what they host.** Mojang's library server has
+  only the versions Mojang's own versions use, so a newer version usually
+  needs `--repo` (for example Maven Central). The default repository of a
+  replaced library is guessed from its download URL; a version JSON that
+  lists a library with neither a repository nor a URL falls back to
+  Mojang's server.
+- **Unchecked downloads are possible.** A jar from a repository that
+  publishes no `.sha1` file is downloaded without a check, and a checksum
+  is only as trustworthy as the repository that serves it.
+- **An override that does nothing is only a warning**, at the next
+  install or launch, for example after a version change removed the
+  library. Listing needs the version installed.
+- **Version checks need the services.** Offline, the Minecraft version is
+  checked against the cached manifest when there is one, and loader
+  versions are not checked. A NeoForge version whose number does not tell
+  its Minecraft version is not checked against it.
+- **No compatibility check between a Java version and the game** beyond
+  the warning: the mods check knows a mod's Java requirement, but a
+  Minecraft version on a Java older than it needs simply fails to start.
+  Mojang has no runtime for some Java versions (Java 11, for example);
+  those must be installed on the system.
+- **Changing versions keeps everything else**: worlds, options and mods in
+  the game directory are not converted or backed up. Opening a world in an
+  older Minecraft version than it was saved with can damage it; use the
+  git history (stage 1h) or a copy of the profile to try a version.
+
 ### Stage 2: gpui UI
 
 Not started. Known constraints will be recorded here once the UI exists.
@@ -1226,6 +1377,11 @@ Limits that come from a dependency rather than from this code:
   <ferrite@localhost>`. A configured setting that needs input (for example
   commit signing that asks for a passphrase) can hold up the launch while
   it waits, or make the commit fail with a warning.
+- **NeoForge puts its boot libraries on the JVM module path by file
+  path** (`-p ${library_directory}/...` in its version JSON) besides the
+  classpath. A library override therefore also rewrites those paths, and
+  leaving such a library out (`library remove`) stops the game before
+  NeoForge starts; the launcher warns about that.
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
