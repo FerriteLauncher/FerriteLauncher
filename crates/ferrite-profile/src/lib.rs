@@ -1,7 +1,7 @@
 //! Launch profiles: a named set of launch settings (Minecraft version,
 //! mod loader, game directory, Java, memory, window size, extra
-//! arguments, account, sandbox level, mods check before launch, git
-//! history of the game directory).
+//! arguments, account, sandbox level, mods check before launch, changes
+//! to the version's libraries, git history of the game directory).
 //!
 //! This crate only holds the data model, its validation and the rules
 //! for editing it. It does no I/O: storing profiles is `ferrite-profiles`'
@@ -18,6 +18,10 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 pub use ferrite_dep_override::{DependencyOverride, OverrideError, Overrides};
+pub use ferrite_library_override::{
+    LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
+    OverrideError as LibraryOverrideError,
+};
 use ferrite_paths::Layout;
 pub use ferrite_sandbox::SandboxLevel;
 use serde::{Deserialize, Serialize};
@@ -72,6 +76,10 @@ pub enum ProfileError {
     UnsupportedSchema(u32),
     #[error("dependency override: {0}")]
     DependencyOverride(#[from] OverrideError),
+    #[error("library override: {0}")]
+    LibraryOverride(#[from] LibraryOverrideError),
+    #[error("library {0} has more than one override")]
+    DuplicateLibraryOverride(LibraryKey),
     #[error("invalid git remote name {0:?} (use letters, digits, '.', '_' and '-')")]
     InvalidGitRemote(String),
     #[error(
@@ -397,6 +405,11 @@ pub struct Profile {
     /// `mods` are left as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependency_overrides: Vec<DependencyOverride>,
+    /// Changes to the libraries of the version (another version of a
+    /// library, a local jar, a library left out or added), applied when
+    /// the version is prepared for a launch. At most one per library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_overrides: Vec<LibraryOverride>,
     /// Git history of the game directory; off when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<GitSetting>,
@@ -432,6 +445,7 @@ impl Profile {
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
             dependency_overrides: Vec::new(),
+            library_overrides: Vec::new(),
             git: None,
             created_at: 0,
             last_played: None,
@@ -503,6 +517,15 @@ impl Profile {
         for o in &self.dependency_overrides {
             o.validate()?;
         }
+        for (i, o) in self.library_overrides.iter().enumerate() {
+            o.validate()?;
+            if self.library_overrides[..i]
+                .iter()
+                .any(|x| x.library == o.library)
+            {
+                return Err(ProfileError::DuplicateLibraryOverride(o.library.clone()));
+            }
+        }
         if let Some(git) = &self.git {
             git.validate()?;
             if self.game_dir == GameDir::Shared {
@@ -542,6 +565,33 @@ impl Profile {
         let before = self.dependency_overrides.len();
         self.dependency_overrides.retain(|x| x != o);
         self.dependency_overrides.len() != before
+    }
+
+    /// The library overrides, as a set.
+    pub fn library_overrides(&self) -> LibraryOverrides {
+        LibraryOverrides::new(self.library_overrides.iter().cloned())
+    }
+
+    /// Set the override of a library, replacing the one it had. Returns
+    /// the replaced override.
+    pub fn set_library_override(
+        &mut self,
+        o: LibraryOverride,
+    ) -> Result<Option<LibraryOverride>, ProfileError> {
+        o.validate()?;
+        let mut set = self.library_overrides();
+        let old = set.set(o);
+        self.library_overrides = set.into_vec();
+        Ok(old)
+    }
+
+    /// Remove the override of a library. Returns it, or `None` when the
+    /// library had none.
+    pub fn remove_library_override(&mut self, key: &LibraryKey) -> Option<LibraryOverride> {
+        let mut set = self.library_overrides();
+        let old = set.take(key);
+        self.library_overrides = set.into_vec();
+        old
     }
 
     /// The game directory this profile uses.
@@ -1167,5 +1217,54 @@ mod tests {
         .unwrap();
         assert_eq!(neo.version, "1.21.1");
         assert_eq!(neo.loader_label(), "NeoForge 21.1.200");
+    }
+
+    #[test]
+    fn library_overrides() {
+        let mut p = sample();
+        let lwjgl: LibraryKey = "org.lwjgl:lwjgl".parse().unwrap();
+        assert!(
+            p.set_library_override(LibraryOverride::replace(
+                lwjgl.clone(),
+                LibrarySource::maven("3.3.4", None)
+            ))
+            .unwrap()
+            .is_none()
+        );
+        let old = p
+            .set_library_override(LibraryOverride::remove(lwjgl.clone()))
+            .unwrap();
+        assert!(matches!(old.unwrap().change, LibraryChange::Replace { .. }));
+        assert_eq!(p.library_overrides.len(), 1);
+        p.validate().unwrap();
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(
+            text.contains(
+                r#""library_overrides":[{"library":"org.lwjgl:lwjgl","action":"remove"}]"#
+            ),
+            "{text}"
+        );
+        assert!(p.duplicate("copy", "Copy").library_overrides.len() == 1);
+        p.library_overrides
+            .push(LibraryOverride::remove(lwjgl.clone()));
+        assert_eq!(
+            p.validate().unwrap_err(),
+            ProfileError::DuplicateLibraryOverride(lwjgl.clone())
+        );
+        p.library_overrides.pop();
+        assert!(p.remove_library_override(&lwjgl).is_some());
+        assert!(p.remove_library_override(&lwjgl).is_none());
+        assert!(
+            !serde_json::to_string(&p)
+                .unwrap()
+                .contains("library_overrides")
+        );
+        assert!(
+            p.set_library_override(LibraryOverride::replace(
+                lwjgl,
+                LibrarySource::maven("../x", None)
+            ))
+            .is_err()
+        );
     }
 }
