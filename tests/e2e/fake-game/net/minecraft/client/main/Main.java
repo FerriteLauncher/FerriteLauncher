@@ -20,6 +20,14 @@ public class Main {
         System.out.println("assetIndex.present=" + Files.exists(index));
         System.out.println("cwd=" + Paths.get("").toAbsolutePath());
         if (System.getProperty("ferrite.probe.secret") != null) probe(a);
+        if (System.getProperty("ferrite.e2e.write") != null) {
+            // Files the "game" writes into its game directory, comma-separated.
+            for (String f : System.getProperty("ferrite.e2e.write").split(",")) {
+                Path p = Paths.get(a.get("--gameDir")).resolve(f);
+                Files.createDirectories(p.getParent());
+                Files.write(p, "written by the fake game\n".getBytes());
+            }
+        }
         System.err.println("FAKE-GAME stderr line");
     }
 

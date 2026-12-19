@@ -33,8 +33,10 @@ pub const DEFAULT_GITIGNORE: &str = "\
 /.cache/
 /usercache.json
 /usernamecache.json
+/.ferrite-sandbox/
 session.lock
 *.tmp
+*.ferrite-part
 .DS_Store
 Thumbs.db
 ";
@@ -444,6 +446,8 @@ fn failed(action: &str, out: &Output) -> GitError {
         .find(|s| !s.is_empty())
         .unwrap_or("no output")
         .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
         .take(8)
         .collect::<Vec<_>>()
         .join(" / ");

@@ -212,6 +212,49 @@ for level in off filesystem strict; do
 done
 unset FERRITE_E2E_SECRET
 
+echo "== git history of a profile"
+git init -q --bare "$work/history.git"
+"$ferrite" profile create "E2E Git" e2e-1.0 --jvm-arg "-Dferrite.e2e.write=saves/World/level.dat,logs/latest.log" >/dev/null
+gdir="$work/root/instances/e2e-git"
+mkdir -p "$gdir/mods"
+echo jar > "$gdir/mods/a.jar"
+out="$("$ferrite" profile git enable "E2E Git" --remote "$work/history.git" --push 2>&1)"
+echo "$out"
+check 'Committed [0-9a-f]* "Start history of E2E Git"'
+check "Pushes to origin ($work/history.git) after each commit"
+if [ -e "$gdir/.git" ]; then echo "FAILED: the git directory is inside the game directory" >&2; exit 1; fi
+echo "fov:90" > "$gdir/options.txt"
+out="$("$ferrite" profile launch "E2E Git" --offline Steve 2>&1)"
+echo "$out"
+check 'History: committed [0-9a-f]* "Before launching E2E Git (e2e-1.0, Vanilla)"'
+check "FAKE-GAME started"
+check 'History: committed [0-9a-f]* "After E2E Git exited (exit code 0)"'
+check "History: pushed to origin"
+out="$(git --git-dir="$work/history.git" log --format=%s main)"
+echo "$out"
+check "^After E2E Git exited (exit code 0)$"
+check "^Before launching E2E Git (e2e-1.0, Vanilla)$"
+check "^Start history of E2E Git$"
+out="$(git --git-dir="$work/history.git" ls-tree -r --name-only main)"
+echo "$out"
+check "^saves/World/level.dat$"
+check "^options.txt$"
+check "^mods/a.jar$"
+check "^ferrite-profile.json$"
+check "^.gitignore$"
+if grep -q "^logs/" <<<"$out"; then echo "FAILED: logs were committed" >&2; exit 1; fi
+out="$("$ferrite" profile launch "E2E Git" --offline Steve 2>&1)"
+if [ "$(grep -c "History: nothing changed" <<<"$out")" != 2 ]; then echo "$out"; echo "FAILED: an unchanged session made a commit" >&2; exit 1; fi
+out="$("$ferrite" profile git run "--profile=E2E Git" -- rev-list --count HEAD 2>&1)"
+check "^3$"
+"$ferrite" profile git enable "E2E Git" --remote "$work/no-such-remote.git" >/dev/null
+echo "fov:100" > "$gdir/options.txt"
+out="$("$ferrite" profile launch "E2E Git" --offline Steve 2>&1)"
+echo "$out"
+check "warning: git history: could not push"
+check "FAKE-GAME started"
+check "Game exited with exit status: 0"
+
 echo "== relaunching with the mirror offline"
 kill "$server_pid"
 server_pid=""
