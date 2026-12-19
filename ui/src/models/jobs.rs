@@ -22,6 +22,8 @@ pub enum JobKind {
     Mods,
     /// Downloading resource packs or shader packs into a profile.
     Packs,
+    /// Importing a modpack as a new profile.
+    Import,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -249,7 +249,7 @@ pub const FOLDER_MUST_BE_ABSOLUTE: &str = "Enter the full path of the folder.";
 pub const CREATE: &str = "Create";
 pub const CREATE_ANYWAY: &str = "Create anyway";
 pub const SAVE_ANYWAY: &str = "Save anyway";
-pub const VERSIONS_CANNOT_WORK: &str = "These versions cannot be used as given; nothing was saved.";
+pub const VERSIONS_CANNOT_WORK: &str = "These versions cannot be used as given.";
 pub const COPY_PROFILE: &str = "Copy profile";
 pub const COPY_NAME_HELP: &str =
     "The copy gets the same settings and a game folder of its own; game files are not copied.";
@@ -568,6 +568,98 @@ pub fn pack_removed(title: &str) -> String {
 
 pub fn pack_copied(name: &str) -> String {
     format!("Added {name}.")
+}
+
+// Import modpack
+pub const PACK_FILE: &str = "File";
+pub const PACK_FILE_PLACEHOLDER: &str = "Path of a .mrpack or CurseForge modpack .zip";
+pub const PACK_FILE_HELP: &str = "Choose the file, drop it onto this dialog, or type its path.";
+pub const CHOOSE_FILE: &str = "Choose…";
+pub const PACK_PROJECT_PLACEHOLDER: &str = "Project slug or id, e.g. fabulously-optimized";
+pub const PACK_VERSION_PLACEHOLDER: &str = "Version (optional; the newest release when empty)";
+pub const READ_PACK: &str = "Read pack";
+pub const READING_PACK: &str = "Getting and reading the pack…";
+pub const IMPORT_PROFILE_NAME: &str = "Profile name";
+pub const INSTALL_OPTIONAL: &str = "Install the optional files";
+pub const IMPORT: &str = "Import";
+pub const IMPORT_ANYWAY: &str = "Import anyway";
+pub const IMPORTING: &str = "Importing…";
+pub const DOWNLOADING_PACK_FILES: &str = "Downloading the pack's files";
+pub const COPYING_PACK_FILES: &str = "Copying files from the pack";
+pub const IMPORT_FAILED: &str = "The import failed; nothing was left behind.";
+pub const IMPORTED_ALL: &str = "Everything is in place.";
+pub const OPEN_PROFILE: &str = "Open profile";
+pub const MISSING_FILES_TITLE: &str = "Files to download by hand";
+pub const MISSING_FILES_HELP: &str = "The authors of these files only allow downloads from CurseForge itself. Download each one from its page and keep the name the site gives it; Ferrite then finds it in your Downloads folder and puts it in place. The game may not start without them.";
+pub const LOOK_AGAIN: &str = "Look in Downloads again";
+pub const LOOK_IN_FOLDER: &str = "Look in another folder…";
+pub const NO_DOWNLOADS_FOLDER: &str =
+    "No Downloads folder was found; choose the folder with the files.";
+pub const ALL_FILES_IN_PLACE: &str = "All files are in place.";
+pub const SHOW: &str = "Show";
+pub const DONE: &str = "Done";
+
+pub fn pack_by(author: &str) -> String {
+    format!("by {author}")
+}
+
+pub fn pack_for(minecraft: &str, loader: &str) -> String {
+    format!("Minecraft {minecraft} · {loader}")
+}
+
+pub fn pack_downloads(files: usize, bytes: u64) -> String {
+    format!(
+        "{files} file(s) to download ({:.1} MiB)",
+        bytes as f64 / 1_048_576.0
+    )
+}
+
+pub fn pack_overrides(n: usize) -> String {
+    format!("{n} file(s) copied from the pack itself")
+}
+
+pub fn optional_files(n: usize, names: &str) -> String {
+    format!("{n} optional file(s): {names}")
+}
+
+pub fn left_out(what: &str, why: &str) -> String {
+    format!("Not installed: {what} ({why})")
+}
+
+pub const LEFT_OUT_SERVER: &str = "only for servers";
+pub const LEFT_OUT_OPTIONAL: &str = "optional, left out";
+pub const LEFT_OUT_DISABLED: &str = "switched off by the pack's author";
+
+pub fn blocked_files(n: usize) -> String {
+    format!("{n} file(s) have to be downloaded by hand from CurseForge after the import.")
+}
+
+pub fn recommended_memory(mb: u32) -> String {
+    format!("The pack recommends {mb} MiB of memory; the profile is set to that.")
+}
+
+pub fn job_import(name: &str) -> String {
+    format!("Import {name}")
+}
+
+pub fn imported_as(name: &str) -> String {
+    format!("Imported as the profile {name}.")
+}
+
+pub fn missing_files(n: usize) -> String {
+    format!("{n} file(s) of the modpack are still missing.")
+}
+
+pub fn searched_in(dirs: &str) -> String {
+    format!("Looked in: {dirs}")
+}
+
+pub fn placed_files(n: usize) -> String {
+    format!("{n} file(s) put in place.")
+}
+
+pub fn mismatched_file(path: &str, found: &str) -> String {
+    format!("{found} has the name of {path} but other contents; it was not used.")
 }
 
 #[cfg(test)]

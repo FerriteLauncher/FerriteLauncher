@@ -132,6 +132,8 @@ pub struct ModsTab {
     loaded_for: Option<(String, Option<ferrite_launcher::ModLoader>)>,
     list: Option<InstalledMods>,
     mods_dir: Option<PathBuf>,
+    /// Files of an imported modpack still to be downloaded by hand.
+    missing_pack_files: usize,
     loading: bool,
     problem: Option<Problem>,
     updates: Option<InstallPlan>,
@@ -176,6 +178,7 @@ impl ModsTab {
             loaded_for: None,
             list: None,
             mods_dir: None,
+            missing_pack_files: 0,
             loading: false,
             problem: None,
             updates: None,
@@ -211,9 +214,14 @@ impl ModsTab {
             return;
         }
         let services = AppState::services(cx);
-        let work = background::run(move || -> Result<(InstalledMods, PathBuf), LauncherError> {
-            let mods = services.launcher_for(&profile).mods(&profile)?;
-            Ok((mods::installed(&mods)?, mods.mods_dir()))
+        type Loaded = (InstalledMods, PathBuf, usize);
+        let work = background::run(move || -> Result<Loaded, LauncherError> {
+            let launcher = services.launcher_for(&profile);
+            let mods = launcher.mods(&profile)?;
+            let missing = launcher
+                .modpack_record(&profile)?
+                .map_or(0, |r| r.blocked.len());
+            Ok((mods::installed(&mods)?, mods.mods_dir(), missing))
         });
         self.loading = true;
         cx.notify();
@@ -222,9 +230,10 @@ impl ModsTab {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok(Ok((list, dir))) => {
+                    Ok(Ok((list, dir, missing))) => {
                         this.list = Some(list);
                         this.mods_dir = Some(dir);
+                        this.missing_pack_files = missing;
                         this.problem = None;
                     }
                     Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
@@ -760,6 +769,45 @@ impl Render for ModsTab {
                     .text_xs()
                     .child(Icon::new(IconName::Lock).xsmall().text_color(theme.warning))
                     .child(s::MODS_LOCKED),
+            );
+        }
+        if self.missing_pack_files > 0 {
+            let p = profile.clone();
+            body = body.child(
+                h_flex()
+                    .gap_2()
+                    .p_2()
+                    .rounded(theme.radius)
+                    .bg(theme.warning.opacity(0.1))
+                    .text_sm()
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .small()
+                            .text_color(theme.warning),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(s::missing_files(self.missing_pack_files)),
+                    )
+                    .child(
+                        Button::new("show-missing")
+                            .small()
+                            .outline()
+                            .label(s::SHOW)
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                // The dialog may put files in place.
+                                let tab = cx.entity().downgrade();
+                                super::import_modpack::open_missing(
+                                    &p,
+                                    move |cx| {
+                                        tab.update(cx, |t, cx| t.reload(cx)).ok();
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
             );
         }
         if let Some(problem) = &self.problem {

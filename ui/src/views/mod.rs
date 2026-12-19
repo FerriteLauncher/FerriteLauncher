@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod add_dialog;
+pub mod import_modpack;
 pub mod jobs;
 pub mod mods_tab;
 pub mod new_profile;

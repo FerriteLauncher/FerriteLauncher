@@ -11,8 +11,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar,
-    WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit_assets::IconName;
 
@@ -239,14 +238,17 @@ impl Shell {
                         )
                         .on_click(|_, window, cx| super::new_profile::open(window, cx)),
                     )
-                    .child(nav_item(
-                        "import-modpack",
-                        IconName::Download,
-                        s::IMPORT_MODPACK,
-                        false,
-                        true,
-                        cx,
-                    )),
+                    .child(
+                        nav_item(
+                            "import-modpack",
+                            IconName::Download,
+                            s::IMPORT_MODPACK,
+                            false,
+                            false,
+                            cx,
+                        )
+                        .on_click(|_, window, cx| super::import_modpack::open(window, cx)),
+                    ),
             )
             .child(div().h(px(1.)).bg(theme.sidebar_border))
             .child(
@@ -415,7 +417,9 @@ impl Shell {
                                     .outline()
                                     .icon(Icon::new(IconName::Download))
                                     .label(s::IMPORT_MODPACK)
-                                    .disabled(true),
+                                    .on_click(|_, window, cx| {
+                                        super::import_modpack::open(window, cx)
+                                    }),
                             ),
                     )
             })
