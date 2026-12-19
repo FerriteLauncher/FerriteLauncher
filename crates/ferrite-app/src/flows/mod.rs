@@ -1,6 +1,7 @@
 //! The multi-step operations both front ends run, without any printing.
 
 pub mod login;
+pub mod modpack;
 pub mod mods;
 pub mod packs;
 pub mod play;

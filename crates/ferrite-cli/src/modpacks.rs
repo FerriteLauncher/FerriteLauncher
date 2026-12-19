@@ -13,6 +13,7 @@ use ferrite_launcher::{
 };
 
 use crate::progress;
+use ferrite_app::flows;
 
 #[derive(Subcommand)]
 pub enum ModpackAction {
@@ -92,14 +93,6 @@ fn parse_source(pack: &str, version: Option<String>) -> Result<PackSource> {
     }
 }
 
-fn default_downloads() -> Vec<PathBuf> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    home.map(|h| PathBuf::from(h).join("Downloads"))
-        .filter(|d| d.is_dir())
-        .into_iter()
-        .collect()
-}
-
 pub fn run(cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
     let launcher = Launcher::new(cfg);
     let result = match action {
@@ -129,7 +122,7 @@ pub fn run(cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
         ModpackAction::Fill { profile, from } => {
             let profile = resolve(&launcher, profile.as_deref())?;
             let dirs = if from.is_empty() {
-                default_downloads()
+                flows::modpack::default_downloads()
             } else {
                 from
             };
@@ -185,16 +178,29 @@ fn import(
         return Ok(());
     }
 
-    let (profile, record) =
-        launcher.import_modpack(&mut pack, &plan, name, &cancel, &|e| match e {
+    let dirs = if from.is_empty() {
+        flows::modpack::default_downloads()
+    } else {
+        from.to_vec()
+    };
+    let imported = flows::modpack::import(
+        launcher,
+        &mut pack,
+        &plan,
+        name,
+        &dirs,
+        &cancel,
+        &|e| match e {
             ImportEvent::Download(p) => progress.download("pack files", &p),
             ImportEvent::Overrides { done, total } if done == total => {
                 progress.finish();
                 eprintln!("  copied {total} file(s) from the pack's overrides");
             }
             ImportEvent::Overrides { .. } => {}
-        })?;
+        },
+    )?;
     progress.finish();
+    let profile = &imported.profile;
     if select {
         launcher.profiles().select(&profile.id)?;
     }
@@ -207,25 +213,16 @@ fn import(
         profile.loader_label()
     );
 
-    let mut blocked = record.blocked.clone();
-    if !blocked.is_empty() {
-        let dirs = if from.is_empty() {
-            default_downloads()
-        } else {
-            from.to_vec()
-        };
-        if !dirs.is_empty() {
-            let report = launcher.fill_modpack(&profile, &dirs)?;
-            for (path, src) in &report.placed {
-                println!("Put {path} in place from {}", src.display());
-            }
-            blocked = report.missing;
+    if let Some(report) = &imported.filled {
+        for (path, src) in &report.placed {
+            println!("Put {path} in place from {}", src.display());
         }
     }
+    let blocked = imported.missing();
     if blocked.is_empty() {
         println!("Start it with `ferrite profile launch {}`.", profile.id);
     } else {
-        print_blocked(&blocked, &profile);
+        print_blocked(blocked, profile);
     }
     Ok(())
 }
