@@ -5,10 +5,11 @@
 Ferrite is a Minecraft: Java Edition launcher written in Rust. The goal is a
 modern desktop launcher with a gpui user interface.
 
-Work happens in stages. **Stage 1** (this one) contains no UI: it covers
-everything from reading Mojang's metadata to starting the game, and you drive
-it from a small command line tool. The gpui UI will be added later on top of
-the same crates.
+Work happens in stages. **Stage 1** contains no UI: it covers everything
+from reading Mojang's metadata to starting the game, and you drive it from
+the `ferrite` command line tool. **Stage 2** adds the desktop window
+(`ferrite-ui`, see [Desktop app](#desktop-app)) on top of the same crates;
+both front ends share one data directory and behave the same.
 
 | Stage | Scope | State |
 | --- | --- | --- |
@@ -23,15 +24,16 @@ the same crates.
 | 1i | Changing what a profile runs: Minecraft and loader versions (checked before saving), the Java version, and the version's libraries (another version, a local jar, left out, added) | Done |
 | 1j | Modpacks: import a Modrinth `.mrpack` or a CurseForge modpack (from a file or by name) as a new profile | Done; Modrinth packs tried for real (Fabric and NeoForge games started), CurseForge only against a fake API |
 | 1k | Resource packs and shaders: search Modrinth and CurseForge, add (or copy a local `.zip`), switch on, update and remove per profile; Iris added for shaders | Done; Modrinth tried for real (pack and shader loaded in a started game), CurseForge only against a fake API |
-| 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
+| 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); not built or run on Windows or macOS |
 
 ## Crate layout
 
 Each crate has one job. Lower crates know nothing about higher ones, and only
-the CLI (and later the UI) is a binary.
+the CLI and the UI are binaries.
 
 ```text
-front ends   ferrite-cli   (stage 2: a gpui UI crate)
+front ends   ferrite-cli   ferrite-ui (ui/, its own workspace)
+app          ferrite-app
 facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
@@ -111,7 +113,9 @@ all of them are tested without network access.
 | `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods, installed-packs and pack records, put hand-downloaded files in place | Network, disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
+| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history) | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
+| `ferrite-ui` | The desktop window, built with gpui and gpui-component; views and view state only | All |
 
 ## Usage
 
@@ -671,6 +675,65 @@ Front ends use `Launcher::enable_history`, `commit_history`,
 `push_history` and `profile_repo`; `Launcher::launch` makes the commit
 before the launch and `Launcher::after_exit` the one after it.
 
+## Desktop app
+
+`ferrite-ui` is the desktop window. It does everything the command does:
+create, edit, copy and delete profiles (with the version check before
+saving), install and play with live progress and the game's console, sign
+in with Microsoft or add offline accounts, search and add mods, resource
+packs and shaders with a plan to confirm first, check for updates, run the
+mods check, set dependency and library overrides, import a Modrinth or
+CurseForge modpack (including the files CurseForge does not allow to
+download), choose the sandbox, and keep and push the git history. Both
+front ends use the same data directory, so profiles made in one show up in
+the other.
+
+```sh
+cargo run --release --manifest-path ui/Cargo.toml
+```
+
+The UI lives in `ui/`, a workspace of its own with its own `Cargo.lock`:
+gpui needs the newest stable Rust (1.100 or later) and newer versions of
+some shared dependencies, while the core crates keep Rust 1.85. Build it
+with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
+`cargo build` at the top builds the core crates and the command only.
+
+- **Linux needs a Wayland session.** There is no X11 backend; without
+  Wayland the program says so and exits. Building needs the development
+  files of libxkbcommon, Wayland, Vulkan and fontconfig (on Debian and
+  Ubuntu: `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev
+  pkg-config`); running needs a Vulkan driver (Mesa's, including the
+  software `lavapipe`, works).
+- **Settings** (at the bottom of the sidebar) hold the theme, the
+  Microsoft client ID used for sign-in (see "Microsoft accounts" under
+  Usage), the CurseForge API key (kept in the OS keychain), the number of
+  parallel downloads and other download addresses. They are saved in
+  `settings.json` in the data directory.
+- `FERRITE_ROOT` and the variables for other servers
+  (`FERRITE_MANIFEST_URL`, `FERRITE_ASSETS_URL`,
+  `FERRITE_RUNTIME_INDEX_URL`, `FERRITE_FABRIC_META_URL`,
+  `FERRITE_NEOFORGE_MAVEN_URL`, `FERRITE_MODRINTH_URL`,
+  `FERRITE_CURSEFORGE_URL`, `FERRITE_CURSEFORGE_API_KEY`) work as for the
+  command, which is how the UI is tried against the fake servers.
+- Text is in English for now; every string is in `ui/src/strings.rs`, so a
+  translation can follow.
+
+### Installing
+
+Each script builds the window and the command in release mode, then
+packages them with the icon. Add `--no-build` (`-NoBuild` on Windows) to
+package builds you already made.
+
+| OS | Command | Result |
+| --- | --- | --- |
+| Linux | `packaging/linux/install.sh` | Installs `ferrite-ui`, `ferrite`, the `.desktop` entry and the icons into `~/.local` (`PREFIX`, `DESTDIR` and `--uninstall` are supported), so Ferrite appears in the desktop's app list |
+| macOS | `packaging/macos/bundle.sh` | `dist/macos/Ferrite.app` and a zip of it; set `SIGN_IDENTITY` (and `BUNDLE_ID`) to sign with your Developer ID, otherwise it is signed ad hoc |
+| Windows | `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` | A portable zip in `dist\windows`, and an installer when Inno Setup's `iscc` is on `PATH` (per user by default, Start menu entry, optional desktop icon) |
+
+On Windows the icon is embedded into the `.exe` by `ui/build.rs`, and
+release builds open no console window. See "Stage 2: gpui UI" under
+Limitations for what has not been tried.
+
 ## App icon
 
 The icon is an isometric block of rust-coloured (iron oxide) voxels with its
@@ -818,6 +881,31 @@ a remote that does not exist only gives a warning and the game still
 starts. `ferrite-git` and `ferrite-launcher` have unit tests that run the
 real `git` with an empty configuration (skipped when git is not
 installed).
+
+### The desktop app
+
+```sh
+cargo test --manifest-path ui/Cargo.toml     # models and views (gpui tests)
+```
+
+To try the window against the fakes instead of the real services, serve
+the fake mirror (with its fake game and loaders) and the fake mod APIs,
+then start the UI with their variables:
+
+```sh
+bash tests/e2e/serve.sh /tmp/ferrite-fake &        # writes /tmp/ferrite-fake/env
+python3 -I tests/e2e/fake_mod_api.py 8766 &
+source /tmp/ferrite-fake/env
+export FERRITE_MODRINTH_URL=http://127.0.0.1:8766/modrinth/v2
+export FERRITE_CURSEFORGE_URL=http://127.0.0.1:8766/cf
+export FERRITE_CURSEFORGE_API_KEY=test-key
+cargo run --manifest-path ui/Cargo.toml
+```
+
+While `serve.sh` runs, give `run.sh` another port with
+`FERRITE_E2E_PORT`. The UI was tried this way in a headless sway session
+(`WLR_BACKENDS=headless`, Mesa's lavapipe for Vulkan, screenshots with
+`grim`); there is no automated end-to-end test of the window yet.
 
 ## Limitations
 
@@ -1598,9 +1686,67 @@ Functional limits:
 
 ### Stage 2: gpui UI
 
-Not started. The plan (crates, state, jobs, screens, steps) is in
-[docs/ui-design.md](docs/ui-design.md). Known constraints will be recorded
-here once the UI exists.
+The design (crates, state, jobs, screens, steps) is in
+[docs/ui-design.md](docs/ui-design.md).
+
+What was verified:
+
+- Unit tests of `ferrite-app` (flows, jobs, progress, problems) and gpui
+  tests of the UI's models. Every `tests/e2e` script passes unchanged with
+  the command moved onto `ferrite-app`.
+- By hand, in a headless sway session on Linux x86_64 (December 2026)
+  against the fake mirror and the fake mod APIs (see Testing): creating,
+  editing (with the version check), copying and deleting profiles;
+  installing and playing the fake game with progress, its console and
+  Stop; offline accounts; adding mods with their dependencies, updates,
+  removal, the mods check and dependency overrides; the hints for a
+  missing CurseForge key and for files that must be downloaded by hand;
+  resource packs (add, order, switch on and off, update, remove) and
+  shaders (adding the shader mod, choosing a pack, turning shaders off);
+  importing modpacks from a file, from Modrinth and from CurseForge,
+  including filling in blocked files from the Downloads folder; the
+  Advanced tab (a sandboxed launch, arguments, library overrides); and git
+  history with commits and a push to a local bare repository.
+- `packaging/linux/install.sh` into a temporary prefix and with `DESTDIR`.
+
+Not tried:
+
+- **No real game was started from the window**, only the fake one, and
+  the window never talked to the real Mojang, Modrinth or CurseForge
+  servers. It uses the same `ferrite-app` flows as the command, which was
+  tried against them (see the earlier stages).
+- **Microsoft sign-in from the window.** The test session had no keychain,
+  so sign-in stopped at the keychain check (as designed) before showing a
+  code.
+- **GNOME and KDE.** Only sway was tried. Sway draws window borders
+  itself, so the window's own title bar shows no close, minimize and
+  maximize buttons there; on GNOME the window draws them.
+- **Windows and macOS.** The UI was neither built nor run on them. The
+  icon embedding (`ui/build.rs`), `packaging/windows/package.ps1`,
+  `packaging/windows/ferrite.iss` and `packaging/macos/bundle.sh` were
+  written but not run there (`bundle.sh` was only run on Linux with
+  stand-in programs and without `codesign`).
+- **Choosing files and dropping them.** The "Choose…" buttons use the
+  desktop's file chooser through the XDG desktop portal; without one (as
+  in the test session) they show an error, and a path can be typed
+  instead. Dropping `.zip` and `.mrpack` files onto the window is
+  implemented but was not tried.
+
+Functional limits:
+
+- **Linux needs Wayland.** There is no X11 backend, so an X11-only session
+  cannot run the window (the command still works).
+- **English only**, though every text is in `ui/src/strings.rs`.
+- **No live link with the command.** Lists are read again after the
+  window's own changes, when a job ends and when a tab is opened; a change
+  made with `ferrite` while the window is open may not show until then (the
+  profile list until the window is restarted). The two do not lock
+  against each other, as with two launchers.
+- **One window**: no tray icon, no notifications outside the window, no
+  automatic updates of Ferrite itself.
+- **Settings while the game runs**: as with the command, switching
+  resource packs or shaders while the game runs may be undone when the
+  game saves its options.
 
 ### Because of library
 
@@ -1640,8 +1786,9 @@ Limits that come from a dependency rather than from this code:
   the NeoForge install at its first step.
 - **`ureq` is blocking and HTTP/1.1 only.** Downloads run on a pool of OS
   threads (16 by default) instead of async tasks, and each asset is a
-  separate request without HTTP/2 multiplexing. The future UI will have to
-  run installs on background threads rather than on gpui's executor.
+  separate request without HTTP/2 multiplexing. The UI therefore runs
+  installs and other long work on threads of its own (`ferrite-app`'s
+  jobs), never on gpui's executor.
 - **`ureq` proxy support reads environment variables only**
   (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`). System proxy
   settings, PAC files and the Windows registry proxy are not used (the
@@ -1783,6 +1930,26 @@ Limits that come from a dependency rather than from this code:
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
+- **gpui 0.3 follows the newest stable Rust** and needs newer versions of
+  shared dependencies (its `icu` 2.4 alone needs Rust 1.88). The UI is
+  therefore a workspace of its own in `ui/`, with its own `Cargo.lock`
+  and Rust 1.100, so the core crates and the command keep Rust 1.85.
+- **gpui is before 1.0** and changes its API between releases.
+  `gpui-component` 1.0.0 pins gpui 0.3.0 exactly, and both are pinned in
+  `ui/Cargo.toml`, so an upgrade is a deliberate change.
+- **gpui renders through wgpu**, which needs a Vulkan driver on Linux
+  (Metal on macOS, DirectX on Windows). Without a GPU, Mesa's lavapipe
+  works, slowly.
+- **gpui's Linux build here has Wayland only.** Its X11 backend (and the
+  xcb libraries it needs) is left out, and gpui stops with a panic when no
+  compositor answers, so the program checks for Wayland first and exits
+  with a message instead.
+- **gpui's file chooser on Linux is the XDG desktop portal** (over
+  D-Bus). A session without a portal (some window managers, containers)
+  cannot open it.
+- **gpui-component's title bar** hides its window buttons when the
+  compositor draws server-side decorations (sway does), so on such
+  compositors the window is closed and resized the compositor's way.
 
 ## License
 
