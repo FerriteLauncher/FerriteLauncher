@@ -1,6 +1,6 @@
 # Ferrite
 
-<img src="assets/icons/png/ferrite-128.png" alt="Ferrite icon" width="96" height="96">
+<img src="assets/icons/ferrite.svg" alt="Ferrite icon" width="96" height="96">
 
 Ferrite is a Minecraft: Java Edition launcher written in Rust. The goal is a
 modern desktop launcher with a gpui user interface.
