@@ -64,6 +64,7 @@ ferrite-modpack = { path = "crates/ferrite-modpack" }
 ferrite-mrpack = { path = "crates/ferrite-mrpack" }
 ferrite-cfpack = { path = "crates/ferrite-cfpack" }
 ferrite-modpack-import = { path = "crates/ferrite-modpack-import" }
+ferrite-app = { path = "crates/ferrite-app" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

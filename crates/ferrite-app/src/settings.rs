@@ -1,0 +1,329 @@
+//! Settings of the desktop app, kept in `<root>/settings.json`.
+//!
+//! The command line takes the same values as flags and `FERRITE_*`
+//! environment variables, so it does not read this file. Secrets are not
+//! stored here: the CurseForge API key lives in the system keychain
+//! ([`crate::secrets`]).
+
+use std::path::{Path, PathBuf};
+
+use ferrite_launcher::LauncherConfig;
+use serde::{Deserialize, Serialize};
+
+/// File name of the settings under the data root.
+pub const SETTINGS_FILE: &str = "settings.json";
+
+/// Light or dark appearance of the UI.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeSetting {
+    /// Follow the operating system.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeSetting {
+    pub const ALL: [ThemeSetting; 3] = [
+        ThemeSetting::System,
+        ThemeSetting::Light,
+        ThemeSetting::Dark,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ThemeSetting::System => "system",
+            ThemeSetting::Light => "light",
+            ThemeSetting::Dark => "dark",
+        }
+    }
+}
+
+/// Endpoint URLs that replace the official services (mirrors, proxies,
+/// tests). `None` keeps the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mirrors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assets_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_index_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fabric_meta_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub neoforge_maven_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modrinth_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curseforge_url: Option<String>,
+}
+
+/// The environment variables the command line reads for each mirror, in
+/// the order of [`Mirrors::fields_mut`].
+pub const MIRROR_VARIABLES: [&str; 7] = [
+    "FERRITE_MANIFEST_URL",
+    "FERRITE_ASSETS_URL",
+    "FERRITE_RUNTIME_INDEX_URL",
+    "FERRITE_FABRIC_META_URL",
+    "FERRITE_NEOFORGE_MAVEN_URL",
+    "FERRITE_MODRINTH_URL",
+    "FERRITE_CURSEFORGE_URL",
+];
+
+impl Mirrors {
+    /// Each mirror with a short label, in a fixed order.
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut Option<String>); 7] {
+        [
+            ("Version manifest", &mut self.manifest_url),
+            ("Assets", &mut self.assets_url),
+            ("Java runtime index", &mut self.runtime_index_url),
+            ("Fabric metadata", &mut self.fabric_meta_url),
+            ("NeoForge maven", &mut self.neoforge_maven_url),
+            ("Modrinth API", &mut self.modrinth_url),
+            ("CurseForge API", &mut self.curseforge_url),
+        ]
+    }
+
+    /// The mirrors given by `FERRITE_*` environment variables, as the
+    /// command line reads them. Empty values count as unset.
+    pub fn from_env() -> Self {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let mut m = Mirrors::default();
+        for ((_, field), var) in m.fields_mut().into_iter().zip(MIRROR_VARIABLES) {
+            *field = lookup(var).filter(|v| !v.trim().is_empty());
+        }
+        m
+    }
+
+    /// `other`'s values where it has one, ours otherwise.
+    pub fn overridden_by(&self, other: &Mirrors) -> Mirrors {
+        let mut out = self.clone();
+        let mut other = other.clone();
+        for ((_, mine), (_, theirs)) in out.fields_mut().into_iter().zip(other.fields_mut()) {
+            if let Some(v) = theirs.take() {
+                *mine = Some(v);
+            }
+        }
+        out
+    }
+
+    /// Write the set mirrors into `config`.
+    pub fn apply(&self, config: &mut LauncherConfig) {
+        if let Some(u) = &self.manifest_url {
+            config.endpoints.manifest_url = u.clone();
+        }
+        if let Some(u) = &self.assets_url {
+            config.endpoints.assets_base_url = u.clone();
+        }
+        if let Some(u) = &self.runtime_index_url {
+            config.runtime_index_url = u.clone();
+        }
+        if let Some(u) = &self.fabric_meta_url {
+            config.loader_endpoints.fabric_meta_url = u.clone();
+        }
+        if let Some(u) = &self.neoforge_maven_url {
+            config.loader_endpoints.neoforge_maven_url = u.clone();
+        }
+        if let Some(u) = &self.modrinth_url {
+            config.mod_endpoints.modrinth_url = u.clone();
+        }
+        if let Some(u) = &self.curseforge_url {
+            config.mod_endpoints.curseforge_url = u.clone();
+        }
+    }
+}
+
+/// Saved window size in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Everything in `settings.json`. Unknown and missing fields are
+/// tolerated, so older and newer versions can share the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    /// Azure application (client) id used for Microsoft sign-in. The
+    /// launcher ships none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub microsoft_client_id: Option<String>,
+    /// Parallel downloads; `None` for the default (16).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<usize>,
+    pub theme: ThemeSetting,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowSize>,
+    pub mirrors: Mirrors,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("could not read the settings file {path}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("the settings file {path} is not valid")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("could not write the settings file {path}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Path of the settings file under `root`.
+pub fn settings_path(root: &Path) -> PathBuf {
+    root.join(SETTINGS_FILE)
+}
+
+impl AppSettings {
+    /// Read the settings under `root`; defaults when there is no file yet.
+    pub fn load(root: &Path) -> Result<Self, SettingsError> {
+        let path = settings_path(root);
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(source) => return Err(SettingsError::Read { path, source }),
+        };
+        serde_json::from_slice(&bytes).map_err(|source| SettingsError::Parse { path, source })
+    }
+
+    /// Write the settings under `root`, replacing the file in one step so
+    /// a crash never leaves half a file.
+    pub fn save(&self, root: &Path) -> Result<(), SettingsError> {
+        let path = settings_path(root);
+        let write = |path: &Path| -> std::io::Result<()> {
+            std::fs::create_dir_all(root)?;
+            let tmp = path.with_extension("json.tmp");
+            let mut bytes = serde_json::to_vec_pretty(self).expect("settings serialize");
+            bytes.push(b'\n');
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(&tmp, path)
+        };
+        write(&path).map_err(|source| SettingsError::Write { path, source })
+    }
+
+    /// Concurrency to use, with the default filled in.
+    pub fn concurrency_or_default(&self) -> usize {
+        self.concurrency.filter(|c| *c > 0).unwrap_or(16)
+    }
+
+    /// The client id with surrounding blanks removed, `None` when empty.
+    pub fn client_id(&self) -> Option<&str> {
+        self.microsoft_client_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Apply the mirrors (with `env` taking precedence) and the
+    /// concurrency to `config`.
+    pub fn apply(&self, config: &mut LauncherConfig, env: &Mirrors) {
+        self.mirrors.overridden_by(env).apply(config);
+        config.concurrency = self.concurrency_or_default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            AppSettings::load(dir.path()).unwrap(),
+            AppSettings::default()
+        );
+    }
+
+    #[test]
+    fn round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = AppSettings {
+            microsoft_client_id: Some("abc".into()),
+            concurrency: Some(4),
+            theme: ThemeSetting::Dark,
+            window: Some(WindowSize {
+                width: 1100,
+                height: 720,
+            }),
+            mirrors: Mirrors {
+                modrinth_url: Some("http://127.0.0.1:1/".into()),
+                ..Default::default()
+            },
+        };
+        s.save(dir.path()).unwrap();
+        assert_eq!(AppSettings::load(dir.path()).unwrap(), s);
+        assert!(!dir.path().join("settings.json.tmp").exists());
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            settings_path(dir.path()),
+            r#"{"theme":"light","future":1,"mirrors":{"assets_url":"x"}}"#,
+        )
+        .unwrap();
+        let s = AppSettings::load(dir.path()).unwrap();
+        assert_eq!(s.theme, ThemeSetting::Light);
+        assert_eq!(s.mirrors.assets_url.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn broken_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(settings_path(dir.path()), "{").unwrap();
+        assert!(matches!(
+            AppSettings::load(dir.path()),
+            Err(SettingsError::Parse { .. })
+        ));
+    }
+
+    #[test]
+    fn environment_wins_over_the_file() {
+        let env = Mirrors::from_lookup(|name| match name {
+            "FERRITE_MODRINTH_URL" => Some("http://env/".into()),
+            "FERRITE_ASSETS_URL" => Some("  ".into()),
+            _ => None,
+        });
+        let s = AppSettings {
+            mirrors: Mirrors {
+                modrinth_url: Some("http://file/".into()),
+                assets_url: Some("http://file-assets/".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut c = LauncherConfig::new("/tmp/x");
+        s.apply(&mut c, &env);
+        assert_eq!(c.mod_endpoints.modrinth_url, "http://env/");
+        assert_eq!(c.endpoints.assets_base_url, "http://file-assets/");
+        assert_eq!(c.concurrency, 16);
+    }
+
+    #[test]
+    fn blank_client_id_counts_as_none() {
+        let s = AppSettings {
+            microsoft_client_id: Some("  ".into()),
+            ..Default::default()
+        };
+        assert_eq!(s.client_id(), None);
+    }
+}

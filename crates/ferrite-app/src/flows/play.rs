@@ -1,0 +1,217 @@
+//! Installing and starting the game, waiting for it, and what happens
+//! after it exits, in the one order that works: the account is resolved
+//! before any download (a bad account fails fast), the mods are checked
+//! before the game starts, the launch is recorded once the process exists,
+//! and the git history is committed after it exits, also after a stop.
+
+use std::process::ExitStatus;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ferrite_auth::Session;
+use ferrite_download::CancelToken;
+use ferrite_launcher::{
+    LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport, Prepared, Severity,
+};
+use ferrite_process::{GameProcess, LineHandler};
+
+/// How often a running game is polled for its exit and for a stop.
+const POLL: Duration = Duration::from_millis(200);
+
+/// What happens during a play, in order.
+#[derive(Debug)]
+pub enum PlayEvent {
+    /// Install, Java, sandbox, history and warning events of the launcher.
+    Launch(LaunchEvent),
+    /// The version is installed and Java chosen.
+    Prepared(Box<Prepared>),
+    /// The mods check found warnings (or errors in `warn` mode); the game
+    /// starts anyway.
+    ModCheck(Box<ModCheckReport>),
+    /// The game process exists.
+    Started {
+        pid: u32,
+        version: String,
+        player: String,
+    },
+    /// The launch could not be recorded on the profile (not fatal).
+    RecordFailed(String),
+    /// The game exited. Sent before the history is committed.
+    Exited(Exit),
+}
+
+/// How the game ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exit {
+    pub status: ExitStatus,
+    /// The game was stopped from the launcher.
+    pub stopped: bool,
+}
+
+impl Exit {
+    pub fn code(&self) -> Option<i32> {
+        self.status.code()
+    }
+
+    pub fn success(&self) -> bool {
+        self.status.success()
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PlayError {
+    /// The mods check found errors in `strict` mode; nothing was started.
+    /// The front end shows the report and may start again with
+    /// [`ModCheck::Off`].
+    #[error("the mods check found {}; the game was not started", .0.summary())]
+    ModCheckFailed(Box<ModCheckReport>),
+    #[error(transparent)]
+    Launcher(#[from] LauncherError),
+}
+
+/// What to play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayTarget {
+    /// Minecraft version (or `latest-release` / `latest-snapshot`).
+    pub version: String,
+    pub loader: Option<(LoaderKind, Option<String>)>,
+    /// The profile to record the launch on.
+    pub profile_id: Option<String>,
+}
+
+impl PlayTarget {
+    pub fn profile(profile: &ferrite_launcher::Profile) -> Self {
+        Self {
+            version: profile.version.clone(),
+            loader: ferrite_launcher::profile_loader(profile),
+            profile_id: Some(profile.id.clone()),
+        }
+    }
+}
+
+/// Cancelling the preparation, and stopping the game once it runs.
+#[derive(Debug, Clone, Default)]
+pub struct PlayControl {
+    pub cancel: CancelToken,
+    pub stop: CancelToken,
+}
+
+/// Install what `target` needs and choose Java.
+pub fn prepare(
+    launcher: &Launcher,
+    target: &PlayTarget,
+    cancel: &CancelToken,
+    on_event: &(dyn Fn(PlayEvent) + Sync),
+) -> Result<Prepared, LauncherError> {
+    let prepared =
+        launcher.prepare_with_loader(&target.version, target.loader.clone(), cancel, &|e| {
+            on_event(PlayEvent::Launch(e))
+        })?;
+    on_event(PlayEvent::Prepared(Box::new(prepared.clone())));
+    Ok(prepared)
+}
+
+/// The mods check before a launch. A report with warnings is sent as
+/// [`PlayEvent::ModCheck`]; errors in `strict` mode stop the launch.
+pub fn check(
+    launcher: &Launcher,
+    prepared: &Prepared,
+    mode: ModCheck,
+    on_event: &(dyn Fn(PlayEvent) + Sync),
+) -> Result<(), PlayError> {
+    match launcher.check_before_launch(prepared, mode) {
+        Ok(Some(report)) => {
+            if report.at_least(Severity::Warning).next().is_some() {
+                on_event(PlayEvent::ModCheck(Box::new(report)));
+            }
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(LauncherError::ModCheckFailed(report)) => Err(PlayError::ModCheckFailed(report)),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Start the game and record the launch on the profile.
+pub fn start(
+    launcher: &Launcher,
+    prepared: &Prepared,
+    session: &Session,
+    profile_id: Option<&str>,
+    on_line: Arc<LineHandler>,
+    on_event: &(dyn Fn(PlayEvent) + Sync),
+) -> Result<GameProcess, LauncherError> {
+    let game = launcher.launch(
+        prepared,
+        session,
+        &|e| on_event(PlayEvent::Launch(e)),
+        on_line,
+    )?;
+    on_event(PlayEvent::Started {
+        pid: game.id(),
+        version: prepared.installed.version.id.clone(),
+        player: session.name.clone(),
+    });
+    if let Some(id) = profile_id {
+        if let Err(e) = launcher.record_played(id) {
+            on_event(PlayEvent::RecordFailed(
+                crate::Problem::from_error(&e).full_text(),
+            ));
+        }
+    }
+    Ok(game)
+}
+
+/// Wait for the game to exit, killing it when `stop` is set, then commit
+/// the history ([`Launcher::after_exit`]).
+pub fn wait(
+    launcher: &Launcher,
+    mut game: GameProcess,
+    stop: &CancelToken,
+    on_event: &(dyn Fn(PlayEvent) + Sync),
+) -> Result<Exit, LauncherError> {
+    let mut stopped = false;
+    loop {
+        if game.try_wait()?.is_some() {
+            break;
+        }
+        if stop.is_cancelled() && !stopped {
+            stopped = true;
+            game.kill()?;
+        }
+        std::thread::sleep(POLL);
+    }
+    // Collects the status again and drains the output readers.
+    let status = game.wait()?;
+    let exit = Exit { status, stopped };
+    on_event(PlayEvent::Exited(exit));
+    launcher.after_exit(status.code(), &|e| on_event(PlayEvent::Launch(e)));
+    Ok(exit)
+}
+
+/// The whole play: prepare, check, start and wait. `mod_check` replaces
+/// the configured mode for this launch (`Off` to start anyway).
+pub fn run(
+    launcher: &Launcher,
+    target: &PlayTarget,
+    session: &Session,
+    mod_check: ModCheck,
+    control: &PlayControl,
+    on_line: Arc<LineHandler>,
+    on_event: &(dyn Fn(PlayEvent) + Sync),
+) -> Result<Exit, PlayError> {
+    let prepared = prepare(launcher, target, &control.cancel, on_event)?;
+    if control.cancel.is_cancelled() {
+        return Err(LauncherError::Cancelled.into());
+    }
+    check(launcher, &prepared, mod_check, on_event)?;
+    let game = start(
+        launcher,
+        &prepared,
+        session,
+        target.profile_id.as_deref(),
+        on_line,
+        on_event,
+    )?;
+    Ok(wait(launcher, game, &control.stop, on_event)?)
+}

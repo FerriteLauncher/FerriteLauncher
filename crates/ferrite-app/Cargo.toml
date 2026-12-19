@@ -1,0 +1,28 @@
+[package]
+name = "ferrite-app"
+description = "Front-end-neutral application layer shared by the CLI and the desktop UI: services, settings, jobs, progress, problems and the multi-step flows."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-launcher.workspace = true
+ferrite-accounts.workspace = true
+ferrite-auth.workspace = true
+ferrite-download.workspace = true
+ferrite-install.workspace = true
+ferrite-loaders.workspace = true
+ferrite-loader-installer.workspace = true
+ferrite-processors.workspace = true
+ferrite-process.workspace = true
+ferrite-paths.workspace = true
+ferrite-profiles.workspace = true
+ferrite-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+async-channel = "2"
+
+[dev-dependencies]
+tempfile = "3"

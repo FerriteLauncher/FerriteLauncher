@@ -686,6 +686,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-app"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "ferrite-accounts",
+ "ferrite-auth",
+ "ferrite-download",
+ "ferrite-install",
+ "ferrite-launcher",
+ "ferrite-loader-installer",
+ "ferrite-loaders",
+ "ferrite-net",
+ "ferrite-paths",
+ "ferrite-process",
+ "ferrite-processors",
+ "ferrite-profiles",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-assets"
 version = "0.1.0"
 dependencies = [
