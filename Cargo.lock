@@ -570,6 +570,7 @@ dependencies = [
  "ferrite-java",
  "ferrite-jre",
  "ferrite-launch-args",
+ "ferrite-library-override",
  "ferrite-loader-overrides",
  "ferrite-loaders",
  "ferrite-meta",

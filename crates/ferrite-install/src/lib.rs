@@ -199,6 +199,17 @@ impl Installer {
         self.repository().manifest()
     }
 
+    /// The machine libraries and arguments are chosen for.
+    pub fn environment(&self) -> &Environment {
+        &self.env
+    }
+
+    /// The installed version `id` merged with its parents, from the files
+    /// on disk only (nothing is downloaded, no overrides applied).
+    pub fn installed_version(&self, id: &str) -> Result<VersionJson, InstallError> {
+        Ok(self.repository().resolve(id, None)?.json)
+    }
+
     /// Versions with a JSON file on disk.
     pub fn installed_versions(&self) -> Vec<String> {
         self.repository().installed_ids()

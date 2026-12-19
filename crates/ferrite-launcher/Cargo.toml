@@ -32,6 +32,7 @@ ferrite-loader-overrides.workspace = true
 ferrite-modrinth.workspace = true
 ferrite-curseforge.workspace = true
 ferrite-git.workspace = true
+ferrite-library-override.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

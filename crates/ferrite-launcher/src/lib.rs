@@ -72,16 +72,20 @@ pub use ferrite_mods::{
     Update,
 };
 pub use ferrite_profile::{
-    DEFAULT_GIT_REMOTE, DependencyOverride, GameDir, GitSetting, JavaSetting, LoaderSetting,
-    ModCheck, ModLoader, OverrideError, Overrides, Profile, ProfileEdit, ProfileError, Resolution,
+    DEFAULT_GIT_REMOTE, DependencyOverride, GameDir, GitSetting, JavaSetting, LibraryChange,
+    LibraryKey, LibraryOverride, LibraryOverrideError, LibraryOverrides, LibrarySource,
+    LoaderSetting, ModCheck, ModLoader, OverrideError, Overrides, Profile, ProfileEdit,
+    ProfileError, Resolution,
 };
 
 mod history;
+mod libraries;
 mod mod_check;
 mod overrides;
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 pub use ferrite_sandbox::SandboxLevel;
 pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
+pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
 
 pub const LAUNCHER_NAME: &str = "ferrite";
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -168,6 +172,9 @@ pub struct LauncherConfig {
     /// Mod relations the loader is told to ignore
     /// ([`Launcher::apply_dependency_overrides`]).
     pub dependency_overrides: Overrides,
+    /// Changes to the libraries of the version that is launched
+    /// ([`Launcher::prepare`]).
+    pub library_overrides: LibraryOverrides,
     /// The git program used for profile histories.
     pub git: Git,
     /// The profile whose game directory is committed before the launch
@@ -196,6 +203,7 @@ impl LauncherConfig {
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
+            library_overrides: LibraryOverrides::default(),
             git: Git::default(),
             history: None,
         }
@@ -203,7 +211,7 @@ impl LauncherConfig {
 
     /// Take over the launch settings of `profile`: game directory, Java,
     /// memory, window size, extra arguments, sandbox level, mods check,
-    /// dependency overrides and git history. Settings that are not
+    /// dependency and library overrides and git history. Settings that are not
     /// part of a profile (endpoints, Quick Play, demo mode) stay as they
     /// are.
     pub fn apply_profile(&mut self, profile: &Profile) {
@@ -222,6 +230,7 @@ impl LauncherConfig {
         self.sandbox = profile.sandbox;
         self.mod_check = profile.mod_check;
         self.dependency_overrides = profile.overrides();
+        self.library_overrides = profile.library_overrides();
         self.history = profile.git.is_some().then(|| profile.clone());
     }
 }
@@ -290,6 +299,16 @@ pub enum LauncherError {
     Mods(#[from] ModsError),
     #[error("profile {0:?} has no mod loader; set one (Fabric or NeoForge) to add mods")]
     NoModLoader(String),
+    #[error(
+        "the version of profile {0:?} is not installed yet; install it with `ferrite profile install`"
+    )]
+    NotInstalled(String),
+    #[error("could not read the library {path}")]
+    LocalLibrary {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("could not find out which Minecraft version {alias:?} is: {message}")]
     VersionAlias { alias: String, message: String },
     #[error("could not read the mods folder {path}")]
@@ -479,7 +498,8 @@ impl Launcher {
         )
     }
 
-    /// Install the version and pick a Java runtime for it.
+    /// Install the version (with the configured library overrides
+    /// applied) and pick a Java runtime for it.
     pub fn prepare(
         &self,
         version: &str,
@@ -488,6 +508,7 @@ impl Launcher {
     ) -> Result<Prepared, LauncherError> {
         let installed = self
             .installer()
+            .library_overrides(self.config.library_overrides.clone())
             .install(version, &self.game_dir(), cancel, &|e| {
                 on_event(LaunchEvent::Install(e))
             })?;
@@ -799,25 +820,7 @@ impl Launcher {
             .loader
             .as_ref()
             .ok_or_else(|| LauncherError::NoModLoader(profile.name.clone()))?;
-        const ALIASES: &[&str] = &[
-            "latest",
-            "latest-release",
-            "release",
-            "latest-snapshot",
-            "snapshot",
-        ];
-        let version = if ALIASES.contains(&profile.version.as_str()) {
-            let (manifest, _) =
-                self.installer()
-                    .manifest()
-                    .map_err(|e| LauncherError::VersionAlias {
-                        alias: profile.version.clone(),
-                        message: e.to_string(),
-                    })?;
-            manifest.resolve_alias(&profile.version).to_owned()
-        } else {
-            profile.version.clone()
-        };
+        let version = self.minecraft_version(profile)?;
         Ok(Target::new(version, loader.kind))
     }
 
@@ -935,13 +938,25 @@ mod tests {
         let cancel = CancelToken::new();
         // Asked for Java 17 while the version's own runtime holds 21.
         let java = launcher
-            .find_java(17, Some("java-runtime-delta".into()), true, &cancel, &|_| {})
+            .find_java(
+                17,
+                Some("java-runtime-delta".into()),
+                true,
+                &cancel,
+                &|_| {},
+            )
             .unwrap();
         assert_eq!(java.executable, gamma);
         assert_eq!(java.major, 17);
         // Without `exact`, the version's own runtime is used as it is.
         let java = launcher
-            .find_java(17, Some("java-runtime-delta".into()), false, &cancel, &|_| {})
+            .find_java(
+                17,
+                Some("java-runtime-delta".into()),
+                false,
+                &cancel,
+                &|_| {},
+            )
             .unwrap();
         assert_eq!(java.major, 21);
         // No such Java and no downloads: a clear error.
