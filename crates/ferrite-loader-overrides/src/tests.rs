@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use ferrite_dep_override::{OverrideMode, Overrides};
+use ferrite_dep_override::Overrides;
 use ferrite_mod_scan::{Ordering, Relation, RelationKind, VersionRange};
 
 use super::*;
@@ -80,7 +80,7 @@ fn switching_loader_moves_the_overrides() {
 }
 
 #[test]
-fn any_version_keeps_the_relation_with_any_range() {
+fn neoforge_keeps_the_load_order_and_fabric_drops_all() {
     let dir = tempfile::tempdir().unwrap();
     let g = dir.path();
     let declared = Declared {
@@ -93,26 +93,22 @@ fn any_version_keeps_the_relation_with_any_range() {
         }],
         installed: BTreeSet::from(["flywheel".to_owned()]),
     };
-    let any: Overrides =
-        [DependencyOverride::with_mode("create", "flywheel", OverrideMode::AnyVersion).unwrap()]
-            .into_iter()
-            .collect();
+    let one = set(&[o("create", "flywheel")]);
 
     sync(
         g,
         Some(ModLoader::Fabric),
-        &plan(ModLoader::Fabric, &any, &declared),
+        &plan(ModLoader::Fabric, &one, &declared),
     )
     .unwrap();
     let v: serde_json::Value = serde_json::from_str(&read(g, fabric::FILE).unwrap()).unwrap();
     assert_eq!(v["overrides"]["create"]["-depends"]["flywheel"], "*");
-    assert_eq!(v["overrides"]["create"]["+depends"]["flywheel"], "*");
-    assert!(v["overrides"]["create"].get("+suggests").is_none());
+    assert!(v["overrides"]["create"].get("+depends").is_none());
 
     sync(
         g,
         Some(ModLoader::NeoForge),
-        &plan(ModLoader::NeoForge, &any, &declared),
+        &plan(ModLoader::NeoForge, &one, &declared),
     )
     .unwrap();
     assert!(

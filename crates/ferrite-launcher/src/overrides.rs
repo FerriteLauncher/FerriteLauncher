@@ -2,7 +2,7 @@
 //! right before the game starts ([`Launcher::apply_dependency_overrides`]).
 
 use ferrite_loader_overrides::{Declared, Plan, SyncReport, reads_overrides};
-use ferrite_profile::{ModLoader, OverrideMode};
+use ferrite_profile::ModLoader;
 
 use crate::{LaunchEvent, Launcher, LauncherError, Prepared, mod_check::mod_loader};
 
@@ -10,10 +10,9 @@ impl Launcher {
     /// Make the loader's override file in the game directory hold the
     /// configured dependency overrides, and remove the ones the launcher
     /// wrote earlier that no longer apply (also for a version without a
-    /// mod loader). The jars in `mods` are not touched; they are read
-    /// when an override keeps a relation with any version, because the
-    /// files can only say that for relations the mod declares. Warns when
-    /// the installed loader is too old to read the file.
+    /// mod loader). The jars in `mods` are not touched; on NeoForge they
+    /// are read for the load order each mod declares, which is written
+    /// back. Warns when the installed loader is too old to read the file.
     pub fn apply_dependency_overrides(
         &self,
         prepared: &Prepared,
@@ -24,7 +23,8 @@ impl Launcher {
         let overrides = &self.config.dependency_overrides;
         let plan = match kind {
             Some(kind) if !overrides.is_empty() => {
-                let declared = if overrides.any_with(OverrideMode::AnyVersion) {
+                // NeoForge needs the load orders the mods declare.
+                let declared = if kind == ModLoader::NeoForge {
                     let dir = self.game_dir().join("mods");
                     let (index, _) = ferrite_mod_scan::scan_dir(&dir, kind)
                         .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
