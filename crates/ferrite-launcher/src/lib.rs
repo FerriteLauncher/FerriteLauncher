@@ -288,6 +288,8 @@ pub enum LaunchEvent {
     Warning(String),
 }
 
+/// Errors of the launcher. The texts name no commands or buttons; front
+/// ends add what to do (see `ferrite_app::problems::Hint`).
 #[derive(Debug, thiserror::Error)]
 pub enum LauncherError {
     #[error(transparent)]
@@ -300,7 +302,7 @@ pub enum LauncherError {
         #[source]
         source: ferrite_java::JavaError,
     },
-    #[error("no Java {0} runtime found (install one, pass --java, or allow runtime downloads)")]
+    #[error("no Java {0} runtime found")]
     NoJava(u32),
     #[error(transparent)]
     Loader(#[from] LoaderError),
@@ -316,7 +318,7 @@ pub enum LauncherError {
     Accounts(#[from] AccountsError),
     #[error(transparent)]
     Tokens(#[from] TokenStoreError),
-    #[error("no stored sign-in for {0} in the keychain; run `ferrite login` again")]
+    #[error("no stored sign-in for {0} in the keychain")]
     SignInAgain(String),
     #[error(transparent)]
     Profiles(#[from] ProfilesError),
@@ -334,9 +336,7 @@ pub enum LauncherError {
     NoShaderMod(String),
     #[error("profile {0:?} has no mod loader; set one (Fabric or NeoForge) to add mods")]
     NoModLoader(String),
-    #[error(
-        "the version of profile {0:?} is not installed yet; install it with `ferrite profile install`"
-    )]
+    #[error("the version of profile {0:?} is not installed yet")]
     NotInstalled(String),
     #[error("could not read the library {path}")]
     LocalLibrary {
@@ -358,7 +358,7 @@ pub enum LauncherError {
     ModCheckFailed(Box<ModCheckReport>),
     #[error("git history")]
     Git(#[from] GitError),
-    #[error("git remote {0:?} has no URL; give one with --remote")]
+    #[error("git remote {0:?} has no URL")]
     NoGitRemote(String),
     #[error("could not write the profile's settings to {path}")]
     Snapshot {

@@ -18,6 +18,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use ferrite_accounts::Account;
+use ferrite_app::Hint;
 use ferrite_app::flows::play::{self, PlayEvent, PlayTarget};
 use ferrite_app::flows::session::{self, SessionError};
 use ferrite_auth::Session;
@@ -271,9 +272,26 @@ struct LaunchArgs {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("error: {e:#}");
+        let hint = e
+            .chain()
+            .find_map(Hint::of)
+            .and_then(|h| cli_hint(&h))
+            .unwrap_or_default();
+        eprintln!("error: {e:#}{hint}");
         std::process::exit(1);
     }
+}
+
+/// What to do about an error, in terms of this program's commands. The
+/// launcher's own error texts name no commands.
+fn cli_hint(hint: &Hint) -> Option<&'static str> {
+    Some(match hint {
+        Hint::SignInAgain { .. } => "; run `ferrite login` again",
+        Hint::ChooseJava { .. } => " (install one, pass --java, or allow runtime downloads)",
+        Hint::InstallFirst => "; install it with `ferrite profile install`",
+        Hint::AddRemote { .. } => "; give one with --remote",
+        _ => return None,
+    })
 }
 
 fn config(global: &Global) -> Result<LauncherConfig> {
