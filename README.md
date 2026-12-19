@@ -683,6 +683,7 @@ Everything lives in `assets/icons/`:
 | `ferrite.svg` | Source of the main icon (48 px and up) |
 | `ferrite-small.svg` | Variant with less padding, used for 16 to 32 px |
 | `ferrite-macos.svg` | Variant on Apple's icon grid (824 px tile on a 1024 px canvas) |
+| `ferrite-mark.svg` | The block alone on a transparent background, for web pages and docs |
 | `png/ferrite-<size>.png` | 16, 24, 32, 48, 64, 128, 256, 512 and 1024 px |
 | `ferrite.ico` | Windows icon with 16, 24, 32, 48, 64, 128 and 256 px images |
 | `ferrite.icns` | macOS icon (32 to 1024 px images) |

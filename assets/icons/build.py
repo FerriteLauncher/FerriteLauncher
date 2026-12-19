@@ -12,6 +12,8 @@ One geometry is drawn in three framings:
 * ``ferrite-small.svg``  less padding and a bigger block, for 16 to 32 px
 * ``ferrite-macos.svg``  Apple's icon grid (824 px tile on a 1024 px canvas);
                          the drop shadow is added when rasterising
+* ``ferrite-mark.svg``   the block alone on a transparent background, for
+                         places that draw their own backdrop (web pages, docs)
 
 Running the script writes the SVGs, then ``png/``, ``ferrite.ico``,
 ``ferrite.icns``, ``macos/ferrite.iconset/`` and ``linux/hicolor/``.
@@ -91,8 +93,8 @@ def block(cx, cy, unit):
     )
 
 
-def svg(tile_x, tile_size, radius, unit, cy_offset=8):
-    """One framing of the icon on a 1024 px canvas."""
+def svg(tile_x, tile_size, radius, unit, cy_offset=8, tile=True):
+    """One framing of the icon on a 1024 px canvas; tile=False leaves out the rounded square."""
     cx = CANVAS / 2
     # project() maps (1,1,1), the cube's centre, to (cx, cy) as well as the origin
     # point: (x - y) and (x + y) / 2 - z are both 0 there.
@@ -109,12 +111,18 @@ def svg(tile_x, tile_size, radius, unit, cy_offset=8):
             gradient("glow-right", GLOW_RIGHT),
         ]
     )
+    tile_svg = (
+        f'  <rect x="{tile_x}" y="{tile_x}" width="{tile_size}" height="{tile_size}" rx="{radius}" fill="url(#tile)"/>\n'
+        f'  <rect x="{tile_x + inset:.2f}" y="{tile_x + inset:.2f}" width="{tile_size - 2 * inset:.2f}" '
+        f'height="{tile_size - 2 * inset:.2f}" rx="{radius - inset:.2f}" fill="none" stroke="#FFFFFF" '
+        f'stroke-opacity="0.10" stroke-width="{2 * inset:.2f}"/>\n'
+        if tile
+        else ""
+    )
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {CANVAS} {CANVAS}" width="{CANVAS}" height="{CANVAS}">
   <title>Ferrite</title>
   <defs>{defs}</defs>
-  <rect x="{tile_x}" y="{tile_x}" width="{tile_size}" height="{tile_size}" rx="{radius}" fill="url(#tile)"/>
-  <rect x="{tile_x + inset:.2f}" y="{tile_x + inset:.2f}" width="{tile_size - 2 * inset:.2f}" height="{tile_size - 2 * inset:.2f}" rx="{radius - inset:.2f}" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="{2 * inset:.2f}"/>
-  {block(cx, cy, unit)}
+{tile_svg}  {block(cx, cy, unit)}
 </svg>
 """
 
@@ -123,6 +131,7 @@ VARIANTS = {
     "ferrite.svg": svg(tile_x=64, tile_size=896, radius=200, unit=172),
     "ferrite-small.svg": svg(tile_x=16, tile_size=992, radius=210, unit=208, cy_offset=4),
     "ferrite-macos.svg": svg(tile_x=100, tile_size=824, radius=185, unit=158),
+    "ferrite-mark.svg": svg(tile_x=0, tile_size=CANVAS, radius=0, unit=236, cy_offset=0, tile=False),
 }
 
 
