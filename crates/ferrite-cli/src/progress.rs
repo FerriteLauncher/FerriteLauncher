@@ -76,6 +76,13 @@ impl Printer {
                 self.end_line();
                 eprintln!("warning: {w}");
             }
+            InstallEvent::LibrariesChanged(changes) => {
+                self.end_line();
+                eprintln!("Library overrides:");
+                for c in changes {
+                    eprintln!("  {c}");
+                }
+            }
         }
     }
 

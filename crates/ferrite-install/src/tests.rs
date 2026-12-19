@@ -170,3 +170,121 @@ fn inheriting_version_gets_its_own_jar_copy() {
         Some(&layout.version_jar("loader-1.0"))
     );
 }
+
+#[test]
+fn library_overrides_change_what_is_downloaded() {
+    use ferrite_library_override::{LibraryOverride, LibrarySource};
+    let w = world();
+    let new_lib = b"library 2".to_vec();
+    w.transport
+        .route("http://repo/a/b/2/b-2.jar", 200, new_lib.clone());
+    w.transport.route(
+        "http://repo/a/b/2/b-2.jar.sha1",
+        200,
+        format!("{}  b-2.jar\n", bytes_sha1(&new_lib)).into_bytes(),
+    );
+    let extra = b"extra".to_vec();
+    w.transport
+        .route("http://lib/x/extra/1/extra-1.jar", 200, extra);
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path().join("root"));
+    // A local jar for a third override.
+    let local = b"local jar".to_vec();
+    let local_rel = "ferrite-local/aa/local.jar";
+    std::fs::create_dir_all(layout.library("ferrite-local/aa")).unwrap();
+    std::fs::write(layout.library(local_rel), &local).unwrap();
+
+    let overrides = LibraryOverrides::new([
+        LibraryOverride::replace(
+            "a:b".parse().unwrap(),
+            LibrarySource::maven("2", Some("http://repo/".into())),
+        ),
+        LibraryOverride::add("x:extra".parse().unwrap(), LibrarySource::maven("1", None)),
+        LibraryOverride::add(
+            "x:local".parse().unwrap(),
+            LibrarySource::File {
+                file: local_rel.into(),
+                sha1: bytes_sha1(&local),
+            },
+        ),
+        LibraryOverride::remove("a:not-there".parse().unwrap()),
+    ]);
+    let installer = Installer::new(
+        Client::new(w.transport.clone()),
+        layout.clone(),
+        w.endpoints.clone(),
+        linux(),
+    )
+    .library_overrides(overrides.clone());
+    let events = Mutex::new(Vec::new());
+    let installed = installer
+        .install("1.0", &dir.path().join("game"), &CancelToken::new(), &|e| {
+            events.lock().unwrap().push(e)
+        })
+        .unwrap();
+    assert_eq!(
+        installed.classpath(),
+        vec![
+            layout.library("a/b/2/b-2.jar"),
+            layout.library("x/extra/1/extra-1.jar"),
+            layout.library(local_rel),
+            layout.version_jar("1.0"),
+        ]
+    );
+    assert_eq!(
+        std::fs::read(layout.library("a/b/2/b-2.jar")).unwrap(),
+        new_lib
+    );
+    // The original library was not downloaded.
+    assert_eq!(w.transport.request_count("http://m/b.jar"), 0);
+    let events = events.into_inner().unwrap();
+    assert!(events.contains(&InstallEvent::LibrariesChanged(vec![
+        "a:b 1 -> 2 from http://repo/".into(),
+        "x:extra added (1)".into(),
+        "x:local added (local file local.jar)".into(),
+    ])));
+    let warnings: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            InstallEvent::Warning(w) => Some(w.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        warnings.contains(
+            &"library override \"a:not-there removed\" does nothing: 1.0 has no library a:not-there"
+        ),
+        "{warnings:?}"
+    );
+    // The repository publishes no checksum for the extra jar.
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("no checksum for x/extra/1/extra-1.jar")),
+        "{warnings:?}"
+    );
+
+    // A changed local jar stops the install.
+    std::fs::write(layout.library(local_rel), b"changed").unwrap();
+    let err = installer
+        .install(
+            "1.0",
+            &dir.path().join("game"),
+            &CancelToken::new(),
+            &|_| {},
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("has changed since it was added"),
+        "{err}"
+    );
+}
+
+#[test]
+fn sha1_files() {
+    assert_eq!(
+        parse_sha1(b"0123456789ABCDEF0123456789abcdef01234567  x.jar\n").as_deref(),
+        Some("0123456789abcdef0123456789abcdef01234567")
+    );
+    assert_eq!(parse_sha1(b"<html>"), None);
+}

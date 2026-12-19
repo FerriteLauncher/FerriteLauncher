@@ -491,6 +491,8 @@ dependencies = [
  "ferrite-assets",
  "ferrite-download",
  "ferrite-libraries",
+ "ferrite-library-override",
+ "ferrite-library-patch",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",

@@ -5,7 +5,8 @@
 //! 1. Fetch the version manifest (optional: falls back to cache, then to
 //!    local files only).
 //! 2. Resolve the version JSON and its `inheritsFrom` chain.
-//! 3. Download the client jar, libraries and log configuration.
+//! 3. Apply the library overrides, if any (see [`Installer::library_overrides`]),
+//!    then download the client jar, libraries and log configuration.
 //! 4. Download the asset index and asset objects.
 //! 5. Create legacy asset copies and extract natives.
 //!
@@ -17,6 +18,9 @@ use std::path::{Path, PathBuf};
 use ferrite_assets::{AssetLocations, AssetsError};
 use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_libraries::{LibraryError, LibraryPlan};
+pub use ferrite_library_override::LibraryOverrides;
+use ferrite_library_patch::PatchError;
+pub use ferrite_library_patch::Patched;
 use ferrite_meta::{VersionJson, VersionManifest};
 use ferrite_net::Client;
 use ferrite_paths::Layout;
@@ -72,6 +76,8 @@ pub enum InstallEvent {
     StageFinished(Stage),
     /// Non-fatal problem, e.g. working from the cached manifest.
     Warning(String),
+    /// Library overrides were applied; one line per changed library.
+    LibrariesChanged(Vec<String>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -90,6 +96,10 @@ pub enum InstallError {
     MissingLocalFile(PathBuf),
     #[error("version {0} has no asset index")]
     NoAssetIndex(String),
+    #[error("library overrides")]
+    LibraryPatch(#[from] PatchError),
+    #[error("the local library {path} {problem}")]
+    LocalLibrary { path: PathBuf, problem: String },
     #[error("I/O error on {path}")]
     Io {
         path: PathBuf,
@@ -143,6 +153,7 @@ pub struct Installer {
     endpoints: Endpoints,
     env: Environment,
     concurrency: usize,
+    library_overrides: LibraryOverrides,
 }
 
 impl Installer {
@@ -153,7 +164,15 @@ impl Installer {
             endpoints,
             env,
             concurrency: 16,
+            library_overrides: LibraryOverrides::default(),
         }
+    }
+
+    /// Change the libraries of every version this installer installs
+    /// (see `ferrite-library-patch`).
+    pub fn library_overrides(mut self, overrides: LibraryOverrides) -> Self {
+        self.library_overrides = overrides;
+        self
     }
 
     pub fn concurrency(mut self, n: usize) -> Self {
@@ -224,10 +243,18 @@ impl Installer {
         on_event(InstallEvent::StageStarted(Stage::Version));
         let resolved = repo.resolve(&id, manifest.as_ref())?;
         on_event(InstallEvent::StageFinished(Stage::Version));
-        let version = resolved.json;
+        let mut version = resolved.json;
 
         // Client jar, libraries and log configuration in one parallel run.
         on_event(InstallEvent::StageStarted(Stage::Libraries));
+        if !self.library_overrides.is_empty() {
+            let patched = self.patch_version(&mut version)?;
+            for w in patch_warnings(&patched, &version) {
+                on_event(InstallEvent::Warning(w));
+            }
+            self.check_patched(&patched, &mut version.libraries, on_event)?;
+            on_event(InstallEvent::LibrariesChanged(patched.changes));
+        }
         let jar_id = version.jar_version().to_owned();
         let source_jar = self.layout.version_jar(&jar_id);
         let mut tasks = Vec::new();
@@ -325,6 +352,106 @@ impl Installer {
             natives_dir,
         })
     }
+}
+
+impl Installer {
+    /// Apply the library overrides to `version`: its libraries and the
+    /// JVM arguments that name library files. Nothing is downloaded and
+    /// no checksum is looked up.
+    pub fn patch_version(&self, version: &mut VersionJson) -> Result<Patched, InstallError> {
+        let patched = ferrite_library_patch::patch(
+            &version.libraries,
+            &self.library_overrides,
+            &self.endpoints.libraries_base_url,
+        )?;
+        version.libraries = patched.libraries.clone();
+        if let Some(args) = &mut version.arguments {
+            ferrite_library_patch::rewrite_arguments(args, &patched.moved);
+        }
+        Ok(patched)
+    }
+
+    /// Check the local jars the overrides use, and look up the checksum
+    /// of each jar from a repository that is not downloaded yet (Maven
+    /// repositories publish it next to the jar as `<jar>.sha1`).
+    fn check_patched(
+        &self,
+        patched: &Patched,
+        libraries: &mut [ferrite_meta::Library],
+        on_event: &(dyn Fn(InstallEvent) + Sync),
+    ) -> Result<(), InstallError> {
+        for (rel, sha1) in &patched.local_files {
+            let path = self.layout.library(rel);
+            let problem = match ferrite_download::file_sha1(&path) {
+                Ok(actual) if actual.eq_ignore_ascii_case(sha1) => continue,
+                Ok(_) => {
+                    "has changed since it was added (its SHA-1 differs); add it again".to_owned()
+                }
+                Err(e) => format!("cannot be read: {e}"),
+            };
+            return Err(InstallError::LocalLibrary { path, problem });
+        }
+        for &i in &patched.unchecked {
+            let Some(artifact) = libraries[i]
+                .downloads
+                .as_mut()
+                .and_then(|d| d.artifact.as_mut())
+            else {
+                continue;
+            };
+            let rel = artifact.path.clone().unwrap_or_default();
+            if self.layout.library(&rel).is_file() {
+                continue;
+            }
+            match self.client.get_bytes(&format!("{}.sha1", artifact.url)) {
+                Ok(bytes) => match parse_sha1(&bytes) {
+                    Some(sha1) => artifact.sha1 = Some(sha1),
+                    None => on_event(InstallEvent::Warning(format!(
+                        "the checksum published for {rel} cannot be read; downloading it unchecked"
+                    ))),
+                },
+                Err(e) => on_event(InstallEvent::Warning(format!(
+                    "no checksum for {rel} ({e}); downloading it unchecked"
+                ))),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Warnings about overrides that did nothing or that will likely break
+/// the launch.
+pub fn patch_warnings(patched: &Patched, version: &VersionJson) -> Vec<String> {
+    let mut out = Vec::new();
+    for o in &patched.unmatched {
+        out.push(format!(
+            "library override \"{o}\" does nothing: {} has no library {}",
+            version.id, o.library
+        ));
+    }
+    for key in &patched.already_present {
+        out.push(format!(
+            "{key} is already a library of {}; the added one replaces it",
+            version.id
+        ));
+    }
+    if let Some(args) = &version.arguments {
+        for path in ferrite_library_patch::named_in_arguments(args, &patched.removed) {
+            out.push(format!(
+                "{path} is named in the JVM arguments of {} (module path); leaving it out will most likely stop the game from starting",
+                version.id
+            ));
+        }
+    }
+    out
+}
+
+/// The SHA-1 in a Maven `.sha1` file (some add the file name after it).
+fn parse_sha1(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let hash = text.split_whitespace().next()?;
+    (hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
 }
 
 /// Copy `from` to `to` unless `to` already has the same content.
