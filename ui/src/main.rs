@@ -3,6 +3,9 @@
 //! Only views, view state and wiring live here; the launcher logic is in
 //! `ferrite-app` and below, shared with the `ferrite` command.
 
+// Release builds on Windows open no console window next to the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod assets;
 mod background;
 mod models;
