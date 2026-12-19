@@ -1,0 +1,122 @@
+//! `ferrite-ui`: Ferrite's desktop window.
+//!
+//! Only views, view state and wiring live here; the launcher logic is in
+//! `ferrite-app` and below, shared with the `ferrite` command.
+
+mod assets;
+mod background;
+mod models;
+mod state;
+mod strings;
+mod theme;
+mod views;
+mod widgets;
+
+use std::path::PathBuf;
+
+use ferrite_app::{AppSettings, MemorySecrets, Mirrors, Services};
+use gpui::{
+    App, AppContext as _, Bounds, Size, WindowBounds, WindowDecorations, WindowOptions, px, size,
+};
+use gpui_component::{Root, TitleBar};
+
+use crate::state::AppState;
+
+fn main() {
+    #[cfg(target_os = "linux")]
+    if let Err(why) = wayland_available() {
+        eprintln!("{} ({why})", strings::NEEDS_WAYLAND);
+        std::process::exit(1);
+    }
+
+    let root = match data_root() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    };
+    let settings = AppSettings::load(&root).unwrap_or_else(|e| {
+        eprintln!(
+            "warning: {}; using the default settings",
+            ferrite_app::Problem::from_error(&e)
+        );
+        AppSettings::default()
+    });
+    // The keychain is not read before the window shows (it can be slow,
+    // or ask the user); the CurseForge key is filled in afterwards.
+    let config = Services::config_from_settings(
+        &root,
+        &settings,
+        &Mirrors::from_env(),
+        &MemorySecrets::new(),
+    );
+    let services = Services::new(config);
+
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            theme::apply(settings.theme, None, cx);
+            let window_size = settings
+                .window
+                .map(|w| size(px(w.width as f32), px(w.height as f32)))
+                .unwrap_or(size(px(1100.), px(720.)));
+            AppState::init(root.clone(), settings.clone(), services, cx);
+            views::settings::load_curseforge_key(cx);
+            open_main_window(window_size, cx);
+        });
+}
+
+/// Whether a Wayland compositor can be reached, checked before gpui
+/// starts (gpui panics when it cannot connect). There is no X11 fallback.
+#[cfg(target_os = "linux")]
+fn wayland_available() -> Result<(), String> {
+    if std::env::var_os("WAYLAND_SOCKET").is_some() {
+        return Ok(());
+    }
+    let display = std::env::var_os("WAYLAND_DISPLAY")
+        .filter(|v| !v.is_empty())
+        .ok_or("WAYLAND_DISPLAY is not set")?;
+    let mut path = PathBuf::from(display);
+    if path.is_relative() {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
+            .ok_or("XDG_RUNTIME_DIR is not set")?;
+        path = PathBuf::from(runtime).join(path);
+    }
+    std::os::unix::net::UnixStream::connect(&path)
+        .map(drop)
+        .map_err(|e| format!("cannot connect to {}: {e}", path.display()))
+}
+
+/// `FERRITE_ROOT`, or the platform's data directory.
+fn data_root() -> Result<PathBuf, String> {
+    match std::env::var_os("FERRITE_ROOT") {
+        Some(r) if !r.is_empty() => Ok(PathBuf::from(r)),
+        _ => ferrite_paths::Layout::default_root()
+            .ok_or_else(|| "cannot determine a data directory; set FERRITE_ROOT".to_owned()),
+    }
+}
+
+fn open_main_window(window_size: Size<gpui::Pixels>, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            window_size,
+            cx,
+        ))),
+        window_min_size: Some(size(px(820.), px(560.))),
+        app_id: Some("ferrite".into()),
+        // GNOME draws no title bars for Wayland clients; the window draws
+        // its own everywhere, so it looks the same on every compositor.
+        window_decorations: Some(WindowDecorations::Client),
+        ..TitleBar::window_options()
+    };
+    cx.open_window(options, |window, cx| {
+        window.set_window_title(strings::APP_NAME);
+        let shell = cx.new(|cx| views::shell::Shell::new(window, cx));
+        cx.new(|cx| Root::new(shell, window, cx))
+    })
+    .detach();
+}

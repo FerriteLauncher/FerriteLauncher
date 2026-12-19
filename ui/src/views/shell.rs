@@ -1,0 +1,389 @@
+//! The window layout: title bar, sidebar with the profiles, the page of
+//! the current route, and the status bar.
+
+use std::collections::HashMap;
+
+use ferrite_launcher::Profile;
+use gpui::{
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, img, prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Icon, StyledExt as _, TitleBar, h_flex, v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use super::profile::ProfileView;
+use super::settings::SettingsView;
+use crate::assets;
+use crate::models::jobs::JobsModel;
+use crate::state::AppState;
+use crate::strings as s;
+use crate::widgets::nav_item;
+
+/// What the main area shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// The first profile once they are loaded (or the empty state).
+    Home,
+    Profile(String),
+    Settings,
+}
+
+pub struct Shell {
+    route: Route,
+    profile_views: HashMap<String, Entity<ProfileView>>,
+    settings_view: Option<Entity<SettingsView>>,
+}
+
+impl Shell {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = AppState::get(cx);
+        let (profiles, accounts, jobs) = (
+            state.profiles.clone(),
+            state.accounts.clone(),
+            state.jobs.clone(),
+        );
+        cx.observe(&profiles, |this, profiles, cx| {
+            // Drop views of profiles that are gone.
+            let ids: Vec<String> = profiles
+                .read(cx)
+                .profiles
+                .iter()
+                .map(|p| p.id.clone())
+                .collect();
+            this.profile_views.retain(|id, _| ids.contains(id));
+            if let Route::Profile(id) = &this.route
+                && profiles.read(cx).loaded
+                && !ids.contains(id)
+            {
+                this.route = Route::Home;
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&accounts, |_, _, cx| cx.notify()).detach();
+        cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
+        // Changes made with the `ferrite` command meanwhile show up when
+        // the window is used again.
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                AppState::reload_from_disk(cx);
+            }
+        })
+        .detach();
+        cx.observe_window_appearance(window, |_, window, cx| {
+            let setting = AppState::get(cx).settings.theme;
+            crate::theme::apply(setting, Some(window), cx);
+        })
+        .detach();
+        Self {
+            route: Route::Home,
+            profile_views: HashMap::new(),
+            settings_view: None,
+        }
+    }
+
+    pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        if let Route::Profile(id) = &route {
+            let profiles = AppState::get(cx).profiles.clone();
+            profiles.update(cx, |m, cx| m.select(id, cx));
+        }
+        self.route = route;
+        cx.notify();
+    }
+
+    /// The profile the main area shows, if any.
+    fn current_profile<'a>(&self, cx: &'a App) -> Option<&'a Profile> {
+        let model = AppState::get(cx).profiles.read(cx);
+        match &self.route {
+            Route::Profile(id) => model.get(id),
+            Route::Home => model
+                .selected
+                .as_deref()
+                .and_then(|id| model.get(id))
+                .or_else(|| model.profiles.first()),
+            Route::Settings => None,
+        }
+    }
+
+    fn profile_view(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ProfileView> {
+        if let Some(v) = self.profile_views.get(id) {
+            return v.clone();
+        }
+        let id_owned = id.to_owned();
+        let view = cx.new(|cx| ProfileView::new(id_owned, window, cx));
+        self.profile_views.insert(id.to_owned(), view.clone());
+        view
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let state = AppState::get(cx);
+        let model = state.profiles.read(cx);
+        let current = self.current_profile(cx).map(|p| p.id.clone());
+        let on_settings = self.route == Route::Settings;
+
+        let mut list = v_flex()
+            .id("profile-list")
+            .gap_0p5()
+            .overflow_y_scroll()
+            .flex_1()
+            .min_h_0();
+        if !model.loaded {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(s::LOADING),
+            );
+        }
+        for p in &model.profiles {
+            let active = !on_settings && current.as_deref() == Some(p.id.as_str());
+            let id = p.id.clone();
+            list = list.child(
+                v_flex()
+                    .id(SharedString::from(format!("profile-{}", p.id)))
+                    .px_3()
+                    .py_1p5()
+                    .rounded(theme.radius)
+                    .cursor_pointer()
+                    .when(active, |d| {
+                        d.bg(theme.sidebar_accent)
+                            .text_color(theme.sidebar_accent_foreground)
+                    })
+                    .hover(|d| d.bg(theme.sidebar_accent))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .truncate()
+                            .child(p.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .truncate()
+                            .child(profile_subtitle(p)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate(Route::Profile(id.clone()), cx)
+                    })),
+            );
+        }
+        if !model.skipped.is_empty() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(theme.warning)
+                    .child(s::skipped_profiles(model.skipped.len())),
+            );
+        }
+
+        let account = state
+            .accounts
+            .read(cx)
+            .selected()
+            .map(|a| a.name().to_owned())
+            .unwrap_or_else(|| s::NO_ACCOUNT.to_owned());
+
+        v_flex()
+            .w(px(248.))
+            .h_full()
+            .flex_shrink_0()
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.sidebar_border)
+            .p_2()
+            .gap_2()
+            .child(
+                div()
+                    .px_3()
+                    .pt_1()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(theme.muted_foreground)
+                    .child(s::PROFILES),
+            )
+            .child(list)
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(nav_item(
+                        "new-profile",
+                        IconName::Plus,
+                        s::NEW_PROFILE,
+                        false,
+                        true,
+                        cx,
+                    ))
+                    .child(nav_item(
+                        "import-modpack",
+                        IconName::Download,
+                        s::IMPORT_MODPACK,
+                        false,
+                        true,
+                        cx,
+                    )),
+            )
+            .child(div().h(px(1.)).bg(theme.sidebar_border))
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(nav_item(
+                        "account",
+                        IconName::CircleUser,
+                        account,
+                        false,
+                        false,
+                        cx,
+                    ))
+                    .child(
+                        nav_item(
+                            "settings",
+                            IconName::Settings,
+                            s::SETTINGS,
+                            on_settings,
+                            false,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Settings, cx))),
+                    ),
+            )
+    }
+
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let jobs: &JobsModel = AppState::get(cx).jobs.read(cx);
+        let running: Vec<_> = jobs.running(cx).cloned().collect();
+        let text = match running.last() {
+            None => s::READY.to_owned(),
+            Some(job) => {
+                let job = job.read(cx);
+                let mut t = s::jobs_running(running.len());
+                if !job.progress.stage.is_empty() {
+                    t.push_str(" · ");
+                    t.push_str(&job.progress.stage);
+                    if let Some(f) = job.progress.fraction() {
+                        t.push_str(&format!(" {:.0}%", f * 100.0));
+                    }
+                }
+                t
+            }
+        };
+        h_flex()
+            .h(px(28.))
+            .px_3()
+            .flex_shrink_0()
+            .bg(theme.status_bar)
+            .border_t_1()
+            .border_color(theme.status_bar_border)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(text)
+    }
+}
+
+/// "1.21.1 · Fabric" and the like.
+pub fn profile_subtitle(p: &Profile) -> String {
+    match &p.loader {
+        None => format!("{} · {}", p.version, s::VANILLA),
+        Some(_) => format!("{} · {}", p.version, p.loader_label()),
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let main: gpui::AnyElement = match &self.route {
+            Route::Settings => {
+                let view = self
+                    .settings_view
+                    .get_or_insert_with(|| cx.new(|cx| SettingsView::new(window, cx)))
+                    .clone();
+                view.into_any_element()
+            }
+            Route::Home | Route::Profile(_) => match self.current_profile(cx).map(|p| p.id.clone())
+            {
+                Some(id) => self.profile_view(&id, window, cx).into_any_element(),
+                None => self.render_empty(cx).into_any_element(),
+            },
+        };
+
+        v_flex()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(
+                TitleBar::new().child(
+                    h_flex()
+                        .gap_2()
+                        .child(img(assets::ICON).size(px(18.)))
+                        .child(div().text_sm().font_medium().child(s::APP_NAME)),
+                ),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(self.render_sidebar(cx))
+                    .child(div().flex_1().h_full().min_w_0().child(main)),
+            )
+            .child(self.render_status_bar(cx))
+    }
+}
+
+impl Shell {
+    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let loaded = AppState::get(cx).profiles.read(cx).loaded;
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .when(loaded, |d| {
+                d.child(img(assets::MARK).size(px(96.)))
+                    .child(div().text_xl().font_semibold().child(s::EMPTY_TITLE))
+                    .child(
+                        div()
+                            .max_w(px(420.))
+                            .text_center()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(s::EMPTY_TEXT),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("empty-new")
+                                    .primary()
+                                    .icon(Icon::new(IconName::Plus))
+                                    .label(s::NEW_PROFILE)
+                                    .disabled(true),
+                            )
+                            .child(
+                                Button::new("empty-import")
+                                    .outline()
+                                    .icon(Icon::new(IconName::Download))
+                                    .label(s::IMPORT_MODPACK)
+                                    .disabled(true),
+                            ),
+                    )
+            })
+    }
+}

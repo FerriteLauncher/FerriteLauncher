@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Ferrite
+GenericName=Minecraft Launcher
+Comment=Install, mod and play Minecraft: Java Edition
+Exec=ferrite-ui
+Icon=ferrite
+Terminal=false
+Categories=Game;
+Keywords=minecraft;launcher;mods;modpack;
+StartupNotify=true
+StartupWMClass=ferrite

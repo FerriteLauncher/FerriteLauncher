@@ -1,0 +1,46 @@
+[package]
+name = "ferrite-ui"
+description = "Ferrite's desktop UI (gpui)."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+# gpui follows the newest stable Rust and promises no older one; the core
+# crates keep the workspace's rust-version.
+rust-version = "1.100"
+publish = false
+
+# Its own workspace, so its Cargo.lock does not move the core crates'
+# dependencies (see the root Cargo.toml).
+[workspace]
+
+[[bin]]
+name = "ferrite-ui"
+path = "src/main.rs"
+
+[dependencies]
+ferrite-app = { path = "../crates/ferrite-app" }
+ferrite-launcher = { path = "../crates/ferrite-launcher" }
+ferrite-accounts = { path = "../crates/ferrite-accounts" }
+ferrite-auth = { path = "../crates/ferrite-auth" }
+ferrite-download = { path = "../crates/ferrite-download" }
+ferrite-paths = { path = "../crates/ferrite-paths" }
+ferrite-process = { path = "../crates/ferrite-process" }
+serde_json = "1"
+# Pinned: gpui is pre-1.0 and its releases can break the API, so upgrades
+# are deliberate commits. gpui-component 1.0.0 pins gpui =0.3.0.
+gpui = "=0.3.0"
+gpui-component = "=1.0.0"
+gpui-kit-assets = "=1.0.0"
+async-channel = "2"
+anyhow = "1"
+
+# Linux: Wayland only (no X11 backend, no xcb libraries).
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+gpui_platform = "=0.3.0"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+tempfile = "3"

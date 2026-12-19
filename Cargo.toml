@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The desktop UI is a workspace of its own with its own Cargo.lock: gpui
+# needs the newest stable Rust and newer versions of shared dependencies,
+# which would otherwise raise the core crates' minimum Rust version.
+exclude = ["ui"]
 
 [workspace.package]
 version = "0.1.0"
