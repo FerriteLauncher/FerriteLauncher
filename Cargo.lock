@@ -1096,6 +1096,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-mrpack"
+version = "0.1.0"
+dependencies = [
+ "ferrite-modpack",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ferrite-neoforge"
 version = "0.1.0"
 dependencies = [
