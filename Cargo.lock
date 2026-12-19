@@ -710,6 +710,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-cfpack"
+version = "0.1.0"
+dependencies = [
+ "ferrite-modpack",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ferrite-cli"
 version = "0.1.0"
 dependencies = [
