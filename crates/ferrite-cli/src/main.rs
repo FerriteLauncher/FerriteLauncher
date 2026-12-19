@@ -18,13 +18,15 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use ferrite_accounts::Account;
+use ferrite_app::flows::play::{self, PlayEvent, PlayTarget};
+use ferrite_app::flows::session::{self, SessionError};
 use ferrite_auth::Session;
 use ferrite_download::CancelToken;
 use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
-    JavaChoice, JavaSetting, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest,
-    ModCheck, Prepared, SandboxLevel,
+    JavaChoice, JavaSetting, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
+    Prepared, SandboxLevel,
 };
 use ferrite_process::Stream;
 
@@ -502,24 +504,33 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
 fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
     // Resolve the player first so a bad account fails before downloads.
     let session = resolve_session(&launcher, args.offline.as_deref(), args.account.as_deref())?;
-    let progress = progress::Printer::new();
-    let on_event = |e: LaunchEvent| progress.launch(&e);
-    let prepared = launcher.prepare_with_loader(
-        &args.version,
-        args.loader.get(),
-        &CancelToken::new(),
-        &on_event,
-    )?;
-    progress.finish();
+    let target = PlayTarget {
+        version: args.version.clone(),
+        loader: args.loader.get(),
+        profile_id: None,
+    };
+    let prepared = prepare(&launcher, &target)?;
     check::before_launch(&launcher, &prepared, launcher.config().mod_check)?;
     start(
         &launcher,
         &prepared,
         &session,
+        None,
         args.dry_run,
         args.quiet,
-        || {},
     )
+}
+
+/// Install what `target` needs and pick Java, printing the progress.
+fn prepare(launcher: &Launcher, target: &PlayTarget) -> Result<Prepared> {
+    let progress = progress::Printer::new();
+    let prepared = play::prepare(launcher, target, &CancelToken::new(), &|e| {
+        if let PlayEvent::Launch(e) = e {
+            progress.launch(&e)
+        }
+    })?;
+    progress.finish();
+    Ok(prepared)
 }
 
 /// The session to play with: offline under `offline`, or the stored
@@ -529,35 +540,27 @@ fn resolve_session(
     offline: Option<&str>,
     account: Option<&str>,
 ) -> Result<Session> {
-    if let Some(name) = offline {
-        return Ok(ferrite_auth::offline(name)?);
-    }
-    let mut accounts = launcher.load_accounts()?;
-    let Some(found) = accounts.find(account).cloned() else {
-        if let Some(account) = account {
-            bail!("no account {account:?}; see `ferrite accounts`");
+    match session::resolve(launcher, offline, account) {
+        Ok(s) => Ok(s),
+        Err(SessionError::UnknownAccount(account)) => {
+            bail!("no account {account:?}; see `ferrite accounts`")
         }
-        bail!(
+        Err(SessionError::NoAccount) => bail!(
             "no account; run `ferrite login`, `ferrite accounts add-offline <name>`, or pass --offline <name>"
-        );
-    };
-    let (session, updated) = launcher.session_for(&found)?;
-    if let Some(updated) = updated {
-        accounts.upsert(updated);
-        launcher.save_accounts(&accounts)?;
+        ),
+        Err(SessionError::Launcher(e)) => Err(e.into()),
     }
-    Ok(session)
 }
 
 /// Print the command (`dry_run`) or start the game and wait for it.
-/// `on_started` runs once the game process exists.
+/// The launch is recorded on `profile_id` once the game process exists.
 fn start(
     launcher: &Launcher,
     prepared: &Prepared,
     session: &Session,
+    profile_id: Option<&str>,
     dry_run: bool,
     quiet: bool,
-    on_started: impl FnOnce(),
 ) -> Result<()> {
     if dry_run {
         let command = launcher.command(prepared, session)?;
@@ -574,10 +577,24 @@ fn start(
     }
 
     let progress = progress::Printer::new();
-    let game = launcher.launch(
+    let on_event = |e: PlayEvent| match e {
+        PlayEvent::Launch(e) => progress.launch(&e),
+        PlayEvent::Started {
+            pid,
+            version,
+            player,
+        } => eprintln!("Started {version} as {player} (pid {pid})"),
+        PlayEvent::RecordFailed(problem) => {
+            eprintln!("warning: could not record the launch: {problem}")
+        }
+        PlayEvent::Exited(exit) => eprintln!("Game exited with {}", exit.status),
+        PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) => {}
+    };
+    let game = play::start(
+        launcher,
         prepared,
         session,
-        &|e: LaunchEvent| progress.launch(&e),
+        profile_id,
         Arc::new(move |stream, line| {
             if quiet {
                 return;
@@ -587,19 +604,12 @@ fn start(
                 Stream::Stderr => eprintln!("{line}"),
             }
         }),
+        &on_event,
     )?;
-    eprintln!(
-        "Started {} as {} (pid {})",
-        prepared.installed.version.id,
-        session.name,
-        game.id()
-    );
-    on_started();
-    let status = game.wait()?;
-    eprintln!("Game exited with {status}");
-    launcher.after_exit(status.code(), &|e: LaunchEvent| progress.launch(&e));
-    if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
+    // The CLI has no stop button; Ctrl-C reaches the game directly.
+    let exit = play::wait(launcher, game, &CancelToken::new(), &on_event)?;
+    if !exit.success() {
+        std::process::exit(exit.code().unwrap_or(1));
     }
     Ok(())
 }
@@ -623,11 +633,10 @@ fn sandbox_report() {
 }
 
 fn login(launcher: &Launcher, client_id: &str) -> Result<()> {
-    // The tokens go to the system keychain; find out before the player
-    // signs in whether that will work.
-    launcher.check_token_store()?;
-    let auth = launcher.microsoft_auth(client_id);
-    let code = auth.start_device_code()?;
+    // The tokens go to the system keychain; `login::start` finds out
+    // before the player signs in whether that will work.
+    let device = ferrite_app::flows::login::start(launcher, client_id)?;
+    let code = device.code();
     eprintln!();
     eprintln!(
         "To sign in, open {} and enter the code {}",
@@ -635,12 +644,7 @@ fn login(launcher: &Launcher, client_id: &str) -> Result<()> {
     );
     eprintln!("Waiting for you to finish signing in...");
     std::io::stderr().flush().ok();
-    let msa = auth.poll_until_done(&code)?;
-    let login = auth.login_minecraft(&msa)?;
-    let mut accounts = launcher.load_accounts()?;
-    let name = login.session.name.clone();
-    launcher.add_microsoft_account(&mut accounts, login, client_id)?;
-    launcher.save_accounts(&accounts)?;
+    let name = device.finish(launcher, &CancelToken::new())?;
     println!("Signed in as {name}.");
     Ok(())
 }

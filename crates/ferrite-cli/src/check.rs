@@ -2,9 +2,10 @@
 //! before a launch).
 
 use anyhow::{Result, bail};
+use ferrite_app::flows::play::{self, PlayError, PlayEvent};
 use ferrite_launcher::{
-    Launcher, LauncherError, ModCheck, ModCheckReport, ModEnvironment, ModLoader, OverrideEffect,
-    Prepared, Severity,
+    Launcher, ModCheck, ModCheckReport, ModEnvironment, ModLoader, OverrideEffect, Prepared,
+    Severity,
 };
 
 fn environment_line(env: &ModEnvironment) -> String {
@@ -132,16 +133,15 @@ pub fn print(report: &ModCheckReport, verbose: bool) {
 /// The check before a launch: print what it found, and stop in strict
 /// mode when there are errors.
 pub fn before_launch(launcher: &Launcher, prepared: &Prepared, mode: ModCheck) -> Result<()> {
-    match launcher.check_before_launch(prepared, mode) {
-        Ok(Some(report)) => {
-            if report.at_least(Severity::Warning).next().is_some() {
-                eprintln!("Mods check:");
-                print(&report, false);
-            }
-            Ok(())
+    let on_event = |e: PlayEvent| {
+        if let PlayEvent::ModCheck(report) = e {
+            eprintln!("Mods check:");
+            print(&report, false);
         }
-        Ok(None) => Ok(()),
-        Err(LauncherError::ModCheckFailed(report)) => {
+    };
+    match play::check(launcher, prepared, mode, &on_event) {
+        Ok(()) => Ok(()),
+        Err(PlayError::ModCheckFailed(report)) => {
             eprintln!("Mods check:");
             print(&report, false);
             bail!(
@@ -150,6 +150,6 @@ pub fn before_launch(launcher: &Launcher, prepared: &Prepared, mode: ModCheck) -
                 report.summary()
             )
         }
-        Err(e) => Err(e.into()),
+        Err(PlayError::Launcher(e)) => Err(e.into()),
     }
 }

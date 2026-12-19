@@ -4,6 +4,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
+use ferrite_app::flows;
+use ferrite_app::flows::play::PlayTarget;
+use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_download::CancelToken;
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
@@ -11,7 +14,7 @@ use ferrite_launcher::{
     ProfileEdit, Resolution, SandboxLevel, VersionCheck,
 };
 
-use crate::{progress, resolve_session, start};
+use crate::{prepare, progress, resolve_session, start};
 
 #[derive(Subcommand)]
 pub enum ProfileAction {
@@ -368,10 +371,10 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
         } => {
             warn_unknown_account(&launcher, settings.account.as_deref());
             let edit = settings.edit();
-            let mut candidate = Profile::new("new", name.trim(), &version);
-            edit.apply(&mut candidate)?;
-            check_versions(&launcher, &candidate, force)?;
-            let p = store.create(&name, &version, &edit)?;
+            let p = saved(flows::profile::create(
+                &launcher, &name, &version, &edit, force,
+            ))?
+            .profile;
             if select {
                 store.select(&p.id)?;
             }
@@ -393,20 +396,9 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 bail!("nothing to change; see `ferrite profile edit --help`");
             }
             warn_unknown_account(&launcher, settings.account.as_deref());
-            let before = store.find(&profile)?;
-            let mut after = before.clone();
-            edit.apply(&mut after)?;
-            let versions_changed = before.version != after.version || before.loader != after.loader;
-            let check = if versions_changed || before.java != after.java {
-                Some(check_versions(&launcher, &after, force)?)
-            } else {
-                None
-            };
-            let p = store.update(&profile, &edit)?;
-            println!("Updated profile {:?}", p.name);
-            if versions_changed {
-                after_version_change(&launcher, &before, &p, &edit, check.as_ref());
-            }
+            let saved = saved(flows::profile::update(&launcher, &profile, &edit, force))?;
+            println!("Updated profile {:?}", saved.profile.name);
+            print_notes(&saved.profile, &saved.notes);
         }
         ProfileAction::Copy { profile, new_name } => {
             let p = store.duplicate(&profile, &new_name)?;
@@ -494,28 +486,37 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 profile.version,
                 profile.loader_label()
             );
-            let progress = progress::Printer::new();
-            let prepared =
-                launcher.prepare_profile(&profile, &CancelToken::new(), &|e: LaunchEvent| {
-                    progress.launch(&e)
-                })?;
-            progress.finish();
+            let prepared = prepare(&launcher, &PlayTarget::profile(&profile))?;
             crate::check::before_launch(&launcher, &prepared, launcher.config().mod_check)?;
             start(
                 &launcher,
                 &prepared,
                 &session,
+                Some(&profile.id),
                 args.dry_run,
                 args.quiet,
-                || {
-                    if let Err(e) = launcher.record_played(&profile.id) {
-                        eprintln!("warning: could not record the launch: {e:#}");
-                    }
-                },
             )?;
         }
     }
     Ok(())
+}
+
+/// Print the version check of a profile that was saved, or of one that
+/// was not (and why).
+fn saved(result: Result<Saved, SaveError>) -> Result<Saved> {
+    match result {
+        Ok(saved) => {
+            if let Some(check) = &saved.check {
+                print_check(check);
+            }
+            Ok(saved)
+        }
+        Err(SaveError::VersionCheckFailed(check)) => {
+            print_check(&check);
+            bail!("nothing was saved; change the versions, or pass --force to save anyway")
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Check the versions of a profile about to be saved. Fails (nothing is
@@ -525,66 +526,55 @@ pub(crate) fn check_versions(
     p: &Profile,
     force: bool,
 ) -> Result<VersionCheck> {
-    let check = launcher.check_versions(p);
+    match flows::profile::check_versions(launcher, p, force) {
+        Ok(check) => {
+            print_check(&check);
+            Ok(check)
+        }
+        Err(e) => saved(Err(e)).map(|s| s.check.unwrap_or_default()),
+    }
+}
+
+fn print_check(check: &VersionCheck) {
     for w in &check.warnings {
         eprintln!("warning: {w}");
     }
-    if !check.is_ok() {
-        for e in &check.errors {
-            eprintln!("error: {e}");
-        }
-        if !force {
-            bail!("nothing was saved; change the versions, or pass --force to save anyway");
-        }
+    for e in &check.errors {
+        eprintln!("error: {e}");
     }
-    Ok(check)
 }
 
-/// What else changes for a profile whose Minecraft or loader version
-/// changed.
-fn after_version_change(
-    launcher: &Launcher,
-    before: &Profile,
-    after: &Profile,
-    edit: &ProfileEdit,
-    check: Option<&VersionCheck>,
-) {
-    let newest = check
-        .and_then(|c| c.loader_version.as_deref())
-        .map(|v| format!(" ({v})"))
-        .unwrap_or_default();
-    if let (Some(old), Some(new)) = (&before.loader, &after.loader) {
-        if old.kind == ModLoader::NeoForge
-            && new.kind == ModLoader::NeoForge
-            && old.version.is_some()
-            && new.version.is_none()
-            && edit.loader_version.is_none()
-        {
-            println!(
-                "NeoForge {} was made for Minecraft {}; the profile now uses the newest NeoForge for {}{newest}.",
-                old.version.as_deref().unwrap_or_default(),
-                before.version,
-                after.version
-            );
+/// What else changed for a profile whose Minecraft or loader version
+/// changed, with the commands that act on it.
+fn print_notes(p: &Profile, notes: &[Note]) {
+    let id = &p.id;
+    for note in notes {
+        match note {
+            Note::NeoForgeUnpinned {
+                old_version,
+                old_minecraft,
+                new_minecraft,
+                newest,
+            } => {
+                let newest = newest
+                    .as_deref()
+                    .map(|v| format!(" ({v})"))
+                    .unwrap_or_default();
+                println!(
+                    "NeoForge {old_version} was made for Minecraft {old_minecraft}; the profile now uses the newest NeoForge for {new_minecraft}{newest}."
+                );
+            }
+            Note::ModsForOtherVersions { count } => println!(
+                "{count} mod(s) were added for another Minecraft version or loader: `ferrite mod update --profile {id}` gets versions for this one, `ferrite mod check --profile {id}` shows what no longer fits."
+            ),
+            Note::LibraryOverrides { count } => println!(
+                "The profile has {count} library override(s); check them with `ferrite profile library list --profile {id}` once the new version is installed."
+            ),
+            Note::InstallAtNextLaunch => println!(
+                "The new version is installed at the next launch, or now with `ferrite profile install {id}`."
+            ),
         }
     }
-    if let Some(n) = launcher.mods_for_other_versions(after).filter(|n| *n > 0) {
-        println!(
-            "{n} mod(s) were added for another Minecraft version or loader: `ferrite mod update --profile {id}` gets versions for this one, `ferrite mod check --profile {id}` shows what no longer fits.",
-            id = after.id
-        );
-    }
-    if !after.library_overrides.is_empty() {
-        println!(
-            "The profile has {} library override(s); check them with `ferrite profile library list --profile {}` once the new version is installed.",
-            after.library_overrides.len(),
-            after.id
-        );
-    }
-    println!(
-        "The new version is installed at the next launch, or now with `ferrite profile install {}`.",
-        after.id
-    );
 }
 
 fn warn_unknown_account(launcher: &Launcher, account: Option<&str>) {

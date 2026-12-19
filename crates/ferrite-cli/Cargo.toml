@@ -11,6 +11,7 @@ name = "ferrite"
 path = "src/main.rs"
 
 [dependencies]
+ferrite-app.workspace = true
 ferrite-launcher.workspace = true
 ferrite-install.workspace = true
 ferrite-download.workspace = true
