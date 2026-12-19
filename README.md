@@ -1598,7 +1598,9 @@ Functional limits:
 
 ### Stage 2: gpui UI
 
-Not started. Known constraints will be recorded here once the UI exists.
+Not started. The plan (crates, state, jobs, screens, steps) is in
+[docs/ui-design.md](docs/ui-design.md). Known constraints will be recorded
+here once the UI exists.
 
 ### Because of library
 
