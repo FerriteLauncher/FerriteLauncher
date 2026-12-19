@@ -540,7 +540,13 @@ fn print_check(check: &VersionCheck) {
         eprintln!("warning: {w}");
     }
     for e in &check.errors {
-        eprintln!("error: {e}");
+        // The launcher's text names no command; say where the list is.
+        let hint = if e.starts_with("Minecraft ") && e.ends_with(" does not exist") {
+            " (see `ferrite versions --all`)"
+        } else {
+            ""
+        };
+        eprintln!("error: {e}{hint}");
     }
 }
 

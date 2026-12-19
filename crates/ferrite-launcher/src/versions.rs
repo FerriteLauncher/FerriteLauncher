@@ -53,9 +53,7 @@ impl Launcher {
                     // A version installed by hand, not in the manifest.
                     known = true;
                 } else if source == ManifestSource::Remote {
-                    out.errors.push(format!(
-                        "Minecraft {id} does not exist (see `ferrite versions --all`)"
-                    ));
+                    out.errors.push(format!("Minecraft {id} does not exist"));
                 } else {
                     out.warnings.push(format!(
                         "Minecraft {id} is not in the cached version list; it could not be checked online"
@@ -225,10 +223,7 @@ mod tests {
         assert!(alias.is_ok());
 
         let unknown = l.check_versions(&profile("1.99", None, None));
-        assert_eq!(
-            unknown.errors,
-            ["Minecraft 1.99 does not exist (see `ferrite versions --all`)"]
-        );
+        assert_eq!(unknown.errors, ["Minecraft 1.99 does not exist"]);
 
         let no_fabric = l.check_versions(&profile("1.21.4", Some(ModLoader::Fabric), None));
         assert_eq!(
