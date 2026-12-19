@@ -1169,6 +1169,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-packs"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-net",
+ "ferrite-pack",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "ferrite-paths"
 version = "0.1.0"
 
