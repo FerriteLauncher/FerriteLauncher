@@ -8,7 +8,7 @@ use ferrite_download::CancelToken;
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
     GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader, Profile,
-    ProfileEdit, Resolution, SandboxLevel,
+    ProfileEdit, Resolution, SandboxLevel, VersionCheck,
 };
 
 use crate::{progress, resolve_session, start};
@@ -39,6 +39,11 @@ pub enum ProfileAction {
         /// Select the new profile.
         #[arg(long)]
         select: bool,
+        /// Save even when the Minecraft, loader or Java version cannot
+        /// be used as given (unknown version, loader that does not
+        /// support it).
+        #[arg(long)]
+        force: bool,
     },
     /// Change settings of a profile.
     Edit {
@@ -47,10 +52,17 @@ pub enum ProfileAction {
         #[arg(long)]
         name: Option<String>,
         /// Minecraft version, or `latest-release` / `latest-snapshot`.
+        /// A pinned NeoForge version is unpinned (each NeoForge build is
+        /// for one Minecraft version) unless --loader-version is given.
         #[arg(long)]
         version: Option<String>,
         #[command(flatten)]
         settings: Box<SettingArgs>,
+        /// Save even when the Minecraft, loader or Java version cannot
+        /// be used as given (unknown version, loader that does not
+        /// support it).
+        #[arg(long)]
+        force: bool,
     },
     /// Copy a profile's settings into a new profile (game files are not copied).
     Copy { profile: String, new_name: String },
@@ -352,9 +364,14 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             version,
             settings,
             select,
+            force,
         } => {
             warn_unknown_account(&launcher, settings.account.as_deref());
-            let p = store.create(&name, &version, &settings.edit())?;
+            let edit = settings.edit();
+            let mut candidate = Profile::new("new", name.trim(), &version);
+            edit.apply(&mut candidate)?;
+            check_versions(&launcher, &candidate, force)?;
+            let p = store.create(&name, &version, &edit)?;
             if select {
                 store.select(&p.id)?;
             }
@@ -365,6 +382,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             name,
             version,
             settings,
+            force,
         } => {
             let edit = ProfileEdit {
                 name,
@@ -375,8 +393,20 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 bail!("nothing to change; see `ferrite profile edit --help`");
             }
             warn_unknown_account(&launcher, settings.account.as_deref());
+            let before = store.find(&profile)?;
+            let mut after = before.clone();
+            edit.apply(&mut after)?;
+            let versions_changed = before.version != after.version || before.loader != after.loader;
+            let check = if versions_changed || before.java != after.java {
+                Some(check_versions(&launcher, &after, force)?)
+            } else {
+                None
+            };
             let p = store.update(&profile, &edit)?;
             println!("Updated profile {:?}", p.name);
+            if versions_changed {
+                after_version_change(&launcher, &before, &p, &edit, check.as_ref());
+            }
         }
         ProfileAction::Copy { profile, new_name } => {
             let p = store.duplicate(&profile, &new_name)?;
@@ -486,6 +516,71 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Check the versions of a profile about to be saved. Fails (nothing is
+/// saved) when they cannot work, unless `force`.
+fn check_versions(launcher: &Launcher, p: &Profile, force: bool) -> Result<VersionCheck> {
+    let check = launcher.check_versions(p);
+    for w in &check.warnings {
+        eprintln!("warning: {w}");
+    }
+    if !check.is_ok() {
+        for e in &check.errors {
+            eprintln!("error: {e}");
+        }
+        if !force {
+            bail!("nothing was saved; change the versions, or pass --force to save anyway");
+        }
+    }
+    Ok(check)
+}
+
+/// What else changes for a profile whose Minecraft or loader version
+/// changed.
+fn after_version_change(
+    launcher: &Launcher,
+    before: &Profile,
+    after: &Profile,
+    edit: &ProfileEdit,
+    check: Option<&VersionCheck>,
+) {
+    let newest = check
+        .and_then(|c| c.loader_version.as_deref())
+        .map(|v| format!(" ({v})"))
+        .unwrap_or_default();
+    if let (Some(old), Some(new)) = (&before.loader, &after.loader) {
+        if old.kind == ModLoader::NeoForge
+            && new.kind == ModLoader::NeoForge
+            && old.version.is_some()
+            && new.version.is_none()
+            && edit.loader_version.is_none()
+        {
+            println!(
+                "NeoForge {} was made for Minecraft {}; the profile now uses the newest NeoForge for {}{newest}.",
+                old.version.as_deref().unwrap_or_default(),
+                before.version,
+                after.version
+            );
+        }
+    }
+    if let Some(n) = launcher.mods_for_other_versions(after).filter(|n| *n > 0) {
+        println!(
+            "{n} mod(s) were added for another Minecraft version or loader: `ferrite mod update --profile {id}` gets versions for this one, `ferrite mod check --profile {id}` shows what no longer fits.",
+            id = after.id
+        );
+    }
+    if !after.library_overrides.is_empty() {
+        println!(
+            "The profile has {} library override(s); check them with `ferrite profile library list --profile {}` once the new version is installed.",
+            after.library_overrides.len(),
+            after.id
+        );
+    }
+    println!(
+        "The new version is installed at the next launch, or now with `ferrite profile install {}`.",
+        after.id
+    );
 }
 
 fn warn_unknown_account(launcher: &Launcher, account: Option<&str>) {
