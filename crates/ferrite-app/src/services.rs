@@ -79,6 +79,17 @@ impl Services {
         config
     }
 
+    /// The same client and stores with another base configuration, for
+    /// example after the settings changed.
+    pub fn reconfigured(&self, base: LauncherConfig) -> Self {
+        Self::with_stores(
+            base,
+            self.inner.client.clone(),
+            self.inner.tokens.clone(),
+            self.inner.secrets.clone(),
+        )
+    }
+
     pub fn root(&self) -> &Path {
         &self.inner.base.root
     }

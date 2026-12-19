@@ -54,7 +54,6 @@ use ferrite_modrinth::Modrinth;
 use ferrite_net::Client;
 use ferrite_paths::Layout;
 use ferrite_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
-use ferrite_profiles::ProfilesError;
 use ferrite_rules::Environment;
 use ferrite_sandbox::{GameFiles, Host};
 
@@ -99,7 +98,7 @@ pub use ferrite_packs::{
     AddRequest as PackAddRequest, LocalAdd, LocalPack, PackManager, PackPlan, PackUpdate,
     PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck,
 };
-pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
+pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
 pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
