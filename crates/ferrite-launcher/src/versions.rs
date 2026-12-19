@@ -75,7 +75,10 @@ impl Launcher {
         };
         out.minecraft = Some(minecraft.clone());
 
-        if let Some(loader) = &profile.loader {
+        // A loader cannot support a version that does not exist; saying so
+        // would only repeat the error.
+        let loader = profile.loader.as_ref().filter(|_| out.errors.is_empty());
+        if let Some(loader) = loader {
             let pinned = loader.version.as_deref();
             match loader.kind {
                 ModLoader::Fabric => {
