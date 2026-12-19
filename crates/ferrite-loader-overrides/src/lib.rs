@@ -98,6 +98,30 @@ impl State {
     }
 }
 
+/// First Fabric Loader version that reads [`fabric::FILE`].
+pub const FABRIC_SINCE: &str = "0.12.12";
+/// First FancyModLoader major version that reads [`neoforge::TABLE`]
+/// (NeoForge for Minecraft 1.21.1).
+pub const FML_SINCE_MAJOR: u64 = 4;
+
+/// Whether this loader version reads its override file. `None` when that
+/// cannot be told (a NeoForge install whose FancyModLoader version is
+/// unknown, or a version that cannot be compared).
+pub fn reads_overrides(
+    loader: ModLoader,
+    loader_version: &str,
+    fml_version: Option<&str>,
+) -> Option<bool> {
+    match loader {
+        ModLoader::Fabric => ferrite_mod_version::is_comparable(loader_version)
+            .then(|| ferrite_mod_version::compare(loader_version, FABRIC_SINCE).is_ge()),
+        ModLoader::NeoForge => {
+            let major = fml_version?.split('.').next()?.parse::<u64>().ok()?;
+            Some(major >= FML_SINCE_MAJOR)
+        }
+    }
+}
+
 /// The loader's override file, relative to the game directory.
 pub fn file_for(loader: ModLoader) -> &'static str {
     match loader {

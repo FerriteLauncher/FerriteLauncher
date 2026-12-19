@@ -616,6 +616,7 @@ name = "ferrite-loader-overrides"
 version = "0.1.0"
 dependencies = [
  "ferrite-dep-override",
+ "ferrite-mod-version",
  "ferrite-profile",
  "serde",
  "serde_json",

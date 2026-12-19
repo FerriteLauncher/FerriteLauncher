@@ -133,3 +133,16 @@ fn symbolic_links_are_refused() {
     assert!(matches!(err, SyncError::Symlink(_)), "{err}");
     assert_eq!(fs::read_to_string(&target).unwrap(), "{}");
 }
+
+#[test]
+fn knows_which_loader_versions_read_overrides() {
+    let f = |v| reads_overrides(ModLoader::Fabric, v, None);
+    assert_eq!(f("0.12.11"), Some(false));
+    assert_eq!(f("0.12.12"), Some(true));
+    assert_eq!(f("0.16.10"), Some(true));
+    let n = |fml| reads_overrides(ModLoader::NeoForge, "21.1.77", fml);
+    assert_eq!(n(Some("3.0.45")), Some(false));
+    assert_eq!(n(Some("4.0.24")), Some(true));
+    assert_eq!(n(Some("13.0.2")), Some(true));
+    assert_eq!(n(None), None);
+}
