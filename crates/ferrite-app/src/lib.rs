@@ -18,8 +18,10 @@
 //! - [`problems`]: an error as a title, causes and a hint a front end can
 //!   turn into words or a button.
 //! - [`log`]: a bounded buffer of game output lines.
+//! - [`catalog`]: Minecraft and loader versions for pickers.
 //! - [`flows`]: sign-in, account session, play and profile saving.
 
+pub mod catalog;
 pub mod flows;
 pub mod jobs;
 pub mod log;
