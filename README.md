@@ -19,6 +19,7 @@ the same crates.
 | 1g | Dependency overrides: make the loader ignore what a mod declares about another mod, without changing its jar | Done; real loaders read the files, games not started with them |
 | 1h | Git history: keep a profile's whole game directory in git, committed before each launch and after the game exits, optionally pushed | Done (Linux, with the git command) |
 | 1i | Changing what a profile runs: Minecraft and loader versions (checked before saving), the Java version, and the version's libraries (another version, a local jar, left out, added) | Done |
+| 1j | Modpacks: import a Modrinth `.mrpack` or a CurseForge modpack (from a file or by name) as a new profile | Done; Modrinth packs tried for real (Fabric and NeoForge games started), CurseForge only against a fake API |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -31,18 +32,20 @@ front ends   ferrite-cli   (stage 2: a gpui UI crate)
 facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
-             ferrite-mods  ferrite-loader-overrides
+             ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
 features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-auth  ferrite-launch-args  ferrite-process
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
              ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
              ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
              ferrite-mod-scan  ferrite-mod-check  ferrite-library-patch
+             ferrite-mrpack  ferrite-cfpack
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
              ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
              ferrite-mod-metadata  ferrite-dep-override  ferrite-library-override
+             ferrite-modpack
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -93,9 +96,13 @@ all of them are tested without network access.
 | `ferrite-loader-overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
 | `ferrite-library-override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
 | `ferrite-library-patch` | Apply library overrides to a version's libraries and to the JVM arguments that name library files (NeoForge's module path) | No |
-| `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version | Network |
-| `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version | Network |
+| `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version; modpacks and their versions, versions by file hash, projects by id | Network |
+| `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version; modpacks and their files, files and projects (with their class) by id | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
+| `ferrite-modpack` | Format-independent modpack model: pack details and loader, the files a pack installs, safe paths inside the game directory, the hosts a pack may download from, the record of an imported pack | No |
+| `ferrite-mrpack` | Parse `modrinth.index.json` of a Modrinth `.mrpack` | No |
+| `ferrite-cfpack` | Parse `manifest.json` of a CurseForge modpack zip | No |
+| `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods and pack records, put hand-downloaded files in place | Network, disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
@@ -445,6 +452,80 @@ message and nothing is sent to CurseForge. Modrinth needs no key.
 User-Agent `ferrite/<version>`, as Modrinth asks applications to identify
 themselves.
 
+Modpacks (each one becomes a new profile):
+
+```sh
+target/release/ferrite modpack import "Fabulously Optimized-6.5.0.mrpack"   # a file you downloaded
+target/release/ferrite modpack import modrinth:fabulously-optimized         # newest release from Modrinth
+target/release/ferrite modpack import modrinth:fabulously-optimized --version 6.5.0
+target/release/ferrite modpack import curseforge:all-the-mods-10 --select   # needs a CurseForge API key
+target/release/ferrite modpack import pack.zip --name "My pack" --no-optional --dry-run
+target/release/ferrite modpack status --profile "My pack"                   # what was imported, what is missing
+target/release/ferrite modpack fill --profile "My pack" --from ~/Downloads  # files downloaded by hand
+target/release/ferrite profile launch "My pack"
+```
+
+A pack is a Modrinth `.mrpack` or a CurseForge modpack zip; which one is
+read from the file itself, not its name. `modrinth:` or `curseforge:` in
+front of a slug (or project id) downloads the pack first: the newest
+release (or the newest version of any channel when there is none), or the
+version `--version` names (a Modrinth version id or version number, a
+CurseForge file id). The download is checked against the published
+SHA-1 and deleted after the import.
+
+The import creates a profile named after the pack (`"Name (2)"` when the
+name is taken, or `--name`) with the pack's Minecraft version and its mod
+loader **pinned to the pack's loader version**, its own game directory,
+and, for CurseForge packs that say so, the maximum memory the author
+recommends. Into that (empty) game directory it downloads every file the
+pack lists, each checked against its SHA-1, then copies the pack's
+overrides (`overrides/`, then `client-overrides/` on top for Modrinth;
+the folder the manifest names for CurseForge). The game, the loader and
+Java are installed at the first launch, as for any profile; the version
+check of `profile create` runs before anything is created (`--force`
+imports anyway).
+
+Defaults the import picks:
+
+- Files the pack marks optional are installed; `--no-optional` leaves
+  them out. Server-only files and files the CurseForge pack's author
+  switched off are never installed. All of them are listed.
+- CurseForge files go to the folder of their kind: mods to `mods/`,
+  resource packs to `resourcepacks/`, shaders to `shaderpacks/`. A file of
+  another kind (a world, a data pack) is not installed and is named in a
+  warning.
+- Mods that Modrinth or CurseForge knows are written to
+  `ferrite-mods.json`, so `ferrite mod list`, `update` and `remove` work
+  on them like on mods added by hand with `ferrite mod add`. For Modrinth
+  packs they are found by their SHA-1; when Modrinth cannot be asked, the
+  pack is installed anyway and the mods count as added by hand.
+- `ferrite-modpack.json` in the game directory records the pack (name,
+  version, source, loader, files) for `modpack status`.
+
+Packs that cannot be imported stop with a message before anything is
+created: a loader Ferrite does not run (Forge, Quilt, NeoForge for
+Minecraft 1.20.1), more than one loader, a Modrinth pack that downloads
+from a host the format does not allow (only `cdn.modrinth.com`,
+`github.com`, `raw.githubusercontent.com` and `gitlab.com`, plus the
+Modrinth mirror set with `FERRITE_MODRINTH_URL`), a file path that leaves
+the game directory or names the launcher's own files, a symbolic link in
+the zip, and a CurseForge pack without an API key. When a download fails,
+the new profile and its game directory are removed again.
+
+**Files that may only be downloaded from CurseForge itself.** Some mod
+authors forbid downloads through other launchers; CurseForge then gives no
+download URL. Those files are not skipped silently: the import says how
+many there are and ends with a list of each file, its mod and the page to
+download it from, plus the command to run afterwards. Download them with a
+browser, then `ferrite modpack fill` finds them in your Downloads folder
+(or the folders given with `--from`) by their SHA-1, so a browser that
+renamed `mod.jar` to `mod (1).jar` does not matter, and copies them into
+place. A file with the right name but other contents is not used and is
+named. `import` runs the same search right after installing, so files
+you downloaded before importing are picked up at once. Until every file
+is there, the game most likely does not start, and the mods check before
+the launch names what is missing.
+
 Git history (keeps a profile's whole game directory in git):
 
 ```sh
@@ -517,6 +598,7 @@ before the launch and `Launcher::after_exit` the one after it.
 cargo test --workspace        # unit tests; no network needed
 bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
+bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -560,6 +642,21 @@ by a jar added by hand, one found on Modrinth, one found only on
 CurseForge and one found nowhere. It ends with `ferrite mod check` on a
 jar added by hand that misses a mod, needs a newer Minecraft and breaks
 an installed mod, in text and as JSON. It needs only python3 and cargo.
+
+`tests/e2e/modpack.sh` uses the same fake server, which also serves a
+Modrinth pack and a CurseForge pack. It imports the Modrinth pack by slug
+(dry run first, then for real) and checks the downloaded mods, the
+optional and server-only files, the resource pack, the overrides with
+`client-overrides` on top, the pinned loader, `mod list` and `modpack
+status`; imports it again under a second name without optional files;
+refuses a local pack that downloads from another host, a Forge pack and a
+pack whose overrides try to leave the game directory; refuses a
+CurseForge pack without an API key; imports the CurseForge pack with a
+file whose author forbids other launchers, checks the list of what to
+download by hand and the recommended memory, and fills the file in from a
+folder (once with a wrong file of the same name, once renamed by a
+browser); and imports the CurseForge zip as a local file with that file
+picked up from the Downloads folder right away.
 
 `tests/e2e/run.sh` also puts jars into a Fabric profile's `mods` folder
 and checks that a launch stops on an error (and the game does not
@@ -1009,8 +1106,8 @@ Functional limits:
   update; there is no pinning to keep one mod at a version (use
   `update <mod>` to limit it). Updates do not remove dependencies that the
   new version no longer needs (`remove` does).
-- **No resource packs, shader packs, data packs or modpacks**, and no
-  import of Modrinth `.mrpack` or CurseForge modpack files.
+- **No resource packs, shader packs or data packs** through `ferrite mod`.
+  Modpacks are imported with `ferrite modpack` (stage 1j).
 - **No locking.** Two launcher processes changing the mods of the same
   game directory at once can lose one of the record updates. Profiles that
   share a game directory (`shared` or the same custom path) share one
@@ -1261,6 +1358,60 @@ Functional limits:
   the game directory are not converted or backed up. Opening a world in an
   older Minecraft version than it was saved with can damage it; use the
   git history (stage 1h) or a copy of the profile to try a version.
+
+### Stage 1j: modpacks
+
+What was verified:
+
+- Unit tests for both pack formats, safe paths, allowed hosts, the zip
+  limits, planning against in-memory Modrinth and CurseForge APIs,
+  importing (downloads with a fallback URL, overrides, records, the
+  cleanup after a failed download), filling in hand-downloaded files, and
+  the launcher's profile creation and rollback.
+- `tests/e2e/modpack.sh` against fake Modrinth and CurseForge APIs (see
+  Testing).
+- Against the real Modrinth (December 2026, Linux x86_64):
+  Fabulously Optimized 6.5.0 (Fabric 0.19.3, Minecraft 1.21.1, 50 mods,
+  63 override files) was imported by slug with all 50 mods recorded under
+  their names, and the game reached the title screen with 44 mods loaded
+  and the pack's name on it. Optimized fps
+  3.1.24 (NeoForge 21.1.268, 24 mods) was imported and the game started
+  to Minecraft's first-start screen. Create+ 6.0.0 alpha f (NeoForge, 155
+  files, 765 override files) was imported; Ferrite's mods check found a
+  real error in that pack (a mod needs a newer GML than the pack
+  contains), so it was not started. Real packs write a client environment
+  of `"unknown"`, which the format description does not list; such files
+  are installed.
+- **CurseForge was not tried for real.** No API key was available, so the
+  real API's answers for packs, files and projects (and its class ids)
+  are only known from its documentation and tested against the fake.
+
+Functional limits:
+
+- **Only Fabric and NeoForge packs.** Forge, Quilt and NeoForge for
+  Minecraft 1.20.1 packs are refused with a message, also when most of
+  their mods might run elsewhere.
+- **A pack is imported once, into a new profile.** There is no update
+  of an imported pack to a newer version of it, no import into an
+  existing profile, and no export of a profile as a pack. `ferrite mod
+  update` updates single mods, which moves the profile away from the
+  pack's versions.
+- **Optional files are all or nothing.** `--no-optional` leaves out every
+  optional file; there is no choice per file.
+- **SHA-1 only.** Modrinth packs also publish SHA-512; the launcher checks
+  the SHA-1 (as for every other download) and requires that both are
+  present.
+- **CurseForge files of other kinds than mods, resource packs and
+  shaders** (worlds, data packs, customization) are not installed, and a
+  CurseForge file that CurseForge no longer has is only warned about.
+- **Hand-downloaded files are not recorded** in `ferrite-mods.json`; they
+  count as mods added by hand (`mod list` shows them as such, `mod update`
+  does not update them).
+- **Limits on the zip**: at most 200,000 entries, 2 GiB per override file
+  and 8 GiB of overrides in all; the pack index may be at most 64 MiB.
+- **The pack decides what runs.** A pack's mods and override files (configs,
+  scripts, options) are taken as they are. Use a sandbox level for packs
+  you do not trust (stage 1d).
 
 ### Stage 2: gpui UI
 
