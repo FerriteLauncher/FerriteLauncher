@@ -1,0 +1,14 @@
+[package]
+name = "ferrite-pack-options"
+description = "Switch resource packs on and off in options.txt and pick the shader pack in the Iris or Oculus settings, keeping everything else in those files."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

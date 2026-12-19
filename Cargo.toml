@@ -47,6 +47,7 @@ ferrite-url = { path = "crates/ferrite-url" }
 ferrite-mod = { path = "crates/ferrite-mod" }
 ferrite-pack = { path = "crates/ferrite-pack" }
 ferrite-packs = { path = "crates/ferrite-packs" }
+ferrite-pack-options = { path = "crates/ferrite-pack-options" }
 ferrite-modrinth = { path = "crates/ferrite-modrinth" }
 ferrite-curseforge = { path = "crates/ferrite-curseforge" }
 ferrite-mods = { path = "crates/ferrite-mods" }
