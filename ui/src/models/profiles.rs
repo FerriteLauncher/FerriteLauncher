@@ -78,7 +78,6 @@ impl ProfilesModel {
     }
 
     /// Replace one profile after it changed (keeps the order rules).
-    #[allow(dead_code)] // Used once profiles are edited in the window (step 2d).
     pub fn put(&mut self, profile: Profile, cx: &mut Context<Self>) {
         match self.profiles.iter_mut().find(|p| p.id == profile.id) {
             Some(p) => *p = profile,

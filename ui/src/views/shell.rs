@@ -228,14 +228,17 @@ impl Shell {
             .child(
                 v_flex()
                     .gap_0p5()
-                    .child(nav_item(
-                        "new-profile",
-                        IconName::Plus,
-                        s::NEW_PROFILE,
-                        false,
-                        true,
-                        cx,
-                    ))
+                    .child(
+                        nav_item(
+                            "new-profile",
+                            IconName::Plus,
+                            s::NEW_PROFILE,
+                            false,
+                            false,
+                            cx,
+                        )
+                        .on_click(|_, window, cx| super::new_profile::open(window, cx)),
+                    )
                     .child(nav_item(
                         "import-modpack",
                         IconName::Download,
@@ -405,7 +408,7 @@ impl Shell {
                                     .primary()
                                     .icon(Icon::new(IconName::Plus))
                                     .label(s::NEW_PROFILE)
-                                    .disabled(true),
+                                    .on_click(|_, window, cx| super::new_profile::open(window, cx)),
                             )
                             .child(
                                 Button::new("empty-import")

@@ -2,8 +2,12 @@
 
 pub mod accounts;
 pub mod jobs;
+pub mod new_profile;
 pub mod play;
 pub mod problem;
 pub mod profile;
+pub mod profile_actions;
 pub mod settings;
 pub mod shell;
+pub mod version_fields;
+pub mod versions_tab;

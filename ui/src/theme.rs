@@ -51,7 +51,6 @@ pub fn apply(setting: ThemeSetting, window: Option<&mut Window>, cx: &mut App) {
         t.ring = c(HIGHLIGHT);
         t.progress_bar = c(ACCENT);
         t.caret = c(ACCENT);
-        t.switch = c(ACCENT);
         t.slider_bar = c(ACCENT);
         t.sidebar_primary = c(ACCENT);
         t.sidebar_primary_foreground = on_accent;

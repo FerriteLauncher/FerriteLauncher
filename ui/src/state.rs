@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use ferrite_app::{AppSettings, Mirrors, Services};
 use gpui::{App, AppContext as _, Entity, Global, WeakEntity};
 
-use crate::models::{accounts::AccountsModel, jobs::JobsModel, profiles::ProfilesModel};
+use crate::models::{
+    accounts::AccountsModel, catalog::CatalogModel, jobs::JobsModel, profiles::ProfilesModel,
+};
 use crate::views::shell::{Route, Shell};
 
 pub struct AppState {
@@ -18,6 +20,7 @@ pub struct AppState {
     pub profiles: Entity<ProfilesModel>,
     pub accounts: Entity<AccountsModel>,
     pub jobs: Entity<JobsModel>,
+    pub catalog: Entity<CatalogModel>,
     /// The main window's layout, for navigation from anywhere.
     pub shell: Option<WeakEntity<Shell>>,
 }
@@ -29,6 +32,7 @@ impl AppState {
         let profiles = cx.new(|_| ProfilesModel::default());
         let accounts = cx.new(|_| AccountsModel::default());
         let jobs = cx.new(|_| JobsModel::default());
+        let catalog = cx.new(|_| CatalogModel::default());
         cx.set_global(AppState {
             root,
             services,
@@ -37,6 +41,7 @@ impl AppState {
             profiles: profiles.clone(),
             accounts: accounts.clone(),
             jobs,
+            catalog,
             shell: None,
         });
         profiles.update(cx, |m, cx| m.reload(cx));
@@ -76,8 +81,17 @@ impl AppState {
     /// Take new settings and the services built from them.
     pub fn set_settings(settings: AppSettings, services: Services, cx: &mut App) {
         let state = cx.global_mut::<AppState>();
+        let mirrors_changed = state.settings.mirrors != settings.mirrors;
         state.settings = settings;
         state.services = services;
+        if mirrors_changed {
+            let catalog = state.catalog.clone();
+            catalog.update(cx, |c, cx| c.clear(cx));
+        }
         cx.refresh_windows();
+    }
+
+    pub fn catalog(cx: &App) -> Entity<CatalogModel> {
+        AppState::get(cx).catalog.clone()
     }
 }

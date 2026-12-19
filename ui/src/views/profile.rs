@@ -3,9 +3,10 @@
 use ferrite_app::LogStream;
 use ferrite_launcher::{ModCheck, Profile, Severity};
 use gpui::{
-    App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, ScrollStrategy, SharedString, Styled as _, UniformListScrollHandle, Window, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
+    Styled as _, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::progress::Progress;
@@ -17,7 +18,9 @@ use gpui_kit_assets::IconName;
 
 use super::play::{report_lines, start_install, start_play, stop_or_cancel};
 use super::problem::problem_panel;
+use super::profile_actions::{open_copy, open_delete};
 use super::shell::profile_subtitle;
+use super::versions_tab::VersionsTab;
 use crate::models::jobs::{Job, JobKind, JobState};
 use crate::state::AppState;
 use crate::strings as s;
@@ -60,6 +63,7 @@ impl ProfileTab {
 pub struct ProfileView {
     id: String,
     tab: ProfileTab,
+    versions: Option<Entity<VersionsTab>>,
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output.
     console_len: usize,
@@ -74,6 +78,7 @@ impl ProfileView {
         Self {
             id,
             tab: ProfileTab::Play,
+            versions: None,
             console: UniformListScrollHandle::new(),
             console_len: 0,
         }
@@ -157,6 +162,25 @@ impl ProfileView {
                             .child(format!("{} · {played}", profile_subtitle(profile))),
                     ),
             )
+            .child({
+                let p = profile.clone();
+                Button::new("copy")
+                    .ghost()
+                    .large()
+                    .icon(Icon::new(IconName::Copy))
+                    .tooltip(s::COPY_PROFILE)
+                    .on_click(move |_, window, cx| open_copy(&p, window, cx))
+            })
+            .child({
+                let p = profile.clone();
+                Button::new("delete")
+                    .ghost()
+                    .large()
+                    .icon(Icon::new(IconName::Trash))
+                    .tooltip(s::DELETE_PROFILE)
+                    .disabled(running.is_some())
+                    .on_click(move |_, window, cx| open_delete(&p, window, cx))
+            })
             .child(
                 Button::new("install")
                     .ghost()
@@ -403,7 +427,7 @@ fn empty_console(cx: &App) -> impl IntoElement {
 }
 
 impl Render for ProfileView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let Some(profile) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
             return div().into_any_element();
@@ -416,6 +440,18 @@ impl Render for ProfileView {
         let header = self.render_header(&profile, job.as_ref(), cx);
         let content = match self.tab {
             ProfileTab::Play => self.render_play_tab(&profile, job, cx),
+            ProfileTab::Versions => {
+                let tab = self
+                    .versions
+                    .get_or_insert_with(|| cx.new(|cx| VersionsTab::new(&profile, window, cx)))
+                    .clone();
+                div()
+                    .id("versions-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
             _ => div()
                 .text_sm()
                 .text_color(theme.muted_foreground)

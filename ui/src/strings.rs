@@ -212,6 +212,110 @@ pub fn tokens_not_deleted(name: &str, why: &str) -> String {
     format!("{name} was removed, but its tokens could not be deleted from the keychain: {why}")
 }
 
+// Versions
+pub const LATEST_STABLE: &str = "Latest stable";
+pub const MINECRAFT_VERSION: &str = "Minecraft";
+pub const SHOW_ALL_VERSIONS: &str = "Show snapshots";
+pub const MOD_LOADER: &str = "Mod loader";
+pub const LOADER_VERSION: &str = "Loader version";
+pub const LOADING_VERSIONS: &str = "Loading the version list…";
+pub const VERSIONS_FROM_CACHE: &str = "Offline: showing the saved version list.";
+
+pub fn versions_failed(why: &str) -> String {
+    format!("The version list could not be loaded: {why}")
+}
+
+pub fn loader_versions_failed(why: &str) -> String {
+    format!("The loader versions could not be loaded: {why}")
+}
+
+pub fn no_loader_versions(loader: &str) -> String {
+    format!("{loader} has no version for this Minecraft version.")
+}
+
+// Profiles
+pub const PROFILE_NAME: &str = "Name";
+pub const PROFILE_NAME_PLACEHOLDER: &str = "My world";
+pub const NAME_REQUIRED: &str = "Give the profile a name.";
+pub const GAME_FOLDER: &str = "Game folder";
+pub const DIR_OWN: &str = "Own";
+pub const DIR_SHARED: &str = "Shared";
+pub const DIR_FOLDER: &str = "Folder";
+pub const DIR_OWN_HELP: &str = "Saves, mods and settings in a folder of this profile's own.";
+pub const DIR_SHARED_HELP: &str =
+    "Saves and settings shared with other profiles that use the shared folder.";
+pub const DIR_FOLDER_HELP: &str = "A folder you choose, for example an existing .minecraft. It is never deleted with the profile.";
+pub const FOLDER_MUST_BE_ABSOLUTE: &str = "Enter the full path of the folder.";
+pub const CREATE: &str = "Create";
+pub const CREATE_ANYWAY: &str = "Create anyway";
+pub const SAVE_ANYWAY: &str = "Save anyway";
+pub const VERSIONS_CANNOT_WORK: &str = "These versions cannot be used as given; nothing was saved.";
+pub const COPY_PROFILE: &str = "Copy profile";
+pub const COPY_NAME_HELP: &str =
+    "The copy gets the same settings and a game folder of its own; game files are not copied.";
+pub const DELETE_PROFILE: &str = "Delete profile";
+pub const DELETE: &str = "Delete";
+pub const ALSO_DELETE_GAME_DIR: &str = "Also delete the game folder (saves, mods, settings)";
+pub const NOTHING_CHANGED: &str = "Nothing to save.";
+pub const PROFILE_SAVED: &str = "Profile saved";
+pub const INSTALL_NOW: &str = "Install now";
+pub const JAVA: &str = "Java";
+pub const JAVA_AUTO: &str = "Automatic";
+pub const JAVA_VERSION: &str = "Version";
+pub const JAVA_PATH: &str = "Program";
+pub const JAVA_AUTO_HELP: &str =
+    "The Java the Minecraft version asks for: an installed one, or downloaded.";
+pub const JAVA_DOWNLOADS: &str = "Download Java when needed";
+pub const BROWSE: &str = "Browse…";
+pub const MEMORY: &str = "Memory (MiB)";
+pub const MAX: &str = "max";
+pub const MIN: &str = "min";
+pub const WINDOW_SIZE: &str = "Window size";
+pub const ACCOUNT: &str = "Account";
+pub const DEFAULT_ACCOUNT: &str = "The account in use";
+pub const DEFAULT: &str = "default";
+pub const INVALID_NUMBER: &str = "Enter whole numbers, or leave the field empty for the default.";
+pub const INVALID_JAVA_VERSION: &str = "Enter a Java major version such as 17 or 21.";
+pub const INVALID_RESOLUTION: &str = "Give both the width and the height, or neither.";
+
+pub fn copy_of(name: &str) -> String {
+    format!("{name} (copy)")
+}
+
+pub fn delete_question(name: &str) -> String {
+    format!("Delete the profile {name}? Its settings are removed.")
+}
+
+pub fn deleted(name: &str) -> String {
+    format!("Deleted {name}")
+}
+
+pub fn note_neoforge_unpinned(
+    old: &str,
+    old_mc: &str,
+    new_mc: &str,
+    newest: Option<&str>,
+) -> String {
+    let newest = newest.map(|v| format!(" ({v})")).unwrap_or_default();
+    format!(
+        "NeoForge {old} was made for Minecraft {old_mc}; the profile now uses the newest NeoForge for {new_mc}{newest}."
+    )
+}
+
+pub fn note_mods_other_versions(n: usize) -> String {
+    format!(
+        "{n} mod(s) were added for another Minecraft version or loader; check them in the Mods tab."
+    )
+}
+
+pub fn note_library_overrides(n: usize) -> String {
+    format!(
+        "The profile has {n} library override(s); check them in the Advanced tab once the new version is installed."
+    )
+}
+
+pub const NOTE_INSTALL_LATER: &str = "The new version is installed at the next launch, or now.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
