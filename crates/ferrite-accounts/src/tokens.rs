@@ -103,7 +103,10 @@ impl Keychain {
         }
     }
 
-    fn get(&self, name: &str) -> Result<Option<String>, TokenStoreError> {
+    /// Read the secret stored under `name` (for this keychain's service),
+    /// `None` when there is none. Used for secrets other than account
+    /// tokens, such as API keys.
+    pub fn get(&self, name: &str) -> Result<Option<String>, TokenStoreError> {
         match self.entry(name)?.get_secret() {
             Ok(bytes) => String::from_utf8(bytes)
                 .map(Some)
@@ -116,13 +119,16 @@ impl Keychain {
         }
     }
 
-    fn set(&self, name: &str, value: &str) -> Result<(), TokenStoreError> {
+    /// Store `value` under `name`, replacing what was there.
+    pub fn set(&self, name: &str, value: &str) -> Result<(), TokenStoreError> {
         self.entry(name)?
             .set_secret(value.as_bytes())
             .map_err(|e| self.error(name, e))
     }
 
-    fn remove(&self, name: &str) -> Result<(), TokenStoreError> {
+    /// Remove the secret under `name`. Removing a missing one is not an
+    /// error.
+    pub fn remove(&self, name: &str) -> Result<(), TokenStoreError> {
         match self.entry(name)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(self.error(name, e)),
