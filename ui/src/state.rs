@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 
 use ferrite_app::{AppSettings, Mirrors, Services};
-use gpui::{App, AppContext as _, Entity, Global};
+use gpui::{App, AppContext as _, Entity, Global, WeakEntity};
 
 use crate::models::{accounts::AccountsModel, jobs::JobsModel, profiles::ProfilesModel};
+use crate::views::shell::{Route, Shell};
 
 pub struct AppState {
     pub root: PathBuf,
@@ -17,6 +18,8 @@ pub struct AppState {
     pub profiles: Entity<ProfilesModel>,
     pub accounts: Entity<AccountsModel>,
     pub jobs: Entity<JobsModel>,
+    /// The main window's layout, for navigation from anywhere.
+    pub shell: Option<WeakEntity<Shell>>,
 }
 
 impl Global for AppState {}
@@ -34,6 +37,7 @@ impl AppState {
             profiles: profiles.clone(),
             accounts: accounts.clone(),
             jobs,
+            shell: None,
         });
         profiles.update(cx, |m, cx| m.reload(cx));
         accounts.update(cx, |m, cx| m.reload(cx));
@@ -45,6 +49,17 @@ impl AppState {
 
     pub fn services(cx: &App) -> Services {
         cx.global::<AppState>().services.clone()
+    }
+
+    /// Show `route` in the main window.
+    pub fn navigate(route: Route, cx: &mut App) {
+        if let Some(shell) = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade()) {
+            shell.update(cx, |shell, cx| shell.navigate(route, cx));
+        }
+    }
+
+    pub fn jobs(cx: &App) -> Entity<JobsModel> {
+        AppState::get(cx).jobs.clone()
     }
 
     /// Reload what other programs (the `ferrite` command) may have

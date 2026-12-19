@@ -45,7 +45,6 @@ impl AccountsModel {
 
     /// Change the accounts file with `edit` on a worker thread, then show
     /// the result. `edit` returns a warning to show, if any.
-    #[allow(dead_code)] // Used by the accounts page (step 2c).
     pub fn change(
         &mut self,
         cx: &mut Context<Self>,

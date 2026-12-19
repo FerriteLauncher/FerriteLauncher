@@ -1,0 +1,207 @@
+//! Installing and playing a profile as jobs, and the Play tab: progress,
+//! the mods check, and the game's console.
+
+use std::sync::Arc;
+
+use ferrite_app::flows::play::{self, PlayControl, PlayError, PlayEvent, PlayTarget};
+use ferrite_app::flows::session::{self, SessionError};
+use ferrite_app::jobs::CancelToken;
+use ferrite_app::progress::{NoteLevel, note};
+use ferrite_app::{Hint, LogStream, Problem};
+use ferrite_launcher::{LauncherError, ModCheck, ModCheckReport, Profile, Severity};
+use gpui::{App, Entity};
+
+use crate::models::jobs::{Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
+use crate::state::AppState;
+use crate::strings as s;
+
+/// What a play job reports.
+pub enum PlayMsg {
+    Event(PlayEvent),
+    Line(LogStream, String),
+}
+
+enum PlayFailure {
+    Session(SessionError),
+    Play(PlayError),
+}
+
+/// Install (if needed) and start `profile`, as a job. `mod_check`
+/// replaces the profile's mode for this launch (`Off` starts anyway).
+pub fn start_play(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App) -> Entity<Job> {
+    let services = AppState::services(cx);
+    let profile = profile.clone();
+    let stop = CancelToken::new();
+    let spec = JobSpec {
+        kind: JobKind::Play,
+        title: s::job_play(&profile.name),
+        profile: Some(profile.id.clone()),
+        stop: Some(stop.clone()),
+    };
+    let jobs = AppState::jobs(cx);
+    jobs.update(cx, |jobs: &mut JobsModel, cx| {
+        jobs.start(
+            spec,
+            move |r: &Reporter<PlayMsg>| -> Result<play::Exit, PlayFailure> {
+                let launcher = services.launcher_for(&profile);
+                // The account first, so a bad one fails before downloads.
+                let session = session::resolve(&launcher, None, profile.account.as_deref())
+                    .map_err(PlayFailure::Session)?;
+                let mode = mod_check.unwrap_or(profile.mod_check);
+                let control = PlayControl {
+                    cancel: r.cancel.clone(),
+                    stop,
+                };
+                let lines = r.clone();
+                let on_line = Arc::new(move |stream, line: &str| {
+                    lines.emit(PlayMsg::Line(LogStream::from(stream), line.to_owned()))
+                });
+                play::run(
+                    &launcher,
+                    &PlayTarget::profile(&profile),
+                    &session,
+                    mode,
+                    &control,
+                    on_line,
+                    &|e| r.emit(PlayMsg::Event(e)),
+                )
+                .map_err(PlayFailure::Play)
+            },
+            fold_play,
+            |job, result, cx| {
+                // The launch was recorded on the profile.
+                let profiles = AppState::get(cx).profiles.clone();
+                profiles.update(cx, |m, cx| m.reload(cx));
+                job.game_running = false;
+                match result {
+                    Ok(exit) if exit.stopped => JobState::Succeeded,
+                    Ok(exit) if !exit.success() => {
+                        JobState::Failed(Problem::new(s::game_exited_with(exit.code())))
+                    }
+                    Ok(_) => JobState::Succeeded,
+                    Err(PlayFailure::Session(SessionError::NoAccount)) => JobState::Failed(
+                        Problem::new(s::NO_ACCOUNT_TO_PLAY).with_hint(Hint::AddAccount),
+                    ),
+                    Err(PlayFailure::Session(e)) => failed(&e),
+                    Err(PlayFailure::Play(PlayError::ModCheckFailed(report))) => {
+                        let problem = Problem::new(s::mod_check_stopped(&report.summary()))
+                            .with_hint(Hint::FixMods);
+                        job.mod_check = Some(report);
+                        JobState::Failed(problem)
+                    }
+                    Err(PlayFailure::Play(PlayError::Launcher(LauncherError::Cancelled))) => {
+                        JobState::Cancelled
+                    }
+                    Err(PlayFailure::Play(e)) => failed(&e),
+                }
+            },
+            cx,
+        )
+    })
+}
+
+/// Download and install what `profile` needs, as a job.
+pub fn start_install(profile: &Profile, cx: &mut App) -> Entity<Job> {
+    let services = AppState::services(cx);
+    let profile = profile.clone();
+    let spec = JobSpec {
+        kind: JobKind::Install,
+        title: s::job_install(&profile.name),
+        profile: Some(profile.id.clone()),
+        stop: None,
+    };
+    let jobs = AppState::jobs(cx);
+    jobs.update(cx, |jobs, cx| {
+        jobs.start(
+            spec,
+            move |r: &Reporter<PlayMsg>| {
+                let launcher = services.launcher_for(&profile);
+                play::prepare(&launcher, &PlayTarget::profile(&profile), &r.cancel, &|e| {
+                    r.emit(PlayMsg::Event(e))
+                })
+                .map(|p| p.installed.version.id)
+            },
+            fold_play,
+            |job, result, _| match result {
+                Ok(id) => {
+                    job.notes.push(s::installed(&id));
+                    JobState::Succeeded
+                }
+                Err(LauncherError::Cancelled) => JobState::Cancelled,
+                Err(e) => failed(&e),
+            },
+            cx,
+        )
+    })
+}
+
+fn failed(e: &(dyn std::error::Error + 'static)) -> JobState {
+    JobState::Failed(Problem::from_error(e))
+}
+
+/// Fold one play event into the job.
+fn fold_play(job: &mut Job, msg: PlayMsg) {
+    match msg {
+        PlayMsg::Line(stream, line) => job.log.push(stream, line),
+        PlayMsg::Event(e) => match e {
+            PlayEvent::Launch(e) => {
+                job.progress.apply(&e);
+                if let Some((level, text)) = note(&e) {
+                    job.log.push(LogStream::Launcher, text.clone());
+                    match level {
+                        NoteLevel::Warning => job.warnings.push(text),
+                        NoteLevel::Info => job.notes.push(text),
+                    }
+                }
+            }
+            PlayEvent::Prepared(p) => {
+                job.progress.stage(s::starting(&p.installed.version.id));
+            }
+            PlayEvent::ModCheck(report) => {
+                job.warnings.push(s::mod_check_warnings(&report.summary()));
+                job.mod_check = Some(report);
+            }
+            PlayEvent::Started {
+                pid,
+                version,
+                player,
+            } => {
+                job.game_running = true;
+                job.progress.stage(s::running(&version, &player));
+                job.log
+                    .push(LogStream::Launcher, s::started(&version, &player, pid));
+            }
+            PlayEvent::RecordFailed(problem) => job.warnings.push(problem),
+            PlayEvent::Exited(exit) => {
+                job.game_running = false;
+                let text = if exit.stopped {
+                    s::GAME_STOPPED.to_owned()
+                } else {
+                    s::game_exited_with(exit.code())
+                };
+                job.progress.stage(text.clone());
+                job.log.push(LogStream::Launcher, text);
+            }
+        },
+    }
+}
+
+/// The report's problems worth showing, one line each.
+pub fn report_lines(report: &ModCheckReport) -> Vec<(Severity, String)> {
+    report
+        .at_least(Severity::Warning)
+        .map(|p| {
+            let who = p.mod_id.as_deref().unwrap_or(&p.file);
+            (p.severity, format!("{who}: {}", p.message()))
+        })
+        .collect()
+}
+
+/// Stop the game, or cancel the preparation, of `job`.
+pub fn stop_or_cancel(job: &Entity<Job>, cx: &App) {
+    let job = job.read(cx);
+    match (&job.stop, job.game_running) {
+        (Some(stop), true) => stop.cancel(),
+        _ => job.cancel.cancel(),
+    }
+}

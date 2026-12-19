@@ -1,5 +1,3 @@
-#![allow(dead_code)] // The jobs panel and the Play tab (step 2c) use the rest.
-
 //! Long-running work and its progress, as entities views can watch.
 //!
 //! A job's closure runs on an OS thread of its own (`ferrite_app::jobs`).
@@ -9,7 +7,6 @@
 //! `Job` owns that task, so closing a view does not stop the job.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use ferrite_app::jobs::{self, CancelToken, JobId};
 use ferrite_app::{JobProgress, LogBuffer, Problem};
@@ -21,7 +18,6 @@ pub enum JobKind {
     Install,
     Play,
     SignIn,
-    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,9 +50,13 @@ pub struct Job {
     pub cancel: CancelToken,
     /// Set to stop a running game (play jobs).
     pub stop: Option<CancelToken>,
-    pub started: Instant,
     /// What the job produced for its view (e.g. the sign-in code).
     pub detail: Option<String>,
+    /// Play jobs: the game process is running.
+    pub game_running: bool,
+    /// Play jobs: the mods check report (warnings, or the errors that
+    /// stopped the launch).
+    pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
     _drain: Option<Task<()>>,
 }
 
@@ -153,8 +153,9 @@ impl JobsModel {
                     log: LogBuffer::default(),
                     cancel: CancelToken::new(),
                     stop: spec.stop,
-                    started: Instant::now(),
                     detail: None,
+                    game_running: false,
+                    mod_check: None,
                     _drain: None,
                 });
                 self.jobs.push(job.clone());
@@ -174,8 +175,9 @@ impl JobsModel {
             log: LogBuffer::default(),
             cancel,
             stop: spec.stop,
-            started: Instant::now(),
             detail: None,
+            game_running: false,
+            mod_check: None,
             _drain: None,
         });
         let drain = cx.spawn({
@@ -223,27 +225,112 @@ impl JobsModel {
         self.jobs.iter().filter(|j| j.read(cx).is_running())
     }
 
-    /// The newest job of `kind` for `profile`.
-    pub fn latest(&self, profile: &str, kind: JobKind, cx: &App) -> Option<Entity<Job>> {
-        self.jobs
-            .iter()
-            .rev()
-            .find(|j| {
-                let j = j.read(cx);
-                j.kind == kind && j.profile.as_deref() == Some(profile)
-            })
-            .cloned()
-    }
-
-    /// Whether a job that changes `profile` is running.
-    pub fn profile_busy(&self, profile: &str, cx: &App) -> bool {
-        self.running(cx)
-            .any(|j| j.read(cx).profile.as_deref() == Some(profile))
-    }
-
     /// Forget finished jobs.
     pub fn clear_finished(&mut self, cx: &mut Context<Self>) {
         self.jobs.retain(|j| j.read(cx).is_running());
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    fn spec() -> JobSpec {
+        JobSpec {
+            kind: JobKind::Install,
+            title: "test".into(),
+            profile: Some("p".into()),
+            stop: None,
+        }
+    }
+
+    /// Run the executor until `job` has finished (its thread is real).
+    fn wait_for(job: &Entity<Job>, cx: &mut TestAppContext) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if !job.read_with(cx, |j, _| j.is_running()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the job did not finish");
+    }
+
+    #[gpui::test]
+    fn events_and_result_reach_the_job(cx: &mut TestAppContext) {
+        // Jobs run on real threads, which wake the drain task from outside
+        // the test scheduler.
+        cx.executor().allow_parking();
+        let jobs = cx.new(|_| JobsModel::default());
+        let job = jobs.update(cx, |m, cx| {
+            m.start(
+                spec(),
+                |r: &Reporter<u32>| {
+                    for i in 0..5 {
+                        r.emit(i);
+                    }
+                    7
+                },
+                |job, e| job.notes.push(e.to_string()),
+                |job, value, _| {
+                    job.detail = Some(value.to_string());
+                    JobState::Succeeded
+                },
+                cx,
+            )
+        });
+        wait_for(&job, cx);
+        job.read_with(cx, |j, _| {
+            assert_eq!(j.notes, ["0", "1", "2", "3", "4"]);
+            assert_eq!(j.detail.as_deref(), Some("7"));
+            assert_eq!(j.state, JobState::Succeeded);
+        });
+        jobs.read_with(cx, |m, cx| assert!(m.running(cx).next().is_none()));
+    }
+
+    #[gpui::test]
+    fn cancel_and_panics(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let jobs = cx.new(|_| JobsModel::default());
+        let waits = jobs.update(cx, |m, cx| {
+            m.start(
+                spec(),
+                |r: &Reporter<()>| {
+                    while !r.cancel.is_cancelled() {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                },
+                |_, _| {},
+                |_, _, _| JobState::Cancelled,
+                cx,
+            )
+        });
+        assert!(waits.read_with(cx, |j, _| j.is_running()));
+        jobs.read_with(cx, |m, cx| assert_eq!(m.running(cx).count(), 1));
+        waits.read_with(cx, |j, _| j.cancel.cancel());
+        wait_for(&waits, cx);
+        assert_eq!(
+            waits.read_with(cx, |j, _| j.state.clone()),
+            JobState::Cancelled
+        );
+
+        let panics = jobs.update(cx, |m, cx| {
+            m.start(
+                spec(),
+                |_: &Reporter<()>| -> u8 { panic!("boom") },
+                |_, _| {},
+                |_, _, _| JobState::Succeeded,
+                cx,
+            )
+        });
+        wait_for(&panics, cx);
+        assert_eq!(
+            panics.read_with(cx, |j, _| j.state.clone()),
+            JobState::Failed(Problem::new("boom"))
+        );
+        jobs.update(cx, |m, cx| m.clear_finished(cx));
+        jobs.read_with(cx, |m, _| assert!(m.jobs.is_empty()));
     }
 }

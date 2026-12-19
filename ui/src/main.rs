@@ -116,6 +116,8 @@ fn open_main_window(window_size: Size<gpui::Pixels>, cx: &mut App) {
     cx.open_window(options, |window, cx| {
         window.set_window_title(strings::APP_NAME);
         let shell = cx.new(|cx| views::shell::Shell::new(window, cx));
+        cx.global_mut::<AppState>().shell = Some(shell.downgrade());
+        views::shell::confirm_close_while_busy(window, cx);
         cx.new(|cx| Root::new(shell, window, cx))
     })
     .detach();

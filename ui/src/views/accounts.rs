@@ -1,0 +1,411 @@
+//! Accounts: choose, add offline, remove, and Microsoft sign-in with a
+//! device code.
+
+use ferrite_accounts::Account;
+use ferrite_app::Problem;
+use ferrite_app::flows::login::{self, LoginError};
+use gpui::{
+    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputState};
+use gpui_component::notification::Notification;
+use gpui_component::spinner::Spinner;
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
+    v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use super::problem::problem_panel;
+use super::shell::Route;
+use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
+use crate::state::AppState;
+use crate::strings as s;
+
+pub struct AccountsView {
+    offline_name: Entity<InputState>,
+    error: Option<SharedString>,
+}
+
+impl AccountsView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let accounts = AppState::get(cx).accounts.clone();
+        cx.observe(&accounts, |_, _, cx| cx.notify()).detach();
+        Self {
+            offline_name: cx
+                .new(|cx| InputState::new(window, cx).placeholder(s::OFFLINE_NAME_PLACEHOLDER)),
+            error: None,
+        }
+    }
+
+    fn add_offline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.offline_name.read(cx).value().trim().to_owned();
+        if let Err(e) = ferrite_auth::offline(&name) {
+            self.error = Some(e.to_string().into());
+            cx.notify();
+            return;
+        }
+        self.error = None;
+        self.offline_name
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        change(cx, move |_, accounts| {
+            accounts.upsert(Account::Offline { name });
+            Ok(None)
+        });
+    }
+}
+
+/// Change the accounts file on a worker thread and report the outcome.
+fn change(
+    cx: &mut App,
+    edit: impl FnOnce(
+        &ferrite_launcher::Launcher,
+        &mut ferrite_accounts::Accounts,
+    ) -> Result<Option<String>, ferrite_launcher::LauncherError>
+    + Send
+    + 'static,
+) {
+    let model = AppState::get(cx).accounts.clone();
+    model.update(cx, |m, cx| {
+        m.change(cx, edit, |outcome, cx| {
+            let note = match outcome {
+                Ok(Some(warning)) => Some(Notification::warning(warning)),
+                Ok(None) => None,
+                Err(e) => Some(Notification::error(e)),
+            };
+            if let Some(note) = note
+                && let Some(window) = cx.active_window()
+            {
+                window
+                    .update(cx, |_, window, cx| window.push_notification(note, cx))
+                    .ok();
+            }
+        })
+    });
+}
+
+impl Render for AccountsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let model = AppState::get(cx).accounts.read(cx);
+        let selected = model.accounts.selected.clone();
+        let mut list = v_flex().gap_1();
+        if model.accounts.accounts.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(s::NO_ACCOUNTS),
+            );
+        }
+        for a in &model.accounts.accounts {
+            let id = a.id();
+            let is_selected = selected.as_deref() == Some(id.as_str());
+            let kind = match a {
+                Account::Offline { .. } => s::OFFLINE,
+                Account::Microsoft { .. } => s::MICROSOFT,
+            };
+            let (select_id, remove_id) = (id.clone(), id.clone());
+            list = list.child(
+                h_flex()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(if is_selected {
+                        theme.primary
+                    } else {
+                        theme.border
+                    })
+                    .child(Icon::new(IconName::CircleUser))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .child(div().text_sm().font_medium().child(a.name().to_owned()))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(kind),
+                            ),
+                    )
+                    .when(is_selected, |d| {
+                        d.child(div().text_xs().text_color(theme.primary).child(s::IN_USE))
+                    })
+                    .when(!is_selected, |d| {
+                        d.child(
+                            Button::new(SharedString::from(format!("use-{id}")))
+                                .small()
+                                .outline()
+                                .label(s::USE)
+                                .on_click(move |_, _, cx| {
+                                    let id = select_id.clone();
+                                    change(cx, move |_, accounts| {
+                                        accounts.selected = Some(id);
+                                        Ok(None)
+                                    })
+                                }),
+                        )
+                    })
+                    .child(
+                        Button::new(SharedString::from(format!("remove-{id}")))
+                            .small()
+                            .ghost()
+                            .icon(Icon::new(IconName::Trash))
+                            .tooltip(s::REMOVE)
+                            .on_click(move |_, _, cx| {
+                                let id = remove_id.clone();
+                                change(cx, move |launcher, accounts| {
+                                    let Some(removed) = accounts.remove(&id) else {
+                                        return Ok(None);
+                                    };
+                                    Ok(launcher.forget_tokens(&removed).err().map(|e| {
+                                        s::tokens_not_deleted(removed.name(), &e.to_string())
+                                    }))
+                                })
+                            }),
+                    ),
+            );
+        }
+
+        let client_id = AppState::get(cx).settings.client_id().map(str::to_owned);
+        let microsoft = match client_id {
+            Some(client_id) => h_flex()
+                .child(
+                    Button::new("microsoft-sign-in")
+                        .primary()
+                        .icon(Icon::new(IconName::LogIn))
+                        .label(s::SIGN_IN_MICROSOFT)
+                        .on_click(move |_, window, cx| open_sign_in(client_id.clone(), window, cx)),
+                )
+                .into_any_element(),
+            None => h_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(s::NEEDS_CLIENT_ID),
+                )
+                .child(
+                    Button::new("to-settings")
+                        .small()
+                        .outline()
+                        .label(s::HINT_SETTINGS)
+                        .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx)),
+                )
+                .into_any_element(),
+        };
+
+        v_flex()
+            .max_w(px(640.))
+            .px_6()
+            .py_5()
+            .gap_5()
+            .child(div().text_2xl().font_semibold().child(s::ACCOUNTS))
+            .child(list)
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(div().text_sm().font_medium().child(s::MICROSOFT_ACCOUNT))
+                    .child(microsoft),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(div().text_sm().font_medium().child(s::ADD_OFFLINE))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(div().w(px(260.)).child(Input::new(&self.offline_name)))
+                            .child(
+                                Button::new("add-offline")
+                                    .outline()
+                                    .icon(Icon::new(IconName::Plus))
+                                    .label(s::ADD)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.add_offline(window, cx)
+                                    })),
+                            ),
+                    )
+                    .when_some(self.error.clone(), |d, e| {
+                        d.child(div().text_xs().text_color(theme.danger).child(e))
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(s::OFFLINE_HELP),
+                    ),
+            )
+    }
+}
+
+/// What the sign-in job reports.
+pub enum SignInMsg {
+    Code { user_code: String, url: String },
+}
+
+/// Start a Microsoft sign-in and show its dialog.
+fn open_sign_in(client_id: String, window: &mut Window, cx: &mut App) {
+    let services = AppState::services(cx);
+    let jobs = AppState::jobs(cx);
+    let job = jobs.update(cx, |jobs, cx| {
+        jobs.start(
+            JobSpec {
+                kind: JobKind::SignIn,
+                title: s::SIGN_IN_MICROSOFT.into(),
+                profile: None,
+                stop: None,
+            },
+            move |r: &Reporter<SignInMsg>| -> Result<String, LoginError> {
+                let launcher = services.launcher();
+                // Stops here, before any code is shown, when the keychain
+                // cannot store the tokens.
+                let device = login::start(&launcher, &client_id)?;
+                let code = device.code();
+                r.emit(SignInMsg::Code {
+                    user_code: code.user_code.clone(),
+                    url: code.verification_uri.clone(),
+                });
+                device.finish(&launcher, &r.cancel)
+            },
+            |job: &mut Job, SignInMsg::Code { user_code, url }| {
+                job.detail = Some(format!("{user_code}\n{url}"));
+            },
+            |job, result, cx| {
+                let accounts = AppState::get(cx).accounts.clone();
+                accounts.update(cx, |m, cx| m.reload(cx));
+                match result {
+                    Ok(name) => {
+                        job.notes.push(s::signed_in(&name));
+                        JobState::Succeeded
+                    }
+                    Err(LoginError::Cancelled) => JobState::Cancelled,
+                    Err(e) => JobState::Failed(Problem::from_error(&e)),
+                }
+            },
+            cx,
+        )
+    });
+    let view = cx.new(|cx| SignInView::new(job, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(s::SIGN_IN_MICROSOFT)
+            .w(px(460.))
+            .child(view.clone())
+    });
+}
+
+struct SignInView {
+    job: Entity<Job>,
+    closed: bool,
+}
+
+impl SignInView {
+    fn new(job: Entity<Job>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&job, |_, _, cx| cx.notify()).detach();
+        Self { job, closed: false }
+    }
+}
+
+impl Render for SignInView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let done = self.job.read(cx).state == JobState::Succeeded;
+        if done && !self.closed {
+            self.closed = true;
+            let note = self.job.read(cx).notes.last().cloned().unwrap_or_default();
+            window.close_dialog(cx);
+            window.push_notification(Notification::success(note), cx);
+        }
+        let job = self.job.read(cx);
+        let mut body = v_flex().gap_3();
+        match (&job.state, &job.detail) {
+            (JobState::Failed(problem), _) => {
+                body = body.child(problem_panel("sign-in", problem, None, cx));
+            }
+            (JobState::Cancelled, _) => {
+                body = body.child(div().text_sm().child(s::CANCELLED));
+            }
+            (_, None) => {
+                body = body.child(
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .child(Spinner::new().small())
+                        .child(s::SIGN_IN_STARTING),
+                );
+            }
+            (_, Some(detail)) => {
+                let mut parts = detail.split('\n');
+                let code = parts.next().unwrap_or_default().to_owned();
+                let url = parts.next().unwrap_or_default().to_owned();
+                let (copy_code, open_url) = (code.clone(), url.clone());
+                body = body
+                    .child(div().text_sm().child(s::sign_in_instructions(&url)))
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .px_4()
+                                    .py_2()
+                                    .rounded(theme.radius)
+                                    .bg(theme.muted)
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_2xl()
+                                    .font_semibold()
+                                    .child(code),
+                            )
+                            .child(
+                                Button::new("copy-code")
+                                    .outline()
+                                    .icon(Icon::new(IconName::Copy))
+                                    .label(s::COPY)
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy_code.clone(),
+                                        ))
+                                    }),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("open-sign-in")
+                                    .primary()
+                                    .icon(Icon::new(IconName::ExternalLink))
+                                    .label(s::OPEN_SIGN_IN_PAGE)
+                                    .on_click(move |_, _, cx| cx.open_url(&open_url)),
+                            )
+                            .child(Spinner::new().small())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(s::WAITING_FOR_SIGN_IN),
+                            ),
+                    );
+            }
+        }
+        let running = job.is_running();
+        let cancel = job.cancel.clone();
+        body.child(
+            h_flex().justify_end().child(
+                Button::new("sign-in-cancel")
+                    .ghost()
+                    .label(if running { s::CANCEL } else { s::CLOSE })
+                    .disabled(false)
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        cancel.cancel();
+                        window.close_dialog(cx);
+                    })),
+            ),
+        )
+    }
+}

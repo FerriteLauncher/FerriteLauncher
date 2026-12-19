@@ -1,17 +1,24 @@
 //! The page of one profile: header with the Play button, and its tabs.
 
+use ferrite_app::LogStream;
+use ferrite_launcher::{ModCheck, Profile, Severity};
 use gpui::{
-    Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, ScrollStrategy, SharedString, Styled as _, UniformListScrollHandle, Window, div,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::progress::Progress;
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit_assets::IconName;
 
+use super::play::{report_lines, start_install, start_play, stop_or_cancel};
+use super::problem::problem_panel;
 use super::shell::profile_subtitle;
+use crate::models::jobs::{Job, JobKind, JobState};
 use crate::state::AppState;
 use crate::strings as s;
 
@@ -53,39 +60,84 @@ impl ProfileTab {
 pub struct ProfileView {
     id: String,
     tab: ProfileTab,
+    console: UniformListScrollHandle,
+    /// Lines shown at the last render, to follow new output.
+    console_len: usize,
 }
 
 impl ProfileView {
     pub fn new(id: String, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let profiles = AppState::get(cx).profiles.clone();
+        let state = AppState::get(cx);
+        let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
         cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
+        cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
         Self {
             id,
             tab: ProfileTab::Play,
+            console: UniformListScrollHandle::new(),
+            console_len: 0,
         }
     }
-}
 
-impl Render for ProfileView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let Some(profile) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
-            return div().into_any_element();
-        };
+    /// The newest play or install job of this profile.
+    fn current_job(&self, cx: &App) -> Option<Entity<Job>> {
+        let jobs = AppState::get(cx).jobs.read(cx);
+        jobs.jobs
+            .iter()
+            .rev()
+            .find(|j| {
+                let j = j.read(cx);
+                j.profile.as_deref() == Some(self.id.as_str())
+                    && matches!(j.kind, JobKind::Play | JobKind::Install)
+            })
+            .cloned()
+    }
+
+    fn render_header(
+        &self,
+        profile: &Profile,
+        job: Option<&Entity<Job>>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.theme();
         let played = match profile.last_played {
             Some(t) => s::last_played(&s::ago(t, ferrite_auth::now_unix())),
             None => s::NEVER_PLAYED.to_owned(),
         };
-        let selected = ProfileTab::ALL
-            .iter()
-            .position(|t| *t == self.tab)
-            .unwrap_or(0);
-
-        let header = h_flex()
+        let running = job.filter(|j| j.read(cx).is_running()).cloned();
+        let main_button = match &running {
+            Some(job) => {
+                let game = job.read(cx).game_running;
+                let job = job.clone();
+                Button::new("play")
+                    .large()
+                    .min_w(px(132.))
+                    .map(|b| if game { b.danger() } else { b.outline() })
+                    .icon(Icon::new(if game { IconName::Square } else { IconName::X }))
+                    .label(if game { s::STOP } else { s::CANCEL })
+                    .on_click(cx.listener(move |_, _, _, cx| stop_or_cancel(&job, cx)))
+            }
+            None => {
+                let p = profile.clone();
+                Button::new("play")
+                    .primary()
+                    .large()
+                    .min_w(px(132.))
+                    .icon(Icon::new(IconName::Play))
+                    .label(s::PLAY)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = ProfileTab::Play;
+                        this.console_len = 0;
+                        start_play(&p, None, cx);
+                    }))
+            }
+        };
+        let p = profile.clone();
+        h_flex()
             .px_6()
             .pt_5()
             .pb_3()
-            .gap_4()
+            .gap_3()
             .child(
                 v_flex()
                     .flex_1()
@@ -102,18 +154,274 @@ impl Render for ProfileView {
                         div()
                             .text_sm()
                             .text_color(theme.muted_foreground)
-                            .child(format!("{} · {played}", profile_subtitle(&profile))),
+                            .child(format!("{} · {played}", profile_subtitle(profile))),
                     ),
             )
             .child(
-                Button::new("play")
-                    .primary()
+                Button::new("install")
+                    .ghost()
                     .large()
-                    .icon(Icon::new(IconName::Play))
-                    .label(s::PLAY)
-                    .disabled(true)
-                    .min_w(px(132.)),
+                    .icon(Icon::new(IconName::Download))
+                    .tooltip(s::INSTALL_TOOLTIP)
+                    .disabled(running.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = ProfileTab::Play;
+                        start_install(&p, cx);
+                    })),
+            )
+            .child(main_button)
+            .into_any_element()
+    }
+
+    fn render_play_tab(
+        &mut self,
+        profile: &Profile,
+        job: Option<Entity<Job>>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.theme().clone();
+        let mut body = v_flex().size_full().gap_3();
+        let Some(job) = job else {
+            return body.child(empty_console(cx)).into_any_element();
+        };
+        let job = job.read(cx);
+
+        if job.is_running() && !job.game_running {
+            let p = &job.progress;
+            let stage = if p.stage.is_empty() {
+                s::PREPARING.to_owned()
+            } else {
+                p.stage.clone()
+            };
+            body = body.child(
+                v_flex()
+                    .gap_1p5()
+                    .child(h_flex().justify_between().text_sm().child(stage).when_some(
+                        p.fraction(),
+                        |d, f| {
+                            d.child(
+                                div()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{:.0}%", f * 100.0)),
+                            )
+                        },
+                    ))
+                    .child(
+                        Progress::new("play-progress")
+                            .value(p.fraction().map_or(0.0, |f| f * 100.0))
+                            .loading(p.fraction().is_none()),
+                    ),
             );
+        }
+        if let JobState::Failed(problem) = &job.state {
+            body = body.child(problem_panel(
+                format!("job-{}", job.id),
+                problem,
+                Some(profile),
+                cx,
+            ));
+            if let Some(report) = &job.mod_check {
+                let p = profile.clone();
+                body =
+                    body.child(
+                        v_flex()
+                            .gap_1()
+                            .p_3()
+                            .rounded(theme.radius)
+                            .border_1()
+                            .border_color(theme.border)
+                            .children(report_lines(report).into_iter().take(30).map(
+                                |(sev, line)| {
+                                    div()
+                                        .text_xs()
+                                        .text_color(if sev == Severity::Error {
+                                            theme.danger
+                                        } else {
+                                            theme.warning
+                                        })
+                                        .child(line)
+                                },
+                            ))
+                            .child(
+                                h_flex().pt_1().child(
+                                    Button::new("start-anyway")
+                                        .small()
+                                        .outline()
+                                        .label(s::START_ANYWAY)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.console_len = 0;
+                                            start_play(&p, Some(ModCheck::Off), cx);
+                                        })),
+                                ),
+                            ),
+                    );
+            }
+        }
+        if !job.warnings.is_empty() {
+            body = body.child(
+                v_flex()
+                    .gap_0p5()
+                    .p_2()
+                    .rounded(theme.radius)
+                    .bg(theme.warning.opacity(0.1))
+                    .children(job.warnings.iter().map(|w| {
+                        h_flex()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                Icon::new(IconName::TriangleAlert)
+                                    .xsmall()
+                                    .text_color(theme.warning),
+                            )
+                            .child(w.clone())
+                    })),
+            );
+        }
+        let len = job.log.len();
+        let dropped = job.log.dropped();
+        let text = job.log.text();
+        let game_dir =
+            profile.game_dir_path(&ferrite_paths::Layout::new(AppState::get(cx).root.clone()));
+        body = body.child(self.render_console(len, dropped, text, game_dir, cx));
+        body.into_any_element()
+    }
+
+    fn render_console(
+        &mut self,
+        len: usize,
+        dropped: u64,
+        text: String,
+        game_dir: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.theme().clone();
+        if len != self.console_len && len > 0 {
+            self.console.scroll_to_item(len - 1, ScrollStrategy::Bottom);
+            self.console_len = len;
+        }
+        let id = self.id.clone();
+        let list = uniform_list(
+            "console",
+            len,
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                let theme = cx.theme().clone();
+                let Some(job) = this.current_job(cx) else {
+                    return Vec::new();
+                };
+                let job = job.read(cx);
+                let _ = &id;
+                range
+                    .filter_map(|i| job.log.get(i).map(|l| (i, l.clone())))
+                    .map(|(i, line)| {
+                        let color = match line.stream {
+                            LogStream::Stdout => theme.foreground,
+                            LogStream::Stderr => theme.warning,
+                            LogStream::Launcher => theme.primary,
+                        };
+                        div()
+                            .id(i)
+                            .px_3()
+                            .h(px(18.))
+                            .whitespace_nowrap()
+                            .text_color(color)
+                            .child(SharedString::from(line.text))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.console)
+        .size_full();
+
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.muted.opacity(0.4))
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_1()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        div()
+                            .flex_1()
+                            .when(dropped > 0, |d| d.child(s::lines_dropped(dropped))),
+                    )
+                    .child(
+                        Button::new("console-folder")
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::FolderOpen))
+                            .label(s::OPEN_GAME_FOLDER)
+                            .on_click(move |_, _, cx| cx.open_with_system(&game_dir)),
+                    )
+                    .child(
+                        Button::new("console-copy")
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::Copy))
+                            .label(s::COPY)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                            }),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h(px(120.))
+                    .py_1()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_xs()
+                    .child(list),
+            )
+            .into_any_element()
+    }
+}
+
+fn empty_console(cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    v_flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded(theme.radius)
+        .border_1()
+        .border_dashed()
+        .border_color(theme.border)
+        .text_sm()
+        .text_color(theme.muted_foreground)
+        .child(Icon::new(IconName::Terminal).large())
+        .child(s::CONSOLE_EMPTY)
+}
+
+impl Render for ProfileView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let Some(profile) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
+            return div().into_any_element();
+        };
+        let job = self.current_job(cx);
+        let selected = ProfileTab::ALL
+            .iter()
+            .position(|t| *t == self.tab)
+            .unwrap_or(0);
+        let header = self.render_header(&profile, job.as_ref(), cx);
+        let content = match self.tab {
+            ProfileTab::Play => self.render_play_tab(&profile, job, cx),
+            _ => div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(s::NOT_YET)
+                .into_any_element(),
+        };
 
         let tabs = TabBar::new("profile-tabs")
             .underline()
@@ -129,14 +437,7 @@ impl Render for ProfileView {
             .size_full()
             .child(header)
             .child(tabs)
-            .child(div().flex_1().min_h_0().p_6().when(true, |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(s::NOT_YET),
-                )
-            }))
+            .child(v_flex().flex_1().min_h_0().px_6().py_4().child(content))
             .into_any_element()
     }
 }

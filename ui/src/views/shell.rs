@@ -11,10 +11,13 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, StyledExt as _, TitleBar, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar,
+    WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit_assets::IconName;
 
+use super::accounts::AccountsView;
+use super::jobs::JobsPanel;
 use super::profile::ProfileView;
 use super::settings::SettingsView;
 use crate::assets;
@@ -30,12 +33,14 @@ pub enum Route {
     Home,
     Profile(String),
     Settings,
+    Accounts,
 }
 
 pub struct Shell {
     route: Route,
     profile_views: HashMap<String, Entity<ProfileView>>,
     settings_view: Option<Entity<SettingsView>>,
+    accounts_view: Option<Entity<AccountsView>>,
 }
 
 impl Shell {
@@ -83,6 +88,7 @@ impl Shell {
             route: Route::Home,
             profile_views: HashMap::new(),
             settings_view: None,
+            accounts_view: None,
         }
     }
 
@@ -105,7 +111,7 @@ impl Shell {
                 .as_deref()
                 .and_then(|id| model.get(id))
                 .or_else(|| model.profiles.first()),
-            Route::Settings => None,
+            Route::Settings | Route::Accounts => None,
         }
     }
 
@@ -130,6 +136,7 @@ impl Shell {
         let model = state.profiles.read(cx);
         let current = self.current_profile(cx).map(|p| p.id.clone());
         let on_settings = self.route == Route::Settings;
+        let on_accounts = self.route == Route::Accounts;
 
         let mut list = v_flex()
             .id("profile-list")
@@ -148,7 +155,7 @@ impl Shell {
             );
         }
         for p in &model.profiles {
-            let active = !on_settings && current.as_deref() == Some(p.id.as_str());
+            let active = !on_settings && !on_accounts && current.as_deref() == Some(p.id.as_str());
             let id = p.id.clone();
             list = list.child(
                 v_flex()
@@ -242,14 +249,17 @@ impl Shell {
             .child(
                 v_flex()
                     .gap_0p5()
-                    .child(nav_item(
-                        "account",
-                        IconName::CircleUser,
-                        account,
-                        false,
-                        false,
-                        cx,
-                    ))
+                    .child(
+                        nav_item(
+                            "account",
+                            IconName::CircleUser,
+                            account,
+                            on_accounts,
+                            false,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Accounts, cx))),
+                    )
                     .child(
                         nav_item(
                             "settings",
@@ -286,13 +296,27 @@ impl Shell {
         h_flex()
             .h(px(28.))
             .px_3()
+            .gap_2()
             .flex_shrink_0()
             .bg(theme.status_bar)
             .border_t_1()
             .border_color(theme.status_bar_border)
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child(text)
+            .child(div().flex_1().truncate().child(text))
+            .child(
+                Button::new("jobs")
+                    .xsmall()
+                    .ghost()
+                    .icon(Icon::new(IconName::ListChecks))
+                    .label(s::JOBS)
+                    .on_click(cx.listener(|_, _, window, cx| {
+                        let panel = cx.new(JobsPanel::new);
+                        window.open_sheet(cx, move |sheet, _, _| {
+                            sheet.title(s::JOBS).child(panel.clone())
+                        });
+                    })),
+            )
     }
 }
 
@@ -312,6 +336,13 @@ impl Render for Shell {
                 let view = self
                     .settings_view
                     .get_or_insert_with(|| cx.new(|cx| SettingsView::new(window, cx)))
+                    .clone();
+                view.into_any_element()
+            }
+            Route::Accounts => {
+                let view = self
+                    .accounts_view
+                    .get_or_insert_with(|| cx.new(|cx| AccountsView::new(window, cx)))
                     .clone();
                 view.into_any_element()
             }
@@ -385,5 +416,58 @@ impl Shell {
                             ),
                     )
             })
+    }
+}
+
+/// Ask before the window closes while jobs run, and keep the window size
+/// for the next start.
+pub fn confirm_close_while_busy(window: &mut Window, cx: &mut App) {
+    window.on_window_should_close(cx, |window, cx| {
+        save_window_size(window, cx);
+        let busy = {
+            let jobs = AppState::get(cx).jobs.read(cx);
+            jobs.running(cx).any(|j| !j.read(cx).game_running)
+        };
+        if !busy || CLOSE_CONFIRMED.with(|c| c.get()) {
+            return true;
+        }
+        window.open_alert_dialog(cx, |alert, _, _| {
+            alert
+                .icon(Icon::new(IconName::TriangleAlert))
+                .title(s::QUIT_WHILE_RUNNING_TITLE)
+                .description(s::QUIT_WHILE_RUNNING)
+                .show_cancel(true)
+                .ok_text(s::CLOSE_ANYWAY)
+                .on_ok(|_, window, cx| {
+                    let jobs = AppState::get(cx).jobs.read(cx);
+                    for j in jobs.running(cx) {
+                        j.read(cx).cancel.cancel();
+                    }
+                    CLOSE_CONFIRMED.with(|c| c.set(true));
+                    window.remove_window();
+                    true
+                })
+        });
+        false
+    });
+}
+
+thread_local! {
+    static CLOSE_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn save_window_size(window: &Window, cx: &App) {
+    let size = window.window_bounds().get_bounds().size;
+    let state = AppState::get(cx);
+    let mut settings = state.settings.clone();
+    settings.window = Some(ferrite_app::settings::WindowSize {
+        width: f32::from(size.width).round() as u32,
+        height: f32::from(size.height).round() as u32,
+    });
+    if settings != state.settings {
+        // Written right away: the process may end with the window.
+        if let Err(e) = settings.save(&state.root) {
+            eprintln!("warning: {}", ferrite_app::Problem::from_error(&e));
+        }
     }
 }
