@@ -17,6 +17,7 @@ the same crates.
 | 1e | Mods: search Modrinth and CurseForge, add, update and remove mods of a profile | Done, unverified against the real services |
 | 1f | Mods check: every jar's required mods, versions and incompatibilities, on demand and before each launch | Done |
 | 1g | Dependency overrides: make the loader ignore what a mod declares about another mod, without changing its jar | Done; real loaders read the files, games not started with them |
+| 1h | Git history: keep a profile's whole game directory in git, committed before each launch and after the game exits, optionally pushed | Done (Linux, with the git command) |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -92,6 +93,7 @@ all of them are tested without network access.
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
+| `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 
@@ -359,6 +361,72 @@ message and nothing is sent to CurseForge. Modrinth needs no key.
 User-Agent `ferrite/<version>`, as Modrinth asks applications to identify
 themselves.
 
+Git history (keeps a profile's whole game directory in git):
+
+```sh
+target/release/ferrite profile git enable "Modded 1.21"                  # commit before each launch and after exit
+target/release/ferrite profile git enable "Modded 1.21" --push --remote git@github.com:me/modded.git
+target/release/ferrite profile git status "Modded 1.21"
+target/release/ferrite profile git commit "Modded 1.21" -m "Before trying Iris"
+target/release/ferrite profile git push "Modded 1.21"
+target/release/ferrite profile git run --profile "Modded 1.21" -- log --oneline
+target/release/ferrite profile git disable "Modded 1.21"                 # history is kept
+```
+
+With git history on, `ferrite profile launch` commits the profile's game
+directory right before the game starts and again after it exits, each
+time only when something changed (`History: committed ...` or `History:
+nothing changed`). The first commit gives the changes made between two
+sessions (a mod added, an option edited by hand), the second what the
+game itself changed (saves, options, configs that mods wrote). Commit
+messages say which it is: `Before launching <name> (<version>, <loader>)`
+and `After <name> exited (exit code 0)`. `enable` makes the first commit
+right away; `commit` makes one by hand.
+
+What is kept is the whole game directory (`mods`, `config`, `saves`,
+`options.txt`, `resourcepacks`, `shaderpacks`, `screenshots`, ...) plus a
+copy of the profile's settings, written as `ferrite-profile.json` into the
+game directory before each commit (without the last-played time, which
+changes on every launch). `enable` writes a `.gitignore` when the
+directory has none, leaving out what changes on every start or what the
+game rebuilds: `logs/`, `crash-reports/`, `debug/`, Fabric's `.fabric/`
+cache, `.mixin.out/`, `.cache/`, `usercache.json`,
+`usernamecache.json`, worlds' `session.lock`, the sandbox's
+`.ferrite-sandbox/` and unfinished downloads. Edit that file to keep more
+or less (for example add `saves/` to keep worlds out of the history).
+
+The git directory is `repos/<id>.git` under the data directory, not
+`.git` in the game directory. The game may write to its game directory
+(and does inside the sandbox), while git runs hooks and reads settings
+from its git directory outside any sandbox; keeping it out of reach means
+a mod cannot plant a hook or setting that runs when the launcher commits.
+Use `ferrite profile git run -- <git arguments>` to run any git command on
+the history (`log`, `diff`, `restore`, `checkout`, ...).
+
+With `--push`, the launcher pushes the current branch (`main`) to the
+remote after each commit: the push after the commit before the launch
+runs in the background while the game plays, and the one after the exit
+waits until it is done. `--remote <url>` sets the remote's URL (in the
+repository's own settings, so a token in it never gets into a commit or
+the profile file, and `status` shows it as `***`); `--remote-name` picks
+another remote than `origin`; `--no-push` turns pushing off again. Pushes
+use your own git setup (SSH keys, credential helper). Git is told not to
+ask for a password on the terminal, so a remote that needs one fails
+instead of waiting.
+
+Git problems never stop a launch: when git is not installed, a commit
+fails or a push is refused, the launch prints `warning: git history: ...`
+and the game starts (or the launcher finishes) as usual. History needs a
+game directory of the profile's own or a custom one; the shared `game`
+directory holds other profiles' files and is refused. Copying a profile
+does not copy its history setting. `profile delete --delete-game-dir`
+deletes the history together with a profile's own game directory; without
+it, both are kept.
+
+Front ends use `Launcher::enable_history`, `commit_history`,
+`push_history` and `profile_repo`; `Launcher::launch` makes the commit
+before the launch and `Launcher::after_exit` the one after it.
+
 ## Testing
 
 ```sh
@@ -417,6 +485,18 @@ mod that is not installed stops the launch, `ferrite mod override add`
 lets it start, the override file has `version` as its first key, the jar
 is unchanged, and removing the override takes the entry out again at the
 next launch.
+
+For git history, `tests/e2e/run.sh` turns it on for a profile with a
+local bare repository as the remote, edits a file, and launches a fake
+game that writes a world file and a log. It checks the commit before the
+launch, the one after the exit and the push, that the remote has the
+three commits with the world, the options, the mod, the settings copy and
+the `.gitignore` but no log, that no `.git` was made in the game
+directory, that a session that changes nothing makes no commit, and that
+a remote that does not exist only gives a warning and the game still
+starts. `ferrite-git` and `ferrite-launcher` have unit tests that run the
+real `git` with an empty configuration (skipped when git is not
+installed).
 
 ## Limitations
 
@@ -938,6 +1018,60 @@ Functional limits:
   overrides; the launch warns and the game fails as before. When
   FancyModLoader's version is not known, no warning is printed.
 
+### Stage 1h: git history
+
+What was verified:
+
+- Unit tests with git 2.43 on Linux: creating the repository outside the
+  game directory, the default `.gitignore`, commits only on changes, the
+  fallback identity, remotes, pushes to a local bare repository, failing
+  pushes, git missing, and the commits before a launch and after the exit
+  with a background push. `tests/e2e/run.sh` with the fake game (see
+  Testing). The CLI was tried by hand.
+
+Not verified: pushing to a hosted service (GitHub and others), macOS and
+Windows, and a real game's directory (only the fake game's files).
+
+Functional limits:
+
+- **Whole files, every change.** Worlds (region files) and mod jars are
+  binary; every change adds a new copy of the changed files to the
+  history, so a played world makes the repository grow quickly. Add
+  `saves/` to `.gitignore`, or prune the history with git, when that
+  matters.
+- **Commits happen only around launches from this launcher**, plus
+  `enable` and `commit`. Changes made while no launch is running are
+  committed at the next launch, together; nothing watches the directory.
+- **No restore command.** Going back is done with git through
+  `ferrite profile git run -- ...`. The settings copy
+  (`ferrite-profile.json`) is only written; restoring it does not change
+  the profile, which keeps its own file in `profiles/<id>.json`.
+- **Only the current branch is pushed,** to the branch of the same name.
+  A push that the remote refuses (for example because it has other
+  commits) is reported and not retried or forced.
+- **Pushes cannot ask for a password.** A remote that needs one typed in
+  fails with a warning; SSH can still ask on the terminal when it has no
+  key in an agent.
+- **No timeout on pushes.** The push after the exit runs until git ends;
+  a slow or hanging remote keeps the launcher from finishing.
+- **A failed commit before the launch skips that launch's push**, and the
+  game still starts. The commit after the exit and its push are tried
+  anyway.
+- **Repositories inside the game directory** (for example a resource pack
+  you develop with its own `.git`) are recorded only as a pointer to
+  their commit, not their files. A `.git` directly in a custom game
+  directory is left alone and not used.
+- **Two profiles with the same custom game directory** each keep their
+  own history of it, and each writes its settings to the same
+  `ferrite-profile.json`.
+- **The game can still change what is committed.** The game directory
+  (with `.gitignore` and the settings copy) is writable by the game, so a
+  mod could hide files from the history or change them before the commit
+  after the exit; it cannot reach the git directory.
+- **No locking.** Two launches of the same profile at the same time can
+  collide on git's index lock; the second commit then fails with a
+  warning.
+
 ### Stage 2: gpui UI
 
 Not started. Known constraints will be recorded here once the UI exists.
@@ -1084,6 +1218,14 @@ Limits that come from a dependency rather than from this code:
   `fabric_loader_dependencies.json` and rejects other root keys, so the
   launcher rewrites the file in that order (pretty-printed, keys sorted)
   instead of keeping its original layout.
+- **Git history needs the `git` command.** It is run as a program, not
+  linked as a library (no `git2` or `gix`), so the user's own git setup
+  (identity, SSH keys, credential helpers, signing, hooks) applies, and a
+  system without git gets a warning instead of a history. Commits made
+  without a configured `user.name` / `user.email` are made as `Ferrite
+  <ferrite@localhost>`. A configured setting that needs input (for example
+  commit signing that asks for a passphrase) makes the commit fail with a
+  warning.
 - **`rustls-platform-verifier`** (through `ureq`) trusts the operating
   system's certificate store. HTTPS through an intercepting proxy works only
   if its certificate is installed system-wide.
