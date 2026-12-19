@@ -8,7 +8,7 @@
 use std::error::Error;
 
 use ferrite_auth::AuthError;
-use ferrite_launcher::{LauncherError, ProviderError};
+use ferrite_launcher::{LauncherError, ModsError, PacksError, ProviderError};
 
 /// What the user can do about a problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +58,9 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
                 page_url: Some(url),
                 ..
             } => Some(Hint::OpenPage { url: url.clone() }),
+            // Transparent: the chain skips the inner error itself.
+            LauncherError::Mods(m) => hint_of_one(m),
+            LauncherError::Packs(p) => hint_of_one(p),
             _ => None,
         };
     }
@@ -69,10 +72,28 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
     if let Some(AuthError::Expired | AuthError::Declined) = e.downcast_ref::<AuthError>() {
         return Some(Hint::SignInAgain { account: None });
     }
+    if let Some(ModsError::NotDownloadable {
+        page_url: Some(url),
+        ..
+    }) = e.downcast_ref::<ModsError>()
+    {
+        return Some(Hint::OpenPage { url: url.clone() });
+    }
+    // Mods and packs keep the site's error as a field, not as a source.
+    let provider = e
+        .downcast_ref::<ProviderError>()
+        .or_else(|| match e.downcast_ref::<ModsError>() {
+            Some(ModsError::Provider { error, .. }) => Some(error),
+            _ => None,
+        })
+        .or_else(|| match e.downcast_ref::<PacksError>() {
+            Some(PacksError::Provider { error, .. }) => Some(error),
+            _ => None,
+        });
     if let Some(ProviderError::NotConfigured {
         source_name: "CurseForge",
         ..
-    }) = e.downcast_ref::<ProviderError>()
+    }) = provider
     {
         return Some(Hint::SetCurseForgeKey);
     }
@@ -184,11 +205,33 @@ mod tests {
     }
 
     #[test]
+    fn page_hint_for_mods_kept_on_the_site() {
+        let e = LauncherError::Mods(ModsError::NotDownloadable {
+            title: "Locked".into(),
+            source_name: "CurseForge",
+            file_name: "locked.jar".into(),
+            page_url: Some("https://example.org/locked".into()),
+        });
+        assert_eq!(
+            Hint::of(&e),
+            Some(Hint::OpenPage {
+                url: "https://example.org/locked".into()
+            })
+        );
+    }
+
+    #[test]
     fn curseforge_key_hint() {
         let e = ProviderError::NotConfigured {
             source_name: "CurseForge",
             message: "no key".into(),
         };
+        assert_eq!(Hint::of(&e), Some(Hint::SetCurseForgeKey));
+        // As the mod manager reports it, inside a launcher error.
+        let e = LauncherError::Mods(ModsError::Provider {
+            source_name: "CurseForge",
+            error: e,
+        });
         assert_eq!(Hint::of(&e), Some(Hint::SetCurseForgeKey));
     }
 
