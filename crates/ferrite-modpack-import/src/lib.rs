@@ -670,16 +670,14 @@ pub fn fill_blocked(game_dir: &Path, dirs: &[PathBuf]) -> Result<FillReport, Imp
         let size_fits = |len: u64| blocked.size.is_none_or(|s| s == len);
         let mut found = None;
         for (path, name, len) in &candidates {
-            if !size_fits(*len) {
-                continue;
-            }
-            let ok = match &blocked.sha1 {
-                Some(want) => {
-                    (name_matches(name) || blocked.size.is_some())
-                        && sha1_of(path).is_some_and(|h| h.eq_ignore_ascii_case(want))
-                }
-                None => name_matches(name),
-            };
+            let ok = size_fits(*len)
+                && match &blocked.sha1 {
+                    Some(want) => {
+                        (name_matches(name) || blocked.size.is_some())
+                            && sha1_of(path).is_some_and(|h| h.eq_ignore_ascii_case(want))
+                    }
+                    None => name_matches(name),
+                };
             if ok {
                 found = Some(path.clone());
                 break;

@@ -546,6 +546,7 @@ fn imports_a_curseforge_pack() {
     let report = fill_blocked(&game, std::slice::from_ref(&downloads)).unwrap();
     assert!(report.placed.is_empty());
     assert_eq!(report.missing.len(), 1);
+    assert_eq!(report.mismatched.len(), 1);
     fs::write(downloads.join("locked (1).jar"), b"locked jar").unwrap();
     let report = fill_blocked(&game, &[downloads]).unwrap();
     assert_eq!(report.placed.len(), 1);
