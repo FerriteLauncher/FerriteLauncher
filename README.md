@@ -496,7 +496,7 @@ Defaults the import picks:
   warning.
 - Mods that Modrinth or CurseForge knows are written to
   `ferrite-mods.json`, so `ferrite mod list`, `update` and `remove` work
-  on them like on mods added by hand with `ferrite mod add`. For Modrinth
+  on them like on mods added with `ferrite mod add`. For Modrinth
   packs they are found by their SHA-1; when Modrinth cannot be asked, the
   pack is installed anyway and the mods count as added by hand.
 - `ferrite-modpack.json` in the game directory records the pack (name,
