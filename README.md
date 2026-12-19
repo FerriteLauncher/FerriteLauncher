@@ -20,6 +20,7 @@ the same crates.
 | 1h | Git history: keep a profile's whole game directory in git, committed before each launch and after the game exits, optionally pushed | Done (Linux, with the git command) |
 | 1i | Changing what a profile runs: Minecraft and loader versions (checked before saving), the Java version, and the version's libraries (another version, a local jar, left out, added) | Done |
 | 1j | Modpacks: import a Modrinth `.mrpack` or a CurseForge modpack (from a file or by name) as a new profile | Done; Modrinth packs tried for real (Fabric and NeoForge games started), CurseForge only against a fake API |
+| 1k | Resource packs and shaders: search Modrinth and CurseForge, add (or copy a local `.zip`), switch on, update and remove per profile; Iris added for shaders | Done; Modrinth tried for real (pack and shader loaded in a started game), CurseForge only against a fake API |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -96,13 +97,16 @@ all of them are tested without network access.
 | `ferrite-loader-overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
 | `ferrite-library-override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
 | `ferrite-library-patch` | Apply library overrides to a version's libraries and to the JVM arguments that name library files (NeoForge's module path) | No |
-| `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version; modpacks and their versions, versions by file hash, projects by id | Network |
-| `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version; modpacks and their files, files and projects (with their class) by id | Network |
+| `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
+| `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
+| `ferrite-pack` | Resource pack and shader pack model: the two kinds and their folders, which versions fit (Minecraft version, shader format), the `PackProvider` trait, safe `.zip` names and the installed-packs record | No |
+| `ferrite-packs` | Resource packs and shaders of one game directory: search, plan, checksum-verified download, record, update, remove; copy a local `.zip` in with a look at its contents; list files added by hand | Network, disk |
+| `ferrite-pack-options` | Switch resource packs on and off in `options.txt` and pick the shader pack in Iris's or Oculus's settings file, keeping every other line | Disk |
 | `ferrite-modpack` | Format-independent modpack model: pack details and loader, the files a pack installs, safe paths inside the game directory, the hosts a pack may download from, the record of an imported pack | No |
 | `ferrite-mrpack` | Parse `modrinth.index.json` of a Modrinth `.mrpack` | No |
 | `ferrite-cfpack` | Parse `manifest.json` of a CurseForge modpack zip | No |
-| `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods and pack records, put hand-downloaded files in place | Network, disk |
+| `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods, installed-packs and pack records, put hand-downloaded files in place | Network, disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
@@ -452,6 +456,74 @@ message and nothing is sent to CurseForge. Modrinth needs no key.
 User-Agent `ferrite/<version>`, as Modrinth asks applications to identify
 themselves.
 
+Resource packs and shaders (any profile; shaders need a mod loader):
+
+```sh
+target/release/ferrite resourcepack search faithful                 # Modrinth, selected profile
+target/release/ferrite resourcepack add faithful-32x                # download and switch on
+target/release/ferrite resourcepack add ~/Downloads/MyPack.zip      # copy a local zip in
+target/release/ferrite resourcepack add old-pack --any-version      # made for another Minecraft version
+target/release/ferrite resourcepack list                            # what is there, what is on
+target/release/ferrite resourcepack enable faithful-32x             # on, at the highest priority
+target/release/ferrite resourcepack disable MyPack.zip
+target/release/ferrite resourcepack update
+target/release/ferrite resourcepack remove faithful-32x
+target/release/ferrite shader search complementary
+target/release/ferrite shader add complementary-reimagined          # adds Iris (and Sodium) when missing
+target/release/ferrite shader add bsl --source curseforge --no-shader-mod
+target/release/ferrite shader disable                               # shaders off, the pick is kept
+```
+
+`resourcepack` (also `rp`) and `shader` take the same subcommands and
+options as `mod`: `search`, `versions`, `add`, `list`, `update`, `remove`,
+plus `enable` and `disable`. Packs go into the profile's game directory,
+`resourcepacks/` or `shaderpacks/`; the ones Ferrite downloaded are
+recorded in `ferrite-packs.json` there, so `update` and `remove` know
+them. Defaults:
+
+- **Only versions for the profile's Minecraft version** are searched and
+  taken; `--any-version` takes the newest version for any. A pack added
+  that way stays "any version" on `update`. After the profile's
+  Minecraft version changes, `update` moves each pack to a version for the
+  new one, and leaves (and names) those that have none yet.
+- **Shader versions must be made for Iris or OptiFine** (Modrinth's
+  `iris` and `optifine` formats, which Iris and Oculus both load).
+  Versions made only for Canvas or as vanilla core shaders are not
+  offered. CurseForge says nothing about the format, so all its shader
+  files are offered.
+- **`add` switches the pack on**: a resource pack goes to the top of
+  the list in `options.txt` (with several packs, the first one named ends
+  on top), and the first shader pack named becomes the one Iris (or Oculus)
+  uses, with shaders on. `--no-enable` only puts the files in place.
+  `update` keeps packs that were on switched on under their new file
+  names, and `remove` takes them out of the settings.
+- **Shaders need a shader mod.** When the profile has a mod loader and no
+  Iris or Oculus in its `mods` folder, `shader add` adds Iris from Modrinth
+  (with Sodium, which it requires) through the profile's mods, or Oculus
+  where Iris has no version; it says so, and `ferrite mod remove iris`
+  takes it out again. `--no-shader-mod` skips that and only warns. A
+  profile without a mod loader gets the pack and a warning that shaders
+  will not load.
+- **Local files**: an argument that ends in `.zip` is a file to copy in
+  under its own name. It counts as added by hand: it is listed and can be
+  switched on, but never replaced or updated. Before copying, Ferrite
+  looks at the zip's list of files and warns when it does not look like
+  the kind of pack it is added as (no `pack.mcmeta` at the top of a
+  resource pack, no `shaders/` folder at the top of a shader pack, or the
+  pack one folder down, as happens when a folder is zipped from outside).
+- **Files added by hand are never touched** by `add` or `update`. `remove`
+  deletes one only when its exact file name is given, and never a folder.
+
+How a pack is switched on: Minecraft keeps the list of packs that are on
+in `options.txt` (`resourcePacks`, lowest priority first) and drops a pack
+whose format does not fit unless it is also listed in
+`incompatibleResourcePacks`; Ferrite lists it in both, and the game takes
+it out of the second list by itself when the pack fits. Iris keeps the
+chosen shader pack in `config/iris.properties` (`shaderPack`,
+`enableShaders`), Oculus in `config/oculus.properties`. Every other line
+of those files is kept. The game rewrites both when it saves its
+settings, so make changes while it is not running.
+
 Modpacks (each one becomes a new profile):
 
 ```sh
@@ -499,6 +571,11 @@ Defaults the import picks:
   on them like on mods added with `ferrite mod add`. For Modrinth
   packs they are found by their SHA-1; when Modrinth cannot be asked, the
   pack is installed anyway and the mods count as added by hand.
+- Resource packs and shaders that Modrinth or CurseForge knows are
+  written to `ferrite-packs.json` the same way (for Modrinth packs found
+  by their SHA-1), so `ferrite resourcepack` and `ferrite shader` list
+  and update them. Which of them are on is left to the pack's own
+  `options.txt` and shader settings.
 - `ferrite-modpack.json` in the game directory records the pack (name,
   version, source, loader, files) for `modpack status`.
 
@@ -599,6 +676,7 @@ cargo test --workspace        # unit tests; no network needed
 bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
+bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands against the same fake APIs
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -657,6 +735,21 @@ download by hand and the recommended memory, and fills the file in from a
 folder (once with a wrong file of the same name, once renamed by a
 browser); and imports the CurseForge zip as a local file with that file
 picked up from the Downloads folder right away.
+
+`tests/e2e/packs.sh` uses the same fake server, which also serves
+resource packs, a shader with an Iris version and a newer Canvas-only
+one, and Iris. It adds an older resource pack version, checks that it is
+on in `options.txt`, updates it (the new file is on, the old one gone),
+searches with `--any-version`, copies a local resource pack in and a
+shader pack as a resource pack (with the warning), refuses a second copy,
+switches packs off and removes a file added by hand by its exact name
+only; adds a CurseForge resource pack (refused without a key) and refuses
+it as a shader; adds the shader to a Fabric profile and checks that the
+Iris version was taken, that Iris was added and that
+`config/iris.properties` picks the pack, switches shaders off and on,
+and removes it (the pick goes too); adds the shader to a profile
+without a loader (warning, no `mods` folder); and imports the Modrinth
+modpack and checks that its resource pack is recorded.
 
 `tests/e2e/run.sh` also puts jars into a Fabric profile's `mods` folder
 and checks that a launch stops on an error (and the game does not
@@ -1106,8 +1199,8 @@ Functional limits:
   update; there is no pinning to keep one mod at a version (use
   `update <mod>` to limit it). Updates do not remove dependencies that the
   new version no longer needs (`remove` does).
-- **No resource packs, shader packs or data packs** through `ferrite mod`.
-  Modpacks are imported with `ferrite modpack` (stage 1j).
+- **No data packs.** Resource packs and shaders have their own commands
+  (stage 1k); modpacks are imported with `ferrite modpack` (stage 1j).
 - **No locking.** Two launcher processes changing the mods of the same
   game directory at once can lose one of the record updates. Profiles that
   share a game directory (`shared` or the same custom path) share one
@@ -1412,6 +1505,61 @@ Functional limits:
 - **The pack decides what runs.** A pack's mods and override files (configs,
   scripts, options) are taken as they are. Use a sandbox level for packs
   you do not trust (stage 1d).
+
+### Stage 1k: resource packs and shaders
+
+What was verified:
+
+- Unit tests for the pack kinds and which versions fit, the record, the
+  Modrinth and CurseForge requests (in-memory APIs), the pack manager
+  (add, update, a new Minecraft version, files added by hand, failed
+  downloads, local zips and their contents), `options.txt` and the Iris /
+  Oculus properties files (escapes, continued lines, files that do not
+  exist yet), the launcher's shader mod detection, and the modpack import
+  recording packs.
+- `tests/e2e/packs.sh` against fake Modrinth and CurseForge APIs (see
+  Testing).
+- Against the real Modrinth (December 2026, Linux x86_64): Faithful 32x
+  (resource pack) and Complementary Shaders - Reimagined r5.10.1 were
+  found and added to a Fabric 1.21.1 profile, which got Iris 1.8.14 and
+  Sodium 0.8.13 added; the game was started under Xvfb and its log shows
+  "Using shaderpack: ComplementaryReimagined_r5.10.1.zip", Faithful in
+  the resource packs it loaded, and the game taking the pack out of
+  `incompatibleResourcePacks` because it fits. A NeoForge 1.21.1 profile
+  was planned with Iris and Sodium for NeoForge (dry run). Updating a
+  real pack to a new file name was not tried (only against the fake).
+- **CurseForge was not tried for real** (no API key). Its class ids for
+  resource packs (12) and shaders (6552) come from its documentation;
+  whether its shader files list Minecraft versions as reliably as
+  Modrinth's is not known.
+
+Functional limits:
+
+- **Shader mods come from Modrinth only**, and only Iris and Oculus are
+  known. OptiFine (and OptiFabric) is not detected or installed; a profile
+  that has it gets Iris added unless `--no-shader-mod` is given.
+- **No shader mod for NeoForge 1.20.2 to 1.20.6.** Iris has NeoForge
+  builds from Minecraft 1.21, and Oculus on Modrinth lists NeoForge only
+  for 1.20.1, a version NeoForge never had (it is for Forge). `shader add`
+  says so; the pack is installed anyway.
+- **One shader pack per profile is on**, as in the game. Shader packs
+  have per-pack settings (`shaderpacks/<file name>.txt`, written by Iris);
+  Ferrite neither reads nor carries them over when an update renames the
+  file.
+- **Settings while the game runs**: the game rewrites `options.txt` and
+  the shader settings when it saves them, so a change made by Ferrite
+  while the game is running may be lost.
+- **Pack format is not checked.** Whether a resource pack fits is decided
+  by the versions its source lists, not by `pack_format` in its
+  `pack.mcmeta`; the game shows its own warning for a pack that does not
+  fit.
+- **Folders** (unzipped packs) in the pack folders are listed and can be
+  switched on, but are not added, copied or removed by Ferrite.
+- **No data packs** (they belong to a world) and no other kinds of
+  content (worlds, Canvas pipelines, vanilla core shaders as shaders).
+- Like mods: versions are ordered by publication date, `update` takes
+  every update, there is no locking between two launchers, and search
+  results are one page.
 
 ### Stage 2: gpui UI
 
