@@ -43,8 +43,18 @@ version = {
 }
 vbytes = json.dumps(version).encode()
 v = put("versions/e2e-1.0.json", vbytes)
+# A second game version (same files), for changing a profile's version.
+v2 = put("versions/e2e-2.0.json", json.dumps({**version, "id": "e2e-2.0"}).encode())
+# Another version of the game's library (with its checksum, as Maven
+# repositories publish it) and an extra library (without), for library
+# overrides.
+lib2 = rd(os.path.join(jars, "lib2.jar"))
+put("maven/com/example/lib/2.0/lib-2.0.jar", lib2)
+put("maven/com/example/lib/2.0/lib-2.0.jar.sha1", hashlib.sha1(lib2).hexdigest().encode())
+put("maven/com/example/extra/1.0/extra-1.0.jar", rd(os.path.join(jars, "lib.jar")))
 manifest = {"latest": {"release": "e2e-1.0", "snapshot": "e2e-1.0"},
-            "versions": [{"id": "e2e-1.0", "type": "release", "url": v["url"], "sha1": v["sha1"], "time": "t", "releaseTime": "t"}]}
+            "versions": [{"id": "e2e-1.0", "type": "release", "url": v["url"], "sha1": v["sha1"], "time": "t", "releaseTime": "t"},
+                         {"id": "e2e-2.0", "type": "release", "url": v2["url"], "sha1": v2["sha1"], "time": "t", "releaseTime": "t"}]}
 put("manifest.json", json.dumps(manifest).encode())
 # Fake Mojang runtime: bin/java is a wrapper around the system JVM.
 wrapper = f"#!/bin/sh\nexec {real_java} \"$@\"\n".encode()

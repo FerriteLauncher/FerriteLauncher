@@ -12,6 +12,7 @@ public class Main {
         System.out.println("log4j=" + System.getProperty("log4j.configurationFile"));
         System.out.println("prop.ferrite.e2e=" + System.getProperty("ferrite.e2e"));
         System.out.println("lib=" + com.example.Lib.hello());
+        System.out.println("classpath=" + System.getProperty("java.class.path"));
         Map<String, String> a = new HashMap<>();
         for (int i = 0; i + 1 < args.length; i += 2) a.put(args[i], args[i + 1]);
         Path natives = Paths.get(System.getProperty("java.library.path"), "libfake.so");

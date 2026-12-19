@@ -25,6 +25,9 @@ echo "== building fake game in $work"
 mkdir -p "$work/classes" "$work/jars" "$work/natives/META-INF" "$work/www"
 javac -d "$work/classes" "$here/fake-game/com/example/Lib.java" "$here/fake-game/net/minecraft/client/main/Main.java"
 (cd "$work/classes" && jar cf "$work/jars/lib.jar" com && jar cf "$work/jars/client.jar" net)
+mkdir -p "$work/lib2-classes"
+javac -d "$work/lib2-classes" "$here/fake-game-lib2/com/example/Lib.java"
+(cd "$work/lib2-classes" && jar cf "$work/jars/lib2.jar" com)
 echo so > "$work/natives/libfake.so"
 echo m > "$work/natives/META-INF/X.MF"
 (cd "$work/natives" && jar cf "$work/jars/natives.jar" libfake.so META-INF)
@@ -254,6 +257,100 @@ echo "$out"
 check "warning: git history: could not push"
 check "FAKE-GAME started"
 check "Game exited with exit status: 0"
+
+echo "== changing the versions of a profile"
+"$ferrite" profile create "E2E Change" e2e-1.0 --loader fabric >/dev/null
+if out="$("$ferrite" profile edit "E2E Change" --version e2e-9.9 2>&1)"; then echo "$out"; echo "FAILED: an unknown version was saved" >&2; exit 1; fi
+echo "$out"
+check "error: Minecraft e2e-9.9 does not exist"
+check "nothing was saved"
+if out="$("$ferrite" profile edit "E2E Change" --loader-version 0.9.9 2>&1)"; then echo "$out"; echo "FAILED: an unknown loader version was saved" >&2; exit 1; fi
+check "error: Fabric loader 0.9.9 is not available for Minecraft e2e-1.0"
+if out="$("$ferrite" profile edit "E2E Change" --version e2e-2.0 2>&1)"; then echo "$out"; echo "FAILED: Fabric without support was saved" >&2; exit 1; fi
+check "error: Fabric does not support Minecraft e2e-2.0"
+out="$("$ferrite" profile show "E2E Change" 2>&1)"
+check "Version      e2e-1.0"
+out="$("$ferrite" profile edit "E2E Change" --version e2e-2.0 --loader none 2>&1)"
+echo "$out"
+check "Updated profile"
+check "installed at the next launch, or now with \`ferrite profile install e2e-change\`"
+out="$("$ferrite" profile install "E2E Change" 2>&1)"
+echo "$out"
+check "Installed e2e-2.0 for profile \"E2E Change\""
+out="$("$ferrite" profile launch "E2E Change" --offline Steve 2>&1)"
+check "--version e2e-2.0"
+check "Game exited with exit status: 0"
+"$ferrite" profile create "E2E Neo" e2e-1.0 --loader neoforge --loader-version 99.0.1 >/dev/null
+out="$("$ferrite" profile edit "E2E Neo" --version e2e-2.0 --force 2>&1)"
+echo "$out"
+check "error: NeoForge has no version for Minecraft e2e-2.0"
+check "NeoForge 99.0.1 was made for Minecraft e2e-1.0; the profile now uses the newest NeoForge for e2e-2.0."
+out="$("$ferrite" profile show "E2E Neo" 2>&1)"
+check "Loader       NeoForge (latest)"
+
+echo "== a Java version for a profile"
+sysmajor="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.specification.version = //p')"
+out="$("$ferrite" profile edit "E2E Change" --java "$sysmajor" 2>&1)"
+echo "$out"
+check "warning: this version needs Java 99; the profile is set to Java $sysmajor"
+out="$("$ferrite" profile show "E2E Change" 2>&1)"
+check "Java         Java $sysmajor"
+out="$("$ferrite" profile launch "E2E Change" --offline Steve 2>&1)"
+echo "$out"
+check "java.version=$sysmajor"
+check "Game exited with exit status: 0"
+"$ferrite" profile edit "E2E Change" --java 98 >/dev/null 2>&1
+if out="$("$ferrite" profile launch "E2E Change" --offline Steve 2>&1)"; then echo "$out"; echo "FAILED: started without Java 98" >&2; exit 1; fi
+echo "$out"
+check "Mojang publishes no Java 98 runtime for linux"
+"$ferrite" profile edit "E2E Change" --java auto >/dev/null 2>&1
+
+echo "== library overrides"
+"$ferrite" profile create "E2E Libs" e2e-1.0 >/dev/null
+"$ferrite" profile install "E2E Libs" >/dev/null 2>&1
+out="$("$ferrite" profile library list --profile "E2E Libs" 2>&1)"
+check "Libraries of E2E Libs (e2e-1.0):"
+check "^  com.example:lib:1.0$"
+check "No library overrides."
+out="$("$ferrite" profile library set com.example:lib 2.0 --profile "E2E Libs" 2>&1)"
+echo "$out"
+check "E2E Libs: com.example:lib -> 2.0"
+"$ferrite" profile library add com.example:extra:1.0 --repo "$base/maven/" --profile "E2E Libs" >/dev/null 2>&1
+"$ferrite" profile library remove com.example:natives --profile "E2E Libs" >/dev/null 2>&1
+out="$("$ferrite" profile library list --profile "E2E Libs" 2>&1)"
+echo "$out"
+check "^\* com.example:lib:2.0$"
+check "^\* com.example:extra:1.0$"
+check "com.example:natives 1.0 removed"
+if grep -q "com.example:natives:1.0" <<<"$out"; then echo "FAILED: removed library listed" >&2; exit 1; fi
+out="$("$ferrite" profile launch "E2E Libs" --offline Steve 2>&1)" || { echo "$out"; echo "FAILED: launch failed" >&2; exit 1; }
+echo "$out"
+check "Library overrides:"
+check "com.example:lib 1.0 -> 2.0"
+check "warning: no checksum for com/example/extra/1.0/extra-1.0.jar"
+check "lib=library-2"
+check "classpath=.*com/example/lib/2.0/lib-2.0.jar"
+check "classpath=.*com/example/extra/1.0/extra-1.0.jar"
+check "natives.present=false"
+check "Game exited with exit status: 0"
+if grep -q "classpath=.*lib-1.0.jar" <<<"$out"; then echo "FAILED: the old library is still used" >&2; exit 1; fi
+out="$("$ferrite" profile library set com.example:lib 9.9 --profile "E2E Libs" 2>&1)"
+echo "$out"
+check "warning: com.example:lib:9.9 cannot be downloaded from $base/maven/com/example/lib/9.9/lib-9.9.jar"
+out="$("$ferrite" profile library set com.example:nothere 1.0 --profile "E2E Libs" 2>&1)"
+check "does nothing: e2e-1.0 has no library com.example:nothere"
+"$ferrite" profile library reset com.example:nothere --profile "E2E Libs" >/dev/null
+out="$("$ferrite" profile library set com.example:lib --file "$work/jars/lib2.jar" --profile "E2E Libs" 2>&1)"
+echo "$out"
+check "com.example:lib -> local file lib2.jar"
+out="$("$ferrite" profile launch "E2E Libs" --offline Steve 2>&1)" || { echo "$out"; echo "FAILED: launch failed" >&2; exit 1; }
+check "lib=library-2"
+check "classpath=.*ferrite-local/[0-9a-f]*/lib2.jar"
+out="$("$ferrite" profile library reset --all --profile "E2E Libs" 2>&1)"
+check "Dropped 3 library override(s)"
+out="$("$ferrite" profile launch "E2E Libs" --offline Steve 2>&1)" || { echo "$out"; echo "FAILED: launch failed" >&2; exit 1; }
+check "lib=library-on-classpath"
+check "natives.present=true"
 
 echo "== relaunching with the mirror offline"
 kill "$server_pid"
