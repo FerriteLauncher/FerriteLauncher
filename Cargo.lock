@@ -897,6 +897,7 @@ dependencies = [
  "ferrite-mod",
  "ferrite-mod-check",
  "ferrite-mod-scan",
+ "ferrite-modpack-import",
  "ferrite-modrinth",
  "ferrite-mods",
  "ferrite-neoforge",

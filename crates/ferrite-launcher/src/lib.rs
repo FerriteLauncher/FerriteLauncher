@@ -24,6 +24,10 @@
 //! builds the policy from the files of the launch and fails when the OS
 //! cannot enforce it, so a sandboxed profile never starts unprotected.
 //!
+//! Modpacks (Modrinth `.mrpack`, CurseForge zips) become new profiles
+//! through [`Launcher::open_modpack`], [`Launcher::plan_modpack`] and
+//! [`Launcher::import_modpack`] (see the `modpack` module).
+//!
 //! A profile with a git setting has its game directory committed by
 //! [`Launcher::launch`] right before the game starts and by
 //! [`Launcher::after_exit`] once it has exited (see the `history` module
@@ -84,12 +88,18 @@ pub use ferrite_profile::{
 mod history;
 mod libraries;
 mod mod_check;
+mod modpack;
 mod overrides;
 mod versions;
+pub use ferrite_modpack_import::{FillReport, ImportEvent, ImportPlan, PackRecord};
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 pub use ferrite_sandbox::SandboxLevel;
 pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
+pub use modpack::{
+    BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
+    PackFormat, PackInfo, PackLoader, PackSource,
+};
 pub use versions::VersionCheck;
 
 pub const LAUNCHER_NAME: &str = "ferrite";
@@ -339,6 +349,17 @@ pub enum LauncherError {
         path: PathBuf,
         #[source]
         source: std::io::Error,
+    },
+    #[error("modpack")]
+    Modpack(#[from] ModpackError),
+    #[error(
+        "the author of the modpack {title} does not allow downloads outside CurseForge; \
+         download its zip yourself{} and import the file",
+        page_url.as_deref().map(|u| format!(" from {u}")).unwrap_or_default()
+    )]
+    PackNotDownloadable {
+        title: String,
+        page_url: Option<String>,
     },
     #[error("cancelled")]
     Cancelled,
