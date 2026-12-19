@@ -1,0 +1,135 @@
+use super::*;
+
+fn o(m: &str, d: &str) -> DependencyOverride {
+    DependencyOverride::new(m, d).unwrap()
+}
+
+fn set(items: &[DependencyOverride]) -> Overrides {
+    items.iter().cloned().collect()
+}
+
+fn read(dir: &Path, rel: &str) -> Option<String> {
+    fs::read_to_string(dir.join(rel)).ok()
+}
+
+#[test]
+fn nothing_to_do_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = sync(dir.path(), Some(ModLoader::Fabric), &Overrides::default()).unwrap();
+    assert!(r.written.is_empty());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn writes_then_removes_fabric_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = dir.path();
+    let r = sync(
+        g,
+        Some(ModLoader::Fabric),
+        &set(&[o("sodium", "minecraft")]),
+    )
+    .unwrap();
+    assert_eq!(r.written, [fabric::FILE]);
+    assert_eq!(r.active, [o("sodium", "minecraft")]);
+    assert!(
+        read(g, fabric::FILE)
+            .unwrap()
+            .contains("\"minecraft\": \"*\"")
+    );
+    assert_eq!(read_written(g).unwrap().fabric, [o("sodium", "minecraft")]);
+
+    // Same again: nothing changes.
+    let r = sync(
+        g,
+        Some(ModLoader::Fabric),
+        &set(&[o("sodium", "minecraft")]),
+    )
+    .unwrap();
+    assert!(r.written.is_empty());
+
+    let r = sync(g, Some(ModLoader::Fabric), &Overrides::default()).unwrap();
+    assert_eq!(r.written, [fabric::FILE]);
+    assert!(!read(g, fabric::FILE).unwrap().contains("sodium"));
+    assert!(!g.join(STATE_FILE).exists());
+}
+
+#[test]
+fn switching_loader_moves_the_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = dir.path();
+    sync(g, Some(ModLoader::Fabric), &set(&[o("a", "b")])).unwrap();
+    let r = sync(g, Some(ModLoader::NeoForge), &set(&[o("a", "b")])).unwrap();
+    assert_eq!(r.written, [fabric::FILE, neoforge::FILE]);
+    assert!(!read(g, fabric::FILE).unwrap().contains("\"a\""));
+    assert!(read(g, neoforge::FILE).unwrap().contains("a = [\"-b\"]"));
+    let state = read_written(g).unwrap();
+    assert!(state.fabric.is_empty());
+    assert_eq!(state.neoforge, [o("a", "b")]);
+
+    // A vanilla launch in the same directory takes everything out.
+    sync(g, None, &set(&[o("a", "b")])).unwrap();
+    assert!(!read(g, neoforge::FILE).unwrap().contains("-b"));
+    assert!(!g.join(STATE_FILE).exists());
+}
+
+#[test]
+fn leaves_entries_written_by_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = dir.path();
+    fs::create_dir_all(g.join("config")).unwrap();
+    fs::write(
+        g.join(neoforge::FILE),
+        "# kept\n[dependencyOverrides]\ncreate = [\"-jei\"]\n",
+    )
+    .unwrap();
+    sync(
+        g,
+        Some(ModLoader::NeoForge),
+        &set(&[o("create", "flywheel")]),
+    )
+    .unwrap();
+    assert!(
+        read(g, neoforge::FILE)
+            .unwrap()
+            .contains("create = [\"-jei\", \"-flywheel\"]")
+    );
+    sync(g, Some(ModLoader::NeoForge), &Overrides::default()).unwrap();
+    let text = read(g, neoforge::FILE).unwrap();
+    assert!(text.starts_with("# kept\n"));
+    assert!(text.contains("create = [\"-jei\"]"));
+}
+
+#[test]
+fn a_broken_file_is_not_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = dir.path();
+    fs::create_dir_all(g.join("config")).unwrap();
+    fs::write(g.join(fabric::FILE), "{ broken").unwrap();
+    let err = sync(g, Some(ModLoader::Fabric), &set(&[o("a", "b")])).unwrap_err();
+    assert!(matches!(err, SyncError::File(_)), "{err}");
+    assert_eq!(read(g, fabric::FILE).unwrap(), "{ broken");
+    assert!(!g.join(STATE_FILE).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symbolic_links_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let g = dir.path();
+
+    std::os::unix::fs::symlink(outside.path(), g.join("config")).unwrap();
+    let err = sync(g, Some(ModLoader::Fabric), &set(&[o("a", "b")])).unwrap_err();
+    assert!(matches!(err, SyncError::Symlink(_)), "{err}");
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+
+    fs::remove_file(g.join("config")).unwrap();
+    fs::create_dir(g.join("config")).unwrap();
+    let target = outside.path().join("target.json");
+    fs::write(&target, "{}").unwrap();
+    std::os::unix::fs::symlink(&target, g.join(fabric::FILE)).unwrap();
+    let err = sync(g, Some(ModLoader::Fabric), &set(&[o("a", "b")])).unwrap_err();
+    assert!(matches!(err, SyncError::Symlink(_)), "{err}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "{}");
+}
