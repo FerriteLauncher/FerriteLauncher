@@ -7,6 +7,7 @@ mod libraries;
 mod modpacks;
 mod mods;
 mod overrides;
+mod packs;
 mod profile;
 mod progress;
 
@@ -120,6 +121,20 @@ enum Command {
     Mod {
         #[command(subcommand)]
         action: mods::ModAction,
+    },
+    /// Search Modrinth and CurseForge, and manage the resource packs of a
+    /// profile.
+    #[command(alias = "resourcepacks", alias = "rp")]
+    Resourcepack {
+        #[command(subcommand)]
+        action: packs::PackAction,
+    },
+    /// Search Modrinth and CurseForge, and manage the shader packs of a
+    /// profile (they load through Iris, which is added when missing).
+    #[command(alias = "shaders", alias = "shaderpack")]
+    Shader {
+        #[command(subcommand)]
+        action: packs::PackAction,
     },
     /// Import Modrinth (.mrpack) and CurseForge modpacks as new profiles.
     Modpack {
@@ -341,6 +356,10 @@ fn run() -> Result<()> {
             action.unwrap_or(profile::ProfileAction::List { json: false }),
         ),
         Command::Mod { action } => mods::run(cfg, action),
+        Command::Resourcepack { action } => {
+            packs::run(cfg, ferrite_launcher::PackKind::ResourcePack, action)
+        }
+        Command::Shader { action } => packs::run(cfg, ferrite_launcher::PackKind::Shader, action),
         Command::Modpack { action } => modpacks::run(cfg, action),
         Command::Sandbox => {
             sandbox_report();

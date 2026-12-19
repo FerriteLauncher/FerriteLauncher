@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use ferrite_download::CancelToken;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModManager,
-    ModSource, ModpackError, ModsError, Profile, ProviderError,
+    ModSource, ModpackError, ModsError, PacksError, Profile, ProviderError,
 };
 
 use crate::progress;
@@ -127,16 +127,16 @@ pub struct Common {
     source: ModSource,
 }
 
-fn parse_source(s: &str) -> Result<ModSource, String> {
+pub(crate) fn parse_source(s: &str) -> Result<ModSource, String> {
     s.parse()
 }
 
-fn parse_channel(s: &str) -> Result<Channel, String> {
+pub(crate) fn parse_channel(s: &str) -> Result<Channel, String> {
     s.parse()
 }
 
 /// `modrinth:sodium` -> (Modrinth, "sodium"); no prefix -> the default.
-fn split_source(spec: &str, default: ModSource) -> (ModSource, &str) {
+pub(crate) fn split_source(spec: &str, default: ModSource) -> (ModSource, &str) {
     if let Some((prefix, rest)) = spec.split_once(':') {
         if let Ok(source) = prefix.parse() {
             return (source, rest);
@@ -237,8 +237,19 @@ pub(crate) fn hint(e: anyhow::Error) -> anyhow::Error {
             }
         )
     };
+    let pack_not_configured = |p: &PacksError| {
+        matches!(
+            p,
+            PacksError::Provider {
+                error: ProviderError::NotConfigured { .. },
+                ..
+            }
+        )
+    };
     let missing_key = e.chain().any(|c| {
         c.downcast_ref::<ModsError>().is_some_and(not_configured)
+            || c.downcast_ref::<PacksError>().is_some_and(pack_not_configured)
+            || matches!(c.downcast_ref::<LauncherError>(), Some(LauncherError::Packs(p)) if pack_not_configured(p))
             || matches!(c.downcast_ref::<LauncherError>(), Some(LauncherError::Mods(m)) if not_configured(m))
             || matches!(
                 c.downcast_ref::<LauncherError>(),
@@ -472,7 +483,7 @@ fn update(launcher: &Launcher, profile: Option<&str>, names: &[String], check: b
     Ok(())
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     let s = s.replace(['\n', '\r', '\t'], " ");
     if s.chars().count() <= max {
         s
