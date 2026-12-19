@@ -187,53 +187,51 @@ fn print_push_setting(repo: &Repo, setting: Option<&GitSetting>) -> Result<()> {
 }
 
 fn status(launcher: &Launcher, p: &Profile) -> Result<()> {
-    let repo = launcher.profile_repo(p);
-    let state = match &p.git {
+    let st = ferrite_app::flows::history::status(launcher, p)?;
+    let state = match &st.setting {
         Some(g) if g.push => format!("on, pushes to {}", g.remote),
         Some(_) => "on".to_owned(),
         None => "off".to_owned(),
     };
     println!("{:<12} {state}", "History");
-    println!("{:<12} {}", "Game dir", repo.work_tree().display());
-    if !repo.exists() {
+    println!("{:<12} {}", "Game dir", st.game_dir.display());
+    let Some(repository) = &st.repository else {
         println!("{:<12} none yet", "Repository");
         return Ok(());
-    }
-    println!("{:<12} {}", "Repository", repo.git_dir().display());
-    let remote = p.git.clone().unwrap_or_default().remote;
+    };
+    println!("{:<12} {}", "Repository", repository.display());
     println!(
         "{:<12} {}",
         "Remote",
-        match repo.remote_url(&remote)? {
-            Some(url) => format!("{remote} {}", redact_url(&url)),
-            None => format!("{remote} not set"),
+        match &st.remote_url {
+            Some(url) => format!("{} {url}", st.remote),
+            None => format!("{} not set", st.remote),
         }
     );
-    match repo.head()? {
+    match &st.last {
         Some(c) => println!(
             "{:<12} {}, last {} {:?}",
             "Commits",
-            repo.commit_count()?,
+            st.commits,
             c.short_hash(),
             c.subject
         ),
         None => println!("{:<12} none", "Commits"),
     }
-    if repo.work_tree().is_dir() {
-        let changes = repo.changes()?;
+    if st.game_dir.is_dir() {
         println!(
             "{:<12} {}",
             "Changes",
-            match changes.len() {
+            match st.changes.len() {
                 0 => "none since the last commit".to_owned(),
                 1 => "1 path since the last commit".to_owned(),
                 n => format!("{n} paths since the last commit"),
             }
         );
-        for line in changes.iter().take(20) {
+        for line in st.changes.iter().take(20) {
             println!("{:<12} {line}", "");
         }
-        if changes.len() > 20 {
+        if st.changes.len() > 20 {
             println!("{:<12} ... (`ferrite profile git run -- status`)", "");
         }
     }
