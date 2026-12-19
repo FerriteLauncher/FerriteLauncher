@@ -1080,6 +1080,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-modpack-import"
+version = "0.1.0"
+dependencies = [
+ "ferrite-cfpack",
+ "ferrite-curseforge",
+ "ferrite-download",
+ "ferrite-mod",
+ "ferrite-modpack",
+ "ferrite-modrinth",
+ "ferrite-mods",
+ "ferrite-mrpack",
+ "ferrite-net",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "ferrite-modrinth"
 version = "0.1.0"
 dependencies = [
