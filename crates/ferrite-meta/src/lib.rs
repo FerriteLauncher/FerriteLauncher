@@ -12,7 +12,8 @@ pub mod version;
 pub use assets::{AssetIndex, AssetObject};
 pub use manifest::{ManifestEntry, VersionManifest, VersionType};
 pub use version::{
-    Argument, ArgumentValue, Arguments, AssetIndexRef, Download, Library, VersionJson,
+    Argument, ArgumentValue, Arguments, AssetIndexRef, Download, Library, LibraryDownloads,
+    VersionJson,
 };
 
 /// Default URL of the version manifest.

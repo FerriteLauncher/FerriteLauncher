@@ -1,0 +1,16 @@
+[package]
+name = "ferrite-library-patch"
+description = "Applies a profile's library overrides to the libraries and JVM arguments of a version."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-library-override.workspace = true
+ferrite-maven.workspace = true
+ferrite-meta.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
