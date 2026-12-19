@@ -40,8 +40,10 @@ Facts checked on 2026-12-19 against the published crates:
   no MSRV promise. The workspace is at 1.85 (because of `keyring` 3.6), and
   the local toolchain is 1.97.
 - **The platform layer is a separate crate.** Applications start with
-  `gpui_platform::application().run(|cx: &mut App| …)`. The default
-  features include both `wayland` and `x11`; Windows uses DirectX 11, macOS
+  `gpui_platform::application().run(|cx: &mut App| …)`. On Linux,
+  `gpui_platform` has a `wayland` and an `x11` feature (the Linux backend
+  crate turns both on by default); only the application depends on
+  `gpui_platform`, gpui-component does not. Windows uses DirectX 11, macOS
   Metal, Linux wgpu.
 - **Core model:** the `App` owns all state. State lives in `Entity<T>`;
   an entity that implements `Render` is a view. `cx.notify()` asks for a
@@ -56,10 +58,10 @@ Facts checked on 2026-12-19 against the published crates:
   `prompt_for_new_path` (native file dialogs), `open_url`, clipboard,
   `window_appearance` / `observe_window_appearance` (light or dark), file
   drops (`ExternalPaths`), `list` and `uniform_list` (virtualised lists).
-- **Window icon:** `WindowOptions::icon` works on X11 only. On Wayland the
-  compositor takes the icon from the `.desktop` file that matches
-  `WindowOptions::app_id`; on Windows from the executable's resources; on
-  macOS from the app bundle.
+- **Window icon:** `WindowOptions::icon` works on X11 only, so it is not
+  used (section 2.1). On Wayland the compositor takes the icon from the
+  `.desktop` file that matches `WindowOptions::app_id`; on Windows from the
+  executable's resources; on macOS from the app bundle.
 - **Text input:** gpui itself only ships an input *example*, not a widget.
   **gpui-component 1.0.0** (longbridge, 2026-12-14, Apache-2.0) pins
   `gpui = "=0.3.0"` and provides input, select, combobox, checkbox, switch,
@@ -86,6 +88,42 @@ What follows from that:
 3. **Use gpui-component** for widgets instead of writing our own text
    input, dialogs and tables. Views reach it only through a small
    `widgets` module, so a later swap or an upgrade touches one place.
+4. **On Linux the UI targets Wayland only** (section 2.1).
+
+### 2.1 Linux: Wayland only
+
+Decided by the owner: on Linux the UI assumes a Wayland session.
+
+- **Build:** `gpui_platform` with `default-features = false` and the
+  `wayland` feature only (plus `font-kit`). The X11 backend and its xcb
+  dependencies are not built.
+- **Without Wayland:** when `WAYLAND_DISPLAY` is not set, or the
+  connection fails, the UI prints one clear message ("Ferrite's window
+  needs a Wayland session; the `ferrite` command works without one") and
+  exits with an error, instead of a gpui panic. There is no X11 fallback
+  for plain X11 desktops (Xorg sessions, X forwarding); the CLI keeps
+  working there.
+- **Window decorations:** GNOME's compositor draws no server-side title
+  bars, so the window asks for client-side decorations and draws its own
+  title bar (gpui-component's `TitleBar`) with move, resize and the window
+  buttons. On compositors that offer server-side decorations (KDE, most
+  wlroots ones) the same title bar is used, so the window looks the same
+  everywhere.
+- **Icon:** Wayland has no per-window icon. The compositor matches
+  `WindowOptions::app_id` (`ferrite`) to `ferrite.desktop`, which names
+  the icon. Without an installed `.desktop` file (for example
+  `cargo run`), the dock shows a generic icon; that is expected.
+- **File dialogs and links:** file dialogs and opening URLs go
+  through the desktop portal (`xdg-desktop-portal`); a system without a
+  portal backend has no file dialog. Paths can still be typed or dropped
+  on the window. Both are checked at step 2b.
+- **The game is not affected.** The UI's display server says nothing about
+  how Minecraft draws: the game's LWJGL/GLFW still connects through X11
+  (XWayland on a Wayland desktop) unless the profile changes that. So the
+  stage 1d note stays true: Landlock's abstract-socket scope stays off for
+  the game, and the sandbox lets the game reach the X11 path socket. The UI
+  only has to pass `DISPLAY` (and `WAYLAND_DISPLAY`) on to the game as the
+  CLI does today.
 
 ## 3. Crate layout
 
@@ -391,8 +429,8 @@ The CLI's confirmation-style flags map to explicit steps:
   the sidebar header and empty states, embedded through an `AssetSource`.
 - **Icon of the app:**
   - Linux: `WindowOptions::app_id = "ferrite"`, a `ferrite.desktop` with
-    `Icon=ferrite`, and the `linux/hicolor` tree installed; on X11 also
-    `WindowOptions::icon` from `png/ferrite-256.png`.
+    `Icon=ferrite`, and the `linux/hicolor` tree installed (Wayland has no
+    per-window icon).
   - Windows: `ferrite.ico` embedded by `build.rs`.
   - macOS: `ferrite.icns` in the `.app` bundle.
 
@@ -411,8 +449,8 @@ matters there.
 | `ferrite-app` | ordinary unit tests with the in-memory `Transport` and temp dirs: flows, progress folding, problem mapping, job runner (cancel, coalescing, per-profile lock). |
 | CLI on top of `ferrite-app` | the existing `tests/e2e/*.sh` must pass unchanged after the move; they are the guard that behaviour did not change. |
 | Models and views | `#[gpui::test]` with `TestAppContext`: a fake `Services` (pointing at a temp root and the in-memory transport) drives jobs; tests check that events reach `Job`, that models reload after a job, that forms block invalid input, that routes change. |
-| Whole app | an end-to-end run against the same fake mirror and fake Modrinth / CurseForge servers the CLI tests use (`FERRITE_ROOT` and the mirror variables work for the UI too), driven by a test that opens the window, creates a profile, launches the fake game and reads its console. Runs under X11 (Xvfb) and a headless Wayland compositor in CI. |
-| Real services | a manual checklist with screenshots, like the earlier real-server test of the CLI, on Linux X11 and Wayland, and on Windows and macOS when available. |
+| Whole app | an end-to-end run against the same fake mirror and fake Modrinth / CurseForge servers the CLI tests use (`FERRITE_ROOT` and the mirror variables work for the UI too), driven by a test that opens the window, creates a profile, launches the fake game and reads its console. Runs in CI inside a headless Wayland compositor (sway with `WLR_BACKENDS=headless`, or weston's headless backend) with software rendering (Mesa's lavapipe for wgpu); screenshots with `grim`. Xvfb is not used, since the UI has no X11 backend. The fake game itself still needs an X server only if it opens a window, which it does not. |
+| Real services | a manual checklist with screenshots, like the earlier real-server test of the CLI, on Linux Wayland (GNOME and KDE at least), and on Windows and macOS when available. |
 
 ## 11. Staged plan
 
@@ -421,7 +459,7 @@ Each step ends with tests green and a commit per change.
 | Step | Scope | Done when |
 | --- | --- | --- |
 | 2a | `ferrite-app`: services, settings, jobs, progress, problems, flows; CLI moved onto it; neutral error texts | `cargo test --workspace` and all e2e scripts pass; the CLI behaves as before |
-| 2b | `ferrite-ui` skeleton: gpui start-up, theme, icon, window, sidebar with profiles, empty state, settings page (read and save) | runs on Linux X11 and Wayland; CJK text renders |
+| 2b | `ferrite-ui` skeleton: gpui start-up, theme, icon, window, sidebar with profiles, empty state, settings page (read and save) | runs on Linux Wayland (GNOME and KDE), with its own title bar and the icon from the `.desktop` file; a clear message without Wayland; CJK text renders |
 | 2c | Jobs and Play: install with progress, launch, console, Stop, mods-check dialog, jobs panel; accounts (offline and Microsoft sign-in) | the fake game starts from the UI and its output shows; a real game starts on Linux |
 | 2d | Profiles: new, edit (Versions & Java with the version check), copy, delete | every profile setting the CLI has can be changed |
 | 2e | Mods tab and dependency overrides | search, add with plan, update, remove, check against the fake APIs |
