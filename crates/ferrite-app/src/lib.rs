@@ -19,7 +19,7 @@
 //!   turn into words or a button.
 //! - [`log`]: a bounded buffer of game output lines.
 //! - [`catalog`]: Minecraft and loader versions for pickers.
-//! - [`flows`]: sign-in, account session, play and profile saving.
+//! - [`flows`]: sign-in, account session, play, profile saving and mods.
 
 pub mod catalog;
 pub mod flows;

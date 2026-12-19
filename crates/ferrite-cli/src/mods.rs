@@ -10,6 +10,8 @@ use ferrite_launcher::{
 };
 
 use crate::progress;
+use ferrite_app::flows;
+use ferrite_app::flows::mods::PlanAction;
 
 #[derive(Subcommand)]
 pub enum ModAction {
@@ -374,12 +376,10 @@ fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Result<usize> 
         println!("{} {} is already installed.", m.title, m.version_number);
     }
     for m in &plan.mods {
-        let action = match &m.replaces {
-            Some(old) if old.version_id != m.version.id => {
-                format!("Update {} {} -> ", m.project.title, old.version_number)
-            }
-            Some(_) => format!("Reinstall {} ", m.project.title),
-            None => format!("Add {} ", m.project.title),
+        let action = match flows::mods::action(m) {
+            PlanAction::Update { from } => format!("Update {} {from} -> ", m.project.title),
+            PlanAction::Reinstall => format!("Reinstall {} ", m.project.title),
+            PlanAction::Add => format!("Add {} ", m.project.title),
         };
         let why = m
             .required_by
@@ -414,24 +414,25 @@ fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Result<usize> 
 
 fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
     let (profile, mods) = open(launcher, profile)?;
-    let manifest = mods.manifest()?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&manifest)?);
+        println!("{}", serde_json::to_string_pretty(&mods.manifest()?)?);
         return Ok(());
     }
-    println!("Mods of {} ({}):", profile.name, mods.target());
-    if manifest.mods.is_empty() {
+    let list = flows::mods::installed(&mods)?;
+    println!("Mods of {} ({}):", profile.name, list.target);
+    if list.rows.is_empty() {
         println!("  none yet; find some with `ferrite mod search <text>`");
     }
-    for m in &manifest.mods {
+    for row in &list.rows {
+        let m = &row.installed;
         let mut notes = Vec::new();
-        if !m.explicit {
+        if row.is_dependency() {
             notes.push("dependency".to_owned());
         }
-        if m.target != *mods.target() {
+        if row.other_target {
             notes.push(format!("picked for {}; run `ferrite mod update`", m.target));
         }
-        if !mods.mods_dir().join(&m.file_name).is_file() {
+        if row.file_missing {
             notes.push("file missing; run `ferrite mod update` or add it again".to_owned());
         }
         let notes = if notes.is_empty() {
@@ -447,11 +448,10 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
             m.file_name
         );
     }
-    let untracked = mods.untracked_files()?;
-    if !untracked.is_empty() {
+    if !list.untracked.is_empty() {
         println!(
             "Other jar files in the mods folder (not managed): {}",
-            untracked.join(", ")
+            list.untracked.join(", ")
         );
     }
     Ok(())
@@ -459,23 +459,10 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
 
 fn update(launcher: &Launcher, profile: Option<&str>, names: &[String], check: bool) -> Result<()> {
     let (profile, mods) = open(launcher, profile)?;
-    let manifest = mods.manifest()?;
-    for name in names {
-        match manifest.find(name, None).len() {
-            0 => bail!("no installed mod matches {name:?}"),
-            1 => {}
-            _ => bail!("{name:?} matches several installed mods; use the project id"),
-        }
-    }
-    let mut updates = mods.check_updates()?;
-    if !names.is_empty() {
-        updates.retain(|u| names.iter().any(|n| u.installed.matches(n)));
-    }
-    if updates.is_empty() {
+    let Some((_, plan)) = flows::mods::updates(&mods, names)? else {
         println!("All mods of {} are up to date.", profile.name);
         return Ok(());
-    }
-    let plan = mods.plan_update(&updates)?;
+    };
     let n = apply(&mods, &plan, check)?;
     if !check {
         println!("{n} mod(s) updated or added in {}.", profile.name);
