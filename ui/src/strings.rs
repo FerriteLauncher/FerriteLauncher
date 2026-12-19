@@ -1,8 +1,6 @@
 //! Every text the UI shows, in one place, so a translation can replace
 //! this module. Texts with values are functions.
 
-#![allow(dead_code)] // Texts of the later steps are collected here already.
-
 pub const APP_NAME: &str = "Ferrite";
 
 pub const NEEDS_WAYLAND: &str =
@@ -28,7 +26,6 @@ pub const VANILLA: &str = "Vanilla";
 pub const PLAY: &str = "Play";
 pub const STOP: &str = "Stop";
 pub const CANCEL: &str = "Cancel";
-pub const INSTALL: &str = "Install";
 pub const TAB_PLAY: &str = "Play";
 pub const TAB_MODS: &str = "Mods";
 pub const TAB_RESOURCE_PACKS: &str = "Resource packs";
@@ -36,8 +33,6 @@ pub const TAB_SHADERS: &str = "Shaders";
 pub const TAB_VERSIONS: &str = "Versions & Java";
 pub const TAB_ADVANCED: &str = "Advanced";
 pub const TAB_HISTORY: &str = "History";
-pub const NOT_YET: &str =
-    "This part of the profile is not in the window yet; the `ferrite` command covers it.";
 
 pub fn last_played(when: &str) -> String {
     format!("Last played {when}")
@@ -97,19 +92,16 @@ pub const GAME_STOPPED: &str = "The game was stopped.";
 pub const NO_ACCOUNT_TO_PLAY: &str = "There is no account to play with.";
 pub const CONSOLE_EMPTY: &str = "The game's output shows here once it runs.";
 pub const COPY: &str = "Copy";
-pub const COPIED: &str = "Copied";
 pub const OPEN_GAME_FOLDER: &str = "Game folder";
 pub const START_ANYWAY: &str = "Start anyway";
 pub const PREPARING: &str = "Preparing…";
 pub const JOBS: &str = "Jobs";
 pub const NO_JOBS: &str = "Nothing has run yet.";
 pub const CLEAR_FINISHED: &str = "Clear finished";
-pub const DETAILS: &str = "Details";
 pub const SUCCEEDED: &str = "Done";
 pub const FAILED: &str = "Failed";
 pub const CANCELLED: &str = "Cancelled";
 pub const RUNNING: &str = "Running";
-pub const WARNINGS: &str = "Warnings";
 pub const QUIT_WHILE_RUNNING_TITLE: &str = "Work is still running";
 pub const QUIT_WHILE_RUNNING: &str =
     "Closing the window cancels downloads and installs. A game that is running keeps running.";
@@ -323,7 +315,6 @@ pub const CHECK_MODS: &str = "Check mods";
 pub const OPEN_MODS_FOLDER: &str = "Open folder";
 pub const OPEN_MODS: &str = "Open Mods";
 pub const NO_LOADER_FOR_MODS: &str = "This profile has no mod loader. Choose Fabric, Quilt, Forge or NeoForge in Versions & Java to add mods.";
-pub const OPEN_VERSIONS: &str = "Open Versions & Java";
 pub const NO_MODS: &str = "No mods yet. Add some from Modrinth or CurseForge.";
 pub const COL_NAME: &str = "Name";
 pub const COL_VERSION: &str = "Version";
@@ -336,7 +327,6 @@ pub const MODS_LOCKED: &str =
 pub const ALL_UP_TO_DATE: &str = "All mods are up to date.";
 pub const UPDATE_ALL: &str = "Update all";
 pub const DISMISS: &str = "Dismiss";
-pub const CHECKING: &str = "Checking…";
 pub const MODS_CHECK_CLEAN: &str = "The mods check found no problems.";
 pub const UNTRACKED_TITLE: &str = "Other jar files in the mods folder";
 pub const UNTRACKED_HELP: &str =
@@ -355,12 +345,6 @@ pub fn mods_target(target: &str) -> String {
 
 pub fn picked_for(target: &str) -> String {
     format!("Picked for {target}")
-}
-
-pub fn picked_for_help(target: &str) -> String {
-    format!(
-        "This version was picked for {target}; Check for updates replaces it with one that fits."
-    )
 }
 
 pub fn updates_found(n: usize) -> String {
@@ -419,7 +403,6 @@ pub const NEWEST_FITTING: &str = "Newest that fits";
 pub const ALLOW_BETA: &str = "Allow beta and alpha versions";
 pub const WITH_DEPENDENCIES: &str = "Install required dependencies";
 pub const PLAN_INTRO: &str = "These changes are made to the mods folder:";
-pub const PLANNING: &str = "Looking at the files and their dependencies…";
 pub const NOTHING_TO_INSTALL: &str = "Nothing to install: everything is already there.";
 pub const MANUAL_DOWNLOAD_ONLY: &str = "manual download only";
 
@@ -597,7 +580,6 @@ pub const NO_DOWNLOADS_FOLDER: &str =
     "No Downloads folder was found; choose the folder with the files.";
 pub const ALL_FILES_IN_PLACE: &str = "All files are in place.";
 pub const SHOW: &str = "Show";
-pub const DONE: &str = "Done";
 
 pub fn pack_by(author: &str) -> String {
     format!("by {author}")
@@ -686,7 +668,6 @@ pub const HIDE_LIBRARIES: &str = "Hide libraries";
 pub const LIBRARY_OVERRIDES: &str = "Library changes";
 pub const NO_LIBRARY_OVERRIDES: &str = "No changes.";
 pub const RESET: &str = "Reset";
-pub const RESET_ALL: &str = "Reset all";
 pub const LIB_USE_VERSION: &str = "Use version";
 pub const LIB_USE_JAR: &str = "Use a jar";
 pub const LIB_LEAVE_OUT: &str = "Leave out";
