@@ -24,17 +24,18 @@
 //!
 //! Dependency overrides (see `ferrite-dep-override`) are applied the way
 //! the loaders apply them: a relation a mod declares on an overridden id
-//! is not checked, or (for "any version" on Fabric) checked only for the
-//! mod being present, and the report says which overrides took effect.
+//! is not checked, and the report says which overrides took effect (and
+//! where NeoForge keeps the declared load order).
 //!
 //! This crate does no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ferrite_dep_override::{DependencyOverride, OverrideMode, Overrides};
+use ferrite_dep_override::{DependencyOverride, Overrides};
 use ferrite_mod_scan::{
-    IndexedJar, ModIndex, ModLoader, Relation, RelationKind, ScanError, VersionRange, builtin_ids,
+    IndexedJar, ModIndex, ModLoader, Ordering, Relation, RelationKind, ScanError, VersionRange,
+    builtin_ids,
 };
 use ferrite_mod_version::{compare, fabric_minecraft_version};
 use serde::Serialize;
@@ -349,13 +350,11 @@ pub struct CheckedJar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
-    /// Not checked at all.
+    /// Not checked, and gone from the loader's view.
     Dropped,
-    /// Checked for the mod being present, at any version (Fabric).
-    AnyVersion,
-    /// Not checked; only the load order is kept (NeoForge, which cannot
-    /// keep a requirement while ignoring its range).
-    OrderOnly,
+    /// Not checked, but the load order it declared is kept (NeoForge,
+    /// when the other mod is installed).
+    OrderKept,
 }
 
 /// A relation that an override changed.
@@ -401,13 +400,6 @@ impl OverrideUse {
             return Some(format!(
                 "{} declares nothing about {}, so the override {o} does nothing",
                 o.mod_id, o.dependency
-            ));
-        }
-        if self.dropped.iter().any(|d| d.effect == Effect::OrderOnly) {
-            return Some(format!(
-                "NeoForge cannot keep the requirement while accepting any version, so with \
-                 {o} {} is no longer required; only its load order is kept",
-                o.dependency
             ));
         }
         if !self.dependency_installed && loader == ModLoader::NeoForge {
@@ -1032,30 +1024,19 @@ pub fn check_with(
                 continue;
             }
             if let Some(o) = overrides.get(&r.by, &r.id) {
-                let positive = matches!(
-                    r.kind,
-                    RelationKind::Required | RelationKind::Recommended | RelationKind::Optional
-                );
-                let effect = match (o.mode, positive, env.loader) {
-                    (OverrideMode::AnyVersion, true, ModLoader::Fabric) => Effect::AnyVersion,
-                    (OverrideMode::AnyVersion, true, ModLoader::NeoForge) => Effect::OrderOnly,
-                    _ => Effect::Dropped,
-                };
+                let order_kept = env.loader == ModLoader::NeoForge
+                    && r.ordering != Ordering::None
+                    && (checker.is_builtin(&r.id) || !checker.copies(&r.id).is_empty());
                 dropped.entry(o).or_default().push(Dropped {
                     file: j.file.clone(),
                     relation: r.kind,
                     range: r.range.to_string(),
-                    effect,
+                    effect: if order_kept {
+                        Effect::OrderKept
+                    } else {
+                        Effect::Dropped
+                    },
                 });
-                if effect == Effect::AnyVersion {
-                    let any = Relation {
-                        range: VersionRange::Any,
-                        ..r.clone()
-                    };
-                    if let Some(p) = checker.relation(&j.file, &any) {
-                        problems.push(p);
-                    }
-                }
                 continue;
             }
             if let Some(p) = checker.relation(&j.file, r) {

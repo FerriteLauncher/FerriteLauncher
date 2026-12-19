@@ -96,16 +96,18 @@ pub fn print(report: &ModCheckReport, verbose: bool) {
                     format!("{k} relations")
                 }
             };
+            let dropped = u.dropped.len();
+            let kept = u
+                .dropped
+                .iter()
+                .filter(|d| d.effect == OverrideEffect::OrderKept)
+                .count();
             let mut parts = Vec::new();
-            for (effect, verb) in [
-                (OverrideEffect::Dropped, "dropped"),
-                (OverrideEffect::AnyVersion, "any version for"),
-                (OverrideEffect::OrderOnly, "load order only for"),
-            ] {
-                let k = u.dropped.iter().filter(|d| d.effect == effect).count();
-                if k > 0 {
-                    parts.push(format!("{verb} {}", n(k)));
-                }
+            if dropped > 0 {
+                parts.push(format!("dropped {}", n(dropped)));
+            }
+            if kept > 0 {
+                parts.push(format!("kept the load order of {kept}"));
             }
             let what = if parts.is_empty() {
                 "nothing to change".to_owned()

@@ -571,52 +571,30 @@ fn overrides_drop_relations_like_the_loader() {
 }
 
 #[test]
-fn any_version_keeps_requirements_on_fabric() {
-    let any = |m: &str, d: &str| {
-        DependencyOverride::with_mode(m, d, ferrite_dep_override::OverrideMode::AnyVersion).unwrap()
-    };
+fn neoforge_keeps_the_declared_load_order() {
     let mut index = ModIndex::default();
+    let mut after = rel(RelationKind::Required, "strict", "lib", fabric(">=2.0"));
+    after.ordering = ferrite_mod_scan::Ordering::After;
+    let mut gone = rel(RelationKind::Required, "strict", "gone", fabric("*"));
+    gone.ordering = ferrite_mod_scan::Ordering::After;
     index.insert(
         "strict.jar",
         jar(
             vec![entry("strict", "1.0")],
             vec![
-                rel(RelationKind::Required, "strict", "lib", fabric(">=2.0")),
-                rel(RelationKind::Required, "strict", "gone", fabric(">=2.0")),
-                rel(RelationKind::Breaks, "strict", "other", fabric("*")),
+                after,
+                gone,
+                rel(RelationKind::Required, "strict", "plain", fabric(">=2.0")),
             ],
         ),
     );
     index.insert("lib.jar", jar(vec![entry("lib", "1.0")], vec![]));
-    index.insert("other.jar", jar(vec![entry("other", "1.0")], vec![]));
+    index.insert("plain.jar", jar(vec![entry("plain", "1.0")], vec![]));
     let overrides = Overrides::new([
-        any("strict", "lib"),
-        any("strict", "gone"),
-        any("strict", "other"),
+        ov("strict", "lib"),
+        ov("strict", "gone"),
+        ov("strict", "plain"),
     ]);
-
-    let report = check_with(&index, &[], &fabric_env(), &overrides);
-    // The old range is gone, but a missing mod is still required.
-    assert_eq!(kinds(&report), [("strict.jar", Severity::Error, "missing")]);
-    let effects: Vec<_> = report
-        .overrides
-        .iter()
-        .map(|u| (u.what.dependency.as_str(), u.dropped[0].effect))
-        .collect();
-    assert_eq!(
-        effects,
-        [
-            ("gone", Effect::AnyVersion),
-            ("lib", Effect::AnyVersion),
-            ("other", Effect::Dropped),
-        ]
-    );
-    assert!(
-        report
-            .overrides
-            .iter()
-            .all(|u| u.note(ModLoader::Fabric).is_none())
-    );
 
     let mut neo = fabric_env();
     neo.loader = ModLoader::NeoForge;
@@ -626,11 +604,25 @@ fn any_version_keeps_requirements_on_fabric() {
         "{:?}",
         kinds(&report)
     );
-    assert_eq!(report.overrides[1].dropped[0].effect, Effect::OrderOnly);
+    let effects: Vec<_> = report
+        .overrides
+        .iter()
+        .map(|u| (u.what.dependency.as_str(), u.dropped[0].effect))
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            ("gone", Effect::Dropped),
+            ("lib", Effect::OrderKept),
+            ("plain", Effect::Dropped),
+        ]
+    );
+
+    let report = check_with(&index, &[], &fabric_env(), &overrides);
     assert!(
-        report.overrides[1]
-            .note(ModLoader::NeoForge)
-            .unwrap()
-            .contains("only its load order is kept")
+        report
+            .overrides
+            .iter()
+            .all(|u| u.dropped[0].effect == Effect::Dropped)
     );
 }
