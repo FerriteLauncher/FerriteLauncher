@@ -8,8 +8,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use ferrite_download::CancelToken;
 use ferrite_launcher::{
-    Channel, Launcher, LauncherConfig, ModSource, PackAddRequest, PackKind, PackManager, PackPlan,
-    Profile, RemovedPack, ShaderSupport,
+    Channel, Launcher, LauncherConfig, LauncherError, ModSource, PackAddRequest, PackKind,
+    PackManager, PackPlan, Profile, RemovedPack, ShaderSupport,
 };
 
 use crate::mods::{parse_channel, parse_source, split_source, truncate};
@@ -447,6 +447,10 @@ fn shader_mod(launcher: &Launcher, profile: &Profile, options: &AddOptions) -> R
     }
     let planned = match launcher.plan_shader_mod(profile) {
         Ok(p) => p,
+        Err(e @ LauncherError::NoShaderMod(_)) => {
+            eprintln!("warning: {e}");
+            return Ok(());
+        }
         Err(e) => {
             eprintln!(
                 "warning: could not add a shader mod ({e:#}); add Iris with `ferrite mod add iris` \

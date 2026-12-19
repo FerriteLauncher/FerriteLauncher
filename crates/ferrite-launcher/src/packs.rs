@@ -103,19 +103,19 @@ impl Launcher {
     /// Plan adding a shader mod (with its required mods) from Modrinth:
     /// Iris, or Oculus when Iris has no version for the profile (NeoForge
     /// before 1.21). Fails with [`LauncherError::NoModLoader`] for a
-    /// profile without a loader.
+    /// profile without a loader and with [`LauncherError::NoShaderMod`]
+    /// when neither has a version for the profile.
     pub fn plan_shader_mod(&self, profile: &Profile) -> Result<ShaderModPlan, LauncherError> {
         let mods = self.mods(profile)?;
-        let mut last = None;
         for shader_mod in [ShaderMod::Iris, ShaderMod::Oculus] {
             let request = InstallRequest::new(ModSource::Modrinth, modrinth_slug(shader_mod));
             match mods.plan_install(&request) {
                 Ok(plan) => return Ok(ShaderModPlan { shader_mod, plan }),
-                Err(e @ ModsError::NoCompatibleVersion { .. }) => last = Some(e),
+                Err(ModsError::NoCompatibleVersion { .. }) => {}
                 Err(e) => return Err(e.into()),
             }
         }
-        Err(last.expect("two shader mods were tried").into())
+        Err(LauncherError::NoShaderMod(mods.target().to_string()))
     }
 
     /// After `plan` was applied: keep packs that were on switched on under

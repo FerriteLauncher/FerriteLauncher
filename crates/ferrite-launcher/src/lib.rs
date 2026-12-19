@@ -328,6 +328,10 @@ pub enum LauncherError {
     Packs(#[from] PacksError),
     #[error("game settings")]
     PackOptions(#[from] PackOptionsError),
+    #[error(
+        "neither Iris nor Oculus has a release on Modrinth for {0}, so shader packs cannot load in this profile"
+    )]
+    NoShaderMod(String),
     #[error("profile {0:?} has no mod loader; set one (Fabric or NeoForge) to add mods")]
     NoModLoader(String),
     #[error(
