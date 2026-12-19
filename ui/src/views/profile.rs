@@ -16,6 +16,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::mods_tab::ModsTab;
 use super::play::{report_lines, start_install, start_play, stop_or_cancel};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
@@ -64,6 +65,7 @@ pub struct ProfileView {
     id: String,
     tab: ProfileTab,
     versions: Option<Entity<VersionsTab>>,
+    mods: Option<Entity<ModsTab>>,
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output.
     console_len: usize,
@@ -79,6 +81,7 @@ impl ProfileView {
             id,
             tab: ProfileTab::Play,
             versions: None,
+            mods: None,
             console: UniformListScrollHandle::new(),
             console_len: 0,
         }
@@ -267,16 +270,29 @@ impl ProfileView {
                                 },
                             ))
                             .child(
-                                h_flex().pt_1().child(
-                                    Button::new("start-anyway")
-                                        .small()
-                                        .outline()
-                                        .label(s::START_ANYWAY)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.console_len = 0;
-                                            start_play(&p, Some(ModCheck::Off), cx);
-                                        })),
-                                ),
+                                h_flex()
+                                    .pt_1()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("open-mods")
+                                            .small()
+                                            .primary()
+                                            .label(s::OPEN_MODS)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.tab = ProfileTab::Mods;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("start-anyway")
+                                            .small()
+                                            .outline()
+                                            .label(s::START_ANYWAY)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.console_len = 0;
+                                                start_play(&p, Some(ModCheck::Off), cx);
+                                            })),
+                                    ),
                             ),
                     );
             }
@@ -447,6 +463,18 @@ impl Render for ProfileView {
                     .clone();
                 div()
                     .id("versions-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
+            ProfileTab::Mods => {
+                let tab = self
+                    .mods
+                    .get_or_insert_with(|| cx.new(|cx| ModsTab::new(&profile, window, cx)))
+                    .clone();
+                div()
+                    .id("mods-scroll")
                     .size_full()
                     .overflow_y_scroll()
                     .child(tab)

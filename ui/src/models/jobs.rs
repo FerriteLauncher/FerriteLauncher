@@ -18,6 +18,8 @@ pub enum JobKind {
     Install,
     Play,
     SignIn,
+    /// Downloading mods into a profile.
+    Mods,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +225,13 @@ impl JobsModel {
 
     pub fn running<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<Job>> + 'a {
         self.jobs.iter().filter(|j| j.read(cx).is_running())
+    }
+
+    /// Whether a job that works on `profile` runs (a game, an install,
+    /// mods), so its files must not be changed now.
+    pub fn profile_busy(&self, profile: &str, cx: &App) -> bool {
+        self.running(cx)
+            .any(|j| j.read(cx).profile.as_deref() == Some(profile))
     }
 
     /// Forget finished jobs.

@@ -316,6 +316,167 @@ pub fn note_library_overrides(n: usize) -> String {
 
 pub const NOTE_INSTALL_LATER: &str = "The new version is installed at the next launch, or now.";
 
+// Mods tab
+pub const ADD_MODS: &str = "Add mods";
+pub const CHECK_UPDATES: &str = "Check for updates";
+pub const CHECK_MODS: &str = "Check mods";
+pub const OPEN_MODS_FOLDER: &str = "Open folder";
+pub const OPEN_MODS: &str = "Open Mods";
+pub const NO_LOADER_FOR_MODS: &str = "This profile has no mod loader. Choose Fabric, Quilt, Forge or NeoForge in Versions & Java to add mods.";
+pub const OPEN_VERSIONS: &str = "Open Versions & Java";
+pub const NO_MODS: &str = "No mods yet. Add some from Modrinth or CurseForge.";
+pub const COL_NAME: &str = "Name";
+pub const COL_VERSION: &str = "Version";
+pub const COL_SOURCE: &str = "Source";
+pub const COL_REQUIRED_BY: &str = "Required by";
+pub const DEPENDENCY: &str = "Dependency";
+pub const FILE_MISSING: &str = "File missing";
+pub const MODS_LOCKED: &str =
+    "The mods can be changed once the game and the profile's other jobs have finished.";
+pub const ALL_UP_TO_DATE: &str = "All mods are up to date.";
+pub const UPDATE_ALL: &str = "Update all";
+pub const DISMISS: &str = "Dismiss";
+pub const CHECKING: &str = "Checking…";
+pub const MODS_CHECK_CLEAN: &str = "The mods check found no problems.";
+pub const UNTRACKED_TITLE: &str = "Other jar files in the mods folder";
+pub const UNTRACKED_HELP: &str =
+    "Added by hand or by another tool; Ferrite does not update or remove them.";
+pub const OVERRIDES_TITLE: &str = "Dependency overrides";
+pub const OVERRIDES_HELP: &str = "Make the loader ignore what a mod declares about another mod (a requirement, a version range, an incompatibility). The mod's jar is not changed.";
+pub const OVERRIDE_PLACEHOLDER: &str = "mod:dependency, e.g. create:flywheel";
+pub const NO_OVERRIDES: &str = "No overrides.";
+pub const DOWNLOADING_MODS: &str = "Downloading mods";
+pub const REMOVE_MOD: &str = "Remove mod";
+pub const REMOVE_UNUSED_DEPS: &str = "Also remove dependencies nothing else needs";
+
+pub fn mods_target(target: &str) -> String {
+    format!("Mods for {target}")
+}
+
+pub fn picked_for(target: &str) -> String {
+    format!("Picked for {target}")
+}
+
+pub fn picked_for_help(target: &str) -> String {
+    format!(
+        "This version was picked for {target}; Check for updates replaces it with one that fits."
+    )
+}
+
+pub fn updates_found(n: usize) -> String {
+    match n {
+        1 => "1 update found".into(),
+        n => format!("{n} updates found"),
+    }
+}
+
+pub fn mods_report(summary: &str) -> String {
+    format!("Mods check: {summary}")
+}
+
+pub fn override_written_to(file: &str) -> String {
+    format!("Written to {file} before each launch.")
+}
+
+pub const OVERRIDES_UNUSED: &str = "Not used: the profile has no mod loader.";
+
+pub fn job_mods(profile: &str) -> String {
+    format!("Mods of {profile}")
+}
+
+pub fn mods_installed(n: usize) -> String {
+    match n {
+        1 => "1 mod installed.".into(),
+        n => format!("{n} mods installed."),
+    }
+}
+
+pub fn remove_mod_question(title: &str) -> String {
+    format!("Remove {title} from this profile?")
+}
+
+pub fn remove_mod_required(title: &str, by: &[String]) -> String {
+    format!(
+        "{title} is required by {}. They may stop working without it.",
+        by.join(", ")
+    )
+}
+
+pub fn mods_removed(titles: &[String]) -> String {
+    format!("Removed {}.", titles.join(", "))
+}
+
+// Add mods dialog
+pub const SEARCH: &str = "Search";
+pub const SEARCH_MODS_PLACEHOLDER: &str = "Search mods";
+pub const MORE_RESULTS: &str = "More results";
+pub const NOTHING_FOUND: &str = "Nothing found.";
+pub const INSTALLED: &str = "Installed";
+pub const CHOOSE: &str = "Choose";
+pub const BACK: &str = "Back";
+pub const REVIEW: &str = "Review";
+pub const NEWEST_FITTING: &str = "Newest that fits";
+pub const ALLOW_BETA: &str = "Allow beta and alpha versions";
+pub const WITH_DEPENDENCIES: &str = "Install required dependencies";
+pub const PLAN_INTRO: &str = "These changes are made to the mods folder:";
+pub const PLANNING: &str = "Looking at the files and their dependencies…";
+pub const NOTHING_TO_INSTALL: &str = "Nothing to install: everything is already there.";
+pub const MANUAL_DOWNLOAD_ONLY: &str = "manual download only";
+
+pub fn results_count(total: Option<u64>, source: &str) -> String {
+    match total {
+        Some(t) => format!("{t} results on {source}"),
+        None => format!("Results on {source}"),
+    }
+}
+
+pub fn by_author(author: &str) -> String {
+    format!("by {author}")
+}
+
+pub fn downloads(n: u64) -> String {
+    match n {
+        n if n >= 1_000_000 => format!("{:.1}M downloads", n as f64 / 1_000_000.0),
+        n if n >= 1_000 => format!("{:.1}k downloads", n as f64 / 1_000.0),
+        n => format!("{n} downloads"),
+    }
+}
+
+pub fn plan_add(title: &str, version: &str) -> String {
+    format!("Add {title} {version}")
+}
+
+pub fn plan_update(title: &str, from: &str, to: &str) -> String {
+    format!("Update {title} {from} → {to}")
+}
+
+pub fn plan_reinstall(title: &str, version: &str) -> String {
+    format!("Download {title} {version} again")
+}
+
+pub fn required_by(title: &str) -> String {
+    format!("required by {title}")
+}
+
+pub fn already_installed(title: &str, version: &str) -> String {
+    format!("{title} {version} is already installed.")
+}
+
+pub fn optional_dependency(by: &str, source: &str, id: &str) -> String {
+    format!("{by} can use the optional {source} project {id} (not installed).")
+}
+
+pub fn no_fitting_version(title: &str) -> String {
+    format!("{title} has no version for this profile's Minecraft version and loader.")
+}
+
+pub fn install_n_mods(n: usize) -> String {
+    match n {
+        1 => "Install 1 mod".into(),
+        n => format!("Install {n} mods"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,5 +488,12 @@ mod tests {
         assert_eq!(ago(0, 7200), "2 hours ago");
         assert_eq!(ago(0, 86400 * 3), "3 days ago");
         assert_eq!(ago(10, 5), "just now");
+    }
+
+    #[test]
+    fn download_counts() {
+        assert_eq!(downloads(999), "999 downloads");
+        assert_eq!(downloads(1_500), "1.5k downloads");
+        assert_eq!(downloads(2_300_000), "2.3M downloads");
     }
 }

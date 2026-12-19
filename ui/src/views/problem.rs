@@ -8,7 +8,9 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit_assets::IconName;
 
 use super::shell::Route;
@@ -94,7 +96,7 @@ pub fn problem_panel(
                 .text_color(theme.danger)
                 .items_start()
                 .child(Icon::new(IconName::CircleAlert).small().mt_0p5())
-                .child(div().flex_1().min_w_0().child(problem.title.clone())),
+                .child(div().flex_1().min_w_0().child(capitalized(&problem.title))),
         )
         .children(problem.causes.iter().map(|c| {
             div()
@@ -111,5 +113,19 @@ fn nav_button(id: &SharedString, label: &'static str, route: Route) -> Button {
         .small()
         .primary()
         .label(label)
-        .on_click(move |_, _, cx| AppState::navigate(route.clone(), cx))
+        .on_click(move |_, window, cx| {
+            // A problem inside a dialog: the page it leads to is behind it.
+            window.close_dialog(cx);
+            AppState::navigate(route.clone(), cx)
+        })
+}
+
+/// Core messages start in lower case, as error messages do; a panel
+/// shows them as a sentence.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
