@@ -3,6 +3,7 @@
 
 mod check;
 mod history;
+mod libraries;
 mod mods;
 mod overrides;
 mod profile;

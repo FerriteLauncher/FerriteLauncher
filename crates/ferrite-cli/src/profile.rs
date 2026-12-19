@@ -66,6 +66,16 @@ pub enum ProfileAction {
     Select { profile: String },
     /// Install (if needed) and start a profile (default: the selected one).
     Launch(Box<ProfileLaunchArgs>),
+    /// Download and install everything a launch of the profile needs
+    /// (game version, mod loader, libraries with the overrides applied,
+    /// Java) without starting it, e.g. after changing versions.
+    Install { profile: Option<String> },
+    /// Change the libraries of the profile's version: another version of
+    /// a library, a local jar instead, a library left out or added.
+    Library {
+        #[command(subcommand)]
+        action: crate::libraries::LibraryAction,
+    },
     /// Keep the profile's game directory in git (commits before each
     /// launch and after the game exits, optional push).
     Git {
@@ -394,9 +404,34 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             }
         }
         ProfileAction::Git { action } => return crate::history::run(&launcher, action),
+        ProfileAction::Library { action } => return crate::libraries::run(&launcher, action),
         ProfileAction::Select { profile } => {
             let p = store.select(&profile)?;
             println!("Selected profile {:?}", p.name);
+        }
+        ProfileAction::Install { profile } => {
+            let profile = store.resolve(profile.as_deref()).with_context(|| {
+                if profile.is_none() {
+                    "pass a profile name or run `ferrite profile select <name>`"
+                } else {
+                    "see `ferrite profile list`"
+                }
+            })?;
+            cfg.apply_profile(&profile);
+            let launcher = Launcher::new(cfg);
+            let progress = progress::Printer::new();
+            let prepared =
+                launcher.prepare_profile(&profile, &CancelToken::new(), &|e: LaunchEvent| {
+                    progress.launch(&e)
+                })?;
+            progress.finish();
+            println!(
+                "Installed {} for profile {:?}; it runs on Java {} ({})",
+                prepared.installed.version.id,
+                profile.name,
+                prepared.java.version,
+                prepared.java.executable.display()
+            );
         }
         ProfileAction::Launch(args) => {
             let profile = store.resolve(args.profile.as_deref()).with_context(|| {
@@ -523,6 +558,18 @@ fn show(launcher: &Launcher, p: &Profile) {
                 "none".to_owned()
             } else {
                 p.dependency_overrides
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
+        ),
+        (
+            "Libraries",
+            if p.library_overrides.is_empty() {
+                "as the version has them".to_owned()
+            } else {
+                p.library_overrides
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
