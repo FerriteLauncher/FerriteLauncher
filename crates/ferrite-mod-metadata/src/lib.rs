@@ -130,6 +130,18 @@ impl RelationKind {
     }
 }
 
+/// Where a mod asks to be loaded relative to another mod (NeoForge's
+/// `ordering`; Fabric has no load order).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Ordering {
+    #[default]
+    None,
+    /// The declaring mod loads before the other mod.
+    Before,
+    /// The declaring mod loads after the other mod.
+    After,
+}
+
 /// Something a mod declares about another mod id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relation {
@@ -139,6 +151,8 @@ pub struct Relation {
     pub range: VersionRange,
     /// Mod id of the mod that declares it.
     pub by: String,
+    /// Load order relative to the other mod.
+    pub ordering: Ordering,
 }
 
 /// The language loader a `mods.toml` asks for (`modLoader` and
@@ -264,6 +278,7 @@ pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
                     OneOrMany::Many(v) => v,
                 }),
                 by: id.clone(),
+                ordering: Ordering::None,
             },
         ));
     }
@@ -326,6 +341,9 @@ struct TomlDependency {
     /// `BOTH`, `CLIENT` or `SERVER`.
     #[serde(default)]
     side: Option<String>,
+    /// `NONE`, `BEFORE` or `AFTER`.
+    #[serde(default)]
+    ordering: Option<String>,
 }
 
 impl TomlDependency {
@@ -415,6 +433,16 @@ pub fn parse_mods_toml(
                     .map(VersionRange::Maven)
                     .unwrap_or(VersionRange::Any),
                 by: owner.clone(),
+                ordering: match d
+                    .ordering
+                    .as_deref()
+                    .map(str::to_ascii_uppercase)
+                    .as_deref()
+                {
+                    Some("BEFORE") => Ordering::Before,
+                    Some("AFTER") => Ordering::After,
+                    _ => Ordering::None,
+                },
             });
         }
     }
@@ -491,15 +519,18 @@ modId="neoforge"
 type="required"
 versionRange="[21.1,)"
 side="BOTH"
+ordering="NONE"
 
 [[dependencies.jei]]
 modId="mezz_config"
 type="required"
 versionRange="[3.0,)"
+ordering="after"
 
 [[dependencies.jei]]
 modId="optional_thing"
 type="optional"
+ordering="BEFORE"
 
 [[dependencies.jei]]
 modId="server_only"
@@ -516,6 +547,19 @@ modId="ignored"
         let ids: Vec<_> = m.requires.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["neoforge", "mezz_config"]);
         assert_eq!(m.requires[1].range.matches("2.9"), Some(false));
+        let order: Vec<_> = m
+            .relations
+            .iter()
+            .map(|r| (r.id.as_str(), r.ordering))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("neoforge", Ordering::None),
+                ("mezz_config", Ordering::After),
+                ("optional_thing", Ordering::Before),
+            ]
+        );
     }
 
     #[test]

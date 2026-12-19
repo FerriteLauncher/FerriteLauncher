@@ -18,7 +18,8 @@ pub use ferrite_jar::JarError;
 use ferrite_jar::{Jar, manifest_attribute};
 pub use ferrite_mod_metadata::{
     FABRIC_MOD_JSON, FORGE_MODS_TOML, JarMetadata, LanguageLoader, MetadataError, ModEntry,
-    ModLoader, NEOFORGE_MODS_TOML, Relation, RelationKind, Requirement, VersionRange, builtin_ids,
+    ModLoader, NEOFORGE_MODS_TOML, Ordering, Relation, RelationKind, Requirement, VersionRange,
+    builtin_ids,
 };
 use ferrite_mod_metadata::{
     JARJAR_METADATA, LOADER_FILES, MANIFEST, metadata_files, parse_fabric, parse_jarjar,

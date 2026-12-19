@@ -23,6 +23,7 @@ fn rel(kind: RelationKind, by: &str, id: &str, range: VersionRange) -> Relation 
         id: id.into(),
         range,
         by: by.into(),
+        ordering: Default::default(),
     }
 }
 
