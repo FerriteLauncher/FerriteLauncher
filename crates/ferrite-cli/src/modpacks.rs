@@ -258,9 +258,21 @@ fn print_plan(plan: &ImportPlan) {
         .map(|f| f.path.as_str())
         .collect();
     if !optional.is_empty() {
+        let names: Vec<&str> = optional
+            .iter()
+            .take(5)
+            .map(|p| p.rsplit('/').next().unwrap_or(p))
+            .collect();
+        let more = optional.len().saturating_sub(names.len());
         eprintln!(
-            "  optional, installed (leave them out with --no-optional): {}",
-            optional.join(", ")
+            "  {} optional file(s) installed (leave them out with --no-optional): {}{}",
+            optional.len(),
+            names.join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
         );
     }
     for l in &plan.left_out {
