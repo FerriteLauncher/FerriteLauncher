@@ -87,7 +87,8 @@ pub struct SettingArgs {
     /// `instance` (own directory, the default), `shared`, or a path.
     #[arg(long, value_parser = parse_game_dir)]
     game_dir: Option<GameDir>,
-    /// `auto` or the path of a java executable.
+    /// `auto` (what the Minecraft version asks for), a Java version such
+    /// as `21`, or the path of a java executable.
     #[arg(long, value_parser = parse_java)]
     java: Option<JavaSetting>,
     /// Never download a Java runtime for this profile.
@@ -214,9 +215,22 @@ fn parse_game_dir(s: &str) -> Result<GameDir, String> {
     })
 }
 
-fn parse_java(s: &str) -> Result<JavaSetting, String> {
+pub(crate) fn parse_java(s: &str) -> Result<JavaSetting, String> {
     if s == "auto" {
         return Ok(JavaSetting::Auto);
+    }
+    // A Java version: `21`, `java21`, `java-21` or `1.8`.
+    let digits = s
+        .strip_prefix("java")
+        .map(|r| r.trim_start_matches('-'))
+        .unwrap_or(s);
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        let major = ferrite_java::parse_major(digits)
+            .filter(|_| !digits.contains('.') || digits.starts_with("1."))
+            .ok_or_else(|| {
+                format!("invalid Java version {s:?} (use the major version, e.g. 8, 17 or 21)")
+            })?;
+        return Ok(JavaSetting::Version { major });
     }
     // A bare command name (`java`) is looked up on PATH at launch time.
     let path = if s.contains(['/', '\\']) {
@@ -459,10 +473,7 @@ fn show(launcher: &Launcher, p: &Profile) {
         GameDir::Shared => "shared",
         GameDir::Custom { .. } => "custom",
     };
-    let java = match &p.java {
-        JavaSetting::Auto => "auto".to_owned(),
-        JavaSetting::Path { path } => path.display().to_string(),
-    };
+    let java = p.java.label();
     let rows = [
         ("Name", p.name.clone()),
         ("Id", p.id.clone()),

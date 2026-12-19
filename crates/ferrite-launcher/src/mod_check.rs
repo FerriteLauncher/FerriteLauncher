@@ -114,8 +114,11 @@ impl Launcher {
     /// runtime, a fitting system Java, or the version that would be
     /// downloaded. `None` when that cannot be told.
     fn java_for_check(&self, minecraft: &str) -> Option<u32> {
-        if let JavaChoice::Path(path) = &self.config.java {
-            return ferrite_java::probe(path).ok().map(|j| j.major);
+        match &self.config.java {
+            JavaChoice::Path(path) => return ferrite_java::probe(path).ok().map(|j| j.major),
+            // A launch uses exactly this version, or does not start.
+            JavaChoice::Version(major) => return Some(*major),
+            JavaChoice::Auto => {}
         }
         let json = fs::read(self.layout.version_json(minecraft)).ok()?;
         let json = VersionJson::from_slice(&json).ok()?;

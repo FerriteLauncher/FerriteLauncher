@@ -20,8 +20,8 @@ use ferrite_download::CancelToken;
 use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
-    JavaChoice, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
-    Prepared, SandboxLevel,
+    JavaChoice, JavaSetting, LaunchEvent, Launcher, LauncherConfig, LoaderKind, LoaderRequest,
+    ModCheck, Prepared, SandboxLevel,
 };
 use ferrite_process::Stream;
 
@@ -200,9 +200,10 @@ struct LaunchArgs {
     /// Game directory (saves, options, mods).
     #[arg(long)]
     game_dir: Option<PathBuf>,
-    /// Use this java executable.
-    #[arg(long)]
-    java: Option<PathBuf>,
+    /// Use this java executable, or a Java version such as `21` (found
+    /// installed, or the Mojang runtime of that version downloaded).
+    #[arg(long, value_parser = profile::parse_java)]
+    java: Option<JavaSetting>,
     /// Never download a Java runtime.
     #[arg(long)]
     no_runtime_download: bool,
@@ -452,7 +453,7 @@ fn loader(launcher: &Launcher, action: LoaderAction) -> Result<()> {
 fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
     cfg.game_dir = a.game_dir.clone();
     if let Some(j) = &a.java {
-        cfg.java = JavaChoice::Path(j.clone());
+        cfg.java = JavaChoice::from(j);
     }
     cfg.download_runtime = !a.no_runtime_download;
     cfg.max_memory_mb = a.memory;

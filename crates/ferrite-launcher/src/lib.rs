@@ -29,7 +29,7 @@
 //! [`Launcher::after_exit`] once it has exited (see the `history` module
 //! and [`Launcher::enable_history`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ferrite_accounts::{Account, Accounts, AccountsError};
@@ -93,6 +93,20 @@ pub enum JavaChoice {
     Auto,
     /// Use this `java` executable.
     Path(PathBuf),
+    /// Use a Java of exactly this major version: an installed Mojang
+    /// runtime or system Java, then the Mojang runtime of that version
+    /// (downloaded if allowed).
+    Version(u32),
+}
+
+impl From<&JavaSetting> for JavaChoice {
+    fn from(setting: &JavaSetting) -> Self {
+        match setting {
+            JavaSetting::Auto => JavaChoice::Auto,
+            JavaSetting::Path { path } => JavaChoice::Path(path.clone()),
+            JavaSetting::Version { major } => JavaChoice::Version(*major),
+        }
+    }
 }
 
 /// Where mods come from, and the CurseForge API key.
@@ -194,10 +208,7 @@ impl LauncherConfig {
     /// are.
     pub fn apply_profile(&mut self, profile: &Profile) {
         self.game_dir = Some(profile.game_dir_path(&Layout::new(&self.root)));
-        self.java = match &profile.java {
-            JavaSetting::Auto => JavaChoice::Auto,
-            JavaSetting::Path { path } => JavaChoice::Path(path.clone()),
-        };
+        self.java = JavaChoice::from(&profile.java);
         self.download_runtime = profile.download_java;
         self.max_memory_mb = profile.max_memory_mb;
         self.resolution = profile.resolution.map(|r| (r.width, r.height));
@@ -303,6 +314,25 @@ pub enum LauncherError {
     },
     #[error("cancelled")]
     Cancelled,
+}
+
+fn probe_java(path: &Path) -> Result<JavaInstall, LauncherError> {
+    ferrite_java::probe(path).map_err(|source| LauncherError::Java {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// The warning for a profile whose Java version is not the one the
+/// Minecraft version asks for.
+pub fn java_mismatch(required: u32, chosen: u32) -> String {
+    if chosen < required {
+        format!(
+            "this version needs Java {required}; the profile is set to Java {chosen}, which most likely cannot start it"
+        )
+    } else {
+        format!("this version asks for Java {required}; the profile is set to Java {chosen}")
+    }
 }
 
 /// The game process to start: what to run, and the sandbox around it.
@@ -475,44 +505,98 @@ impl Launcher {
         cancel: &CancelToken,
         on_event: &(dyn Fn(LaunchEvent) + Sync),
     ) -> Result<JavaInstall, LauncherError> {
-        let probe = |path: &PathBuf| {
-            ferrite_java::probe(path).map_err(|source| LauncherError::Java {
-                path: path.clone(),
-                source,
-            })
-        };
         let required = installed.java_major();
-        if let JavaChoice::Path(path) = &self.config.java {
-            let java = probe(path)?;
-            if java.major != required {
-                on_event(LaunchEvent::Warning(format!(
-                    "version wants Java {required} but {} is Java {}",
-                    path.display(),
-                    java.major
-                )));
+        match &self.config.java {
+            JavaChoice::Path(path) => {
+                let java = probe_java(path)?;
+                if java.major != required {
+                    on_event(LaunchEvent::Warning(format!(
+                        "version wants Java {required} but {} is Java {}",
+                        path.display(),
+                        java.major
+                    )));
+                }
+                Ok(java)
             }
-            return Ok(java);
+            JavaChoice::Auto => {
+                let component = installed.java_component().to_owned();
+                self.find_java(required, Some(component), false, cancel, on_event)
+            }
+            JavaChoice::Version(major) => {
+                let major = *major;
+                if major != required {
+                    on_event(LaunchEvent::Warning(java_mismatch(required, major)));
+                }
+                // The version's own runtime component holds the right
+                // Java when the versions agree; otherwise the index is
+                // asked which component holds `major`.
+                let component = (major == required).then(|| installed.java_component().to_owned());
+                self.find_java(major, component, true, cancel, on_event)
+            }
         }
+    }
 
+    /// Find a Java for `major`: the Mojang runtime `component` if it is
+    /// installed, then (with `exact`) any installed Mojang runtime of that
+    /// version, then a system Java, then a download of `component` (or,
+    /// with no component, of the one the runtime index names for
+    /// `major`). Without `exact`, a newer system Java may be picked (see
+    /// [`ferrite_java::select`]) and the installed `component` is used
+    /// whatever version it holds.
+    fn find_java(
+        &self,
+        major: u32,
+        component: Option<String>,
+        exact: bool,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<JavaInstall, LauncherError> {
+        let fits = |java: &JavaInstall| !exact || java.major == major;
         let provisioner = self.provisioner();
-        let component = installed.java_component().to_owned();
-        if let Some(exe) = provisioner.installed(&component) {
-            if let Ok(java) = probe(&exe) {
-                return Ok(java);
+        if let Some(exe) = component.as_deref().and_then(|c| provisioner.installed(c)) {
+            if let Ok(java) = probe_java(&exe) {
+                if fits(&java) {
+                    return Ok(java);
+                }
+            }
+        }
+        if exact {
+            for (_, exe) in provisioner.installed_all() {
+                if let Ok(java) = probe_java(&exe) {
+                    if java.major == major && java.matches_host_arch() {
+                        return Ok(java);
+                    }
+                }
             }
         }
         let system = ferrite_java::discover(&[]);
-        if let Some(java) = ferrite_java::select(&system, required) {
+        let found = if exact {
+            system
+                .iter()
+                .find(|j| j.major == major && j.matches_host_arch())
+        } else {
+            ferrite_java::select(&system, major)
+        };
+        if let Some(java) = found {
             return Ok(java.clone());
         }
         if !self.config.download_runtime {
-            return Err(LauncherError::NoJava(required));
+            return Err(LauncherError::NoJava(major));
         }
+        let component = match component {
+            Some(c) => c,
+            None => provisioner.component_for_major(major)?,
+        };
         let downloader = Downloader::new(self.client.clone()).concurrency(self.config.concurrency);
         let exe = provisioner.ensure(&component, &downloader, cancel, &|p| {
             on_event(LaunchEvent::RuntimeDownload(component.clone(), p.clone()))
         })?;
-        probe(&exe)
+        let java = probe_java(&exe)?;
+        if !fits(&java) {
+            // The index said this component holds `major`; it did not.
+            return Err(LauncherError::NoJava(major));
+        }
+        Ok(java)
     }
 
     /// Build the process description without starting it. With a
@@ -817,6 +901,66 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    /// A Mojang runtime in `root` whose `java` reports `version`.
+    #[cfg(unix)]
+    fn fake_runtime(root: &Path, component: &str, version: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let platform = ferrite_jre::platform_key().unwrap();
+        let home = Layout::new(root).runtime_dir(component, platform);
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        let exe = home.join("bin/java");
+        std::fs::write(
+            &exe,
+            format!("#!/bin/sh\necho '    java.version = {version}' >&2\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(home.join(".ferrite-runtime"), "fake").unwrap();
+        exe
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_java_version_picks_an_installed_runtime_of_exactly_that_version() {
+        if ferrite_jre::platform_key().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fake_runtime(dir.path(), "java-runtime-delta", "21.0.3");
+        let gamma = fake_runtime(dir.path(), "java-runtime-gamma", "17.0.8");
+        let mut config = LauncherConfig::new(dir.path());
+        config.download_runtime = false;
+        let launcher = Launcher::new(config);
+        let cancel = CancelToken::new();
+        // Asked for Java 17 while the version's own runtime holds 21.
+        let java = launcher
+            .find_java(17, Some("java-runtime-delta".into()), true, &cancel, &|_| {})
+            .unwrap();
+        assert_eq!(java.executable, gamma);
+        assert_eq!(java.major, 17);
+        // Without `exact`, the version's own runtime is used as it is.
+        let java = launcher
+            .find_java(17, Some("java-runtime-delta".into()), false, &cancel, &|_| {})
+            .unwrap();
+        assert_eq!(java.major, 21);
+        // No such Java and no downloads: a clear error.
+        assert!(matches!(
+            launcher.find_java(33, None, true, &cancel, &|_| {}),
+            Err(LauncherError::NoJava(33))
+        ));
+    }
+
+    #[test]
+    fn java_settings_become_choices() {
+        assert_eq!(JavaChoice::from(&JavaSetting::Auto), JavaChoice::Auto);
+        assert_eq!(
+            JavaChoice::from(&JavaSetting::Version { major: 17 }),
+            JavaChoice::Version(17)
+        );
+        assert!(java_mismatch(21, 17).contains("most likely cannot start it"));
+        assert!(!java_mismatch(17, 21).contains("cannot"));
+    }
 
     #[test]
     fn profile_settings_reach_the_config() {

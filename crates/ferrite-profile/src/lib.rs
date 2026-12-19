@@ -30,6 +30,9 @@ pub const MAX_NAME_LEN: usize = 64;
 pub const MAX_ID_LEN: usize = 64;
 /// Smallest and largest accepted heap sizes, in MiB.
 pub const MEMORY_RANGE_MB: (u32, u32) = (128, 1024 * 1024);
+/// Smallest and largest accepted Java major versions. Java 8 is the
+/// oldest any Minecraft version runs on.
+pub const JAVA_MAJOR_RANGE: (u32, u32) = (8, 99);
 /// Largest accepted window width or height.
 pub const MAX_RESOLUTION: u32 = 16384;
 /// Git remote a profile pushes to unless it names another one.
@@ -61,6 +64,8 @@ pub enum ProfileError {
     RelativeGameDir(PathBuf),
     #[error("Java path must not be empty")]
     EmptyJavaPath,
+    #[error("Java version must be between {min} and {max}, not {0}", min = JAVA_MAJOR_RANGE.0, max = JAVA_MAJOR_RANGE.1)]
+    InvalidJavaVersion(u32),
     #[error("account must not be empty")]
     EmptyAccount,
     #[error("profile file format {0} is newer than this launcher supports ({SCHEMA_VERSION})")]
@@ -168,6 +173,22 @@ pub enum JavaSetting {
     Auto,
     /// Use this `java` executable.
     Path { path: PathBuf },
+    /// Use a Java of this major version (for example 21), whatever the
+    /// Minecraft version asks for: an installed Mojang runtime or system
+    /// Java of exactly that version, or the Mojang runtime of that
+    /// version downloaded (if allowed).
+    Version { major: u32 },
+}
+
+impl JavaSetting {
+    /// Short description, e.g. `auto`, `Java 21` or a path.
+    pub fn label(&self) -> String {
+        match self {
+            JavaSetting::Auto => "auto".to_owned(),
+            JavaSetting::Version { major } => format!("Java {major}"),
+            JavaSetting::Path { path } => path.display().to_string(),
+        }
+    }
 }
 
 /// What happens to the mods check before a launch.
@@ -465,10 +486,16 @@ impl Profile {
                 return Err(ProfileError::RelativeGameDir(path.clone()));
             }
         }
-        if let JavaSetting::Path { path } = &self.java {
-            if path.as_os_str().is_empty() {
+        match &self.java {
+            JavaSetting::Path { path } if path.as_os_str().is_empty() => {
                 return Err(ProfileError::EmptyJavaPath);
             }
+            JavaSetting::Version { major }
+                if !(JAVA_MAJOR_RANGE.0..=JAVA_MAJOR_RANGE.1).contains(major) =>
+            {
+                return Err(ProfileError::InvalidJavaVersion(*major));
+            }
+            _ => {}
         }
         if self.account.as_deref().is_some_and(|a| a.trim().is_empty()) {
             return Err(ProfileError::EmptyAccount);
@@ -655,13 +682,23 @@ impl ProfileEdit {
     }
 
     /// Apply the edit. Switching to another mod loader drops the pinned
-    /// loader version unless the edit pins a new one.
+    /// loader version unless the edit pins a new one. So does changing
+    /// the Minecraft version of a NeoForge profile, because every
+    /// NeoForge build is made for one Minecraft version. A pinned Fabric
+    /// Loader is kept: it runs on many Minecraft versions.
     pub fn apply(&self, profile: &mut Profile) -> Result<(), ProfileError> {
         let mut p = profile.clone();
         if let Some(name) = &self.name {
             p.name = name.trim().to_owned();
         }
         if let Some(v) = &self.version {
+            if *v != p.version {
+                if let Some(loader) = &mut p.loader {
+                    if loader.kind == ModLoader::NeoForge {
+                        loader.version = None;
+                    }
+                }
+            }
             p.version = v.clone();
         }
         if let Some(kind) = self.loader {
@@ -1066,5 +1103,69 @@ mod tests {
         );
         assert!("1920".parse::<Resolution>().is_err());
         assert!("axb".parse::<Resolution>().is_err());
+    }
+
+    #[test]
+    fn java_version_setting() {
+        let mut p = sample();
+        ProfileEdit {
+            java: Some(JavaSetting::Version { major: 21 }),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        assert_eq!(p.java, JavaSetting::Version { major: 21 });
+        assert_eq!(p.java.label(), "Java 21");
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(
+            text.contains(r#""java":{"mode":"version","major":21}"#),
+            "{text}"
+        );
+        let back: Profile = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.java, p.java);
+        for bad in [0, 7, 100] {
+            let err = ProfileEdit {
+                java: Some(JavaSetting::Version { major: bad }),
+                ..Default::default()
+            }
+            .apply(&mut p)
+            .unwrap_err();
+            assert_eq!(err, ProfileError::InvalidJavaVersion(bad));
+        }
+        assert_eq!(p.java, JavaSetting::Version { major: 21 });
+    }
+
+    #[test]
+    fn changing_the_minecraft_version_unpins_neoforge_only() {
+        let edit = |version: &str| ProfileEdit {
+            version: Some(version.into()),
+            ..Default::default()
+        };
+        // Fabric Loader runs on many Minecraft versions: the pin stays.
+        let mut fabric = sample();
+        edit("1.21.4").apply(&mut fabric).unwrap();
+        assert_eq!(fabric.version, "1.21.4");
+        assert_eq!(fabric.loader_label(), "Fabric 0.16.9");
+
+        let mut neo = Profile::new("neo", "Neo", "1.21.1");
+        neo.loader = Some(LoaderSetting {
+            kind: ModLoader::NeoForge,
+            version: Some("21.1.268".into()),
+        });
+        // The same version: nothing changes.
+        edit("1.21.1").apply(&mut neo).unwrap();
+        assert_eq!(neo.loader_label(), "NeoForge 21.1.268");
+        edit("1.21.4").apply(&mut neo).unwrap();
+        assert_eq!(neo.loader_label(), "NeoForge (latest)");
+        // A new pin in the same edit wins.
+        ProfileEdit {
+            version: Some("1.21.1".into()),
+            loader_version: Some(Some("21.1.200".into())),
+            ..Default::default()
+        }
+        .apply(&mut neo)
+        .unwrap();
+        assert_eq!(neo.version, "1.21.1");
+        assert_eq!(neo.loader_label(), "NeoForge 21.1.200");
     }
 }
