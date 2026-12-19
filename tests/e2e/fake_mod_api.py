@@ -1,5 +1,5 @@
 """Fake Modrinth (API v2) and CurseForge (Core API v1) servers for the
-end-to-end test of `ferrite mod`.
+end-to-end tests of `ferrite mod` and `ferrite modpack`.
 
 Usage: python3 -I fake_mod_api.py <port>
 
@@ -127,6 +127,72 @@ CF_FILES = {100: [cf_file(1001, 100, "cf-mod-1.0.jar", deps=[200])],
 CF_LOADER = {"4": "fabric", "6": "neoforge"}
 
 
+def zip_bytes(entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, body in entries.items():
+            z.writestr(name, body)
+    return buf.getvalue()
+
+
+def mr_pack_file(path, name, client="required"):
+    data = FILES[name]
+    return {"path": path, "hashes": {"sha1": hashlib.sha1(data).hexdigest(),
+                                     "sha512": hashlib.sha512(data).hexdigest()},
+            "env": {"client": client, "server": "required"},
+            "downloads": [f"{BASE}/files/{name}"], "fileSize": len(data)}
+
+
+# A Modrinth modpack: two mods Modrinth knows (found again by hash), an
+# optional and a server-only file, a resource pack and overrides.
+jar("extra-1.0.jar")
+jar("server-only-1.0.jar")
+FILES["pack-rp.zip"] = b"resource pack"
+MR_PACK = zip_bytes({
+    "modrinth.index.json": json.dumps({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "MR Pack",
+        "summary": "Test pack",
+        "files": [mr_pack_file("mods/fastmod-1.0.jar", "fastmod-1.0.jar"),
+                  mr_pack_file("mods/fablib-1.0.jar", "fablib-1.0.jar"),
+                  mr_pack_file("mods/extra-1.0.jar", "extra-1.0.jar", "optional"),
+                  mr_pack_file("mods/server-only-1.0.jar", "server-only-1.0.jar", "unsupported"),
+                  mr_pack_file("resourcepacks/pack-rp.zip", "pack-rp.zip")],
+        "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.14"}}),
+    "overrides/config/fastmod.toml": "speed = 1",
+    "overrides/options.txt": "lang:en_us",
+    "client-overrides/config/fastmod.toml": "speed = 2",
+})
+FILES["mr-pack-1.0.mrpack"] = MR_PACK
+MR_PROJECTS["PK"] = {"id": "PK", "slug": "mr-pack", "title": "MR Pack", "description": "pack",
+                     "downloads": 1, "project_type": "modpack"}
+MR_VERSIONS.append({
+    "id": "pk1", "project_id": "PK", "name": "MR Pack 1.0", "version_number": "1.0",
+    "version_type": "release", "game_versions": ["1.21.1"], "loaders": ["fabric"],
+    "date_published": "2024-05-01T00:00:00Z",
+    "files": [{"url": f"{BASE}/files/mr-pack-1.0.mrpack", "filename": "mr-pack-1.0.mrpack",
+               "primary": True, "size": len(MR_PACK),
+               "hashes": {"sha1": hashlib.sha1(MR_PACK).hexdigest()}}],
+    "dependencies": []})
+
+# A CurseForge modpack: a mod, a mod whose author forbids other launchers,
+# a switched-off file and overrides.
+CF_PACK = zip_bytes({
+    "manifest.json": json.dumps({
+        "minecraft": {"version": "1.21.1", "modLoaders": [{"id": "fabric-0.16.14", "primary": True}],
+                      "recommendedRam": 4096},
+        "manifestType": "minecraftModpack", "manifestVersion": 1, "name": "CF Pack", "version": "2.0",
+        "author": "someone",
+        "files": [{"projectID": 100, "fileID": 1001, "required": True},
+                  {"projectID": 300, "fileID": 3001, "required": True},
+                  {"projectID": 200, "fileID": 2001, "required": False}],
+        "overrides": "overrides"}),
+    "overrides/config/cf.toml": "x = 1",
+})
+FILES["cf-pack-2.0.zip"] = CF_PACK
+CF_MODS[500] = dict(cf_mod(500, "cf-pack", "CF Pack"), classId=4471)
+CF_FILES[500] = [dict(cf_file(5001, 500, "cf-pack-2.0.zip", body=CF_PACK), gameVersions=["1.21.1"])]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         sys.stderr.write("%s\n" % (args[0] % args[1:]))
@@ -156,7 +222,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.curseforge(parts[2:], q)
         self.send(404, {"error": "not_found"})
 
+    def do_POST(self):
+        url = urlsplit(self.path)
+        parts = [unquote(p) for p in url.path.split("/") if p]
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"null")
+        if parts == ["modrinth", "v2", "version_files"]:
+            assert body["algorithm"] == "sha1"
+            out = {}
+            for v in MR_VERSIONS:
+                for f in v["files"]:
+                    if f["hashes"]["sha1"] in body["hashes"]:
+                        out[f["hashes"]["sha1"]] = v
+            return self.send(200, out)
+        if parts[:2] == ["cf", "v1"]:
+            if self.headers.get("x-api-key") != CF_KEY:
+                return self.send(403, b"Forbidden", "text/plain")
+            if parts[2:] == ["mods", "files"]:
+                files = [f for fs in CF_FILES.values() for f in fs if f["id"] in body["fileIds"]]
+                return self.send(200, {"data": files})
+            if parts[2:] == ["mods"]:
+                return self.send(200, {"data": [m for mid, m in CF_MODS.items() if mid in body["modIds"]]})
+        self.send(404, {"error": "not_found"})
+
     def modrinth(self, p, q):
+        if p == ["projects"]:
+            ids = json.loads(q["ids"])
+            return self.send(200, [x for x in MR_PROJECTS.values() if x["id"] in ids])
         if p == ["search"]:
             facets = json.loads(q["facets"])
             flat = [f for group in facets for f in group]
@@ -192,9 +283,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def curseforge(self, p, q):
         if p == ["mods", "search"]:
-            assert q["gameId"] == "432" and q["classId"] == "6"
+            assert q["gameId"] == "432" and q["classId"] in ("6", "4471")
             if "slug" in q:
-                data = [m for m in CF_MODS.values() if m["slug"] == q["slug"]]
+                data = [m for m in CF_MODS.values() if m["slug"] == q["slug"]
+                        and str(m["classId"]) == q["classId"]]
                 return self.send(200, {"data": data, "pagination": {"totalCount": len(data)}})
             loader = CF_LOADER[q["modLoaderType"]]
             text = q.get("searchFilter", "").lower()
@@ -209,8 +301,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"data": CF_MODS[mid]})
             if p[2:] == ["files"]:
                 loader = CF_LOADER.get(q.get("modLoaderType", ""), "")
-                files = [f for f in CF_FILES[mid] if q.get("gameVersion") in f["gameVersions"]
-                         and loader in [g.lower() for g in f["gameVersions"]]]
+                files = [f for f in CF_FILES[mid]
+                         if ("gameVersion" not in q or q["gameVersion"] in f["gameVersions"])
+                         and (not loader or loader in [g.lower() for g in f["gameVersions"]])]
                 return self.send(200, {"data": files, "pagination": {"totalCount": len(files)}})
             if len(p) == 4 and p[2] == "files":
                 f = next((f for f in CF_FILES[mid] if str(f["id"]) == p[3]), None)
