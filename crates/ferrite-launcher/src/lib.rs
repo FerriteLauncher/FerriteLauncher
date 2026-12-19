@@ -90,8 +90,15 @@ mod libraries;
 mod mod_check;
 mod modpack;
 mod overrides;
+mod packs;
 mod versions;
 pub use ferrite_modpack_import::{FillReport, ImportEvent, ImportPlan, PackRecord};
+pub use ferrite_pack::{InstalledPack, PackKind, PackManifest};
+pub use ferrite_pack_options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};
+pub use ferrite_packs::{
+    AddRequest as PackAddRequest, LocalAdd, LocalPack, PackManager, PackPlan, PackUpdate,
+    PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck,
+};
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore};
 pub use ferrite_sandbox::SandboxLevel;
 pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
@@ -100,6 +107,7 @@ pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
     PackFormat, PackInfo, PackLoader, PackSide, PackSource,
 };
+pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use versions::VersionCheck;
 
 pub const LAUNCHER_NAME: &str = "ferrite";
@@ -316,6 +324,10 @@ pub enum LauncherError {
     Sandbox(#[from] SandboxError),
     #[error(transparent)]
     Mods(#[from] ModsError),
+    #[error(transparent)]
+    Packs(#[from] PacksError),
+    #[error("game settings")]
+    PackOptions(#[from] PackOptionsError),
     #[error("profile {0:?} has no mod loader; set one (Fabric or NeoForge) to add mods")]
     NoModLoader(String),
     #[error(
@@ -1174,6 +1186,82 @@ mod tests {
             .to_string();
         assert!(err.contains("no API key"), "{err}");
         assert!(net.requests().iter().all(|r| !r.url.contains("curseforge")));
+    }
+
+    #[test]
+    fn packs_and_shader_settings_of_a_profile() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        let mut profile = Profile::new("p", "P", "1.21.1");
+        let game = profile.game_dir_path(launcher.layout());
+
+        // Packs work without a mod loader; shaders need one.
+        let packs = launcher.packs(&profile).unwrap();
+        assert_eq!(packs.game_version(), "1.21.1");
+        assert_eq!(packs.dir(PackKind::Shader), game.join("shaderpacks"));
+        let support = launcher.shader_support(&profile).unwrap();
+        assert_eq!(support.loader, None);
+        assert!(matches!(
+            launcher.plan_shader_mod(&profile),
+            Err(LauncherError::NoModLoader(_))
+        ));
+
+        profile.loader = Some(LoaderSetting {
+            kind: ModLoader::Fabric,
+            version: None,
+        });
+        assert_eq!(launcher.shader_support(&profile).unwrap().shader_mod, None);
+        let mods = game.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(mods.join("iris.jar")).unwrap());
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"{"schemaVersion":1,"id":"iris","version":"1.8.12"}"#)
+            .unwrap();
+        zip.finish().unwrap();
+        let support = launcher.shader_support(&profile).unwrap();
+        assert_eq!(support.shader_mod, Some(ShaderMod::Iris));
+
+        assert!(
+            launcher
+                .enable_pack(&profile, PackKind::Shader, "S.zip")
+                .unwrap()
+        );
+        let sel = launcher.shader_selection(&profile).unwrap();
+        assert_eq!(sel.pack.as_deref(), Some("S.zip"));
+        assert!(sel.enabled);
+        assert!(
+            launcher
+                .disable_pack(&profile, PackKind::Shader, None)
+                .unwrap()
+        );
+        assert!(!launcher.shader_selection(&profile).unwrap().enabled);
+
+        launcher
+            .enable_pack(&profile, PackKind::ResourcePack, "A.zip")
+            .unwrap();
+        launcher
+            .enable_pack(&profile, PackKind::ResourcePack, "B.zip")
+            .unwrap();
+        assert_eq!(
+            launcher.enabled_resource_packs(&profile).unwrap(),
+            ["B.zip", "A.zip"]
+        );
+        launcher
+            .forget_pack(&profile, PackKind::ResourcePack, "B.zip")
+            .unwrap();
+        assert_eq!(
+            launcher.enabled_resource_packs(&profile).unwrap(),
+            ["A.zip"]
+        );
+        assert!(!pack_exists(&game, PackKind::ResourcePack, "A.zip"));
+        assert!(!pack_exists(
+            &game,
+            PackKind::ResourcePack,
+            "../options.txt"
+        ));
     }
 
     #[test]
