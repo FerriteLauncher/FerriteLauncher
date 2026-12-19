@@ -685,7 +685,7 @@ Everything lives in `assets/icons/`:
 | `ferrite-macos.svg` | Variant on Apple's icon grid (824 px tile on a 1024 px canvas) |
 | `png/ferrite-<size>.png` | 16, 24, 32, 48, 64, 128, 256, 512 and 1024 px |
 | `ferrite.ico` | Windows icon with 16, 24, 32, 48, 64, 128 and 256 px images |
-| `ferrite.icns` | macOS icon (64 to 1024 px images) |
+| `ferrite.icns` | macOS icon (32 to 1024 px images) |
 | `macos/ferrite.iconset/` | Every macOS size, with drop shadow, for `iconutil` |
 | `linux/hicolor/` | freedesktop icon theme layout, 16 to 512 px plus `scalable/apps/ferrite.svg` |
 
@@ -697,7 +697,7 @@ python3 -m pip install cairosvg pillow
 python3 assets/icons/build.py
 ```
 
-`ferrite.icns` is written by Pillow, which leaves out the 16 and 32 px
+`ferrite.icns` is written by Pillow, which leaves out the 1x 16 and 32 px
 images; macOS scales the larger ones down. On a Mac, `iconutil -c icns
 assets/icons/macos/ferrite.iconset` builds an `.icns` with every size. On
 Linux, copy `linux/hicolor` into `~/.local/share/icons/` (or
