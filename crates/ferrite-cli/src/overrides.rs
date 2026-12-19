@@ -3,9 +3,7 @@
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use ferrite_launcher::{
-    DependencyOverride, Launcher, OverrideChange, OverrideMode, Profile, overrides_file_for,
-};
+use ferrite_launcher::{DependencyOverride, Launcher, Profile, overrides_file_for};
 
 #[derive(Subcommand)]
 pub enum OverrideAction {
@@ -17,8 +15,8 @@ pub enum OverrideAction {
     /// Make the loader ignore what a mod declares about another mod
     /// (a requirement, a version range, an incompatibility). Written to
     /// the loader's own override file before each launch; the mod's jar
-    /// is not changed. Adding a pair that is already there changes its
-    /// mode.
+    /// is not changed. On NeoForge the load order the mod declared on
+    /// the other mod is kept.
     Add {
         /// `<mod>:<dependency>`, for example `create:flywheel` or
         /// `sodium:minecraft`.
@@ -26,11 +24,6 @@ pub enum OverrideAction {
         overrides: Vec<String>,
         #[arg(long)]
         profile: Option<String>,
-        /// `remove` drops the relation, load order included;
-        /// `any-version` keeps the requirement and load order but accepts
-        /// any version (and drops incompatibilities).
-        #[arg(long, default_value = "remove", value_parser = parse_mode)]
-        mode: OverrideMode,
     },
     /// Remove dependency overrides; the launcher takes them out of the
     /// loader's file at the next launch.
@@ -41,11 +34,6 @@ pub enum OverrideAction {
         #[arg(long)]
         profile: Option<String>,
     },
-}
-
-fn parse_mode(s: &str) -> Result<OverrideMode, String> {
-    s.parse()
-        .map_err(|e: ferrite_launcher::OverrideError| e.to_string())
 }
 
 fn profile(launcher: &Launcher, key: Option<&str>) -> Result<Profile> {
@@ -78,7 +66,10 @@ pub fn run(launcher: &Launcher, action: OverrideAction) -> Result<()> {
                 return Ok(());
             }
             for o in &p.dependency_overrides {
-                println!("{:<40} {}: {}", o.pair(), o.mode, o.mode.description());
+                println!(
+                    "{o}  ({} ignores what it declares about {})",
+                    o.mod_id, o.dependency
+                );
             }
             eprintln!(
                 "{} override(s), {}.",
@@ -89,15 +80,13 @@ pub fn run(launcher: &Launcher, action: OverrideAction) -> Result<()> {
         OverrideAction::Add {
             overrides,
             profile: key,
-            mode,
         } => {
             let mut p = profile(launcher, key.as_deref())?;
-            for mut o in parse(&overrides)? {
-                o.mode = mode;
-                match p.add_override(o.clone())? {
-                    OverrideChange::Added => println!("Added {o}"),
-                    OverrideChange::Changed => println!("Changed {o}"),
-                    OverrideChange::Unchanged => println!("{o} is already there"),
+            for o in parse(&overrides)? {
+                if p.add_override(o.clone())? {
+                    println!("Added {o}");
+                } else {
+                    println!("{o} is already there");
                 }
             }
             launcher.profiles().save(&p)?;
@@ -115,9 +104,9 @@ pub fn run(launcher: &Launcher, action: OverrideAction) -> Result<()> {
             let mut p = profile(launcher, key.as_deref())?;
             for o in parse(&overrides)? {
                 if p.remove_override(&o) {
-                    println!("Removed {}", o.pair());
+                    println!("Removed {o}");
                 } else {
-                    println!("{} was not there", o.pair());
+                    println!("{o} was not there");
                 }
             }
             launcher.profiles().save(&p)?;

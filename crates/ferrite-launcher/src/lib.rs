@@ -66,8 +66,8 @@ pub use ferrite_mods::{
     Update,
 };
 pub use ferrite_profile::{
-    DependencyOverride, GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, OverrideChange,
-    OverrideError, OverrideMode, Overrides, Profile, ProfileEdit, ProfileError, Resolution,
+    DependencyOverride, GameDir, JavaSetting, LoaderSetting, ModCheck, ModLoader, OverrideError,
+    Overrides, Profile, ProfileEdit, ProfileError, Resolution,
 };
 
 mod mod_check;

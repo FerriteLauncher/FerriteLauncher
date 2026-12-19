@@ -7,7 +7,7 @@
 //! - NeoForge: `dependencyOverrides` in `config/fml.toml` (see
 //!   [`neoforge`]).
 //!
-//! [`plan()`] turns the overrides (and, for "any version", what the mods
+//! [`plan()`] turns the overrides (and, for NeoForge, what the mods
 //! declare) into entries for the launching loader's file.
 //!
 //! The jars in `mods` are never changed. What the launcher wrote is
