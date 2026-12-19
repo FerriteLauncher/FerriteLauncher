@@ -123,7 +123,7 @@ pub fn missing_features(abi: u32, network: bool, abstract_sockets: bool) -> Vec<
             "; name lookups through such services still work offline"
         };
         notes.push(format!(
-            "the game can connect to UNIX sockets by path, such as the D-Bus session bus or an SSH agent (needs Landlock ABI 9, Linux 7.1){tail}"
+            "the game can connect to UNIX sockets by path, such as the D-Bus session bus (and through it the keychain with your account tokens) or an SSH agent (needs Landlock ABI 9, Linux 7.1){tail}"
         ));
     }
     notes
