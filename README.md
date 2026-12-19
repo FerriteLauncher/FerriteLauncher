@@ -16,7 +16,7 @@ the same crates.
 | 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS, Windows) |
 | 1e | Mods: search Modrinth and CurseForge, add, update and remove mods of a profile | Done, unverified against the real services |
 | 1f | Mods check: every jar's required mods, versions and incompatibilities, on demand and before each launch | Done |
-| 1g | Dependency overrides: make the loader ignore what a mod declares about another mod, without changing its jar | Done, unverified with the real loaders |
+| 1g | Dependency overrides: make the loader ignore what a mod declares about another mod, without changing its jar | Done; real loaders read the files, games not started with them |
 | 2 | gpui desktop UI on top of `ferrite-launcher` | Not started |
 
 ## Crate layout
@@ -884,9 +884,21 @@ What was verified:
   `FMLConfig` and `ModSorter` (read from the 1.0.1, 2.0.17, 3.0.45, 4.0.45
   and 13.0.2 jars: only 4 and later have `dependencyOverrides`).
 
-Not verified: a real Fabric Loader or NeoForge reading the written files
-and starting a game with them. The fake loaders in the end-to-end test
-ignore the files.
+- The real loaders' own readers, run on files the launcher wrote
+  (December 2026). Fabric Loader 0.16.14's `DependencyOverrides` with its
+  metadata parser: a mod with `depends` on `fabricloader >=99`,
+  `missing_lib` and `minecraft 1.21.1` and `breaks` on `missing_lib`, with
+  overrides for `fabricloader` and `missing_lib`, keeps only the
+  `minecraft` requirement. FancyModLoader 4.0.45's `FMLConfig` (NeoForge
+  for 1.21.1) reads both overrides as removals from an `fml.toml` that
+  also had settings of the user, rewrites the file as it does on every
+  start, and the launcher then edits that rewritten file and removes its
+  entries again, which FancyModLoader reads as no overrides.
+
+Not verified: a game started with overrides by a real Fabric Loader or
+NeoForge (the loading step that uses them, `ModSorter` on NeoForge, was
+read but not run). The fake loaders in the end-to-end test ignore the
+files.
 
 Functional limits:
 
