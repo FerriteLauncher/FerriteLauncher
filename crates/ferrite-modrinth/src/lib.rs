@@ -10,7 +10,9 @@ use ferrite_mod::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, Target,
 };
-use ferrite_net::{Client, Request};
+use std::collections::BTreeMap;
+
+use ferrite_net::{Body, Client, Request};
 use ferrite_url::UrlBuilder;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -45,9 +47,23 @@ impl Modrinth {
     }
 
     fn get<T: DeserializeOwned>(&self, url: String, what: &str) -> Result<T, ProviderError> {
+        self.send(Request::get(url), what)
+    }
+
+    fn post<T: DeserializeOwned>(
+        &self,
+        url: String,
+        body: &serde_json::Value,
+        what: &str,
+    ) -> Result<T, ProviderError> {
+        let body = serde_json::to_vec(body).expect("JSON serializes");
+        self.send(Request::post(url, Body::Json(body)), what)
+    }
+
+    fn send<T: DeserializeOwned>(&self, request: Request, what: &str) -> Result<T, ProviderError> {
         let response = self
             .client
-            .send_json(Request::get(&url).header("Accept", "application/json"))
+            .send_json(request.header("Accept", "application/json"))
             .map_err(|e| ProviderError::Request {
                 what: what.to_owned(),
                 message: e.to_string(),
@@ -137,6 +153,101 @@ impl Modrinth {
     }
 }
 
+/// Most ids or hashes sent in one request.
+const BATCH: usize = 100;
+
+/// Modpacks and lookups by file hash, used to import modpacks.
+impl Modrinth {
+    fn raw_project(&self, id_or_slug: &str) -> Result<RawProject, ProviderError> {
+        let url = self.url(&["project", id_or_slug]).build();
+        self.get(url, &format!("Modrinth project {id_or_slug:?}"))
+    }
+
+    /// A modpack project by id or slug.
+    pub fn modpack(&self, id_or_slug: &str) -> Result<Project, ProviderError> {
+        let raw = self.raw_project(id_or_slug)?;
+        if raw.project_type.as_deref().is_some_and(|t| t != "modpack") {
+            return Err(ProviderError::NotFound(format!(
+                "Modrinth modpack {id_or_slug:?} (it is a {})",
+                raw.project_type.unwrap_or_default()
+            )));
+        }
+        Ok(project_from(raw, "modpack"))
+    }
+
+    /// Every version of a modpack (by project id), in any order. The
+    /// file of each is its `.mrpack`.
+    pub fn modpack_versions(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError> {
+        let url = self.url(&["project", project_id, "version"]).build();
+        let raw: Vec<RawVersion> = self.get(url, &format!("Modrinth versions of {project_id}"))?;
+        raw.into_iter().map(|v| self.convert(v)).collect()
+    }
+
+    /// The versions that published files with these SHA-1 hashes, by
+    /// hash. Hashes Modrinth does not know are left out. The version's
+    /// `file` is the one with the hash.
+    pub fn versions_by_sha1(
+        &self,
+        hashes: &[String],
+    ) -> Result<BTreeMap<String, ModVersion>, ProviderError> {
+        let mut out = BTreeMap::new();
+        for chunk in hashes.chunks(BATCH) {
+            let url = self.url(&["version_files"]).build();
+            let body = serde_json::json!({"hashes": chunk, "algorithm": "sha1"});
+            let raw: BTreeMap<String, RawVersion> =
+                self.post(url, &body, "Modrinth versions by file hash")?;
+            for (hash, mut version) in raw {
+                let hash = hash.to_ascii_lowercase();
+                // Make the file with this hash the one the version names.
+                for f in &mut version.files {
+                    f.primary = f
+                        .hashes
+                        .sha1
+                        .as_deref()
+                        .is_some_and(|h| h.eq_ignore_ascii_case(&hash));
+                }
+                out.insert(hash, self.convert(version)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Projects by id; ids Modrinth does not know are left out.
+    pub fn projects(&self, ids: &[String]) -> Result<Vec<Project>, ProviderError> {
+        let mut out = Vec::new();
+        for chunk in ids.chunks(BATCH) {
+            let list: Vec<&str> = chunk.iter().map(String::as_str).collect();
+            let url = self
+                .url(&["projects"])
+                .query("ids", json_list(&list))
+                .build();
+            let raw: Vec<RawProject> = self.get(url, "Modrinth projects")?;
+            out.extend(raw.into_iter().map(|p| {
+                let kind = p.project_type.clone().unwrap_or_else(|| "mod".into());
+                project_from(p, &kind)
+            }));
+        }
+        Ok(out)
+    }
+}
+
+fn project_from(raw: RawProject, kind: &str) -> Project {
+    Project {
+        source: ModSource::Modrinth,
+        page_url: Some(format!(
+            "{SITE_URL}/{}/{}",
+            ferrite_url::encode_component(kind),
+            ferrite_url::encode_component(&raw.slug)
+        )),
+        id: raw.id,
+        slug: Some(raw.slug),
+        title: raw.title,
+        summary: raw.description,
+        author: None,
+        downloads: raw.downloads,
+    }
+}
+
 /// The `description` or `error` field of an error body, if any.
 fn error_detail(value: &serde_json::Value) -> String {
     match value {
@@ -200,24 +311,14 @@ impl ModProvider for Modrinth {
     }
 
     fn project(&self, id_or_slug: &str) -> Result<Project, ProviderError> {
-        let url = self.url(&["project", id_or_slug]).build();
-        let raw: RawProject = self.get(url, &format!("Modrinth project {id_or_slug:?}"))?;
+        let raw = self.raw_project(id_or_slug)?;
         if raw.project_type.as_deref().is_some_and(|t| t != "mod") {
             return Err(ProviderError::NotFound(format!(
                 "Modrinth mod {id_or_slug:?} (it is a {})",
                 raw.project_type.unwrap_or_default()
             )));
         }
-        Ok(Project {
-            source: ModSource::Modrinth,
-            page_url: Some(page_url(&raw.slug)),
-            id: raw.id,
-            slug: Some(raw.slug),
-            title: raw.title,
-            summary: raw.description,
-            author: None,
-            downloads: raw.downloads,
-        })
+        Ok(project_from(raw, "mod"))
     }
 
     fn versions(
@@ -270,7 +371,7 @@ struct RawHit {
     downloads: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct RawProject {
     id: String,
     slug: String,
@@ -534,5 +635,85 @@ mod tests {
             Err(ProviderError::BadResponse { .. })
         ));
         assert_eq!(m.version("OTHER", "v9").unwrap().channel, Channel::Release);
+    }
+
+    #[test]
+    fn modpacks_and_their_versions() {
+        let (t, m) = provider();
+        t.route(
+            &format!("{API}/project/fo"),
+            200,
+            json!({"id": "P8", "slug": "fo", "title": "Fab Opt", "project_type": "modpack"})
+                .to_string(),
+        );
+        t.route(
+            &format!("{API}/project/sodium"),
+            200,
+            json!({"id": "P1", "slug": "sodium", "title": "Sodium", "project_type": "mod"})
+                .to_string(),
+        );
+        let mut v = version_json("pv", "P8", "release", "2024-01-01T00:00:00Z", json!([]));
+        v["files"][1]["filename"] = json!("Fab Opt 1.0.mrpack");
+        t.route(
+            &format!("{API}/project/P8/version"),
+            200,
+            json!([v]).to_string(),
+        );
+        let pack = m.modpack("fo").unwrap();
+        assert_eq!(pack.id, "P8");
+        assert_eq!(
+            pack.page_url.as_deref(),
+            Some("https://modrinth.com/modpack/fo")
+        );
+        assert!(matches!(
+            m.modpack("sodium"),
+            Err(ProviderError::NotFound(_))
+        ));
+        let versions = m.modpack_versions("P8").unwrap();
+        assert_eq!(versions[0].file.file_name, "Fab Opt 1.0.mrpack");
+    }
+
+    #[test]
+    fn looks_up_versions_by_hash_and_projects_by_id() {
+        let (t, m) = provider();
+        t.route(
+            &format!("{API}/version_files"),
+            200,
+            json!({"AA": version_json("v1", "P1", "release", "d", json!([]))}).to_string(),
+        );
+        let found = m
+            .versions_by_sha1(&["aa".to_owned(), "bb".to_owned()])
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        let v = &found["aa"];
+        assert_eq!(v.project_id, "P1");
+        assert_eq!(
+            v.file.file_name, "v1-sources.jar",
+            "the file with the hash is the version's file"
+        );
+        let req = &t.requests()[0];
+        assert_eq!(req.method, ferrite_net::Method::Post);
+        let Body::Json(body) = &req.body else {
+            panic!("JSON body expected")
+        };
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(body, json!({"hashes": ["aa", "bb"], "algorithm": "sha1"}));
+
+        let url = format!(
+            "{API}/projects?ids={}",
+            ferrite_url::encode_component(r#"["P1"]"#)
+        );
+        t.route(
+            &url,
+            200,
+            json!([{"id": "P1", "slug": "sodium", "title": "Sodium", "project_type": "mod"}])
+                .to_string(),
+        );
+        let projects = m.projects(&["P1".to_owned()]).unwrap();
+        assert_eq!(projects[0].title, "Sodium");
+        assert_eq!(
+            projects[0].page_url.as_deref(),
+            Some("https://modrinth.com/mod/sodium")
+        );
     }
 }
