@@ -605,6 +605,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-library-override"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-loader-installer"
 version = "0.1.0"
 dependencies = [
