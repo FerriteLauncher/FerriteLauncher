@@ -56,8 +56,9 @@ pub use ferrite_loader_overrides::{
 };
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
 pub use ferrite_mod_check::{
-    CheckedJar, CheckedMod, Dropped, Environment as ModEnvironment, Found, Issue as ModIssue,
-    OverrideUse, Problem as ModProblem, Report as ModCheckReport, Severity,
+    CheckedJar, CheckedMod, Dropped, Effect as OverrideEffect, Environment as ModEnvironment,
+    Found, Issue as ModIssue, OverrideUse, Problem as ModProblem, Report as ModCheckReport,
+    Severity,
 };
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,

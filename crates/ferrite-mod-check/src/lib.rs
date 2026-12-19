@@ -24,14 +24,15 @@
 //!
 //! Dependency overrides (see `ferrite-dep-override`) are applied the way
 //! the loaders apply them: a relation a mod declares on an overridden id
-//! is not checked, and the report says which overrides took effect.
+//! is not checked, or (for "any version" on Fabric) checked only for the
+//! mod being present, and the report says which overrides took effect.
 //!
 //! This crate does no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ferrite_dep_override::{DependencyOverride, Overrides};
+use ferrite_dep_override::{DependencyOverride, OverrideMode, Overrides};
 use ferrite_mod_scan::{
     IndexedJar, ModIndex, ModLoader, Relation, RelationKind, ScanError, VersionRange, builtin_ids,
 };
@@ -344,13 +345,27 @@ pub struct CheckedJar {
     pub mods: Vec<CheckedMod>,
 }
 
-/// A relation that was not checked because of an override.
+/// What an override did to one relation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    /// Not checked at all.
+    Dropped,
+    /// Checked for the mod being present, at any version (Fabric).
+    AnyVersion,
+    /// Not checked; only the load order is kept (NeoForge, which cannot
+    /// keep a requirement while ignoring its range).
+    OrderOnly,
+}
+
+/// A relation that an override changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Dropped {
     pub file: String,
     #[serde(serialize_with = "relation_name")]
     pub relation: RelationKind,
     pub range: String,
+    pub effect: Effect,
 }
 
 /// What one dependency override did.
@@ -358,7 +373,7 @@ pub struct Dropped {
 pub struct OverrideUse {
     #[serde(rename = "override")]
     pub what: DependencyOverride,
-    /// The relations it dropped, in file order.
+    /// The relations it changed, in file order.
     pub dropped: Vec<Dropped>,
     /// Whether the mod it is for is installed (and loaded).
     pub mod_installed: bool,
@@ -386,6 +401,13 @@ impl OverrideUse {
             return Some(format!(
                 "{} declares nothing about {}, so the override {o} does nothing",
                 o.mod_id, o.dependency
+            ));
+        }
+        if self.dropped.iter().any(|d| d.effect == Effect::OrderOnly) {
+            return Some(format!(
+                "NeoForge cannot keep the requirement while accepting any version, so with \
+                 {o} {} is no longer required; only its load order is kept",
+                o.dependency
             ));
         }
         if !self.dependency_installed && loader == ModLoader::NeoForge {
@@ -1009,15 +1031,31 @@ pub fn check_with(
             if !checker.loads(j, &r.by) {
                 continue;
             }
-            if let Some(o) = overrides
-                .iter()
-                .find(|o| o.mod_id == r.by && o.dependency == r.id)
-            {
+            if let Some(o) = overrides.get(&r.by, &r.id) {
+                let positive = matches!(
+                    r.kind,
+                    RelationKind::Required | RelationKind::Recommended | RelationKind::Optional
+                );
+                let effect = match (o.mode, positive, env.loader) {
+                    (OverrideMode::AnyVersion, true, ModLoader::Fabric) => Effect::AnyVersion,
+                    (OverrideMode::AnyVersion, true, ModLoader::NeoForge) => Effect::OrderOnly,
+                    _ => Effect::Dropped,
+                };
                 dropped.entry(o).or_default().push(Dropped {
                     file: j.file.clone(),
                     relation: r.kind,
                     range: r.range.to_string(),
+                    effect,
                 });
+                if effect == Effect::AnyVersion {
+                    let any = Relation {
+                        range: VersionRange::Any,
+                        ..r.clone()
+                    };
+                    if let Some(p) = checker.relation(&j.file, &any) {
+                        problems.push(p);
+                    }
+                }
                 continue;
             }
             if let Some(p) = checker.relation(&j.file, r) {

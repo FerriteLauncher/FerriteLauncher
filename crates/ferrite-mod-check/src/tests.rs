@@ -569,3 +569,68 @@ fn overrides_drop_relations_like_the_loader() {
     );
     assert_eq!(report.overrides[3].note(ModLoader::Fabric), None);
 }
+
+#[test]
+fn any_version_keeps_requirements_on_fabric() {
+    let any = |m: &str, d: &str| {
+        DependencyOverride::with_mode(m, d, ferrite_dep_override::OverrideMode::AnyVersion).unwrap()
+    };
+    let mut index = ModIndex::default();
+    index.insert(
+        "strict.jar",
+        jar(
+            vec![entry("strict", "1.0")],
+            vec![
+                rel(RelationKind::Required, "strict", "lib", fabric(">=2.0")),
+                rel(RelationKind::Required, "strict", "gone", fabric(">=2.0")),
+                rel(RelationKind::Breaks, "strict", "other", fabric("*")),
+            ],
+        ),
+    );
+    index.insert("lib.jar", jar(vec![entry("lib", "1.0")], vec![]));
+    index.insert("other.jar", jar(vec![entry("other", "1.0")], vec![]));
+    let overrides = Overrides::new([
+        any("strict", "lib"),
+        any("strict", "gone"),
+        any("strict", "other"),
+    ]);
+
+    let report = check_with(&index, &[], &fabric_env(), &overrides);
+    // The old range is gone, but a missing mod is still required.
+    assert_eq!(kinds(&report), [("strict.jar", Severity::Error, "missing")]);
+    let effects: Vec<_> = report
+        .overrides
+        .iter()
+        .map(|u| (u.what.dependency.as_str(), u.dropped[0].effect))
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            ("gone", Effect::AnyVersion),
+            ("lib", Effect::AnyVersion),
+            ("other", Effect::Dropped),
+        ]
+    );
+    assert!(
+        report
+            .overrides
+            .iter()
+            .all(|u| u.note(ModLoader::Fabric).is_none())
+    );
+
+    let mut neo = fabric_env();
+    neo.loader = ModLoader::NeoForge;
+    let report = check_with(&index, &[], &neo, &overrides);
+    assert!(
+        report.problems.iter().all(|p| p.file != "strict.jar"),
+        "{:?}",
+        kinds(&report)
+    );
+    assert_eq!(report.overrides[1].dropped[0].effect, Effect::OrderOnly);
+    assert!(
+        report.overrides[1]
+            .note(ModLoader::NeoForge)
+            .unwrap()
+            .contains("only its load order is kept")
+    );
+}

@@ -3,8 +3,8 @@
 
 use anyhow::{Result, bail};
 use ferrite_launcher::{
-    Launcher, LauncherError, ModCheck, ModCheckReport, ModEnvironment, ModLoader, Prepared,
-    Severity,
+    Launcher, LauncherError, ModCheck, ModCheckReport, ModEnvironment, ModLoader, OverrideEffect,
+    Prepared, Severity,
 };
 
 fn environment_line(env: &ModEnvironment) -> String {
@@ -89,10 +89,28 @@ pub fn print(report: &ModCheckReport, verbose: bool) {
         for u in &report.overrides {
             let mut files: Vec<&str> = u.dropped.iter().map(|d| d.file.as_str()).collect();
             files.dedup();
-            let what = match u.dropped.len() {
-                0 => "nothing to drop".to_owned(),
-                1 => format!("dropped 1 relation ({})", files.join(", ")),
-                n => format!("dropped {n} relations ({})", files.join(", ")),
+            let n = |k: usize| {
+                if k == 1 {
+                    "1 relation".to_owned()
+                } else {
+                    format!("{k} relations")
+                }
+            };
+            let mut parts = Vec::new();
+            for (effect, verb) in [
+                (OverrideEffect::Dropped, "dropped"),
+                (OverrideEffect::AnyVersion, "any version for"),
+                (OverrideEffect::OrderOnly, "load order only for"),
+            ] {
+                let k = u.dropped.iter().filter(|d| d.effect == effect).count();
+                if k > 0 {
+                    parts.push(format!("{verb} {}", n(k)));
+                }
+            }
+            let what = if parts.is_empty() {
+                "nothing to change".to_owned()
+            } else {
+                format!("{} ({})", parts.join(", "), files.join(", "))
             };
             println!("  {:<32} {what}", u.what.to_string());
             if let Some(note) = u.note(report.environment.loader) {

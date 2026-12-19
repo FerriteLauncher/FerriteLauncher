@@ -83,7 +83,8 @@ impl OverrideMode {
         match self {
             OverrideMode::Remove => "the relation is dropped, load order included",
             OverrideMode::AnyVersion => {
-                "still needed and loaded in the same order, any version accepted"
+                "kept with any version accepted, load order included (NeoForge keeps only the \
+                 load order)"
             }
         }
     }
