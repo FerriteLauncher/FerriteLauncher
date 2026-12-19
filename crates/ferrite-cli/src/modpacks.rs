@@ -1,0 +1,379 @@
+//! `ferrite modpack ...`: import Modrinth and CurseForge modpacks as new
+//! profiles, show what was imported, and put files that had to be
+//! downloaded by hand in place.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::Subcommand;
+use ferrite_download::CancelToken;
+use ferrite_launcher::{
+    BlockedFile, FillReport, ImportEvent, ImportPlan, Launcher, LauncherConfig, LeftOutReason,
+    PackFormat, PackRecord, PackSource, Profile,
+};
+
+use crate::progress;
+
+#[derive(Subcommand)]
+pub enum ModpackAction {
+    /// Import a modpack as a new profile: the pack's Minecraft version and
+    /// mod loader, its mods and its other files. The game itself is
+    /// installed at the first launch (or with `ferrite profile install`).
+    Import {
+        /// A `.mrpack` or CurseForge modpack zip, or `modrinth:<slug>` /
+        /// `curseforge:<slug>` (or project id) to download it.
+        pack: String,
+        /// Version to download: a Modrinth version id or version number,
+        /// or a CurseForge file id (default: the newest release).
+        #[arg(long)]
+        version: Option<String>,
+        /// Name of the new profile (default: the pack's name).
+        #[arg(long)]
+        name: Option<String>,
+        /// Leave out the files the pack marks as optional.
+        #[arg(long)]
+        no_optional: bool,
+        /// Look in this folder for files that have to be downloaded by
+        /// hand (repeatable), e.g. your Downloads folder.
+        #[arg(long = "from")]
+        from: Vec<PathBuf>,
+        /// Select the new profile.
+        #[arg(long)]
+        select: bool,
+        /// Import even when the pack's Minecraft or loader version could
+        /// not be found in the version lists.
+        #[arg(long)]
+        force: bool,
+        /// Only show what would be imported.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show the modpack imported into a profile, and the files that still
+    /// have to be downloaded by hand.
+    Status {
+        /// Profile (name or id); defaults to the selected one.
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Put files of the profile's modpack that had to be downloaded by
+    /// hand in place. Files are recognised by their checksum, so a
+    /// browser that renamed them does not matter.
+    Fill {
+        /// Profile (name or id); defaults to the selected one.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Folder with the downloaded files (repeatable; default: your
+        /// Downloads folder).
+        #[arg(long = "from")]
+        from: Vec<PathBuf>,
+    },
+}
+
+fn parse_source(pack: &str, version: Option<String>) -> Result<PackSource> {
+    let path = PathBuf::from(pack);
+    if path.is_file() {
+        if version.is_some() {
+            bail!("--version only applies to packs downloaded from Modrinth or CurseForge");
+        }
+        return Ok(PackSource::File(path));
+    }
+    match pack.split_once(':') {
+        Some(("modrinth", project)) if !project.is_empty() => Ok(PackSource::Modrinth {
+            project: project.to_owned(),
+            version,
+        }),
+        Some(("curseforge", project)) if !project.is_empty() => Ok(PackSource::CurseForge {
+            project: project.to_owned(),
+            file: version,
+        }),
+        _ => bail!(
+            "{pack:?} is not a file; to download a pack, write modrinth:<slug> or curseforge:<slug>"
+        ),
+    }
+}
+
+fn default_downloads() -> Vec<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    home.map(|h| PathBuf::from(h).join("Downloads"))
+        .filter(|d| d.is_dir())
+        .into_iter()
+        .collect()
+}
+
+pub fn run(cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
+    let launcher = Launcher::new(cfg);
+    let result = match action {
+        ModpackAction::Import {
+            pack,
+            version,
+            name,
+            no_optional,
+            from,
+            select,
+            force,
+            dry_run,
+        } => {
+            let source = parse_source(&pack, version)?;
+            import(
+                &launcher,
+                &source,
+                name.as_deref(),
+                no_optional,
+                &from,
+                select,
+                force,
+                dry_run,
+            )
+        }
+        ModpackAction::Status { profile } => status(&launcher, profile.as_deref()),
+        ModpackAction::Fill { profile, from } => {
+            let profile = resolve(&launcher, profile.as_deref())?;
+            let dirs = if from.is_empty() {
+                default_downloads()
+            } else {
+                from
+            };
+            if dirs.is_empty() {
+                bail!("no Downloads folder found; say where the files are with --from <folder>");
+            }
+            let report = launcher.fill_modpack(&profile, &dirs)?;
+            print_fill(&report, &profile);
+            Ok(())
+        }
+    };
+    result.map_err(crate::mods::hint)
+}
+
+fn resolve(launcher: &Launcher, profile: Option<&str>) -> Result<Profile> {
+    launcher
+        .profiles()
+        .resolve(profile)
+        .context("no profile given and none selected (use --profile)")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import(
+    launcher: &Launcher,
+    source: &PackSource,
+    name: Option<&str>,
+    no_optional: bool,
+    from: &[PathBuf],
+    select: bool,
+    force: bool,
+    dry_run: bool,
+) -> Result<()> {
+    let progress = progress::Printer::new();
+    let cancel = CancelToken::new();
+    if !matches!(source, PackSource::File(_)) {
+        eprintln!("Downloading the modpack...");
+    }
+    let mut pack = launcher.open_modpack(source, &cancel, &|p| progress.download("modpack", p))?;
+    progress.finish();
+    eprintln!("Reading {}...", pack.archive.info().title());
+    let plan = launcher.plan_modpack(&mut pack, no_optional)?;
+    print_plan(&plan);
+
+    let (candidate, _) = launcher.modpack_profile(&plan, name)?;
+    crate::profile::check_versions(launcher, &candidate, force)?;
+    if dry_run {
+        println!(
+            "Would create the profile {:?} ({} {}).",
+            candidate.name,
+            candidate.version,
+            candidate.loader_label()
+        );
+        return Ok(());
+    }
+
+    let (profile, record) =
+        launcher.import_modpack(&mut pack, &plan, name, &cancel, &|e| match e {
+            ImportEvent::Download(p) => progress.download("pack files", &p),
+            ImportEvent::Overrides { done, total } if done == total => {
+                progress.finish();
+                eprintln!("  copied {total} file(s) from the pack's overrides");
+            }
+            ImportEvent::Overrides { .. } => {}
+        })?;
+    progress.finish();
+    if select {
+        launcher.profiles().select(&profile.id)?;
+    }
+    println!(
+        "Imported {} as the profile {:?} (id {}): {} {}.",
+        plan.info.title(),
+        profile.name,
+        profile.id,
+        profile.version,
+        profile.loader_label()
+    );
+
+    let mut blocked = record.blocked.clone();
+    if !blocked.is_empty() {
+        let dirs = if from.is_empty() {
+            default_downloads()
+        } else {
+            from.to_vec()
+        };
+        if !dirs.is_empty() {
+            let report = launcher.fill_modpack(&profile, &dirs)?;
+            for (path, src) in &report.placed {
+                println!("Put {path} in place from {}", src.display());
+            }
+            blocked = report.missing;
+        }
+    }
+    if blocked.is_empty() {
+        println!("Start it with `ferrite profile launch {}`.", profile.id);
+    } else {
+        print_blocked(&blocked, &profile);
+    }
+    Ok(())
+}
+
+fn print_plan(plan: &ImportPlan) {
+    let info = &plan.info;
+    let loader = info
+        .loader
+        .as_ref()
+        .map_or("no mod loader".to_owned(), |l| l.to_string());
+    eprintln!(
+        "{} ({} modpack): Minecraft {}, {loader}",
+        info.title(),
+        info.format,
+        info.minecraft
+    );
+    if let Some(author) = &info.author {
+        eprintln!("  by {author}");
+    }
+    eprintln!(
+        "  {} file(s) to download ({:.1} MiB), {} file(s) in the overrides",
+        plan.files.len(),
+        plan.download_bytes() as f64 / 1048576.0,
+        plan.override_files
+    );
+    let optional: Vec<&str> = plan
+        .files
+        .iter()
+        .filter(|f| f.side == ferrite_launcher::PackSide::Optional)
+        .map(|f| f.path.as_str())
+        .collect();
+    if !optional.is_empty() {
+        eprintln!(
+            "  optional, installed (leave them out with --no-optional): {}",
+            optional.join(", ")
+        );
+    }
+    for l in &plan.left_out {
+        let why = match l.reason {
+            LeftOutReason::ServerOnly => "only for servers",
+            LeftOutReason::Optional => "optional, left out with --no-optional",
+            LeftOutReason::Disabled => "switched off by the pack's author",
+        };
+        eprintln!("  not installed: {} ({why})", l.what);
+    }
+    if !plan.blocked.is_empty() {
+        eprintln!(
+            "  {} file(s) may not be downloaded by other launchers and have to be downloaded by hand (listed at the end)",
+            plan.blocked.len()
+        );
+    }
+    if let Some(mb) = plan.recommended_ram_mb {
+        eprintln!("  the pack recommends {mb} MiB of memory; the profile is set to that");
+    }
+    for note in &plan.notes {
+        eprintln!("warning: {note}");
+    }
+}
+
+fn print_blocked(blocked: &[BlockedFile], profile: &Profile) {
+    println!();
+    println!(
+        "{} file(s) of the pack were NOT installed: their authors only allow downloads from CurseForge itself.",
+        blocked.len()
+    );
+    println!("Download each one from its page (keep the file name the site gives you):");
+    for b in blocked {
+        let title = b.title.as_deref().unwrap_or(b.file_name());
+        let page = b.page_url.as_deref().unwrap_or("(no page known)");
+        println!("  - {title}: {} -> {page}", b.file_name());
+    }
+    println!(
+        "Then run `ferrite modpack fill --profile {} --from <folder with the files>` \
+         (without --from, your Downloads folder is searched). The game may not start without them.",
+        profile.id
+    );
+}
+
+fn print_fill(report: &FillReport, profile: &Profile) {
+    for (path, src) in &report.placed {
+        println!("Put {path} in place from {}", src.display());
+    }
+    for (path, src) in &report.mismatched {
+        println!(
+            "warning: {} has the name of {path} but other contents; it was not used",
+            src.display()
+        );
+    }
+    if report.missing.is_empty() {
+        if report.placed.is_empty() {
+            println!("Nothing is missing.");
+        } else {
+            println!(
+                "All files are in place. Start it with `ferrite profile launch {}`.",
+                profile.id
+            );
+        }
+    } else {
+        print_blocked(&report.missing, profile);
+    }
+}
+
+fn status(launcher: &Launcher, profile: Option<&str>) -> Result<()> {
+    let profile = resolve(launcher, profile)?;
+    let Some(record) = launcher.modpack_record(&profile)? else {
+        println!("No modpack was imported into {}.", profile.name);
+        return Ok(());
+    };
+    print_record(&record, &profile);
+    Ok(())
+}
+
+fn print_record(r: &PackRecord, profile: &Profile) {
+    let source = match (r.format, &r.project_id) {
+        (PackFormat::Modrinth, Some(id)) => format!("Modrinth project {id}"),
+        (PackFormat::CurseForge, Some(id)) => format!("CurseForge project {id}"),
+        (format, None) => format!("a {format} pack file"),
+    };
+    println!(
+        "{}{} in {}",
+        r.name,
+        r.version
+            .as_deref()
+            .map(|v| format!(" {v}"))
+            .unwrap_or_default(),
+        profile.name
+    );
+    println!("  from      {source}");
+    println!(
+        "  for       Minecraft {}{}",
+        r.minecraft,
+        r.loader
+            .as_ref()
+            .map(|l| format!(
+                ", {} {}",
+                l.kind,
+                l.version.as_deref().unwrap_or("(newest)")
+            ))
+            .unwrap_or_default()
+    );
+    println!("  files     {}", r.files.len());
+    if !r.left_out.is_empty() {
+        let list: Vec<&str> = r.left_out.iter().map(|p| p.as_str()).collect();
+        println!("  left out  {}", list.join(", "));
+    }
+    if r.blocked.is_empty() {
+        println!("  missing   none");
+    } else {
+        print_blocked(&r.blocked, profile);
+    }
+}

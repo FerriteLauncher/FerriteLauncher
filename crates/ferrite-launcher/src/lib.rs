@@ -98,7 +98,7 @@ pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
-    PackFormat, PackInfo, PackLoader, PackSource,
+    PackFormat, PackInfo, PackLoader, PackSide, PackSource,
 };
 pub use versions::VersionCheck;
 

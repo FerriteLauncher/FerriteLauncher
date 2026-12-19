@@ -25,7 +25,7 @@ use crate::{Launcher, LauncherError};
 
 pub use ferrite_modpack_import::{
     BlockedFile, ImportError as ModpackError, LeftOut, LeftOutReason, PackFile, PackFormat,
-    PackInfo, PackLoader, RECORD_FILE as MODPACK_RECORD_FILE,
+    PackInfo, PackLoader, RECORD_FILE as MODPACK_RECORD_FILE, Side as PackSide,
 };
 
 /// Where a pack comes from.

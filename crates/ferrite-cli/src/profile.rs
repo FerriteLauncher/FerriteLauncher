@@ -520,7 +520,11 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
 
 /// Check the versions of a profile about to be saved. Fails (nothing is
 /// saved) when they cannot work, unless `force`.
-fn check_versions(launcher: &Launcher, p: &Profile, force: bool) -> Result<VersionCheck> {
+pub(crate) fn check_versions(
+    launcher: &Launcher,
+    p: &Profile,
+    force: bool,
+) -> Result<VersionCheck> {
     let check = launcher.check_versions(p);
     for w in &check.warnings {
         eprintln!("warning: {w}");

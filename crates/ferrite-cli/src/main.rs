@@ -4,6 +4,7 @@
 mod check;
 mod history;
 mod libraries;
+mod modpacks;
 mod mods;
 mod overrides;
 mod profile;
@@ -119,6 +120,11 @@ enum Command {
     Mod {
         #[command(subcommand)]
         action: mods::ModAction,
+    },
+    /// Import Modrinth (.mrpack) and CurseForge modpacks as new profiles.
+    Modpack {
+        #[command(subcommand)]
+        action: modpacks::ModpackAction,
     },
     /// List Java runtimes found on this machine.
     Java,
@@ -335,6 +341,7 @@ fn run() -> Result<()> {
             action.unwrap_or(profile::ProfileAction::List { json: false }),
         ),
         Command::Mod { action } => mods::run(cfg, action),
+        Command::Modpack { action } => modpacks::run(cfg, action),
         Command::Sandbox => {
             sandbox_report();
             Ok(())

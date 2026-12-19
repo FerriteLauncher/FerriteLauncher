@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use ferrite_download::CancelToken;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModManager,
-    ModSource, ModsError, Profile, ProviderError,
+    ModSource, ModpackError, ModsError, Profile, ProviderError,
 };
 
 use crate::progress;
@@ -227,7 +227,7 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
 }
 
 /// Add what to do about a missing CurseForge key.
-fn hint(e: anyhow::Error) -> anyhow::Error {
+pub(crate) fn hint(e: anyhow::Error) -> anyhow::Error {
     let not_configured = |m: &ModsError| {
         matches!(
             m,
@@ -240,6 +240,10 @@ fn hint(e: anyhow::Error) -> anyhow::Error {
     let missing_key = e.chain().any(|c| {
         c.downcast_ref::<ModsError>().is_some_and(not_configured)
             || matches!(c.downcast_ref::<LauncherError>(), Some(LauncherError::Mods(m)) if not_configured(m))
+            || matches!(
+                c.downcast_ref::<LauncherError>(),
+                Some(LauncherError::Modpack(ModpackError::Provider(ProviderError::NotConfigured { .. })))
+            )
     });
     if missing_key {
         e.context(
