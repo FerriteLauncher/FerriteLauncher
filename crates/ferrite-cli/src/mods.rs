@@ -663,14 +663,18 @@ fn import(
         );
     }
     for u in &plan.unknown {
-        eprintln!("warning: {u} is not on Modrinth or CurseForge and has no download; not added");
+        eprintln!(
+            "warning: {u} could not be found, and the list gives no address it may be \
+             downloaded from; not added"
+        );
     }
     for l in &plan.left_out {
         eprintln!("note: left out {l}");
     }
     if plan.not_mods > 0 {
         eprintln!(
-            "note: {} file(s) of the list are not mods (resource packs, shaders, settings);              import the file as a modpack to get them",
+            "note: {} file(s) of the list are not mods (resource packs, shaders, settings); \
+             import the file as a modpack to get them",
             plan.not_mods
         );
     }
