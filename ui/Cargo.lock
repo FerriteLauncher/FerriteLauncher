@@ -1754,6 +1754,7 @@ dependencies = [
  "ferrite-auth",
  "ferrite-download",
  "ferrite-install",
+ "ferrite-jar",
  "ferrite-launcher",
  "ferrite-loader-installer",
  "ferrite-loaders",
@@ -1762,6 +1763,7 @@ dependencies = [
  "ferrite-process",
  "ferrite-processors",
  "ferrite-profiles",
+ "ferrite-skin",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2337,6 +2339,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-skin"
+version = "0.1.0"
+dependencies = [
+ "ferrite-net",
+ "png",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "ferrite-ui"
 version = "0.1.0"
 dependencies = [
@@ -2351,6 +2364,7 @@ dependencies = [
  "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
+ "ferrite-skin",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

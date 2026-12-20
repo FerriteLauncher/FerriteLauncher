@@ -871,6 +871,62 @@ pub fn list_overrides(n: usize) -> String {
     format!("The list carries {n} file(s) of its own; they are not copied.")
 }
 
+// Skin and cape
+pub const SKIN_AND_CAPE: &str = "Skin and cape";
+pub const SKIN: &str = "Skin";
+pub const CAPE: &str = "Cape";
+pub const NO_CAPE: &str = "No cape";
+pub const ARMS: &str = "Arms";
+pub const ARMS_CLASSIC: &str = "Classic (4 px)";
+pub const ARMS_SLIM: &str = "Slim (3 px)";
+pub const SKIN_FILE_PLACEHOLDER: &str = "Skin file (PNG, 64 x 64 or 64 x 32)";
+pub const SKIN_FILE_HELP: &str = "Choose a skin file, type its path and press Enter, or drop it here. Nothing changes until you save.";
+pub const USE_DEFAULT_SKIN: &str = "Use the default skin";
+pub const OWN_SKIN: &str = "Your own skin";
+pub const SAVE_CHANGES: &str = "Save changes";
+pub const DISCARD: &str = "Discard";
+pub const SAVING: &str = "Saving…";
+pub const SKIN_SAVED: &str = "Skin and cape saved";
+pub const FRONT: &str = "Front";
+pub const BACK_SIDE: &str = "Back";
+pub const OUTER_LAYER: &str = "Outer layer";
+pub const DRAG_TO_TURN: &str = "Drag to turn";
+pub const NO_PREVIEW: &str = "No picture to show";
+pub const NO_CAPES_OWNED: &str = "This account owns no capes.";
+pub const CAPE_PICTURE_MISSING: &str = "?";
+pub const OFFLINE_LOOK_TITLE: &str = "Offline accounts keep the default skin";
+pub const OFFLINE_LOOK_TEXT: &str = "Minecraft keeps skins and capes for Microsoft accounts, so an offline player always looks like one of the game's default characters and wears no cape. Servers that use their own skin plugins may show something else.";
+pub const OFFLINE_NO_TEXTURE: &str =
+    "Install Minecraft 1.19.3 or newer to see this skin here; its picture comes from the game.";
+pub const SKIN_TEST_SERVICES: &str = "Minecraft services are replaced by another address (settings or FERRITE_SERVICES_URL), so changes go to that server.";
+pub const NEW_SKIN_FROM_FILE: &str = "New skin from a file";
+
+pub fn skin_of(name: &str) -> String {
+    format!("{SKIN_AND_CAPE} · {name}")
+}
+
+pub fn default_skin_named(name: &str) -> String {
+    format!("Default skin ({name})")
+}
+
+pub fn offline_default_skin(player: &str, skin: &str, slim: bool) -> String {
+    let arms = if slim { "slim arms" } else { "classic arms" };
+    format!("The game gives {player} the default skin {skin} ({arms}), picked from the name.")
+}
+
+pub fn not_saved(parts: &[&str]) -> String {
+    format!("Not saved yet: {}", parts.join(", "))
+}
+
+pub const CHANGE_NEW_SKIN: &str = "new skin";
+pub const CHANGE_DEFAULT_SKIN: &str = "default skin";
+pub const CHANGE_ARMS: &str = "arm width";
+pub const CHANGE_CAPE: &str = "cape";
+
+pub fn missing_pictures(list: &[String]) -> String {
+    format!("Could not fetch {}.", list.join("; "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

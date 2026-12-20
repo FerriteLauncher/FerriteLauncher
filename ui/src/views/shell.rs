@@ -16,6 +16,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::accounts::AccountsView;
+use super::appearance::AppearanceView;
 use super::jobs::JobsPanel;
 use super::profile::ProfileView;
 use super::settings::SettingsView;
@@ -33,6 +34,8 @@ pub enum Route {
     Profile(String),
     Settings,
     Accounts,
+    /// The skin and cape of the account with this id.
+    Appearance(String),
 }
 
 pub struct Shell {
@@ -40,6 +43,7 @@ pub struct Shell {
     profile_views: HashMap<String, Entity<ProfileView>>,
     settings_view: Option<Entity<SettingsView>>,
     accounts_view: Option<Entity<AccountsView>>,
+    appearance_view: Option<Entity<AppearanceView>>,
 }
 
 impl Shell {
@@ -88,6 +92,7 @@ impl Shell {
             profile_views: HashMap::new(),
             settings_view: None,
             accounts_view: None,
+            appearance_view: None,
         }
     }
 
@@ -95,6 +100,10 @@ impl Shell {
         if let Route::Profile(id) = &route {
             let profiles = AppState::get(cx).profiles.clone();
             profiles.update(cx, |m, cx| m.select(id, cx));
+        }
+        // The skin page reads the account again each time it opens.
+        if matches!(route, Route::Appearance(_)) {
+            self.appearance_view = None;
         }
         self.route = route;
         cx.notify();
@@ -110,7 +119,7 @@ impl Shell {
                 .as_deref()
                 .and_then(|id| model.get(id))
                 .or_else(|| model.profiles.first()),
-            Route::Settings | Route::Accounts => None,
+            Route::Settings | Route::Accounts | Route::Appearance(_) => None,
         }
     }
 
@@ -135,7 +144,7 @@ impl Shell {
         let model = state.profiles.read(cx);
         let current = self.current_profile(cx).map(|p| p.id.clone());
         let on_settings = self.route == Route::Settings;
-        let on_accounts = self.route == Route::Accounts;
+        let on_accounts = matches!(self.route, Route::Accounts | Route::Appearance(_));
 
         let mut list = v_flex()
             .id("profile-list")
@@ -348,6 +357,14 @@ impl Render for Shell {
                 let view = self
                     .accounts_view
                     .get_or_insert_with(|| cx.new(|cx| AccountsView::new(window, cx)))
+                    .clone();
+                view.into_any_element()
+            }
+            Route::Appearance(id) => {
+                let id = id.clone();
+                let view = self
+                    .appearance_view
+                    .get_or_insert_with(|| cx.new(|cx| AppearanceView::new(id, window, cx)))
                     .clone();
                 view.into_any_element()
             }

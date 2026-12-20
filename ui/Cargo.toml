@@ -28,6 +28,7 @@ ferrite-download = { path = "../crates/ferrite-download" }
 ferrite-paths = { path = "../crates/ferrite-paths" }
 ferrite-mod-scan = { path = "../crates/ferrite-mod-scan" }
 ferrite-net = { path = "../crates/ferrite-net" }
+ferrite-skin = { path = "../crates/ferrite-skin" }
 ferrite-process = { path = "../crates/ferrite-process" }
 serde_json = "1"
 # Pinned: gpui is pre-1.0 and its releases can break the API, so upgrades

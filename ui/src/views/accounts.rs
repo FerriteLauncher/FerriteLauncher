@@ -107,7 +107,7 @@ impl Render for AccountsView {
                 Account::Offline { .. } => s::OFFLINE,
                 Account::Microsoft { .. } => s::MICROSOFT,
             };
-            let (select_id, remove_id) = (id.clone(), id.clone());
+            let (select_id, remove_id, look_id) = (id.clone(), id.clone(), id.clone());
             list = list.child(
                 h_flex()
                     .gap_3()
@@ -150,6 +150,16 @@ impl Render for AccountsView {
                                 }),
                         )
                     })
+                    .child(
+                        Button::new(SharedString::from(format!("look-{id}")))
+                            .small()
+                            .ghost()
+                            .icon(Icon::new(IconName::Shirt))
+                            .label(s::SKIN_AND_CAPE)
+                            .on_click(move |_, _, cx| {
+                                AppState::navigate(Route::Appearance(look_id.clone()), cx)
+                            }),
+                    )
                     .child(
                         Button::new(SharedString::from(format!("remove-{id}")))
                             .small()
