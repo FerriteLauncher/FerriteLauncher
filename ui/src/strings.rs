@@ -320,7 +320,6 @@ pub const COL_NAME: &str = "Name";
 pub const COL_VERSION: &str = "Version";
 pub const COL_SOURCE: &str = "Source";
 pub const COL_REQUIRED_BY: &str = "Required by";
-pub const DEPENDENCY: &str = "Dependency";
 pub const FILE_MISSING: &str = "File missing";
 pub const MODS_LOCKED: &str =
     "The mods can be changed once the game and the profile's other jobs have finished.";

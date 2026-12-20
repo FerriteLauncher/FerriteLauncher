@@ -47,6 +47,12 @@ check() {
     fi
 }
 exists() { [ -f "$mods/$1" ] || { echo "FAILED: $mods/$1 missing" >&2; exit 1; }; }
+lacks() {
+    if grep -q -- "$1" <<<"$out"; then
+        echo "FAILED: expected output not to contain: $1" >&2
+        exit 1
+    fi
+}
 absent() { [ ! -e "$mods/$1" ] || { echo "FAILED: $mods/$1 should not exist" >&2; exit 1; }; }
 
 echo "== a profile without a loader has no mods"
@@ -65,7 +71,8 @@ check "Add Fab Lib 1.0 \[release\] fablib-1.0.jar (required by Fast Mod)"
 exists fastmod-1.0.jar
 exists fablib-1.0.jar
 run mod list
-check "Fab Lib .*(dependency)"
+check "Fab Lib .*(required by Fast Mod)"
+lacks "(dependency)"
 run mod update --check
 check "Update Fast Mod 1.0 -> 2.0"
 exists fastmod-1.0.jar

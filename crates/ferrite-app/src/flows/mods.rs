@@ -44,13 +44,6 @@ pub struct InstalledRow {
     pub file_missing: bool,
 }
 
-impl InstalledRow {
-    /// Installed only because another mod requires it.
-    pub fn is_dependency(&self) -> bool {
-        !self.installed.explicit
-    }
-}
-
 /// The mods folder of a profile as the front ends list it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledMods {
@@ -172,10 +165,10 @@ mod tests {
         let list = installed(&mods).unwrap();
         assert_eq!(list.untracked, ["handmade.jar"]);
         let app = &list.rows[0];
-        assert!(!app.is_dependency() && !app.file_missing && !app.other_target);
+        assert!(!app.file_missing && !app.other_target);
         assert!(app.required_by.is_empty());
         let lib = &list.rows[1];
-        assert!(lib.is_dependency() && lib.file_missing && lib.other_target);
+        assert!(lib.file_missing && lib.other_target);
         assert_eq!(lib.required_by, ["APP"]);
 
         assert!(matches!(

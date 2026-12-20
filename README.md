@@ -364,10 +364,14 @@ The launcher records what it installed in `<game dir>/ferrite-mods.json`
 asked for or pulled in as a dependency). `list` also shows jar files in
 `mods/` that it did not install; those are never changed or removed, and
 installing a mod whose file name is already taken by such a file fails.
-`remove` refuses to remove a mod that another installed mod requires
-(unless `--force`) and removes dependencies nothing needs any more (unless
-`--keep-deps`). `update` moves every mod to the newest version in its own
-channel, also after the profile's Minecraft version changed.
+`list` names, for each mod, the installed mods that require it; it does
+not mark mods that came in as dependencies, since many of them (Sodium,
+pulled in by Iris) are ones you use on their own. `remove` refuses to
+remove a mod that another installed mod requires (unless `--force`). It
+keeps the mods that only the removed one still needed and names them;
+`--with-unused` removes those too. `update` moves every mod to the
+newest version in its own channel, also after the profile's Minecraft
+version changed.
 
 `mod check` reads every jar in the profile's `mods` folder, also ones
 added by hand, and checks what each mod (and each mod bundled inside it)

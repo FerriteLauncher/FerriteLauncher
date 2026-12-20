@@ -565,9 +565,6 @@ impl ModsTab {
             .gap_1p5()
             .flex_wrap()
             .child(div().text_sm().font_medium().child(m.title.clone()));
-        if row.is_dependency() {
-            name = name.child(badge(s::DEPENDENCY.into(), theme.muted_foreground));
-        }
         if row.other_target {
             name = name.child(badge(s::picked_for(&m.target.to_string()), theme.warning));
         }

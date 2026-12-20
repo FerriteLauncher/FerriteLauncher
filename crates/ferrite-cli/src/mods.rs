@@ -446,8 +446,8 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
     for row in &list.rows {
         let m = &row.installed;
         let mut notes = Vec::new();
-        if row.is_dependency() {
-            notes.push("dependency".to_owned());
+        if !row.required_by.is_empty() {
+            notes.push(format!("required by {}", row.required_by.join(", ")));
         }
         if row.other_target {
             notes.push(format!("picked for {}; run `ferrite mod update`", m.target));
