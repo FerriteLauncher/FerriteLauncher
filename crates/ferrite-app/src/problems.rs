@@ -75,6 +75,11 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
         match e.downcast_ref::<AppearanceError>() {
             Some(AppearanceError::Launcher(l)) => return hint_of_one(l),
             Some(AppearanceError::Session(s)) => return hint_of_one(s),
+            Some(AppearanceError::SignInRefused(name)) => {
+                return Some(Hint::SignInAgain {
+                    account: Some(name.clone()),
+                });
+            }
             _ => {}
         }
     }

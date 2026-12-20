@@ -30,7 +30,7 @@ pub enum AppearanceError {
     Launcher(#[from] LauncherError),
     #[error(transparent)]
     Api(#[from] ApiError),
-    #[error("{what}: {source}")]
+    #[error("{what}")]
     Picture {
         what: String,
         #[source]
@@ -42,6 +42,9 @@ pub enum AppearanceError {
         #[source]
         source: std::io::Error,
     },
+    /// Minecraft services refused the stored access token.
+    #[error("Minecraft services did not accept the sign-in of {0}")]
+    SignInRefused(String),
     /// The skin step of a change worked, the cape step did not.
     #[error("the skin was changed, but the cape was not: {0}")]
     CapeAfterSkin(#[source] ApiError),
@@ -53,6 +56,9 @@ pub struct Look {
     pub profile: Profile,
     /// The picture of the skin in use, if it could be fetched.
     pub skin: Option<SkinTexture>,
+    /// The file of that picture as Minecraft services keep it, for
+    /// uploading it again with the other arm model.
+    pub skin_png: Option<Vec<u8>>,
     /// The arm model of the skin in use.
     pub model: SkinModel,
     /// The game's own skin is in use (no uploaded one), with its name.
@@ -212,7 +218,7 @@ fn signed_in(
 /// A refused token means the stored sign-in no longer works.
 fn sign_in_error(e: ApiError, account: &Account) -> AppearanceError {
     match e {
-        ApiError::Unauthorized => LauncherError::SignInAgain(account.name().to_owned()).into(),
+        ApiError::Unauthorized => AppearanceError::SignInRefused(account.name().to_owned()),
         e => e.into(),
     }
 }
@@ -220,12 +226,15 @@ fn sign_in_error(e: ApiError, account: &Account) -> AppearanceError {
 fn look(api: &ProfileApi, profile: Profile) -> Look {
     let mut missing = Vec::new();
     let active = profile.active_skin().cloned();
-    let skin = active.as_ref().and_then(|s| {
+    let fetched = active.as_ref().and_then(|s| {
         match api
             .texture(&s.url)
             .map_err(|e| e.to_string())
-            .and_then(|png| SkinTexture::from_png(&png).map_err(|e| e.to_string()))
-        {
+            .and_then(|png| {
+                SkinTexture::from_png(&png)
+                    .map(|t| (t, png))
+                    .map_err(|e| e.to_string())
+            }) {
             Ok(t) => Some(t),
             Err(e) => {
                 missing.push(format!("the skin picture: {e}"));
@@ -233,6 +242,10 @@ fn look(api: &ProfileApi, profile: Profile) -> Look {
             }
         }
     });
+    let (skin, skin_png) = match fetched {
+        Some((t, png)) => (Some(t), Some(png)),
+        None => (None, None),
+    };
     let capes = profile
         .capes
         .iter()
@@ -257,6 +270,7 @@ fn look(api: &ProfileApi, profile: Profile) -> Look {
             .and_then(|s| s.alias.as_deref())
             .map(title_case),
         skin,
+        skin_png,
         capes,
         missing,
         profile,
@@ -391,6 +405,7 @@ mod tests {
         assert_eq!(look.model, SkinModel::Slim);
         assert_eq!(look.default_name.as_deref(), Some("Alex"));
         assert!(look.skin.is_some());
+        assert_eq!(look.skin_png, Some(png(64, 64, [1, 2, 3, 255])));
         assert_eq!(look.active_cape(), Some("c1"));
         assert!(look.capes[0].1.is_some());
         assert!(look.capes[1].1.is_none());
@@ -460,10 +475,7 @@ mod tests {
         let (_d, t, launcher) = setup();
         t.route(&format!("{BASE}/minecraft/profile"), 401, b"".to_vec());
         let err = load(&launcher, "Alex").unwrap_err();
-        assert!(matches!(
-            err,
-            AppearanceError::Launcher(LauncherError::SignInAgain(ref n)) if n == "Alex"
-        ));
+        assert!(matches!(err, AppearanceError::SignInRefused(ref n) if n == "Alex"));
         assert_eq!(
             crate::Hint::of(&err),
             Some(crate::Hint::SignInAgain {
