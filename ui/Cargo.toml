@@ -12,6 +12,8 @@ publish = false
 # Its own workspace, so its Cargo.lock does not move the core crates'
 # dependencies (see the root Cargo.toml).
 [workspace]
+# Patched copies of dependencies are not members (see [patch] below).
+exclude = ["patches"]
 
 [[bin]]
 name = "ferrite-ui"
@@ -48,6 +50,15 @@ gpui_platform = "=0.3.0"
 # to appear. Dependencies are rebuilt rarely, so the slower build is rare.
 [profile.dev.package."*"]
 opt-level = 2
+
+# cosmic-text (gpui's text shaper on Linux) with one change: a font face's
+# weight axis is read once and kept. Released 0.19.0 opens every installed
+# font file again for each text style a window first draws, which made the
+# window appear about 75 ms later with 1,950 font faces, and more with
+# more fonts. See patches/cosmic-text/FERRITE-PATCH.md; drop this when
+# gpui moves to a cosmic-text that no longer does that.
+[patch.crates-io]
+cosmic-text = { path = "patches/cosmic-text" }
 
 # Embeds the icon into the Windows .exe (does nothing for other targets).
 [build-dependencies]
