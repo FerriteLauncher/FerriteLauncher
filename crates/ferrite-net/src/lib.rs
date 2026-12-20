@@ -37,6 +37,8 @@ pub enum NetError {
 pub enum Method {
     Get,
     Post,
+    Put,
+    Delete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,12 @@ pub enum Body {
     Json(Vec<u8>),
     /// `application/x-www-form-urlencoded` fields.
     Form(Vec<(String, String)>),
+    /// Bytes sent as they are with their own `Content-Type`, for example a
+    /// `multipart/form-data` body built by the caller.
+    Raw {
+        content_type: String,
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +80,24 @@ impl Request {
             url: url.into(),
             headers: Vec::new(),
             body,
+        }
+    }
+
+    pub fn put(url: impl Into<String>, body: Body) -> Self {
+        Self {
+            method: Method::Put,
+            url: url.into(),
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    pub fn delete(url: impl Into<String>) -> Self {
+        Self {
+            method: Method::Delete,
+            url: url.into(),
+            headers: Vec::new(),
+            body: Body::Empty,
         }
     }
 
@@ -224,15 +250,23 @@ impl Transport for UreqTransport {
             message: e.to_string(),
         };
         let result = match request.method {
-            Method::Get => {
-                let mut b = self.agent.get(&request.url);
+            Method::Get | Method::Delete => {
+                let mut b = if request.method == Method::Get {
+                    self.agent.get(&request.url)
+                } else {
+                    self.agent.delete(&request.url)
+                };
                 for (k, v) in &request.headers {
                     b = b.header(k, v);
                 }
                 b.call()
             }
-            Method::Post => {
-                let mut b = self.agent.post(&request.url);
+            Method::Post | Method::Put => {
+                let mut b = if request.method == Method::Post {
+                    self.agent.post(&request.url)
+                } else {
+                    self.agent.put(&request.url)
+                };
                 for (k, v) in &request.headers {
                     b = b.header(k, v);
                 }
@@ -242,6 +276,10 @@ impl Transport for UreqTransport {
                         .header("Content-Type", "application/json")
                         .send(&bytes[..]),
                     Body::Form(fields) => b.send_form(fields),
+                    Body::Raw {
+                        content_type,
+                        bytes,
+                    } => b.header("Content-Type", &content_type).send(&bytes[..]),
                 }
             }
         };
