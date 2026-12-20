@@ -8,6 +8,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use ferrite_app::flows::appearance::{
     self, AccountLook, CapeChange, Change, Look, OfflineLook, SkinChange,
 };
+use ferrite_app::flows::kept_look::{self, KeptLook, KeptSkin};
 use ferrite_launcher::{Launcher, LauncherConfig};
 use ferrite_skin::{CapeTexture, Scene, SkinModel};
 
@@ -31,6 +32,16 @@ pub enum SkinAction {
     },
     /// Go back to the game's default skin.
     Reset {
+        #[command(flatten)]
+        account: AccountArg,
+    },
+    /// Put the account's skin and cape as they are now back before every
+    /// launch, when something else changed them. Changes saved with
+    /// Ferrite later are kept instead. With --off, stop.
+    Keep {
+        /// Stop putting a skin and cape back.
+        #[arg(long)]
+        off: bool,
         #[command(flatten)]
         account: AccountArg,
     },
@@ -112,8 +123,23 @@ pub fn run_skin(cfg: LauncherConfig, action: SkinAction) -> Result<()> {
     match action {
         SkinAction::Show { account } => {
             let id = account_id(&launcher, &account)?;
-            print_look(&appearance::load(&launcher, &id)?);
+            let look = appearance::load(&launcher, &id)?;
+            print_look(&look);
+            if let AccountLook::Microsoft(_) = look {
+                print_kept(&launcher, &id)?;
+            }
             Ok(())
+        }
+        SkinAction::Keep { off, account } => {
+            let id = account_id(&launcher, &account)?;
+            if off {
+                kept_look::forget(&launcher, &id)?;
+                println!("Ferrite no longer puts a skin and cape back before launches.");
+                return Ok(());
+            }
+            let look = microsoft_look(&launcher, &id)?;
+            kept_look::keep(&launcher, &id, &KeptLook::from_look(&look, None)?)?;
+            print_kept(&launcher, &id)
         }
         SkinAction::Set {
             file,
@@ -144,6 +170,7 @@ pub fn run_skin(cfg: LauncherConfig, action: SkinAction) -> Result<()> {
             let look = appearance::apply(&launcher, &id, &change)?;
             println!("Skin changed.");
             print_look(&AccountLook::Microsoft(look));
+            print_kept_note(&launcher, &id);
             Ok(())
         }
         SkinAction::Reset { account } => {
@@ -155,6 +182,7 @@ pub fn run_skin(cfg: LauncherConfig, action: SkinAction) -> Result<()> {
             let look = appearance::apply(&launcher, &id, &change)?;
             println!("Skin reset to the default.");
             print_look(&AccountLook::Microsoft(look));
+            print_kept_note(&launcher, &id);
             Ok(())
         }
         SkinAction::Preview {
@@ -265,6 +293,7 @@ pub fn run_cape(cfg: LauncherConfig, action: CapeAction) -> Result<()> {
             let look = appearance::apply(&launcher, &id, &change)?;
             println!("Cape changed.");
             print_capes(&look);
+            print_kept_note(&launcher, &id);
             Ok(())
         }
         CapeAction::Hide { account } => {
@@ -276,6 +305,7 @@ pub fn run_cape(cfg: LauncherConfig, action: CapeAction) -> Result<()> {
             let look = appearance::apply(&launcher, &id, &change)?;
             println!("Cape hidden.");
             print_capes(&look);
+            print_kept_note(&launcher, &id);
             Ok(())
         }
     }
@@ -347,6 +377,32 @@ fn print_look(look: &AccountLook) {
                 );
             }
         }
+    }
+}
+
+/// Whether the account keeps a look, and which.
+fn print_kept(launcher: &Launcher, id: &str) -> Result<()> {
+    match kept_look::kept(launcher, id)? {
+        None => println!(
+            "Kept for every launch: no (`ferrite skin keep` puts this skin and cape back before every launch)"
+        ),
+        Some(kept) => {
+            let skin = match &kept.skin {
+                KeptSkin::Default => "the default skin".to_owned(),
+                KeptSkin::Own { model, .. } => format!("your own, {}", arms(*model)),
+            };
+            let cape = kept.cape.as_ref().map_or("none", |c| c.name.as_str());
+            println!("Kept for every launch: skin {skin}; cape {cape}");
+            println!("Ferrite puts these back before every launch if something else changed them.");
+        }
+    }
+    Ok(())
+}
+
+/// After a change: say that the kept look followed it.
+fn print_kept_note(launcher: &Launcher, id: &str) {
+    if let Ok(Some(_)) = kept_look::kept(launcher, id) {
+        println!("Ferrite keeps this for every launch.");
     }
 }
 
