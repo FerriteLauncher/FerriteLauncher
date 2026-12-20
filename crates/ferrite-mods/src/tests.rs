@@ -45,6 +45,7 @@ impl FakeProvider {
                 author: None,
                 downloads: 0,
                 page_url: Some(format!("https://site/{id}")),
+                icon_url: Some(format!("https://site/{id}/icon.png")),
             },
         );
     }
@@ -313,6 +314,11 @@ fn installs_with_required_dependencies() {
     let lib = manifest.get(ModSource::Modrinth, "LIB").unwrap();
     assert!(!lib.explicit);
     assert_eq!(lib.target, Target::new("1.21.1", ModLoader::Fabric));
+    assert_eq!(
+        lib.icon_url.as_deref(),
+        Some("https://site/LIB/icon.png"),
+        "the icon address is kept for the list"
+    );
 
     // Installing again changes nothing.
     let again = e
@@ -451,6 +457,15 @@ fn updates_replace_old_files() {
         manifest.get(ModSource::Modrinth, "A").unwrap().requires,
         ["LIB"]
     );
+    assert_eq!(
+        manifest
+            .get(ModSource::Modrinth, "A")
+            .unwrap()
+            .icon_url
+            .as_deref(),
+        Some("https://site/A/icon.png"),
+        "an update keeps the icon address"
+    );
 }
 
 #[test]
@@ -492,6 +507,7 @@ fn rejects_a_tampered_manifest() {
             author: None,
             downloads: 0,
             page_url: None,
+            icon_url: None,
         },
         &ModVersion {
             source: ModSource::Modrinth,

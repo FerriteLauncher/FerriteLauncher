@@ -415,6 +415,12 @@ fn project(raw: RawMod) -> Project {
         author: raw.authors.into_iter().next().map(|a| a.name),
         downloads: raw.download_count.max(0.0) as u64,
         page_url: raw.links.and_then(|l| l.website_url),
+        // The thumbnail is the small version of the logo, enough for a
+        // list; the full logo can be a large picture.
+        icon_url: raw
+            .logo
+            .and_then(|l| l.thumbnail_url.or(l.url))
+            .filter(|u| !u.trim().is_empty()),
     }
 }
 
@@ -593,6 +599,17 @@ struct RawMod {
     authors: Vec<RawAuthor>,
     #[serde(default)]
     links: Option<RawLinks>,
+    #[serde(default)]
+    logo: Option<RawLogo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawLogo {
+    #[serde(default)]
+    thumbnail_url: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -669,6 +686,8 @@ mod tests {
         json!({"id": id, "gameId": 432, "classId": 6, "name": format!("Mod {slug}"), "slug": slug,
             "summary": "s", "downloadCount": 1234.0, "authors": [{"id": 1, "name": "alice", "url": "u"}],
             "links": {"websiteUrl": format!("https://www.curseforge.com/minecraft/mc-mods/{slug}")},
+            "logo": {"id": 5, "url": format!("https://media/{slug}.png"),
+                "thumbnailUrl": format!("https://media/{slug}-thumb.png")},
             "allowModDistribution": true})
     }
 
@@ -714,6 +733,11 @@ mod tests {
         assert_eq!(page.hits[0].id, "10");
         assert_eq!(page.hits[0].downloads, 1234);
         assert_eq!(page.hits[0].author.as_deref(), Some("alice"));
+        assert_eq!(
+            page.hits[0].icon_url.as_deref(),
+            Some("https://media/jei-thumb.png"),
+            "the thumbnail, not the full logo"
+        );
         let req = &t.requests()[0];
         assert!(req.headers.contains(&("x-api-key".into(), "secret".into())));
     }

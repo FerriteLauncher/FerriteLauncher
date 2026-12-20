@@ -204,7 +204,8 @@ pub struct LocalPack {
 /// What [`PackManager::remove`] removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemovedPack {
-    Recorded(InstalledPack),
+    // Boxed: an installed record is several times the size of a local file.
+    Recorded(Box<InstalledPack>),
     Local(LocalPack),
 }
 
@@ -509,6 +510,7 @@ impl PackManager {
                 author: None,
                 downloads: 0,
                 page_url: None,
+                icon_url: i.icon_url.clone(),
             };
             let game = i.game_version.as_ref().map(|_| self.game_version.clone());
             self.push(
@@ -619,7 +621,7 @@ impl PackManager {
                 manifest.remove(kind, one.source, &one.project_id);
                 remove_file(&self.dir(kind).join(&one.file_name))?;
                 self.save_manifest(&manifest)?;
-                Ok(RemovedPack::Recorded(one.clone()))
+                Ok(RemovedPack::Recorded(Box::new(one.clone())))
             }
             [] => {
                 let local = self

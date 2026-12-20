@@ -220,6 +220,10 @@ pub struct InstalledPack {
     /// without looking at the Minecraft version. Updates keep to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_version: Option<String>,
+    /// Address of the project's icon, as the source gave it at the
+    /// install or last update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
     /// Unix time (seconds) of the install or last update.
     #[serde(default)]
     pub installed_at: u64,
@@ -242,6 +246,7 @@ impl InstalledPack {
             project_id: version.project_id.clone(),
             slug: project.slug.clone(),
             title: project.title.clone(),
+            icon_url: project.icon_url.clone(),
             version_id: version.id.clone(),
             version_number: version.version_number.clone(),
             channel: version.channel,
@@ -441,6 +446,7 @@ mod tests {
             file_name: format!("{id}.zip"),
             sha1: None,
             game_version: Some("1.21.1".into()),
+            icon_url: None,
             installed_at: 0,
             extra: BTreeMap::new(),
         }

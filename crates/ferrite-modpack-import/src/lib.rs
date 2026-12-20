@@ -357,6 +357,7 @@ fn bare_project(version: &ModVersion) -> Project {
         author: None,
         downloads: 0,
         page_url: None,
+        icon_url: None,
     }
 }
 

@@ -477,6 +477,7 @@ impl ModManager {
                 author: None,
                 downloads: 0,
                 page_url: None,
+                icon_url: u.installed.icon_url.clone(),
             };
             planner.add(project, u.latest.clone(), u.installed.explicit, None)?;
         }

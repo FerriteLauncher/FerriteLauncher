@@ -164,6 +164,10 @@ pub struct Project {
     /// The project's page on the source's website.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_url: Option<String>,
+    /// Address of the project's icon (a small square picture), if the
+    /// source has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
 }
 
 /// One page of search results.
@@ -397,6 +401,10 @@ pub struct InstalledMod {
     /// jar requires, found by reading the jar's metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<ModRef>,
+    /// Address of the project's icon, as the source gave it at the
+    /// install or last update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
     /// Unix time (seconds) of the install or last update.
     #[serde(default)]
     pub installed_at: u64,
@@ -413,6 +421,7 @@ impl InstalledMod {
             project_id: version.project_id.clone(),
             slug: project.slug.clone(),
             title: project.title.clone(),
+            icon_url: project.icon_url.clone(),
             version_id: version.id.clone(),
             version_number: version.version_number.clone(),
             channel: version.channel,
@@ -614,6 +623,7 @@ mod tests {
             explicit,
             requires: requires.iter().map(|s| s.to_string()).collect(),
             needs: Vec::new(),
+            icon_url: None,
             installed_at: 0,
             extra: BTreeMap::new(),
         }

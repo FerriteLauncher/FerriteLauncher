@@ -247,7 +247,14 @@ fn project_from(raw: RawProject, kind: &str) -> Project {
         summary: raw.description,
         author: None,
         downloads: raw.downloads,
+        icon_url: icon_url(raw.icon_url),
     }
+}
+
+/// An icon address as the API gives it: Modrinth sends an empty string
+/// for a project without an icon.
+fn icon_url(raw: Option<String>) -> Option<String> {
+    raw.filter(|u| !u.trim().is_empty())
 }
 
 /// The `description` or `error` field of an error body, if any.
@@ -307,6 +314,7 @@ impl ModProvider for Modrinth {
                     summary: h.description,
                     author: h.author,
                     downloads: h.downloads,
+                    icon_url: icon_url(h.icon_url),
                 })
                 .collect(),
         })
@@ -414,6 +422,7 @@ impl PackProvider for Modrinth {
                     summary: h.description,
                     author: h.author,
                     downloads: h.downloads,
+                    icon_url: icon_url(h.icon_url),
                 })
                 .collect(),
         })
@@ -478,6 +487,8 @@ struct RawHit {
     author: Option<String>,
     #[serde(default)]
     downloads: u64,
+    #[serde(default)]
+    icon_url: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -491,6 +502,8 @@ struct RawProject {
     downloads: u64,
     #[serde(default)]
     project_type: Option<String>,
+    #[serde(default)]
+    icon_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -607,15 +620,17 @@ mod tests {
             &url,
             200,
             json!({"hits": [{"project_id": "AANobbMI", "slug": "sodium", "title": "Sodium",
-                "description": "fast", "author": "jellysquid3", "downloads": 9}],
-                "total_hits": 1, "offset": 10, "limit": 5})
+                "description": "fast", "author": "jellysquid3", "downloads": 9,
+                "icon_url": "https://cdn.modrinth.com/data/AANobbMI/icon.png"},
+                {"project_id": "P2", "slug": "plain", "title": "Plain", "icon_url": ""}],
+                "total_hits": 2, "offset": 10, "limit": 5})
             .to_string(),
         );
         let mut q = SearchQuery::new("sodium x", Target::new("1.21.1", ModLoader::Fabric));
         q.limit = 5;
         q.offset = 10;
         let page = m.search(&q).unwrap();
-        assert_eq!(page.total, Some(1));
+        assert_eq!(page.total, Some(2));
         let hit = &page.hits[0];
         assert_eq!(hit.id, "AANobbMI");
         assert_eq!(
@@ -623,6 +638,11 @@ mod tests {
             Some("https://modrinth.com/mod/sodium")
         );
         assert_eq!(hit.author.as_deref(), Some("jellysquid3"));
+        assert_eq!(
+            hit.icon_url.as_deref(),
+            Some("https://cdn.modrinth.com/data/AANobbMI/icon.png")
+        );
+        assert_eq!(page.hits[1].icon_url, None, "an empty icon address is none");
     }
 
     #[test]
@@ -698,7 +718,7 @@ mod tests {
             &format!("{API}/project/fabric-api"),
             200,
             json!({"id": "P7", "slug": "fabric-api", "title": "Fabric API", "description": "d",
-                "downloads": 5, "project_type": "mod"})
+                "downloads": 5, "project_type": "mod", "icon_url": "https://cdn/p7.webp"})
             .to_string(),
         );
         t.route(
@@ -712,7 +732,9 @@ mod tests {
             429,
             json!({"error": "ratelimit_error", "description": "slow down"}).to_string(),
         );
-        assert_eq!(m.project("fabric-api").unwrap().id, "P7");
+        let project = m.project("fabric-api").unwrap();
+        assert_eq!(project.id, "P7");
+        assert_eq!(project.icon_url.as_deref(), Some("https://cdn/p7.webp"));
         assert!(matches!(
             m.project("missing"),
             Err(ProviderError::NotFound(_))
