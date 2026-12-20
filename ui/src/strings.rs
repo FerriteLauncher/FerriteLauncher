@@ -927,6 +927,19 @@ pub fn missing_pictures(list: &[String]) -> String {
     format!("Could not fetch {}.", list.join("; "))
 }
 
+pub fn look_put_back(skin: bool, cape: bool) -> String {
+    let what = match (skin, cape) {
+        (true, true) => "skin and cape",
+        (true, false) => "skin",
+        _ => "cape",
+    };
+    format!("Put back your kept {what} before starting")
+}
+
+pub fn look_not_put_back(problem: &str) -> String {
+    format!("Your kept skin and cape were not put back: {problem}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

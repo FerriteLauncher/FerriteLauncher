@@ -171,6 +171,16 @@ fn fold_play(job: &mut Job, msg: PlayMsg) {
                 job.log
                     .push(LogStream::Launcher, s::started(&version, &player, pid));
             }
+            PlayEvent::LookPutBack(done) => {
+                let text = s::look_put_back(done.skin, done.cape);
+                job.log.push(LogStream::Launcher, text.clone());
+                job.notes.push(text);
+            }
+            PlayEvent::LookNotPutBack(problem) => {
+                let text = s::look_not_put_back(&problem);
+                job.log.push(LogStream::Launcher, text.clone());
+                job.warnings.push(text);
+            }
             PlayEvent::RecordFailed(problem) => job.warnings.push(problem),
             PlayEvent::Exited(exit) => {
                 job.game_running = false;

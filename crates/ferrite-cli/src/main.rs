@@ -626,6 +626,17 @@ fn start(
             version,
             player,
         } => eprintln!("Started {version} as {player} (pid {pid})"),
+        PlayEvent::LookPutBack(done) => eprintln!(
+            "Put back the kept {}",
+            match (done.skin, done.cape) {
+                (true, true) => "skin and cape",
+                (true, false) => "skin",
+                _ => "cape",
+            }
+        ),
+        PlayEvent::LookNotPutBack(problem) => {
+            eprintln!("warning: the kept skin and cape were not put back: {problem}")
+        }
         PlayEvent::RecordFailed(problem) => {
             eprintln!("warning: could not record the launch: {problem}")
         }

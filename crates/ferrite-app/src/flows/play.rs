@@ -1,7 +1,8 @@
 //! Installing and starting the game, waiting for it, and what happens
 //! after it exits, in the one order that works: the account is resolved
 //! before any download (a bad account fails fast), the mods are checked
-//! before the game starts, the launch is recorded once the process exists,
+//! before the game starts, a kept skin and cape are put back just before
+//! it, the launch is recorded once the process exists,
 //! and the git history is committed after it exits, also after a stop.
 
 use std::process::ExitStatus;
@@ -14,6 +15,8 @@ use ferrite_launcher::{
     LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport, Prepared, Severity,
 };
 use ferrite_process::{GameProcess, LineHandler};
+
+use crate::flows::kept_look::{self, PutBack};
 
 /// How often a running game is polled for its exit and for a stop.
 const POLL: Duration = Duration::from_millis(200);
@@ -34,6 +37,12 @@ pub enum PlayEvent {
         version: String,
         player: String,
     },
+    /// The account's kept skin or cape was put back before the start
+    /// (see [`crate::flows::kept_look`]). Not sent when both were in place.
+    LookPutBack(PutBack),
+    /// The kept skin and cape could not be put back; the game starts
+    /// anyway.
+    LookNotPutBack(String),
     /// The launch could not be recorded on the profile (not fatal).
     RecordFailed(String),
     /// The game exited. Sent before the history is committed.
@@ -132,7 +141,8 @@ pub fn check(
     }
 }
 
-/// Start the game and record the launch on the profile.
+/// Put back the account's kept skin and cape, start the game and record
+/// the launch on the profile.
 pub fn start(
     launcher: &Launcher,
     prepared: &Prepared,
@@ -141,6 +151,14 @@ pub fn start(
     on_line: Arc<LineHandler>,
     on_event: &(dyn Fn(PlayEvent) + Sync),
 ) -> Result<GameProcess, LauncherError> {
+    // Before the game starts, so it reads the kept look from the start.
+    match kept_look::put_back(launcher, session) {
+        Ok(Some(done)) if done.any() => on_event(PlayEvent::LookPutBack(done)),
+        Ok(_) => {}
+        Err(e) => on_event(PlayEvent::LookNotPutBack(
+            crate::Problem::from_error(&e).full_text(),
+        )),
+    }
     let game = launcher.launch(
         prepared,
         session,
