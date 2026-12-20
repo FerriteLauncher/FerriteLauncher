@@ -1,0 +1,14 @@
+[package]
+name = "ferrite-skin"
+description = "Skins and capes: reading skin and cape textures, the default skin of a player, a software renderer for previews."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+png = "0.18"
