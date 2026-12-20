@@ -350,28 +350,47 @@ impl PackManager {
 
     /// Plan adding one pack.
     pub fn plan_add(&self, request: &AddRequest) -> Result<PackPlan> {
+        self.plan_add_many(std::slice::from_ref(request))
+    }
+
+    /// Plan adding several packs at once, as one plan: two packs that
+    /// would write the same file are refused before anything is
+    /// downloaded. A request for a pack that an earlier one already names
+    /// is ignored.
+    pub fn plan_add_many(&self, requests: &[AddRequest]) -> Result<PackPlan> {
         let manifest = self.manifest()?;
-        let kind = request.kind;
-        let source = request.source;
-        let project = self.call(source, |p| p.pack_project(kind, &request.project))?;
-        let game = self.game_filter(request.any_version);
-        let version = match &request.version {
-            Some(id) => {
-                let v = self.call(source, |p| p.pack_version(&project.id, id))?;
-                if !kind.accepts(&v, game.as_deref()) {
-                    return Err(PacksError::WrongVersion {
-                        title: project.title,
-                        version: v.version_number,
-                        kind,
-                        game_version: game,
-                    });
-                }
-                v
-            }
-            None => self.newest(kind, &project, game.as_deref(), request.channel)?,
-        };
         let mut plan = PackPlan::default();
-        self.push(&manifest, &mut plan, kind, project, version, game)?;
+        for request in requests {
+            let kind = request.kind;
+            let source = request.source;
+            let project = self.call(source, |p| p.pack_project(kind, &request.project))?;
+            let planned = |p: &PlannedPack| {
+                p.kind == kind && p.project.source == source && p.project.id == project.id
+            };
+            let unchanged = |p: &InstalledPack| {
+                p.kind == kind && p.source == source && p.project_id == project.id
+            };
+            if plan.packs.iter().any(planned) || plan.unchanged.iter().any(unchanged) {
+                continue;
+            }
+            let game = self.game_filter(request.any_version);
+            let version = match &request.version {
+                Some(id) => {
+                    let v = self.call(source, |p| p.pack_version(&project.id, id))?;
+                    if !kind.accepts(&v, game.as_deref()) {
+                        return Err(PacksError::WrongVersion {
+                            title: project.title,
+                            version: v.version_number,
+                            kind,
+                            game_version: game,
+                        });
+                    }
+                    v
+                }
+                None => self.newest(kind, &project, game.as_deref(), request.channel)?,
+            };
+            self.push(&manifest, &mut plan, kind, project, version, game)?;
+        }
         Ok(plan)
     }
 

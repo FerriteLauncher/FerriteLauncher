@@ -498,3 +498,32 @@ fn search_uses_the_profile_version_unless_asked() {
         Err(PacksError::NoProvider(_))
     ));
 }
+
+#[test]
+fn adds_several_packs_as_one_plan() {
+    let e = env();
+    e.project(PackKind::ResourcePack, "RP", "Faithful");
+    e.version("RP", "a", "2024-01", &["1.21.1"], &["minecraft"]);
+    e.project(PackKind::ResourcePack, "R2", "Stay True");
+    e.version("R2", "b", "2024-01", &["1.21.1"], &["minecraft"]);
+    e.add(PackKind::ResourcePack, "RP");
+
+    let req = |id: &str| AddRequest::new(PackKind::ResourcePack, ModSource::Modrinth, id);
+    let plan = e
+        .manager
+        .plan_add_many(&[req("R2"), req("RP"), req("stay true")])
+        .unwrap();
+    let titles: Vec<_> = plan.packs.iter().map(|p| p.project.title.as_str()).collect();
+    assert_eq!(titles, ["Stay True"], "asked for twice, planned once");
+    assert_eq!(plan.unchanged.len(), 1);
+    assert_eq!(plan.unchanged[0].title, "Faithful");
+
+    // A pack without a fitting version stops the whole plan, by name.
+    e.project(PackKind::ResourcePack, "OLD", "Old Pack");
+    e.version("OLD", "o", "2020-01", &["1.16.5"], &["minecraft"]);
+    let err = e
+        .manager
+        .plan_add_many(&[req("R2"), req("OLD")])
+        .unwrap_err();
+    assert!(err.to_string().contains("Old Pack"), "{err}");
+}
