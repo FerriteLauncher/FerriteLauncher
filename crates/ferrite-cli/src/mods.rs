@@ -113,8 +113,13 @@ pub enum ModAction {
         /// Remove it even if other installed mods require it.
         #[arg(long)]
         force: bool,
-        /// Keep dependencies that nothing needs any more.
+        /// Also remove the mods that only this one still needed. They
+        /// stay by default: a mod pulled in as a dependency (Sodium with
+        /// Iris) may be one you use on its own.
         #[arg(long)]
+        with_unused: bool,
+        /// Accepted for older scripts; unused mods are kept by default now.
+        #[arg(long, hide = true, conflicts_with = "with_unused")]
         keep_deps: bool,
     },
 }
@@ -210,16 +215,13 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             profile,
             source,
             force,
-            keep_deps,
+            with_unused,
+            keep_deps: _,
         } => {
             let (profile, mods) = open(&launcher, profile.as_deref())?;
-            let removed = mods.remove(&r#mod, source, force, !keep_deps)?;
-            for m in &removed.mods {
-                let why = if m.explicit {
-                    ""
-                } else {
-                    " (unused dependency)"
-                };
+            let removed = mods.remove(&r#mod, source, force, with_unused)?;
+            for (i, m) in removed.mods.iter().enumerate() {
+                let why = if i == 0 { "" } else { " (no longer needed)" };
                 println!("Removed {} {}{why}", m.title, m.version_number);
             }
             println!(
@@ -227,6 +229,19 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
                 removed.mods.len(),
                 profile.name
             );
+            if !removed.kept_unused.is_empty() {
+                let titles: Vec<&str> = removed
+                    .kept_unused
+                    .iter()
+                    .map(|m| m.title.as_str())
+                    .collect();
+                let it = if titles.len() == 1 { "it" } else { "them" };
+                println!(
+                    "Kept {}, which no other mod needs now. Remove {it} with \
+                     `ferrite mod remove` if you do not use {it} on its own.",
+                    titles.join(", ")
+                );
+            }
             Ok(())
         }
     };

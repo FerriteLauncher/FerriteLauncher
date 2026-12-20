@@ -575,6 +575,33 @@ impl ModManifest {
             .filter(|m| !m.explicit && self.dependents(m.source, &m.project_id).is_empty())
             .collect()
     }
+
+    /// The mods that were installed as dependencies and that nothing
+    /// installed would require any more once the given mod is removed,
+    /// following chains (a library of a library). They are only reported:
+    /// a mod pulled in as a dependency may still be one the player uses
+    /// for its own sake, such as Sodium after Iris.
+    pub fn left_unused(&self, source: ModSource, project_id: &str) -> Vec<InstalledMod> {
+        let mut rest = self.clone();
+        let mut out = Vec::new();
+        if rest.remove(source, project_id).is_none() {
+            return out;
+        }
+        loop {
+            let next: Vec<InstalledMod> = rest.orphans().into_iter().cloned().collect();
+            if next.is_empty() {
+                return out;
+            }
+            for m in next {
+                rest.remove(m.source, &m.project_id);
+                // Ones that were already unused before stay out of it.
+                if self.dependents(m.source, &m.project_id).is_empty() {
+                    continue;
+                }
+                out.push(m);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -750,6 +777,26 @@ mod tests {
         assert_eq!(m.find("mod lib", None).len(), 1);
         assert_eq!(m.find("lib", Some(ModSource::CurseForge)).len(), 0);
         assert!(m.validate().is_ok());
+    }
+
+    #[test]
+    fn left_unused_follows_chains_and_skips_old_orphans() {
+        let mut m = ModManifest::default();
+        m.upsert(installed("IRIS", true, &["SODIUM"]));
+        m.upsert(installed("SODIUM", false, &["API"]));
+        m.upsert(installed("API", false, &[]));
+        m.upsert(installed("OLD", false, &[]));
+        m.upsert(installed("OTHER", true, &["SHARED"]));
+        m.upsert(installed("SHARED", false, &[]));
+        let ids = |v: Vec<InstalledMod>| v.into_iter().map(|x| x.project_id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(m.left_unused(ModSource::Modrinth, "IRIS")),
+            ["SODIUM", "API"]
+        );
+        assert!(m.left_unused(ModSource::Modrinth, "SHARED").is_empty());
+        assert!(m.left_unused(ModSource::Modrinth, "NOPE").is_empty());
+        // Nothing changed in the manifest itself.
+        assert_eq!(m.mods.len(), 6);
     }
 
     #[test]

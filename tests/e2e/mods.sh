@@ -126,7 +126,7 @@ absent fabric-api-0.116.7.jar
 [ -z "$(ls -A "$work/root/cache/mods")" ] || { echo "FAILED: the mod cache was not emptied" >&2; exit 1; }
 fails mod remove cf-only-lib
 check "required by Jar Deps"
-run mod remove jardeps
+run mod remove jardeps --with-unused
 absent cloth-config-15.0.140.jar
 absent cf-only-lib-2.0.jar
 exists my-fabric-api.jar
@@ -141,9 +141,14 @@ run profile create Neo 1.21.1 --loader neoforge
 fails mod add fastmod --profile neo
 check "no release or more stable version for NeoForge 1.21.1"
 
-echo "== remove takes unused dependencies along"
+echo "== remove keeps what the mod pulled in unless asked"
 run mod remove "Fast Mod"
-check "Removed Fab Lib 1.0 (unused dependency)"
+check "Kept Fab Lib, which no other mod needs now"
+absent fastmod-2.0.jar
+exists fablib-1.0.jar
+run mod add fastmod
+run mod remove "Fast Mod" --with-unused
+check "Removed Fab Lib 1.0 (no longer needed)"
 absent fastmod-2.0.jar
 absent fablib-1.0.jar
 run mod list

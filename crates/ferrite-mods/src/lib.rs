@@ -244,6 +244,9 @@ pub struct Update {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Removed {
     pub mods: Vec<InstalledMod>,
+    /// Mods that only the removed one still needed, which stayed because
+    /// they were not asked to go too.
+    pub kept_unused: Vec<InstalledMod>,
 }
 
 /// Mods of one game directory, for one target.
@@ -622,14 +625,16 @@ impl ModManager {
 
     /// Remove the installed mod named by `key` (project id, slug, title or
     /// file name), optionally limited to one source. A mod that others
-    /// require is only removed with `force`. With `orphans`, dependencies
-    /// that nothing needs any more are removed too.
+    /// require is only removed with `force`. With `unused`, the mods that
+    /// it alone kept needed ([`ModManifest::left_unused`]) are removed too;
+    /// without it they stay, since a mod first added as a dependency may
+    /// be one the player uses for its own sake.
     pub fn remove(
         &self,
         key: &str,
         source: Option<ModSource>,
         force: bool,
-        orphans: bool,
+        unused: bool,
     ) -> Result<Removed> {
         let mut manifest = self.manifest()?;
         let target = {
@@ -660,19 +665,17 @@ impl ModManager {
                 dependents,
             });
         }
+        let left_unused = manifest.left_unused(target.source, &target.project_id);
+        manifest.remove(target.source, &target.project_id);
         let mut removed = vec![target];
-        manifest.remove(removed[0].source, &removed[0].project_id);
-        if orphans {
-            loop {
-                let next: Vec<InstalledMod> = manifest.orphans().into_iter().cloned().collect();
-                if next.is_empty() {
-                    break;
-                }
-                for m in next {
-                    manifest.remove(m.source, &m.project_id);
-                    removed.push(m);
-                }
+        let mut kept_unused = Vec::new();
+        if unused {
+            for m in left_unused {
+                manifest.remove(m.source, &m.project_id);
+                removed.push(m);
             }
+        } else {
+            kept_unused = left_unused;
         }
         let dir = self.mods_dir();
         for m in &removed {
@@ -684,7 +687,10 @@ impl ModManager {
             }
         }
         self.save_manifest(&manifest)?;
-        Ok(Removed { mods: removed })
+        Ok(Removed {
+            mods: removed,
+            kept_unused,
+        })
     }
 }
 

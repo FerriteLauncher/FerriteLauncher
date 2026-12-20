@@ -331,7 +331,7 @@ target/release/ferrite mod add curseforge:jei --channel beta
 target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
-target/release/ferrite mod remove sodium                    # also removes unused dependencies
+target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
 target/release/ferrite mod check                            # requirements of every jar in mods/
 target/release/ferrite mod check --profile "Modded 1.21" --json
 ```
@@ -812,8 +812,8 @@ mod` commands against it: search, add with a dependency, list, update,
 refusing to remove a required mod, a wrong checksum, a file name that
 tries to leave the `mods` folder, CurseForge without a key, with a wrong
 key and with a mod whose author forbids third-party downloads, a NeoForge
-profile that must not get Fabric files, removing a mod together with
-its unused dependency, and dependencies that only a jar declares: one met
+profile that must not get Fabric files, removing a mod while keeping its
+unused dependency, then with `--with-unused` taking it along, and dependencies that only a jar declares: one met
 by a jar added by hand, one found on Modrinth, one found only on
 CurseForge and one found nowhere. It ends with `ferrite mod check` on a
 jar added by hand that misses a mod, needs a newer Minecraft and breaks

@@ -493,6 +493,33 @@ fn removes_with_dependency_checks() {
 }
 
 #[test]
+fn remove_keeps_what_it_pulled_in_unless_asked() {
+    // Iris pulls in Sodium, but Sodium is one players use on its own.
+    let e = env();
+    e.fake.project("IRIS", "Iris");
+    e.fake.project("SODIUM", "Sodium");
+    e.version("IRIS", "i1", "1", &[("SODIUM", DependencyKind::Required)]);
+    e.version("SODIUM", "s1", "1", &[]);
+    e.install("IRIS").unwrap();
+
+    let removed = e.manager.remove("iris", None, false, false).unwrap();
+    let names: Vec<_> = removed.mods.iter().map(|m| m.title.as_str()).collect();
+    assert_eq!(names, ["Iris"]);
+    assert_eq!(removed.kept_unused.len(), 1);
+    assert_eq!(removed.kept_unused[0].title, "Sodium");
+    assert!(e.mod_file("SODIUM-s1.jar").exists());
+    assert_eq!(e.manager.manifest().unwrap().mods.len(), 1);
+
+    // Nor does a later remove of another mod with its unused libraries.
+    e.fake.project("OTHER", "Other");
+    e.version("OTHER", "o1", "1", &[]);
+    e.install("OTHER").unwrap();
+    let removed = e.manager.remove("other", None, false, true).unwrap();
+    assert_eq!(removed.mods.len(), 1);
+    assert!(e.mod_file("SODIUM-s1.jar").exists());
+}
+
+#[test]
 fn rejects_a_tampered_manifest() {
     let e = env();
     fs::create_dir_all(&e.game).unwrap();
