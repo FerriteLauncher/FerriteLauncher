@@ -68,6 +68,7 @@ ferrite-modpack = { path = "crates/ferrite-modpack" }
 ferrite-mrpack = { path = "crates/ferrite-mrpack" }
 ferrite-cfpack = { path = "crates/ferrite-cfpack" }
 ferrite-modpack-import = { path = "crates/ferrite-modpack-import" }
+ferrite-mod-list = { path = "crates/ferrite-mod-list" }
 ferrite-app = { path = "crates/ferrite-app" }
 
 # External crates
