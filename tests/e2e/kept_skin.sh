@@ -121,7 +121,7 @@ run skin set "$work/skin.png"
 run cape use vanilla
 run skin keep
 check "Kept for every launch: skin your own, classic arms; cape Vanilla"
-[ -f "$FERRITE_ROOT/skins/$uuid.png" ] || { echo "FAILED: no kept picture" >&2; exit 1; }
+[ -f "$FERRITE_ROOT/kept-looks/$uuid.png" ] || { echo "FAILED: no kept picture" >&2; exit 1; }
 
 echo "== a launch with the look in place sends nothing"
 before="$(changes)"
@@ -181,7 +181,7 @@ same_changes "$before"
 echo "== off: nothing is put back"
 run skin keep --off
 check "no longer puts a skin and cape back"
-[ ! -e "$FERRITE_ROOT/skins/$uuid.json" ] || { echo "FAILED: the kept look is still there" >&2; exit 1; }
+[ ! -e "$FERRITE_ROOT/kept-looks/$uuid.json" ] || { echo "FAILED: the kept look is still there" >&2; exit 1; }
 elsewhere capes
 before="$(changes)"
 run launch e2e-1.0
@@ -190,8 +190,8 @@ same_changes "$before"
 
 echo "== removing the account forgets a kept look"
 run skin keep
-[ -e "$FERRITE_ROOT/skins/$uuid.json" ] || { echo "FAILED: nothing kept" >&2; exit 1; }
+[ -e "$FERRITE_ROOT/kept-looks/$uuid.json" ] || { echo "FAILED: nothing kept" >&2; exit 1; }
 run accounts remove Alex
-[ ! -e "$FERRITE_ROOT/skins/$uuid.json" ] || { echo "FAILED: the kept look outlived the account" >&2; exit 1; }
+[ ! -e "$FERRITE_ROOT/kept-looks/$uuid.json" ] || { echo "FAILED: the kept look outlived the account" >&2; exit 1; }
 
 echo "OK"

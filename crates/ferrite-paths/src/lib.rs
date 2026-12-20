@@ -158,7 +158,7 @@ impl Layout {
     /// Skins and capes Ferrite keeps for Microsoft accounts, to put
     /// back at every launch.
     pub fn kept_looks_dir(&self) -> PathBuf {
-        self.root.join("skins")
+        self.root.join("kept-looks")
     }
 
     /// What account `id` keeps: the arm model, the cape and where the

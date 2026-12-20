@@ -512,7 +512,7 @@ mod tests {
         let look = own("http://textures.test/texture/aaa");
         keep(&launcher, UUID, &look).unwrap();
         assert_eq!(kept(&launcher, UUID).unwrap(), Some(look.clone()));
-        assert!(dir.path().join(format!("skins/{UUID}.png")).is_file());
+        assert!(dir.path().join(format!("kept-looks/{UUID}.png")).is_file());
 
         let default = KeptLook {
             skin: KeptSkin::Default,
@@ -520,7 +520,7 @@ mod tests {
         };
         keep(&launcher, UUID, &default).unwrap();
         assert_eq!(kept(&launcher, UUID).unwrap(), Some(default));
-        assert!(!dir.path().join(format!("skins/{UUID}.png")).exists());
+        assert!(!dir.path().join(format!("kept-looks/{UUID}.png")).exists());
 
         forget(&launcher, UUID).unwrap();
         forget(&launcher, UUID).unwrap();
