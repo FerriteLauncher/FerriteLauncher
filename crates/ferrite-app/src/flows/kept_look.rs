@@ -351,35 +351,44 @@ fn texture_key(url: &str) -> &str {
     url.rsplit('/').next().unwrap_or(url)
 }
 
+/// What putting `look` back on `profile` would send: nothing when both
+/// are in place.
+pub fn differences(look: &KeptLook, profile: &Profile) -> PutBack {
+    PutBack {
+        skin: !skin_in_place(look, profile),
+        cape: profile.active_cape().map(|c| c.id.as_str())
+            != look.cape.as_ref().map(|c| c.id.as_str()),
+    }
+}
+
+fn skin_in_place(look: &KeptLook, profile: &Profile) -> bool {
+    let active = profile.active_skin();
+    match &look.skin {
+        // The game's own skins have a name; uploaded ones do not.
+        KeptSkin::Default => active.is_none_or(|s| s.alias.is_some()),
+        KeptSkin::Own { model, url, .. } => active.is_some_and(|s| {
+            s.alias.is_none()
+                && s.model() == *model
+                && url
+                    .as_deref()
+                    .is_some_and(|u| texture_key(u) == texture_key(&s.url))
+        }),
+    }
+}
+
 fn put_back_skin(
     api: &ProfileApi,
     token: &str,
     profile: &Profile,
     look: &mut KeptLook,
 ) -> Result<Option<Profile>, PutBackError> {
-    let active = profile.active_skin();
-    match &look.skin {
-        KeptSkin::Default => {
-            // The game's own skins have a name; uploaded ones do not.
-            if active.is_none_or(|s| s.alias.is_some()) {
-                return Ok(None);
-            }
-            Ok(Some(api.reset_skin(token)?))
-        }
-        KeptSkin::Own { png, model, url } => {
-            let in_place = active.is_some_and(|s| {
-                s.alias.is_none()
-                    && s.model() == *model
-                    && url
-                        .as_deref()
-                        .is_some_and(|u| texture_key(u) == texture_key(&s.url))
-            });
-            if in_place {
-                return Ok(None);
-            }
-            Ok(Some(api.upload_skin(token, *model, png)?))
-        }
+    if skin_in_place(look, profile) {
+        return Ok(None);
     }
+    Ok(Some(match &look.skin {
+        KeptSkin::Default => api.reset_skin(token)?,
+        KeptSkin::Own { png, model, .. } => api.upload_skin(token, *model, png)?,
+    }))
 }
 
 /// Show or hide the cape; `true` when something was sent.
@@ -389,22 +398,21 @@ fn put_back_cape(
     profile: &Profile,
     look: &KeptLook,
 ) -> Result<bool, PutBackError> {
-    let active = profile.active_cape().map(|c| c.id.as_str());
+    if !differences(look, profile).cape {
+        return Ok(false);
+    }
     match &look.cape {
-        Some(cape) if active == Some(cape.id.as_str()) => Ok(false),
         Some(cape) => {
             if !profile.capes.iter().any(|c| c.id == cape.id) {
                 return Err(PutBackError::CapeGone(cape.name.clone()));
             }
             api.show_cape(token, &cape.id)?;
-            Ok(true)
         }
-        None if active.is_none() => Ok(false),
         None => {
             api.hide_cape(token)?;
-            Ok(true)
         }
     }
+    Ok(true)
 }
 
 #[cfg(test)]
