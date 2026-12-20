@@ -979,8 +979,8 @@ cargo run --manifest-path ui/Cargo.toml
 ```
 
 For the skin and cape page, also run `python3 -I
-tests/e2e/fake_services.py 8767 [default-skin.png]` with
-`FERRITE_SERVICES_URL=http://127.0.0.1:8767`, a Microsoft account in
+tests/e2e/fake_services.py 8769 [default-skin.png]` with
+`FERRITE_SERVICES_URL=http://127.0.0.1:8769`, a Microsoft account in
 `accounts.json` and the access token `test-token` in the keychain, as
 `skins.sh` sets them up.
 
