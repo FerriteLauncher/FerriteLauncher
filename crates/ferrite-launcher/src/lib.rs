@@ -183,6 +183,8 @@ pub struct LauncherConfig {
     pub loader_endpoints: LoaderEndpoints,
     pub mod_endpoints: ModEndpoints,
     pub runtime_index_url: String,
+    /// Base address of Minecraft services (sign-in, skins, capes).
+    pub services_url: String,
     pub java: JavaChoice,
     pub download_runtime: bool,
     /// Maximum heap in MiB (`-Xmx`).
@@ -219,6 +221,7 @@ impl LauncherConfig {
             loader_endpoints: LoaderEndpoints::default(),
             mod_endpoints: ModEndpoints::default(),
             runtime_index_url: ferrite_jre::RUNTIME_INDEX_URL.to_owned(),
+            services_url: ferrite_auth::microsoft::SERVICES_URL.to_owned(),
             java: JavaChoice::Auto,
             download_runtime: true,
             max_memory_mb: None,
@@ -926,6 +929,7 @@ impl Launcher {
 
     pub fn microsoft_auth(&self, client_id: &str) -> MicrosoftAuth {
         MicrosoftAuth::new(self.client.clone(), client_id)
+            .with_services_url(&self.config.services_url)
     }
 
     /// Fail if account tokens cannot be stored, before a sign-in starts.

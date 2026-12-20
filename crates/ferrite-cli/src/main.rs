@@ -66,6 +66,9 @@ struct Global {
     /// CurseForge API base URL (for proxies and tests).
     #[arg(long, global = true, env = "FERRITE_CURSEFORGE_URL")]
     curseforge_url: Option<String>,
+    /// Minecraft services base URL (sign-in, skins and capes; for tests).
+    #[arg(long, global = true, env = "FERRITE_SERVICES_URL")]
+    services_url: Option<String>,
     /// CurseForge API key. CurseForge answers only requests that carry
     /// one; the launcher ships none.
     #[arg(
@@ -321,6 +324,9 @@ fn config(global: &Global) -> Result<LauncherConfig> {
     }
     if let Some(u) = &global.curseforge_url {
         c.mod_endpoints.curseforge_url = u.clone();
+    }
+    if let Some(u) = &global.services_url {
+        c.services_url = u.clone();
     }
     c.mod_endpoints.curseforge_api_key = global.curseforge_api_key.clone();
     c.concurrency = global.concurrency;

@@ -59,11 +59,13 @@ pub struct Mirrors {
     pub modrinth_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curseforge_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services_url: Option<String>,
 }
 
 /// The environment variables the command line reads for each mirror, in
 /// the order of [`Mirrors::fields_mut`].
-pub const MIRROR_VARIABLES: [&str; 7] = [
+pub const MIRROR_VARIABLES: [&str; 8] = [
     "FERRITE_MANIFEST_URL",
     "FERRITE_ASSETS_URL",
     "FERRITE_RUNTIME_INDEX_URL",
@@ -71,11 +73,12 @@ pub const MIRROR_VARIABLES: [&str; 7] = [
     "FERRITE_NEOFORGE_MAVEN_URL",
     "FERRITE_MODRINTH_URL",
     "FERRITE_CURSEFORGE_URL",
+    "FERRITE_SERVICES_URL",
 ];
 
 impl Mirrors {
     /// Each mirror with a short label, in a fixed order.
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut Option<String>); 7] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut Option<String>); 8] {
         [
             ("Version manifest", &mut self.manifest_url),
             ("Assets", &mut self.assets_url),
@@ -84,6 +87,7 @@ impl Mirrors {
             ("NeoForge maven", &mut self.neoforge_maven_url),
             ("Modrinth API", &mut self.modrinth_url),
             ("CurseForge API", &mut self.curseforge_url),
+            ("Minecraft services", &mut self.services_url),
         ]
     }
 
@@ -135,6 +139,9 @@ impl Mirrors {
         }
         if let Some(u) = &self.curseforge_url {
             config.mod_endpoints.curseforge_url = u.clone();
+        }
+        if let Some(u) = &self.services_url {
+            config.services_url = u.clone();
         }
     }
 }

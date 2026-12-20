@@ -29,6 +29,10 @@ pub const DEVICE_CODE_URL: &str =
 pub const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 pub const XBL_URL: &str = "https://user.auth.xboxlive.com/user/authenticate";
 pub const XSTS_URL: &str = "https://xsts.auth.xboxlive.com/xsts/authorize";
+/// Base address of Minecraft services.
+pub const SERVICES_URL: &str = "https://api.minecraftservices.com";
+pub const MC_LOGIN_PATH: &str = "/authentication/login_with_xbox";
+pub const MC_PROFILE_PATH: &str = "/minecraft/profile";
 pub const MC_LOGIN_URL: &str = "https://api.minecraftservices.com/authentication/login_with_xbox";
 pub const MC_PROFILE_URL: &str = "https://api.minecraftservices.com/minecraft/profile";
 pub const SCOPE: &str = "XboxLive.signin offline_access";
@@ -113,6 +117,7 @@ pub enum PollState {
 pub struct MicrosoftAuth {
     client: Client,
     client_id: String,
+    services_url: String,
 }
 
 impl MicrosoftAuth {
@@ -120,7 +125,16 @@ impl MicrosoftAuth {
         Self {
             client,
             client_id: client_id.into(),
+            services_url: SERVICES_URL.to_owned(),
         }
+    }
+
+    /// Talk to Minecraft services at `base` instead of [`SERVICES_URL`]
+    /// (a mirror or a test server). Microsoft and Xbox Live are not
+    /// replaced.
+    pub fn with_services_url(mut self, base: &str) -> Self {
+        self.services_url = base.trim_end_matches('/').to_owned();
+        self
     }
 
     pub fn client_id(&self) -> &str {
@@ -250,7 +264,7 @@ impl MicrosoftAuth {
         // 4. Minecraft access token.
         let mc = self.post_json(
             "Minecraft login",
-            MC_LOGIN_URL,
+            &format!("{}{MC_LOGIN_PATH}", self.services_url),
             json!({ "identityToken": format!("XBL3.0 x={uhs};{xsts_token}") }),
         )?;
         if mc.status == 403 {
@@ -265,7 +279,8 @@ impl MicrosoftAuth {
 
         // 5. Profile.
         let profile = self.client.send_json(
-            Request::get(MC_PROFILE_URL).header("Authorization", format!("Bearer {access_token}")),
+            Request::get(format!("{}{MC_PROFILE_PATH}", self.services_url))
+                .header("Authorization", format!("Bearer {access_token}")),
         )?;
         if profile.status == 404 {
             return Err(AuthError::NotOwned);
@@ -491,6 +506,31 @@ mod tests {
             message: String::new(),
         };
         assert!(matches!(a.poll_once(&code), Err(AuthError::Expired)));
+    }
+
+    #[test]
+    fn services_url_can_be_replaced() {
+        let t = Arc::new(MemoryTransport::new());
+        let a = MicrosoftAuth::new(Client::new(t.clone()), "c")
+            .with_services_url("http://127.0.0.1:9/");
+        route_xbox_chain(&t);
+        t.route(
+            "http://127.0.0.1:9/authentication/login_with_xbox",
+            200,
+            format!(r#"{{"access_token":"{}"}}"#, mc_token()).into_bytes(),
+        );
+        t.route(
+            "http://127.0.0.1:9/minecraft/profile",
+            200,
+            br#"{"id":"u","name":"Local"}"#.to_vec(),
+        );
+        let msa = MsaToken {
+            access_token: "m".into(),
+            refresh_token: None,
+            expires_in: 1,
+        };
+        assert_eq!(a.login_minecraft(&msa).unwrap().session.name, "Local");
+        assert_eq!(t.request_count(MC_PROFILE_URL), 0);
     }
 
     #[test]
