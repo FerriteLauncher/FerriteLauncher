@@ -45,7 +45,7 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
              ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
              ferrite-mod-scan  ferrite-mod-check  ferrite-library-patch
-             ferrite-mrpack  ferrite-cfpack
+             ferrite-mrpack  ferrite-cfpack  ferrite-skin
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
@@ -113,9 +113,10 @@ all of them are tested without network access.
 | `ferrite-cfpack` | Parse `manifest.json` of a CurseForge modpack zip | No |
 | `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods, installed-packs and pack records, put hand-downloaded files in place | Network, disk |
 | `ferrite-mod-list` | Mod lists: write a game directory's mods as a Modrinth `.mrpack` or CurseForge zip that names where each mod comes from (no jar files), and plan adding such a list to a profile with version and dependency checks | Network, disk |
+| `ferrite-skin` | Skins and capes: read skin and cape pictures as the game does (old 64 x 32 skins, opaque base layer), the default skin the game picks for a UUID, a software renderer of the player model for previews, and the Minecraft services calls that read and change a Microsoft account's skin and cape | Network |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
-| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history) | All |
+| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape) | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 | `ferrite-ui` | The desktop window, built with gpui and gpui-component; views and view state only | All |
 
@@ -138,6 +139,28 @@ target/release/ferrite login --client-id <azure-application-id>
 target/release/ferrite accounts                 # list, add-offline, select, remove
 target/release/ferrite launch 1.21.1            # uses the selected account
 ```
+
+Skin and cape of a Microsoft account (the selected one, or `--account`):
+
+```sh
+target/release/ferrite skin show                        # skin, arm model, cape, owned capes
+target/release/ferrite skin set my-skin.png --model slim  # upload (64 x 64 or 64 x 32 PNG)
+target/release/ferrite skin set --model classic         # same picture, other arms
+target/release/ferrite skin reset                       # back to the default skin
+target/release/ferrite cape                             # list owned capes
+target/release/ferrite cape use Migrator                # by name or id
+target/release/ferrite cape hide
+target/release/ferrite skin preview my-skin.png --model slim --yaw 180 -o back.png
+target/release/ferrite skin preview -o me.png           # the account's skin and cape
+```
+
+`skin preview` draws the player with the outer layer (and a cape) from
+any side and saves a PNG; it needs no account when given a file. An
+offline account always shows the default skin the game picks from its
+name (one of the nine characters since 1.19.3); `skin show` names it, and
+there is nothing to change. `--services-url` (`FERRITE_SERVICES_URL`)
+replaces `https://api.minecraftservices.com` for the sign-in's
+Minecraft steps and for these calls, for tests.
 
 `login` prints a URL and a code. You open the URL in a browser, enter the
 code and sign in there; the launcher never sees your password.
@@ -803,6 +826,7 @@ bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/Cu
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
 bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands against the same fake APIs
 bash tests/e2e/modlist.sh     # end-to-end mod list export and import against the same fake APIs
+bash tests/e2e/skins.sh       # end-to-end skin and cape commands against fake Minecraft services
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -874,6 +898,18 @@ list's overrides are not copied, a CurseForge list asks for the key, and
 a mod whose author forbids other launchers is named for download by
 hand.
 
+`tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
+of the Minecraft services profile calls with one player, a skin and two
+capes. Microsoft accounts keep their tokens in the keychain, so the
+script starts a D-Bus session of its own with a throwaway GNOME Keyring
+(it needs `dbus-run-session`, `gnome-keyring-daemon` and `secret-tool`)
+and puts a Microsoft account in by hand. It shows the look, uploads a
+skin, uploads it again with slim arms, checks that a 32 x 32 picture is
+refused before anything is sent, resets the skin, switches, refuses and
+hides capes, saves previews of the account and of a file, checks the
+message for a token the server refuses, and that offline accounts have
+nothing to change.
+
 `tests/e2e/packs.sh` uses the same fake server, which also serves
 resource packs, a shader with an Iris version and a newer Canvas-only
 one, and Iris. It adds an older resource pack version, checks that it is
@@ -941,6 +977,12 @@ export FERRITE_CURSEFORGE_URL=http://127.0.0.1:8766/cf
 export FERRITE_CURSEFORGE_API_KEY=test-key
 cargo run --manifest-path ui/Cargo.toml
 ```
+
+For the skin and cape page, also run `python3 -I
+tests/e2e/fake_services.py 8767 [default-skin.png]` with
+`FERRITE_SERVICES_URL=http://127.0.0.1:8767`, a Microsoft account in
+`accounts.json` and the access token `test-token` in the keychain, as
+`skins.sh` sets them up.
 
 While `serve.sh` runs, give `run.sh` another port with
 `FERRITE_E2E_PORT`. The UI was tried this way in a headless sway session
@@ -1763,6 +1805,49 @@ Functional limits:
   source under another project is not recognised as the same; the plan's
   "contains the mod … which … already provides" note warns about the
   second copy.
+
+### Stage 1m: skins and capes
+
+What was verified:
+
+- Unit tests of `ferrite-skin`: reading pictures, the conversion of old
+  64 x 32 skins and the opaque base layer, the default skin of a UUID
+  (the order and the `floorMod(uuid.hashCode(), 18)` pick were read from
+  the bytecode of 1.21.1's `DefaultPlayerSkin`, and the pick for an
+  offline name was checked against Java's `UUID`), the renderer (front,
+  back, sides, top, the cape only from behind), and the profile calls
+  (multipart upload, cape calls, errors) against canned answers.
+- `tests/e2e/skins.sh` against the fake services (see Testing), and the
+  desktop page against the same fake in a headless sway session.
+- The renderer drew all eighteen default skins of the 1.21.1 client jar
+  as expected.
+
+Not tried:
+
+- **The real Minecraft services.** No approved Azure client id was
+  available, so no real account could sign in; the calls (`GET
+  /minecraft/profile`, `POST /minecraft/profile/skins` as
+  multipart with `variant` and `file`, `DELETE
+  /minecraft/profile/skins/active`, `PUT` and `DELETE
+  /minecraft/profile/capes/active`) follow the publicly documented API
+  and were only tried against the fake. Which default skin the real
+  service gives after a reset was not seen; the preview shows the one
+  the game picks for the UUID.
+
+Functional limits:
+
+- **Microsoft accounts only.** An offline player gets the game's default
+  skin for its name and no cape; changing that needs a skin mod or a
+  server plugin, which Ferrite does not set up.
+- **Only owned capes** can be shown; Minecraft services decide which
+  those are.
+- **No skin library.** Earlier skins are not kept; a new one is uploaded
+  from a file each time (or the current one again with other arms).
+- **Rate limits.** Minecraft services allow only a few skin changes in a
+  short time; a refused change says so and changes nothing.
+- **The default skin's picture** comes from an installed client jar of
+  1.19.3 or newer; without one, an offline account's page shows no
+  picture.
 
 ### Stage 2: gpui UI
 
