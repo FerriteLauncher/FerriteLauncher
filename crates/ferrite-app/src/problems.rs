@@ -64,10 +64,19 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
             _ => None,
         };
     }
-    if let Some(crate::flows::session::SessionError::NoAccount) =
-        e.downcast_ref::<crate::flows::session::SessionError>()
+    match e.downcast_ref::<crate::flows::session::SessionError>() {
+        Some(crate::flows::session::SessionError::NoAccount) => return Some(Hint::AddAccount),
+        // Transparent: the chain skips the inner error itself.
+        Some(crate::flows::session::SessionError::Launcher(l)) => return hint_of_one(l),
+        _ => {}
+    }
     {
-        return Some(Hint::AddAccount);
+        use crate::flows::appearance::AppearanceError;
+        match e.downcast_ref::<AppearanceError>() {
+            Some(AppearanceError::Launcher(l)) => return hint_of_one(l),
+            Some(AppearanceError::Session(s)) => return hint_of_one(s),
+            _ => {}
+        }
     }
     if let Some(AuthError::Expired | AuthError::Declined) = e.downcast_ref::<AuthError>() {
         return Some(Hint::SignInAgain { account: None });

@@ -19,6 +19,8 @@ ferrite-process.workspace = true
 ferrite-paths.workspace = true
 ferrite-profiles.workspace = true
 ferrite-net.workspace = true
+ferrite-skin.workspace = true
+ferrite-jar.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -26,3 +28,4 @@ async-channel = "2"
 
 [dev-dependencies]
 tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -703,6 +703,7 @@ dependencies = [
  "ferrite-auth",
  "ferrite-download",
  "ferrite-install",
+ "ferrite-jar",
  "ferrite-launcher",
  "ferrite-loader-installer",
  "ferrite-loaders",
@@ -711,10 +712,12 @@ dependencies = [
  "ferrite-process",
  "ferrite-processors",
  "ferrite-profiles",
+ "ferrite-skin",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
+ "zip",
 ]
 
 [[package]]

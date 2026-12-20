@@ -1,0 +1,518 @@
+//! An account's skin and cape: read them with their pictures, and change
+//! them.
+//!
+//! Only Microsoft accounts have a skin and capes kept by Minecraft
+//! services. An offline player always gets one of the game's default
+//! skins, picked from the UUID the game derives from the name, and no
+//! cape; that cannot be changed without a mod, so for offline accounts
+//! there is only [`OfflineLook`] to show.
+
+use std::path::PathBuf;
+
+use ferrite_accounts::Account;
+use ferrite_launcher::{Launcher, LauncherError};
+use ferrite_skin::{
+    ApiError, Cape, CapeTexture, DefaultSkin, Profile, ProfileApi, SkinModel, SkinTexture,
+    TextureError,
+};
+
+use crate::flows::session::{self, SessionError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppearanceError {
+    #[error("no account {0:?}")]
+    UnknownAccount(String),
+    #[error("{0} is an offline account; only Microsoft accounts have a skin and capes to change")]
+    Offline(String),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error(transparent)]
+    Launcher(#[from] LauncherError),
+    #[error(transparent)]
+    Api(#[from] ApiError),
+    #[error("{what}: {source}")]
+    Picture {
+        what: String,
+        #[source]
+        source: TextureError,
+    },
+    #[error("cannot read {path}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The skin step of a change worked, the cape step did not.
+    #[error("the skin was changed, but the cape was not: {0}")]
+    CapeAfterSkin(#[source] ApiError),
+}
+
+/// A Microsoft account's skin and capes as Minecraft services have them.
+#[derive(Debug, Clone)]
+pub struct Look {
+    pub profile: Profile,
+    /// The picture of the skin in use, if it could be fetched.
+    pub skin: Option<SkinTexture>,
+    /// The arm model of the skin in use.
+    pub model: SkinModel,
+    /// The game's own skin is in use (no uploaded one), with its name.
+    pub default_name: Option<String>,
+    /// Every owned cape with its picture, if that could be fetched.
+    pub capes: Vec<(Cape, Option<CapeTexture>)>,
+    /// Pictures that could not be fetched, as messages.
+    pub missing: Vec<String>,
+}
+
+impl Look {
+    /// The id of the cape shown, if any.
+    pub fn active_cape(&self) -> Option<&str> {
+        self.profile.active_cape().map(|c| c.id.as_str())
+    }
+}
+
+/// What an offline account looks like in the game.
+#[derive(Debug, Clone)]
+pub struct OfflineLook {
+    pub name: String,
+    pub skin: DefaultSkin,
+    /// The picture, read from an installed client jar (1.19.3 or newer);
+    /// `None` when there is none.
+    pub texture: Option<SkinTexture>,
+}
+
+/// Either kind of account.
+#[derive(Debug, Clone)]
+pub enum AccountLook {
+    Microsoft(Look),
+    Offline(OfflineLook),
+}
+
+/// Read the look of the stored account `id_or_name`.
+pub fn load(launcher: &Launcher, id_or_name: &str) -> Result<AccountLook, AppearanceError> {
+    match find(launcher, id_or_name)? {
+        Account::Offline { name } => Ok(AccountLook::Offline(offline_look(launcher, &name))),
+        account @ Account::Microsoft { .. } => {
+            let (api, token) = signed_in(launcher, &account)?;
+            let profile = api
+                .profile(&token)
+                .map_err(|e| sign_in_error(e, &account))?;
+            Ok(AccountLook::Microsoft(look(&api, profile)))
+        }
+    }
+}
+
+/// The skin part of a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkinChange {
+    /// Upload this picture with this arm model.
+    Upload { png: Vec<u8>, model: SkinModel },
+    /// Go back to the game's default skin.
+    Reset,
+}
+
+/// The cape part of a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CapeChange {
+    Show(String),
+    Hide,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Change {
+    pub skin: Option<SkinChange>,
+    pub cape: Option<CapeChange>,
+}
+
+impl Change {
+    pub fn is_empty(&self) -> bool {
+        self.skin.is_none() && self.cape.is_none()
+    }
+}
+
+/// Read and check a skin file to upload.
+pub fn read_skin_file(path: &std::path::Path) -> Result<(Vec<u8>, SkinTexture), AppearanceError> {
+    let png = std::fs::read(path).map_err(|source| AppearanceError::Read {
+        path: path.to_owned(),
+        source,
+    })?;
+    let texture = SkinTexture::from_png(&png).map_err(|source| AppearanceError::Picture {
+        what: path.display().to_string(),
+        source,
+    })?;
+    Ok((png, texture))
+}
+
+/// Apply `change` to the Microsoft account `id_or_name`: the skin first,
+/// then the cape. Returns the new look.
+pub fn apply(
+    launcher: &Launcher,
+    id_or_name: &str,
+    change: &Change,
+) -> Result<Look, AppearanceError> {
+    let account = find(launcher, id_or_name)?;
+    if let Account::Offline { name } = &account {
+        return Err(AppearanceError::Offline(name.clone()));
+    }
+    if let Some(SkinChange::Upload { png, .. }) = &change.skin {
+        // Minecraft services check too, but a clear message before
+        // anything is sent is better.
+        SkinTexture::from_png(png).map_err(|source| AppearanceError::Picture {
+            what: "the skin".into(),
+            source,
+        })?;
+    }
+    let (api, token) = signed_in(launcher, &account)?;
+    let mut profile = None;
+    if let Some(skin) = &change.skin {
+        let p = match skin {
+            SkinChange::Upload { png, model } => api.upload_skin(&token, *model, png),
+            SkinChange::Reset => api.reset_skin(&token),
+        };
+        profile = Some(p.map_err(|e| sign_in_error(e, &account))?);
+    }
+    if let Some(cape) = &change.cape {
+        let p = match cape {
+            CapeChange::Show(id) => api.show_cape(&token, id),
+            CapeChange::Hide => api.hide_cape(&token),
+        };
+        profile = Some(match p {
+            Ok(p) => p,
+            Err(e) if change.skin.is_some() => return Err(AppearanceError::CapeAfterSkin(e)),
+            Err(e) => return Err(sign_in_error(e, &account)),
+        });
+    }
+    let profile = match profile {
+        Some(p) => p,
+        None => api
+            .profile(&token)
+            .map_err(|e| sign_in_error(e, &account))?,
+    };
+    Ok(look(&api, profile))
+}
+
+fn find(launcher: &Launcher, id_or_name: &str) -> Result<Account, AppearanceError> {
+    launcher
+        .load_accounts()?
+        .find(Some(id_or_name))
+        .cloned()
+        .ok_or_else(|| AppearanceError::UnknownAccount(id_or_name.to_owned()))
+}
+
+/// The profile calls with a fresh access token (refreshed and saved if it
+/// had expired).
+fn signed_in(
+    launcher: &Launcher,
+    account: &Account,
+) -> Result<(ProfileApi, String), AppearanceError> {
+    let session = session::resolve(launcher, None, Some(&account.id()))?;
+    let api = ProfileApi::new(launcher.client().clone(), &launcher.config().services_url);
+    Ok((api, session.access_token))
+}
+
+/// A refused token means the stored sign-in no longer works.
+fn sign_in_error(e: ApiError, account: &Account) -> AppearanceError {
+    match e {
+        ApiError::Unauthorized => LauncherError::SignInAgain(account.name().to_owned()).into(),
+        e => e.into(),
+    }
+}
+
+fn look(api: &ProfileApi, profile: Profile) -> Look {
+    let mut missing = Vec::new();
+    let active = profile.active_skin().cloned();
+    let skin = active.as_ref().and_then(|s| {
+        match api
+            .texture(&s.url)
+            .map_err(|e| e.to_string())
+            .and_then(|png| SkinTexture::from_png(&png).map_err(|e| e.to_string()))
+        {
+            Ok(t) => Some(t),
+            Err(e) => {
+                missing.push(format!("the skin picture: {e}"));
+                None
+            }
+        }
+    });
+    let capes = profile
+        .capes
+        .iter()
+        .map(|c| {
+            let picture = api
+                .texture(&c.url)
+                .map_err(|e| e.to_string())
+                .and_then(|png| CapeTexture::from_png(&png).map_err(|e| e.to_string()));
+            match picture {
+                Ok(t) => (c.clone(), Some(t)),
+                Err(e) => {
+                    missing.push(format!("the {} cape picture: {e}", c.name()));
+                    (c.clone(), None)
+                }
+            }
+        })
+        .collect();
+    Look {
+        model: active.as_ref().map(|s| s.model()).unwrap_or_default(),
+        default_name: active
+            .as_ref()
+            .and_then(|s| s.alias.as_deref())
+            .map(title_case),
+        skin,
+        capes,
+        missing,
+        profile,
+    }
+}
+
+fn title_case(alias: &str) -> String {
+    let lower = alias.to_ascii_lowercase();
+    let mut c = lower.chars();
+    c.next()
+        .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+        .unwrap_or_default()
+}
+
+/// The default skin of an offline player named `name`, with its picture
+/// from the newest installed client jar that has it.
+pub fn offline_look(launcher: &Launcher, name: &str) -> OfflineLook {
+    let uuid = ferrite_auth::offline_uuid(name);
+    let skin = DefaultSkin::for_uuid(&uuid).expect("offline UUIDs are UUIDs");
+    OfflineLook {
+        name: name.to_owned(),
+        texture: default_texture(launcher, &skin),
+        skin,
+    }
+}
+
+/// `skin`'s picture from an installed client jar, newest jar first.
+fn default_texture(launcher: &Launcher, skin: &DefaultSkin) -> Option<SkinTexture> {
+    let layout = ferrite_paths::Layout::new(launcher.config().root.clone());
+    let mut jars: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(layout.versions_dir())
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let jar = layout.version_jar(&id);
+            let time = jar.metadata().ok()?.modified().ok()?;
+            Some((time, jar))
+        })
+        .collect();
+    jars.sort_by_key(|a| std::cmp::Reverse(a.0));
+    jars.iter().find_map(|(_, path)| {
+        let mut jar = ferrite_jar::Jar::open(path).ok()?;
+        let png = jar.read_limited(&skin.jar_path(), 1 << 20).ok()?;
+        SkinTexture::from_png(&png).ok()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+    use std::sync::Arc;
+
+    use ferrite_accounts::{Accounts, MemoryStore, MicrosoftProfile, TokenStore, Tokens};
+    use ferrite_launcher::LauncherConfig;
+    use ferrite_net::memory::MemoryTransport;
+    use ferrite_net::{Body, Client, Method};
+    use ferrite_skin::Image;
+
+    use super::*;
+
+    const BASE: &str = "http://services.test";
+
+    fn png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+        let mut i = Image::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                i.set(x, y, rgba);
+            }
+        }
+        i.encode_png()
+    }
+
+    fn setup() -> (tempfile::TempDir, Arc<MemoryTransport>, Launcher) {
+        let dir = tempfile::tempdir().unwrap();
+        let t = Arc::new(MemoryTransport::new());
+        let mut config = LauncherConfig::new(dir.path());
+        config.services_url = BASE.into();
+        let tokens = Arc::new(MemoryStore::new());
+        let launcher =
+            Launcher::with_client(config, Client::new(t.clone())).with_token_store(tokens.clone());
+        let mut accounts = Accounts::default();
+        accounts.upsert(Account::Offline {
+            name: "Steve".into(),
+        });
+        let ms = Account::Microsoft {
+            session: MicrosoftProfile {
+                name: "Alex".into(),
+                uuid: "069a79f444e94726a5befca90e38aaf5".into(),
+                xuid: None,
+                expires_at: Some(u64::MAX / 2),
+            },
+            client_id: "c".into(),
+        };
+        tokens
+            .save(
+                &ms.id(),
+                &Tokens {
+                    access_token: "tok".into(),
+                    refresh_token: None,
+                },
+            )
+            .unwrap();
+        accounts.upsert(ms);
+        launcher.save_accounts(&accounts).unwrap();
+        (dir, t, launcher)
+    }
+
+    fn profile(skin_state: &str, cape_state: &str) -> Vec<u8> {
+        format!(
+            r#"{{"id":"069a79f444e94726a5befca90e38aaf5","name":"Alex",
+            "skins":[{{"id":"s","state":"{skin_state}","url":"http://tex.test/skin","variant":"SLIM","alias":"ALEX"}}],
+            "capes":[{{"id":"c1","state":"{cape_state}","url":"http://tex.test/cape","alias":"Migrator"}},
+                     {{"id":"c2","state":"INACTIVE","url":"http://tex.test/broken"}}]}}"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn loads_a_microsoft_look_with_pictures() {
+        let (_d, t, launcher) = setup();
+        t.route(
+            &format!("{BASE}/minecraft/profile"),
+            200,
+            profile("ACTIVE", "ACTIVE"),
+        );
+        t.route("http://tex.test/skin", 200, png(64, 64, [1, 2, 3, 255]));
+        t.route("http://tex.test/cape", 200, png(64, 32, [4, 5, 6, 255]));
+        t.route("http://tex.test/broken", 200, b"no".to_vec());
+        let AccountLook::Microsoft(look) = load(&launcher, "alex").unwrap() else {
+            panic!()
+        };
+        assert_eq!(look.model, SkinModel::Slim);
+        assert_eq!(look.default_name.as_deref(), Some("Alex"));
+        assert!(look.skin.is_some());
+        assert_eq!(look.active_cape(), Some("c1"));
+        assert!(look.capes[0].1.is_some());
+        assert!(look.capes[1].1.is_none());
+        assert_eq!(look.missing.len(), 1, "{:?}", look.missing);
+        let auth = &t.requests()[0].headers;
+        assert!(auth.contains(&("Authorization".into(), "Bearer tok".into())));
+    }
+
+    #[test]
+    fn applies_skin_then_cape() {
+        let (_d, t, launcher) = setup();
+        t.route(
+            &format!("{BASE}/minecraft/profile/skins"),
+            200,
+            profile("ACTIVE", "ACTIVE"),
+        );
+        t.route(
+            &format!("{BASE}/minecraft/profile/capes/active"),
+            200,
+            profile("ACTIVE", "INACTIVE"),
+        );
+        let change = Change {
+            skin: Some(SkinChange::Upload {
+                png: png(64, 64, [9, 9, 9, 255]),
+                model: SkinModel::Classic,
+            }),
+            cape: Some(CapeChange::Hide),
+        };
+        let look = apply(&launcher, "Alex", &change).unwrap();
+        assert_eq!(look.active_cape(), None);
+        let methods: Vec<_> = t
+            .requests()
+            .iter()
+            .filter(|r| r.url.starts_with(BASE))
+            .map(|r| r.method)
+            .collect();
+        assert_eq!(methods, [Method::Post, Method::Delete]);
+        assert!(matches!(t.requests()[0].body, Body::Raw { .. }));
+    }
+
+    #[test]
+    fn refuses_bad_pictures_and_offline_accounts_before_sending() {
+        let (_d, t, launcher) = setup();
+        let change = Change {
+            skin: Some(SkinChange::Upload {
+                png: png(32, 32, [0; 4]),
+                model: SkinModel::Classic,
+            }),
+            cape: None,
+        };
+        assert!(matches!(
+            apply(&launcher, "Alex", &change),
+            Err(AppearanceError::Picture {
+                source: TextureError::SkinSize(32, 32),
+                ..
+            })
+        ));
+        assert!(matches!(
+            apply(&launcher, "Steve", &Change::default()),
+            Err(AppearanceError::Offline(_))
+        ));
+        assert!(t.requests().is_empty());
+    }
+
+    #[test]
+    fn failures_name_what_happened() {
+        let (_d, t, launcher) = setup();
+        t.route(&format!("{BASE}/minecraft/profile"), 401, b"".to_vec());
+        let err = load(&launcher, "Alex").unwrap_err();
+        assert!(matches!(
+            err,
+            AppearanceError::Launcher(LauncherError::SignInAgain(ref n)) if n == "Alex"
+        ));
+        assert_eq!(
+            crate::Hint::of(&err),
+            Some(crate::Hint::SignInAgain {
+                account: Some("Alex".into())
+            })
+        );
+        t.route(
+            &format!("{BASE}/minecraft/profile/skins/active"),
+            200,
+            profile("ACTIVE", "ACTIVE"),
+        );
+        t.route(
+            &format!("{BASE}/minecraft/profile/capes/active"),
+            400,
+            br#"{"errorMessage":"profile does not own cape"}"#.to_vec(),
+        );
+        let change = Change {
+            skin: Some(SkinChange::Reset),
+            cape: Some(CapeChange::Show("x".into())),
+        };
+        let err = apply(&launcher, "Alex", &change).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "the skin was changed, but the cape was not: Minecraft services refused the change: profile does not own cape"
+        );
+    }
+
+    #[test]
+    fn offline_accounts_get_their_default_skin_from_a_client_jar() {
+        let (dir, _t, launcher) = setup();
+        let AccountLook::Offline(look) = load(&launcher, "Steve").unwrap() else {
+            panic!()
+        };
+        // floorMod(UUID "OfflinePlayer:Steve".hashCode(), 18).
+        let expected = DefaultSkin::for_uuid(&ferrite_auth::offline_uuid("Steve")).unwrap();
+        assert_eq!(look.skin, expected);
+        assert!(look.texture.is_none());
+
+        let jar_path = dir.path().join("versions/1.21.1/1.21.1.jar");
+        std::fs::create_dir_all(jar_path.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&jar_path).unwrap());
+        zip.start_file(
+            expected.jar_path(),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(&png(64, 64, [7, 7, 7, 255])).unwrap();
+        zip.finish().unwrap();
+        let look = offline_look(&launcher, "Steve");
+        assert_eq!(look.texture.unwrap().image().get(8, 8), [7, 7, 7, 255]);
+    }
+}
