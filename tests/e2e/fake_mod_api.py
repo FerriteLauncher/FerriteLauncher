@@ -113,6 +113,10 @@ MR_PROJECTS = {
     "P7": {"id": "P7", "slug": "fabric-api", "title": "Fabric API", "description": "API", "downloads": 1, "project_type": "mod"},
 }
 MR_VERSIONS = [
+    # Only for an older Minecraft: a mod list made there names it.
+    mr_version("v0", "P1", "0.9", "2023-06-01T00:00:00Z", "fastmod-0.9.jar", games=("1.20.1",),
+               body=fabric_jar("fastmod", "0.9"),
+               deps=[{"project_id": "P2", "version_id": None, "dependency_type": "required"}]),
     mr_version("v1", "P1", "1.0", "2024-01-01T00:00:00Z", "fastmod-1.0.jar",
                deps=[{"project_id": "P2", "version_id": None, "dependency_type": "required"}]),
     mr_version("v2", "P1", "2.0", "2024-02-01T00:00:00Z", "fastmod-2.0.jar",
@@ -166,6 +170,31 @@ CF_FILES = {100: [cf_file(1001, 100, "cf-mod-1.0.jar", deps=[200])],
             300: [cf_file(3001, 300, "locked-1.0.jar", url=False)],
             400: [cf_file(4001, 400, "cf-only-lib-2.0.jar", body=fabric_jar("cf_only_lib", "2.0"))]}
 CF_LOADER = {"4": "fabric", "6": "neoforge"}
+
+
+def fingerprint(data):
+    """CurseForge's file fingerprint: MurmurHash2 (seed 1) of the bytes
+    without tabs, line feeds, carriage returns and spaces."""
+    data = bytes(b for b in data if b not in (9, 10, 13, 32))
+    m, mask = 0x5BD1E995, 0xFFFFFFFF
+    h = (1 ^ len(data)) & mask
+    i = 0
+    while len(data) - i >= 4:
+        k = struct.unpack_from("<I", data, i)[0]
+        k = (k * m) & mask
+        k ^= k >> 24
+        k = (k * m) & mask
+        h = ((h * m) & mask) ^ k
+        i += 4
+    rest = data[i:]
+    if rest:
+        for j in reversed(range(len(rest))):
+            h ^= rest[j] << (8 * j)
+        h = (h * m) & mask
+    h ^= h >> 13
+    h = (h * m) & mask
+    h ^= h >> 15
+    return h
 
 
 def zip_bytes(entries):
@@ -324,6 +353,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"data": files})
             if parts[2:] == ["mods"]:
                 return self.send(200, {"data": [m for mid, m in CF_MODS.items() if mid in body["modIds"]]})
+            if parts[2:] == ["fingerprints", "432"]:
+                matches = []
+                for fs in CF_FILES.values():
+                    for f in fs:
+                        fp = fingerprint(FILES[f["fileName"]])
+                        if fp in body["fingerprints"]:
+                            matches.append({"id": f["modId"], "file": dict(f, fileFingerprint=fp),
+                                            "latestFiles": []})
+                return self.send(200, {"data": {"isCacheBuilt": True, "exactMatches": matches,
+                                                "exactFingerprints": [m["file"]["fileFingerprint"]
+                                                                      for m in matches]}})
         self.send(404, {"error": "not_found"})
 
     def modrinth(self, p, q):
