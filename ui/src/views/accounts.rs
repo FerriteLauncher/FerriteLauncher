@@ -172,6 +172,10 @@ impl Render for AccountsView {
                                     let Some(removed) = accounts.remove(&id) else {
                                         return Ok(None);
                                     };
+                                    // A kept skin goes with the account.
+                                    let _ = ferrite_app::flows::kept_look::forget_account(
+                                        launcher, &removed,
+                                    );
                                     Ok(launcher.forget_tokens(&removed).err().map(|e| {
                                         s::tokens_not_deleted(removed.name(), &e.to_string())
                                     }))

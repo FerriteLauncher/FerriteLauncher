@@ -741,6 +741,12 @@ fn accounts(launcher: &Launcher, action: AccountsAction) -> Result<()> {
                 .remove(&account)
                 .with_context(|| format!("no account {account:?}"))?;
             launcher.save_accounts(&accounts)?;
+            if let Err(e) = ferrite_app::flows::kept_look::forget_account(launcher, &removed) {
+                eprintln!(
+                    "warning: {} was removed, but its kept skin could not be deleted: {e}",
+                    removed.name()
+                );
+            }
             if let Err(e) = launcher.forget_tokens(&removed) {
                 eprintln!(
                     "warning: {} was removed, but its tokens could not be deleted from the keychain: {e}",
