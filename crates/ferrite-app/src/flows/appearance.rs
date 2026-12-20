@@ -288,13 +288,21 @@ fn title_case(alias: &str) -> String {
 /// The default skin of an offline player named `name`, with its picture
 /// from the newest installed client jar that has it.
 pub fn offline_look(launcher: &Launcher, name: &str) -> OfflineLook {
-    let uuid = ferrite_auth::offline_uuid(name);
-    let skin = DefaultSkin::for_uuid(&uuid).expect("offline UUIDs are UUIDs");
+    let (skin, texture) =
+        default_skin(launcher, &ferrite_auth::offline_uuid(name)).expect("offline UUIDs are UUIDs");
     OfflineLook {
         name: name.to_owned(),
-        texture: default_texture(launcher, &skin),
         skin,
+        texture,
     }
+}
+
+/// The default skin the game gives the player with `uuid`, with its
+/// picture when an installed client jar has it. `None` when `uuid` is no
+/// UUID.
+pub fn default_skin(launcher: &Launcher, uuid: &str) -> Option<(DefaultSkin, Option<SkinTexture>)> {
+    let skin = DefaultSkin::for_uuid(uuid)?;
+    Some((skin, default_texture(launcher, &skin)))
 }
 
 /// `skin`'s picture from an installed client jar, newest jar first.
@@ -512,6 +520,11 @@ mod tests {
         // floorMod(UUID "OfflinePlayer:Steve".hashCode(), 18).
         let expected = DefaultSkin::for_uuid(&ferrite_auth::offline_uuid("Steve")).unwrap();
         assert_eq!(look.skin, expected);
+        // Java: Math.floorMod(UUID.nameUUIDFromBytes("OfflinePlayer:Steve").hashCode(), 18) = 11.
+        assert_eq!(
+            (expected.character, expected.model),
+            ("efe", SkinModel::Classic)
+        );
         assert!(look.texture.is_none());
 
         let jar_path = dir.path().join("versions/1.21.1/1.21.1.jar");
