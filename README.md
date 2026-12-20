@@ -38,6 +38,7 @@ facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
              ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
+             ferrite-mod-list
 features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-auth  ferrite-launch-args  ferrite-process
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
@@ -111,6 +112,7 @@ all of them are tested without network access.
 | `ferrite-mrpack` | Parse `modrinth.index.json` of a Modrinth `.mrpack` | No |
 | `ferrite-cfpack` | Parse `manifest.json` of a CurseForge modpack zip | No |
 | `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods, installed-packs and pack records, put hand-downloaded files in place | Network, disk |
+| `ferrite-mod-list` | Mod lists: write a game directory's mods as a Modrinth `.mrpack` or CurseForge zip that names where each mod comes from (no jar files), and plan adding such a list to a profile with version and dependency checks | Network, disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history) | All |
@@ -334,6 +336,9 @@ target/release/ferrite mod update --check                   # then without --che
 target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
 target/release/ferrite mod check                            # requirements of every jar in mods/
 target/release/ferrite mod check --profile "Modded 1.21" --json
+target/release/ferrite mod export                           # <profile>.mrpack, a Modrinth mod list
+target/release/ferrite mod export --format curseforge -o mods.zip
+target/release/ferrite mod import friends.mrpack --dry-run  # add a list's mods to the profile
 ```
 
 Mods are looked up for the profile's Minecraft version and loader
@@ -358,6 +363,24 @@ and a mod id that cannot be found anywhere is printed as a `warning:`
 with the mods that need it. Files read during planning are kept in
 `<root>/cache/mods` until they are installed, so nothing is downloaded
 twice.
+
+A profile's mods can be shared as a **mod list**: `mod export` writes a
+Modrinth `.mrpack` (the default; the Modrinth App, Prism Launcher,
+ATLauncher and others read it) or a CurseForge modpack zip (the
+CurseForge app, Prism Launcher and others). The list holds only where
+each mod is downloaded from, never a jar: for Modrinth, every jar is
+looked up on Modrinth by its SHA-1 and listed with its CDN address,
+SHA-1 and SHA-512, also when it was installed from CurseForge or by hand;
+for CurseForge, mods from CurseForge are listed by their project and file
+ids and other jars are looked up by CurseForge's fingerprint (with an API
+key). A jar the source does not know is left out and named, with the
+reason. `mod import` adds a list (from Ferrite or another launcher) to
+an existing profile: mods already installed stay, a listed version that
+does not fit the profile's Minecraft version or loader is replaced by the
+newest fitting version of the same mod, required dependencies come along
+as with `mod add`, and mods with no fitting version or that CurseForge
+keeps to its own site are named. A list's overrides (configs and files
+it carries) are not copied; `modpack import` does that for a new profile.
 
 The launcher records what it installed in `<game dir>/ferrite-mods.json`
 (source, project, version, file, checksum, target, and whether it was
@@ -779,6 +802,7 @@ bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
 bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands against the same fake APIs
+bash tests/e2e/modlist.sh     # end-to-end mod list export and import against the same fake APIs
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -837,6 +861,18 @@ download by hand and the recommended memory, and fills the file in from a
 folder (once with a wrong file of the same name, once renamed by a
 browser); and imports the CurseForge zip as a local file with that file
 picked up from the Downloads folder right away.
+
+`tests/e2e/modlist.sh` uses the same fake server. It exports a profile
+with mods from both sources and three jars added by hand as a Modrinth
+list (checking that the zip holds only its index and that the jar
+nobody knows is left out) and as a CurseForge list (without a key only
+CurseForge's own mods; with one, a hand-added jar is found by
+fingerprint), reads the Modrinth list back with `modpack import`, and
+imports lists into profiles: mods already installed stay, a list made
+for Minecraft 1.20.1 gets the 1.21.1 version with its dependency, a
+list's overrides are not copied, a CurseForge list asks for the key, and
+a mod whose author forbids other launchers is named for download by
+hand.
 
 `tests/e2e/packs.sh` uses the same fake server, which also serves
 resource packs, a shader with an Iris version and a newer Canvas-only
@@ -1612,8 +1648,9 @@ Functional limits:
   Minecraft 1.20.1 packs are refused with a message, also when most of
   their mods might run elsewhere.
 - **A pack is imported once, into a new profile.** There is no update
-  of an imported pack to a newer version of it, no import into an
-  existing profile, and no export of a profile as a pack. `ferrite mod
+  of an imported pack to a newer version of it, and no export of a
+  profile as a full pack (Stage 1l exports and imports mod lists, which
+  carry mods only). `ferrite mod
   update` updates single mods, which moves the profile away from the
   pack's versions.
 - **Optional files are all or nothing.** `--no-optional` leaves out every
@@ -1687,6 +1724,45 @@ Functional limits:
 - Like mods: versions are ordered by publication date, `update` takes
   every update, there is no locking between two launchers, and search
   results are one page.
+
+### Stage 1l: mod lists
+
+What was verified:
+
+- Unit tests for both formats (listing by hash, by recorded CurseForge
+  ids and by fingerprint, left-out jars and their reasons, allowed hosts,
+  that the zip holds only its index and that both parsers read it back),
+  for planning with jars beside the plan and long lists, and for the
+  CurseForge fingerprint and its lookup.
+- `tests/e2e/modlist.sh` against the fake APIs (see Testing).
+- Against the real Modrinth (December 2026, Linux x86_64): a Fabric
+  1.21.1 profile with Sodium, Iris, Mod Menu and Fabric API (added by
+  `mod add`) and one self-made jar was exported; the list named the four
+  mods by their cdn.modrinth.com addresses and left the jar out, `modpack
+  import --dry-run` read it as a Modrinth pack, and `mod import` of it
+  into a Fabric 1.21.4 profile installed the 1.21.4 versions of all four.
+
+Functional limits:
+
+- **No jar files in a list.** That is the point of a list, so a jar that
+  neither source knows (built by hand, changed, from another site) cannot
+  be listed; it is named instead. A mod only on CurseForge is left out of
+  a Modrinth list and the other way round.
+- **Mods only.** Resource packs, shaders and configs are not exported;
+  on import, files outside `mods/` and the list's overrides are counted
+  and left out (`modpack import` takes a whole pack).
+- **CurseForge needs an API key** for importing a CurseForge list and for
+  finding mods from elsewhere on CurseForge when exporting. The
+  fingerprint and its lookup are written from CurseForge's documentation
+  and only tested against the fake; no key was available.
+- **The loader version** a list names is the profile's pinned one, or
+  the newest stable one for its Minecraft version (looked up online).
+- **No environment marks.** Exported files carry no client or server
+  marks, so other launchers treat every mod as required on both sides.
+- **Two copies.** A listed mod installed in the profile from the other
+  source under another project is not recognised as the same; the plan's
+  "contains the mod … which … already provides" note warns about the
+  second copy.
 
 ### Stage 2: gpui UI
 
