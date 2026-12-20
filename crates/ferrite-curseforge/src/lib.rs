@@ -11,6 +11,8 @@
 //! The API then gives a file no download URL, and this crate reports the
 //! file with `url: None` rather than guessing a CDN address.
 
+use std::collections::HashMap;
+
 use ferrite_mod::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, Target,
@@ -388,6 +390,35 @@ impl CurseForge {
         Ok(out)
     }
 
+    /// The files CurseForge knows by their [`fingerprint`], keyed by
+    /// fingerprint. Fingerprints it does not know are left out.
+    pub fn files_by_fingerprint(
+        &self,
+        fingerprints: &[u32],
+    ) -> Result<HashMap<u32, ModVersion>, ProviderError> {
+        let mut out = HashMap::new();
+        for chunk in fingerprints.chunks(BATCH) {
+            let url = self
+                .url(&["v1", "fingerprints", &MINECRAFT_GAME_ID.to_string()])
+                .build();
+            let body = serde_json::json!({ "fingerprints": chunk });
+            let raw: Data<RawMatches> = self.post(url, &body, "CurseForge files by fingerprint")?;
+            for m in raw.data.exact_matches {
+                let Some(fp) = m.file.get("fileFingerprint").and_then(|v| v.as_u64()) else {
+                    continue;
+                };
+                let Ok(fp) = u32::try_from(fp) else { continue };
+                if !chunk.contains(&fp) {
+                    continue;
+                }
+                if let Ok(file) = serde_json::from_value::<RawFile>(m.file) {
+                    out.insert(fp, convert(file));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Projects by id, with their class. Ids CurseForge does not know are
     /// left out.
     pub fn projects(&self, ids: &[u64]) -> Result<Vec<ClassifiedProject>, ProviderError> {
@@ -403,6 +434,49 @@ impl CurseForge {
         }
         Ok(out)
     }
+}
+
+/// CurseForge's fingerprint of a file, by which it finds files it knows:
+/// 32-bit MurmurHash2 with seed 1 over the file's bytes with every tab,
+/// line feed, carriage return and space left out.
+pub fn fingerprint(bytes: &[u8]) -> u32 {
+    let data: Vec<u8> = bytes
+        .iter()
+        .copied()
+        .filter(|b| !matches!(b, 9 | 10 | 13 | 32))
+        .collect();
+    murmur2(&data, 1)
+}
+
+/// MurmurHash2, 32-bit, as published by Austin Appleby.
+fn murmur2(data: &[u8], seed: u32) -> u32 {
+    const M: u32 = 0x5bd1_e995;
+    const R: u32 = 24;
+    let mut h = seed ^ (data.len() as u32);
+    let mut chunks = data.chunks_exact(4);
+    for c in &mut chunks {
+        let mut k = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        k = k.wrapping_mul(M);
+        k ^= k >> R;
+        k = k.wrapping_mul(M);
+        h = h.wrapping_mul(M);
+        h ^= k;
+    }
+    let rest = chunks.remainder();
+    if !rest.is_empty() {
+        if rest.len() >= 3 {
+            h ^= u32::from(rest[2]) << 16;
+        }
+        if rest.len() >= 2 {
+            h ^= u32::from(rest[1]) << 8;
+        }
+        h ^= u32::from(rest[0]);
+        h = h.wrapping_mul(M);
+    }
+    h ^= h >> 13;
+    h = h.wrapping_mul(M);
+    h ^= h >> 15;
+    h
 }
 
 fn project(raw: RawMod) -> Project {
@@ -652,6 +726,18 @@ struct RawFile {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMatches {
+    #[serde(default)]
+    exact_matches: Vec<RawMatch>,
+}
+
+#[derive(Deserialize)]
+struct RawMatch {
+    file: serde_json::Value,
+}
+
+#[derive(Deserialize)]
 struct RawHash {
     value: String,
     algo: u32,
@@ -700,6 +786,49 @@ mod tests {
             "gameVersions": ["1.21.1", "Fabric", "Client", "Java 21"],
             "dependencies": [{"modId": 20, "relationType": 3}, {"modId": 21, "relationType": 2},
                 {"modId": 22, "relationType": 6}, {"modId": 23, "relationType": 5}]})
+    }
+
+    #[test]
+    fn fingerprints_skip_whitespace() {
+        // Seed 1, no data: only the final mix runs.
+        assert_eq!(fingerprint(b""), 1_540_447_798);
+        assert_eq!(fingerprint(b" \t\r\n"), fingerprint(b""));
+        assert_eq!(fingerprint(b"a b\nc d"), fingerprint(b"abcd"));
+        assert_ne!(fingerprint(b"abcd"), fingerprint(b"abce"));
+        // Tails of one to three bytes count.
+        assert_ne!(fingerprint(b"abcde"), fingerprint(b"abcd"));
+        assert_ne!(fingerprint(b"abcdef"), fingerprint(b"abcde"));
+    }
+
+    #[test]
+    fn files_by_fingerprint() {
+        let (t, c) = provider(Some("k"));
+        let mut file = file_json(7, 1, "d", Some("https://edge/mod-7.jar"));
+        file["fileFingerprint"] = json!(123_456_789u32);
+        let mut other = file_json(8, 1, "d", None);
+        other["fileFingerprint"] = json!(5u32);
+        t.route(
+            &format!("{API}/v1/fingerprints/432"),
+            200,
+            json!({"data": {"isCacheBuilt": true, "exactMatches": [
+                {"id": 10, "file": file, "latestFiles": []},
+                {"id": 10, "file": other, "latestFiles": []}],
+                "exactFingerprints": [123_456_789u32, 5], "partialMatches": [],
+                "installedFingerprints": [], "unmatchedFingerprints": [9]}})
+            .to_string(),
+        );
+        let found = c.files_by_fingerprint(&[123_456_789, 9]).unwrap();
+        assert_eq!(found.len(), 1, "only fingerprints that were asked for");
+        assert_eq!(found[&123_456_789].id, "7");
+        assert_eq!(found[&123_456_789].project_id, "10");
+        let requests = t.requests();
+        let Body::Json(b) = &requests[0].body else {
+            panic!("JSON body expected")
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(b).unwrap(),
+            json!({"fingerprints": [123_456_789u32, 9]})
+        );
     }
 
     #[test]
