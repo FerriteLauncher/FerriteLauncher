@@ -5,8 +5,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use ferrite_download::CancelToken;
 use ferrite_launcher::{
-    Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModManager,
-    ModSource, ModpackError, ModsError, PacksError, Profile, ProviderError,
+    Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModListError,
+    ModListFormat, ModManager, ModSource, ModpackError, ModsError, PacksError, Profile,
+    ProviderError,
 };
 
 use crate::progress;
@@ -101,6 +102,42 @@ pub enum ModAction {
         #[command(subcommand)]
         action: crate::overrides::OverrideAction,
     },
+    /// Write the profile's mods as a mod list another launcher can read:
+    /// a Modrinth .mrpack (default) or a CurseForge modpack zip. The list
+    /// names where each mod comes from; it holds no jar files, so mods
+    /// the source does not know (built or downloaded by hand from
+    /// elsewhere) are left out and named.
+    Export {
+        #[arg(long)]
+        profile: Option<String>,
+        /// modrinth or curseforge.
+        #[arg(long, default_value = "modrinth", value_parser = parse_format)]
+        format: ModListFormat,
+        /// Where to write it (default: the profile's name in the current
+        /// folder, with .mrpack or .zip).
+        #[arg(long, short)]
+        output: Option<std::path::PathBuf>,
+        /// Only show what the list would name.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Add the mods of a mod list (a Modrinth .mrpack or a CurseForge
+    /// modpack zip) to the profile, with their dependencies. Versions are
+    /// checked against the profile; a listed version that does not fit is
+    /// replaced by the newest fitting one. Mods already installed stay as
+    /// they are, and files of the list's overrides are not copied.
+    Import {
+        /// The list file.
+        file: std::path::PathBuf,
+        #[arg(long)]
+        profile: Option<String>,
+        /// Leave out mods the list marks as optional.
+        #[arg(long)]
+        no_optional: bool,
+        /// Only show what would be installed.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Remove a mod from the profile.
     Remove {
         /// Name, slug, project id or file name of the installed mod.
@@ -135,6 +172,10 @@ pub struct Common {
 }
 
 pub(crate) fn parse_source(s: &str) -> Result<ModSource, String> {
+    s.parse()
+}
+
+fn parse_format(s: &str) -> Result<ModListFormat, String> {
     s.parse()
 }
 
@@ -210,6 +251,18 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             json,
         } => check(&launcher, profile.as_deref(), verbose, json),
         ModAction::Override { action } => crate::overrides::run(&launcher, action),
+        ModAction::Export {
+            profile,
+            format,
+            output,
+            dry_run,
+        } => export(&launcher, profile.as_deref(), format, output, dry_run),
+        ModAction::Import {
+            file,
+            profile,
+            no_optional,
+            dry_run,
+        } => import(&launcher, profile.as_deref(), &file, no_optional, dry_run),
         ModAction::Remove {
             r#mod,
             profile,
@@ -269,7 +322,11 @@ pub(crate) fn hint(e: anyhow::Error) -> anyhow::Error {
         )
     };
     let missing_key = e.chain().any(|c| {
-        c.downcast_ref::<ModsError>().is_some_and(not_configured)
+        matches!(
+            c.downcast_ref::<ModListError>(),
+            Some(ModListError::Provider(ProviderError::NotConfigured { .. }))
+        ) || matches!(c.downcast_ref::<ModListError>(), Some(ModListError::Mods(m)) if not_configured(m))
+            || c.downcast_ref::<ModsError>().is_some_and(not_configured)
             || c.downcast_ref::<PacksError>().is_some_and(pack_not_configured)
             || matches!(c.downcast_ref::<LauncherError>(), Some(LauncherError::Packs(p)) if pack_not_configured(p))
             || matches!(c.downcast_ref::<LauncherError>(), Some(LauncherError::Mods(m)) if not_configured(m))
@@ -487,6 +544,163 @@ fn update(launcher: &Launcher, profile: Option<&str>, names: &[String], check: b
     if !check {
         println!("{n} mod(s) updated or added in {}.", profile.name);
     }
+    Ok(())
+}
+
+fn export(
+    launcher: &Launcher,
+    profile: Option<&str>,
+    format: ModListFormat,
+    output: Option<std::path::PathBuf>,
+    dry_run: bool,
+) -> Result<()> {
+    let (profile, _) = open(launcher, profile)?;
+    eprintln!("Looking up the mods of {} on {format}", profile.name);
+    let plan = launcher.plan_mod_list_export(&profile, format)?;
+    let r = &plan.request;
+    println!(
+        "{} list of {} (Minecraft {}, {}):",
+        format, r.name, r.minecraft, r.loader
+    );
+    for l in &plan.listed {
+        println!("  {:<32} {}", truncate(&l.title, 32), l.file_name);
+    }
+    for note in &plan.notes {
+        eprintln!("note: {note}");
+    }
+    for l in &plan.left_out {
+        eprintln!(
+            "left out: {} ({}): {}",
+            l.title,
+            l.file_name,
+            l.reason.describe(format)
+        );
+    }
+    if plan.listed.is_empty() {
+        bail!(
+            "none of the mods of {} could be named in a {format} list",
+            profile.name
+        );
+    }
+    if dry_run {
+        return Ok(());
+    }
+    let dest = output.unwrap_or_else(|| format.file_name(&profile.name).into());
+    launcher.write_mod_list(&plan, &dest)?;
+    println!(
+        "Wrote {} mod(s) to {}{}.",
+        plan.listed.len(),
+        dest.display(),
+        if plan.left_out.is_empty() {
+            String::new()
+        } else {
+            format!("; {} left out (see above)", plan.left_out.len())
+        }
+    );
+    Ok(())
+}
+
+fn import(
+    launcher: &Launcher,
+    profile: Option<&str>,
+    file: &std::path::Path,
+    no_optional: bool,
+    dry_run: bool,
+) -> Result<()> {
+    let (profile, mods) = open(launcher, profile)?;
+    let cancel = CancelToken::new();
+    let plan = launcher.plan_mod_list_import(&profile, file, no_optional, &cancel)?;
+    let info = &plan.info;
+    eprintln!(
+        "{} list {} (Minecraft {}{}) into {} ({})",
+        info.format,
+        info.title(),
+        info.minecraft,
+        info.loader
+            .as_ref()
+            .map(|l| format!(", {l}"))
+            .unwrap_or_default(),
+        profile.name,
+        mods.target()
+    );
+    for k in &plan.kept {
+        if k.version.is_empty() {
+            println!("{} is already in the mods folder.", k.title);
+        } else {
+            println!("{} {} is already installed; kept.", k.title, k.version);
+        }
+    }
+    for v in &plan.other_versions {
+        eprintln!(
+            "note: {} {} does not fit {}; {} is installed instead",
+            v.title,
+            v.listed,
+            mods.target(),
+            v.chosen
+        );
+    }
+    for d in &plan.direct {
+        println!(
+            "Add {} (not on Modrinth; from the list's own address)",
+            d.file_name
+        );
+    }
+    for t in &plan.unavailable {
+        eprintln!(
+            "warning: {t} has no version for {}; not added",
+            mods.target()
+        );
+    }
+    for m in &plan.manual {
+        eprintln!(
+            "warning: the author of {} does not allow downloads outside CurseForge; download {} yourself{} and put it into the mods folder",
+            m.title,
+            m.file_name,
+            m.page_url
+                .as_deref()
+                .map(|u| format!(" from {u}"))
+                .unwrap_or_default()
+        );
+    }
+    for u in &plan.unknown {
+        eprintln!("warning: {u} is not on Modrinth or CurseForge and has no download; not added");
+    }
+    for l in &plan.left_out {
+        eprintln!("note: left out {l}");
+    }
+    if plan.not_mods > 0 {
+        eprintln!(
+            "note: {} file(s) of the list are not mods (resource packs, shaders, settings);              import the file as a modpack to get them",
+            plan.not_mods
+        );
+    }
+    if plan.override_files > 0 {
+        eprintln!(
+            "note: the list carries {} file(s) of its own (overrides); they are not copied",
+            plan.override_files
+        );
+    }
+    for note in &plan.notes {
+        eprintln!("note: {note}");
+    }
+    // The install plan prints as `mod add` does; it installs nothing here.
+    apply(&mods, &plan.install, true)?;
+    if dry_run {
+        return Ok(());
+    }
+    if plan.is_empty() {
+        println!("Nothing to add to {}.", profile.name);
+        return Ok(());
+    }
+    let printer = progress::Printer::new();
+    let applied =
+        launcher.import_mod_list(&profile, &plan, &cancel, &|p| printer.download("mods", p))?;
+    printer.finish();
+    println!(
+        "{} mod(s) added to {}.",
+        applied.installed.len() + applied.copied.len(),
+        profile.name
+    );
     Ok(())
 }
 

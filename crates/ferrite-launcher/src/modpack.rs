@@ -83,11 +83,11 @@ fn not_found(what: String) -> LauncherError {
 }
 
 impl Launcher {
-    fn modrinth(&self) -> Modrinth {
+    pub(crate) fn modrinth(&self) -> Modrinth {
         Modrinth::with_url(self.client.clone(), &self.config.mod_endpoints.modrinth_url)
     }
 
-    fn curseforge(&self) -> CurseForge {
+    pub(crate) fn curseforge(&self) -> CurseForge {
         let e = &self.config.mod_endpoints;
         CurseForge::with_url(
             self.client.clone(),

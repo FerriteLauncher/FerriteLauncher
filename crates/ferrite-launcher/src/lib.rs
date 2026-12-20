@@ -87,6 +87,7 @@ pub use ferrite_profile::{
 mod history;
 mod libraries;
 mod mod_check;
+mod mod_list;
 mod modpack;
 mod overrides;
 mod packs;
@@ -102,6 +103,11 @@ pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
 pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
+pub use mod_list::{
+    ExportLeftOut, ExportLeftOutReason, ExportListed, ExportReference, ModListApplied,
+    ModListError, ModListExport, ModListFormat, ModListImport, ModListKept, ModListManual,
+    ModListOtherVersion,
+};
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
     PackFormat, PackInfo, PackLoader, PackSide, PackSource,
@@ -367,6 +373,14 @@ pub enum LauncherError {
     },
     #[error("modpack")]
     Modpack(#[from] ModpackError),
+    #[error("mod list")]
+    ModList(#[from] ModListError),
+    #[error("could not find which {loader} version runs Minecraft {minecraft}: {message}")]
+    ListLoader {
+        loader: &'static str,
+        minecraft: String,
+        message: String,
+    },
     #[error(
         "the author of the modpack {title} does not allow downloads outside CurseForge; \
          download its zip yourself{} and import the file",

@@ -8,7 +8,7 @@
 use std::error::Error;
 
 use ferrite_auth::AuthError;
-use ferrite_launcher::{LauncherError, ModsError, PacksError, ProviderError};
+use ferrite_launcher::{LauncherError, ModListError, ModsError, PacksError, ProviderError};
 
 /// What the user can do about a problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +72,10 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
     if let Some(AuthError::Expired | AuthError::Declined) = e.downcast_ref::<AuthError>() {
         return Some(Hint::SignInAgain { account: None });
     }
+    // Transparent: the chain skips the inner error itself.
+    if let Some(ModListError::Mods(m)) = e.downcast_ref::<ModListError>() {
+        return hint_of_one(m);
+    }
     if let Some(ModsError::NotDownloadable {
         page_url: Some(url),
         ..
@@ -88,6 +92,10 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
         })
         .or_else(|| match e.downcast_ref::<PacksError>() {
             Some(PacksError::Provider { error, .. }) => Some(error),
+            _ => None,
+        })
+        .or_else(|| match e.downcast_ref::<ModListError>() {
+            Some(ModListError::Provider(error)) => Some(error),
             _ => None,
         });
     if let Some(ProviderError::NotConfigured {
@@ -218,6 +226,15 @@ mod tests {
                 url: "https://example.org/locked".into()
             })
         );
+    }
+
+    #[test]
+    fn a_mod_list_without_a_curseforge_key_says_so() {
+        let e = LauncherError::ModList(ModListError::Provider(ProviderError::NotConfigured {
+            source_name: "CurseForge",
+            message: "no key".into(),
+        }));
+        assert_eq!(Hint::of(&e), Some(Hint::SetCurseForgeKey));
     }
 
     #[test]

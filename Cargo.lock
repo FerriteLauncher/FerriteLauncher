@@ -921,6 +921,7 @@ dependencies = [
  "ferrite-meta",
  "ferrite-mod",
  "ferrite-mod-check",
+ "ferrite-mod-list",
  "ferrite-mod-scan",
  "ferrite-modpack-import",
  "ferrite-modrinth",
