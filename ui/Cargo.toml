@@ -41,6 +41,14 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["way
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 gpui_platform = "=0.3.0"
 
+# Debug builds optimize every dependency, leaving only ferrite-ui itself
+# unoptimized (the core crates count as dependencies here, as they are not
+# members of this workspace): the unoptimized shader compiler, font parser
+# and text shaper made a debug build's window take several times as long
+# to appear. Dependencies are rebuilt rarely, so the slower build is rare.
+[profile.dev.package."*"]
+opt-level = 2
+
 # Embeds the icon into the Windows .exe (does nothing for other targets).
 [build-dependencies]
 winresource = "0.1"
