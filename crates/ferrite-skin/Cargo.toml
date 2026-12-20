@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-skin"
-description = "Skins and capes: reading skin and cape textures, the default skin of a player, a software renderer for previews."
+description = "Skins and capes: reading skin and cape textures, the default skin of a player, a software renderer for previews, and the Minecraft services calls that change them."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
