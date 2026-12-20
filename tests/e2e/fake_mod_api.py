@@ -5,15 +5,17 @@ and `ferrite shader`.
 Usage: python3 -I fake_mod_api.py <port>
 
 Modrinth lives under /modrinth/v2, CurseForge under /cf, jar files under
-/files. Only the endpoints and fields the launcher uses are served, with
+/files and project icons under /icons. Only the endpoints and fields the launcher uses are served, with
 the filtering the real services do (loader, game version, API key).
 """
 
 import hashlib
 import io
 import json
+import struct
 import sys
 import zipfile
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -22,15 +24,50 @@ BASE = f"http://127.0.0.1:{PORT}"
 CF_KEY = "test-key"
 
 FILES = {}
+ICONS = {}
 
 
-def fabric_jar(mod_id, version, depends=None):
+def png(size, pixel):
+    """A PNG of size x size RGBA pixels, pixel(x, y) -> (r, g, b, a)."""
+    raw = b"".join(b"\0" + bytes(c for x in range(size) for c in pixel(x, y)) for y in range(size))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def icon(key, size=128):
+    """Serve a picture for `key` under /icons and return its address: a
+    disc in a colour picked from the key, on a darker square (128 px), or
+    a small pixel-art block (16 px)."""
+    h = hashlib.sha1(key.encode()).digest()
+    fg = (64 + h[0] % 160, 64 + h[1] % 160, 64 + h[2] % 160)
+    bg = tuple(c // 3 for c in fg)
+
+    def pixel(x, y):
+        if size <= 16:
+            edge = x in (0, size - 1) or y in (0, size - 1)
+            check = (x // 4 + y // 4) % 2 == 0
+            return (*(bg if edge else fg if check else tuple(min(255, c + 50) for c in fg)), 255)
+        r = ((x - size / 2) ** 2 + (y - size / 2) ** 2) ** 0.5
+        return (*(fg if r < size * 0.36 else bg), 255)
+    ICONS[f"{key}.png"] = png(size, pixel)
+    return f"{BASE}/icons/{key}.png"
+
+
+def fabric_jar(mod_id, version, depends=None, with_icon=False):
     """A jar with a fabric.mod.json, so the launcher can read its mod id
-    and the mods it requires."""
+    and the mods it requires; with_icon puts a picture in it too."""
     buf = io.BytesIO()
+    meta = {"schemaVersion": 1, "id": mod_id, "version": version, "depends": depends or {}}
+    if with_icon:
+        meta["icon"] = f"assets/{mod_id}/icon.png"
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("fabric.mod.json", json.dumps({
-            "schemaVersion": 1, "id": mod_id, "version": version, "depends": depends or {}}))
+        z.writestr("fabric.mod.json", json.dumps(meta))
+        if with_icon:
+            icon(f"jar-{mod_id}", 16)
+            z.writestr(meta["icon"], ICONS.pop(f"jar-{mod_id}.png"))
     return buf.getvalue()
 
 
@@ -111,16 +148,18 @@ def cf_file(fid, mod, name, deps=(), url=True, body=None, games=("1.21.1", "Fabr
     }
 
 
-def cf_mod(mid, slug, name, allow=True):
+def cf_mod(mid, slug, name, allow=True, logo=True):
     return {"id": mid, "gameId": 432, "classId": 6, "name": name, "slug": slug,
             "summary": f"{name} summary", "downloadCount": 1000.0,
             "authors": [{"id": 1, "name": "someone", "url": ""}],
             "links": {"websiteUrl": f"https://www.curseforge.com/minecraft/mc-mods/{slug}"},
+            "logo": {"id": mid, "url": icon(f"cf-{slug}-full"), "thumbnailUrl": icon(f"cf-{slug}", 16)}
+            if logo else None,
             "allowModDistribution": allow}
 
 
 CF_MODS = {100: cf_mod(100, "cf-mod", "CF Mod"), 200: cf_mod(200, "cf-lib", "CF Lib"),
-           300: cf_mod(300, "locked", "Locked Mod", allow=False),
+           300: cf_mod(300, "locked", "Locked Mod", allow=False, logo=False),
            400: cf_mod(400, "cf-only-lib", "CF Only Lib")}
 CF_FILES = {100: [cf_file(1001, 100, "cf-mod-1.0.jar", deps=[200])],
             200: [cf_file(2001, 200, "cf-lib-1.0.jar")],
@@ -253,6 +292,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         if parts[:1] == ["files"] and len(parts) == 2 and parts[1] in FILES:
             return self.send(200, FILES[parts[1]], "application/java-archive")
+        if parts[:1] == ["icons"] and len(parts) == 2 and parts[1] in ICONS:
+            return self.send(200, ICONS[parts[1]], "image/png")
         if parts[:2] == ["modrinth", "v2"]:
             if not self.headers.get("User-Agent", "").startswith("ferrite/"):
                 return self.send(400, {"error": "bad_request", "description": "set a User-Agent"})
@@ -304,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
                 if proj["project_type"] == kind and vs and text in proj["title"].lower():
                     hits.append({"project_id": proj["id"], "slug": proj["slug"], "title": proj["title"],
                                  "description": proj["description"], "author": "dev",
-                                 "downloads": proj["downloads"]})
+                                 "downloads": proj["downloads"], "icon_url": proj.get("icon_url", "")})
             return self.send(200, {"hits": hits, "total_hits": len(hits), "offset": 0, "limit": 10})
         if len(p) >= 2 and p[0] == "project":
             proj = MR_PROJECTS.get(p[1]) or next((x for x in MR_PROJECTS.values() if x["slug"] == p[1]), None)
@@ -355,5 +396,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"data": f}) if f else self.send(404, b"", "text/plain")
         self.send(404, b"", "text/plain")
 
+
+# Modrinth icons; Bad Hash has none (Modrinth sends an empty string).
+for _proj in MR_PROJECTS.values():
+    _proj["icon_url"] = "" if _proj["id"] == "P3" else icon(f"mr-{_proj['slug']}")
 
 ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
