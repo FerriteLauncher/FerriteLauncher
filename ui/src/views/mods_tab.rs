@@ -869,10 +869,16 @@ fn open_remove(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // What only this mod still needed; it stays unless they tick it.
+    let left_unused = tab
+        .upgrade()
+        .and_then(|t| t.read(cx).list.as_ref().map(|l| mods::left_unused(l, &row)))
+        .unwrap_or_default();
     let view = cx.new(|_| RemoveView {
         profile: profile.clone(),
         row,
-        orphans: true,
+        left_unused,
+        unused: false,
         busy: false,
         error: None,
         tab,
@@ -885,7 +891,8 @@ fn open_remove(
 struct RemoveView {
     profile: Profile,
     row: InstalledRow,
-    orphans: bool,
+    left_unused: Vec<String>,
+    unused: bool,
     busy: bool,
     error: Option<String>,
     tab: WeakEntity<ModsTab>,
@@ -898,13 +905,13 @@ impl RemoveView {
         let m = self.row.installed.clone();
         // The confirmation named the mods that need it.
         let force = !self.row.required_by.is_empty();
-        let orphans = self.orphans;
+        let unused = self.unused && !self.left_unused.is_empty();
         let work = background::run(move || -> Result<Vec<String>, LauncherError> {
             let removed = services.launcher_for(&profile).mods(&profile)?.remove(
                 &m.project_id,
                 Some(m.source),
                 force,
-                orphans,
+                unused,
             )?;
             Ok(removed.mods.into_iter().map(|m| m.title).collect())
         });
@@ -947,15 +954,17 @@ impl Render for RemoveView {
                         .child(s::remove_mod_required(title, &self.row.required_by)),
                 )
             })
-            .child(
-                Checkbox::new("remove-orphans")
-                    .label(s::REMOVE_UNUSED_DEPS)
-                    .checked(self.orphans)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.orphans = *checked;
-                        cx.notify();
-                    })),
-            )
+            .when(!self.left_unused.is_empty(), |d| {
+                d.child(
+                    Checkbox::new("remove-unused")
+                        .label(s::remove_left_unused(title, &self.left_unused))
+                        .checked(self.unused)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.unused = *checked;
+                            cx.notify();
+                        })),
+                )
+            })
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().text_xs().text_color(theme.danger).child(e))
             })

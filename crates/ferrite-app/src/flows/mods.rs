@@ -6,7 +6,7 @@
 //! front end can always show the plan first.
 
 use ferrite_launcher::{
-    InstallPlan, InstalledMod, ModManager, ModsError, PlannedMod, Target, Update,
+    InstallPlan, InstalledMod, ModManager, ModManifest, ModsError, PlannedMod, Target, Update,
 };
 
 /// What a planned mod does to the mods folder.
@@ -76,6 +76,21 @@ pub fn installed(mods: &ModManager) -> Result<InstalledMods, ModsError> {
         rows,
         untracked: mods.untracked_files()?,
     })
+}
+
+/// Titles of the mods that only `row` still needed, which removing it
+/// leaves unused. A remove keeps them unless asked: a mod pulled in as a
+/// dependency (Sodium with Iris) may be one the player uses on its own.
+pub fn left_unused(list: &InstalledMods, row: &InstalledRow) -> Vec<String> {
+    let manifest = ModManifest {
+        mods: list.rows.iter().map(|r| r.installed.clone()).collect(),
+        ..ModManifest::default()
+    };
+    manifest
+        .left_unused(row.installed.source, &row.installed.project_id)
+        .into_iter()
+        .map(|m| m.title)
+        .collect()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -170,6 +185,8 @@ mod tests {
         let lib = &list.rows[1];
         assert!(lib.file_missing && lib.other_target);
         assert_eq!(lib.required_by, ["APP"]);
+        assert_eq!(left_unused(&list, app), ["LIB"]);
+        assert!(left_unused(&list, lib).is_empty());
 
         assert!(matches!(
             updates(&mods, &["nothing".into()]),

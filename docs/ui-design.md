@@ -444,7 +444,8 @@ The CLI's confirmation-style flags map to explicit steps:
 | `--dry-run` | a preview step in the dialog (plan or new profile shown first, then Confirm). Always shown for mod, pack and modpack plans. |
 | `--force` after a failed version check | the errors are listed, Save stays the main button only when the check passed; otherwise a secondary "Save anyway" |
 | Mods check `Strict` failing before launch | a dialog with the report grouped by mod, "Open Mods", and "Start anyway" (once, like `--skip-mod-check`) |
-| `mod remove` of a mod others require | a confirmation naming the mods that need it, with "Also remove unused dependencies" |
+| `mod remove` of a mod others require | a confirmation naming the mods that need it |
+| `mod remove --with-unused` | an unchecked "Also remove Sodium, which no other mod needs without Iris", naming the mods only this one still needed; shown only when there are any. Mods pulled in as dependencies carry no tag in the list and stay by default, since players use many of them (Sodium with Iris) on their own |
 | `profile delete` | a confirmation with an unchecked "Also delete the game folder (saves, mods, options)" when the profile has its own folder |
 | CurseForge files the author keeps on CurseForge | a list with "Open page" per file, "Look in Downloads again" (fill) and the folder used; the profile can be played once all are in place |
 | Keychain not working before sign-in | the sign-in dialog stops with the problem before any code is shown |

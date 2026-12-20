@@ -336,7 +336,6 @@ pub const OVERRIDE_PLACEHOLDER: &str = "mod:dependency, e.g. create:flywheel";
 pub const NO_OVERRIDES: &str = "No overrides.";
 pub const DOWNLOADING_MODS: &str = "Downloading mods";
 pub const REMOVE_MOD: &str = "Remove mod";
-pub const REMOVE_UNUSED_DEPS: &str = "Also remove dependencies nothing else needs";
 
 pub fn mods_target(target: &str) -> String {
     format!("Mods for {target}")
@@ -382,6 +381,15 @@ pub fn remove_mod_required(title: &str, by: &[String]) -> String {
     format!(
         "{title} is required by {}. They may stop working without it.",
         by.join(", ")
+    )
+}
+
+/// The opt-in to also remove what only the removed mod needed. Off by
+/// default: Sodium came in with Iris, yet players use it on its own.
+pub fn remove_left_unused(title: &str, unused: &[String]) -> String {
+    format!(
+        "Also remove {}, which no other mod needs without {title}",
+        unused.join(", ")
     )
 }
 
