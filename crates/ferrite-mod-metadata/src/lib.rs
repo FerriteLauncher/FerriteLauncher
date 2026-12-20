@@ -24,6 +24,9 @@ pub const NEOFORGE_MODS_TOML: &str = "META-INF/neoforge.mods.toml";
 pub const FORGE_MODS_TOML: &str = "META-INF/mods.toml";
 pub const JARJAR_METADATA: &str = "META-INF/jarjar/metadata.json";
 pub const MANIFEST: &str = "META-INF/MANIFEST.MF";
+pub const QUILT_MOD_JSON: &str = "quilt.mod.json";
+/// A resource pack's picture, which many mod jars also carry.
+pub const PACK_PNG: &str = "pack.png";
 
 /// The metadata files `loader` reads, most preferred first. A jar is read
 /// through the first of these it contains.
@@ -198,7 +201,7 @@ impl JarMetadata {
 /// name. Used to tell why a jar is not a mod for the profile's loader.
 pub const LOADER_FILES: &[(&str, &str)] = &[
     (FABRIC_MOD_JSON, "Fabric"),
-    ("quilt.mod.json", "Quilt"),
+    (QUILT_MOD_JSON, "Quilt"),
     (NEOFORGE_MODS_TOML, "NeoForge"),
     (FORGE_MODS_TOML, "Forge"),
     ("mcmod.info", "Forge (before 1.13)"),
@@ -468,6 +471,107 @@ pub fn parse_jarjar(bytes: &[u8]) -> Result<Vec<String>, MetadataError> {
     Ok(raw.jars.into_iter().map(|j| j.path).collect())
 }
 
+// ---- Icons ---------------------------------------------------------------
+
+/// Metadata files that may name a picture of the mod, in the order to
+/// look at them.
+pub const ICON_FILES: &[&str] = &[
+    FABRIC_MOD_JSON,
+    QUILT_MOD_JSON,
+    NEOFORGE_MODS_TOML,
+    FORGE_MODS_TOML,
+];
+
+/// The edge (in pixels) an icon is shown at, at most; of the sizes a
+/// Fabric or Quilt mod offers, the smallest one at least this large is
+/// preferred.
+const ICON_WANTED_SIZE: u32 = 64;
+
+/// Jar entries that the metadata file `file` (one of [`ICON_FILES`])
+/// names as the mod's picture, best first: Fabric's and Quilt's `icon`
+/// (a path, or sizes mapped to paths) and the `logoFile` of a mods.toml.
+/// Empty when the file names none or cannot be read: a missing picture is
+/// no error.
+pub fn icon_entries(file: &str, bytes: &[u8]) -> Vec<String> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let paths = match file {
+        FABRIC_MOD_JSON | QUILT_MOD_JSON => {
+            let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+                return Vec::new();
+            };
+            let icon = if file == QUILT_MOD_JSON {
+                json.pointer("/quilt_loader/metadata/icon")
+            } else {
+                json.get("icon")
+            };
+            icon.map(icon_paths).unwrap_or_default()
+        }
+        NEOFORGE_MODS_TOML | FORGE_MODS_TOML => {
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                return Vec::new();
+            };
+            let Ok(raw) = toml::from_str::<LogoToml>(text) else {
+                return Vec::new();
+            };
+            raw.mods
+                .into_iter()
+                .filter_map(|m| m.logo_file)
+                .chain(raw.logo_file)
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        let p = p.trim().trim_start_matches('/').to_owned();
+        if !p.is_empty() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Paths of a Fabric or Quilt `icon` value, best first.
+fn icon_paths(icon: &serde_json::Value) -> Vec<String> {
+    match icon {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Object(sizes) => {
+            let mut sized: Vec<(u32, String)> = sizes
+                .iter()
+                .filter_map(|(size, path)| {
+                    Some((size.trim().parse().ok()?, path.as_str()?.to_owned()))
+                })
+                .collect();
+            // Big enough ones smallest first, then smaller ones largest first.
+            sized.sort_by_key(|(size, _)| {
+                if *size >= ICON_WANTED_SIZE {
+                    (0, *size)
+                } else {
+                    (1, u32::MAX - size)
+                }
+            });
+            sized.into_iter().map(|(_, path)| path).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LogoToml {
+    #[serde(default)]
+    logo_file: Option<String>,
+    #[serde(default)]
+    mods: Vec<LogoTomlMod>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LogoTomlMod {
+    #[serde(default)]
+    logo_file: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,5 +776,42 @@ type="something-new"
         assert!(!is_valid_mod_id(""));
         assert!(builtin_ids(ModLoader::Fabric).contains(&"fabricloader"));
         assert_eq!(metadata_files(ModLoader::NeoForge)[0], NEOFORGE_MODS_TOML);
+    }
+
+    #[test]
+    fn icon_entries_of_each_format() {
+        assert_eq!(
+            icon_entries(
+                FABRIC_MOD_JSON,
+                br#"{"id": "a", "icon": "/assets/a/icon.png"}"#
+            ),
+            ["assets/a/icon.png"]
+        );
+        assert_eq!(
+            icon_entries(
+                FABRIC_MOD_JSON,
+                br#"{"id": "a", "icon": {"16": "s.png", "32": "m.png", "128": "l.png", "512": "xl.png"}}"#
+            ),
+            ["l.png", "xl.png", "m.png", "s.png"],
+            "the smallest one big enough first"
+        );
+        assert_eq!(
+            icon_entries(
+                QUILT_MOD_JSON,
+                br#"{"quilt_loader": {"id": "q", "metadata": {"icon": "q.png"}}}"#
+            ),
+            ["q.png"]
+        );
+        assert_eq!(
+            icon_entries(
+                NEOFORGE_MODS_TOML,
+                b"modLoader=\"javafml\"\nlogoFile=\"top.png\"\n[[mods]]\nmodId=\"x\"\nlogoFile=\"x.png\"\n"
+            ),
+            ["x.png", "top.png"]
+        );
+        assert!(icon_entries(FABRIC_MOD_JSON, br#"{"id": "a"}"#).is_empty());
+        assert!(icon_entries(FABRIC_MOD_JSON, b"not json").is_empty());
+        assert!(icon_entries(FORGE_MODS_TOML, b"[[mods]]\nmodId=\"x\"\n").is_empty());
+        assert!(icon_entries("other.json", b"{}").is_empty());
     }
 }

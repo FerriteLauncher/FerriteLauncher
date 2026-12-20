@@ -22,8 +22,8 @@ pub use ferrite_mod_metadata::{
     builtin_ids,
 };
 use ferrite_mod_metadata::{
-    JARJAR_METADATA, LOADER_FILES, MANIFEST, metadata_files, parse_fabric, parse_jarjar,
-    parse_mods_toml,
+    ICON_FILES, JARJAR_METADATA, LOADER_FILES, MANIFEST, PACK_PNG, icon_entries, metadata_files,
+    parse_fabric, parse_jarjar, parse_mods_toml,
 };
 
 /// Largest metadata file read from a jar.
@@ -34,6 +34,8 @@ pub const MAX_NESTED_BYTES: u64 = 64 << 20;
 pub const MAX_DEPTH: usize = 4;
 /// Most nested jars read for one outer jar, at all depths together.
 pub const MAX_NESTED: usize = 512;
+/// Largest picture read as an icon.
+pub const MAX_ICON_BYTES: u64 = 4 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScanError {
@@ -353,6 +355,37 @@ impl ModIndex {
     }
 }
 
+/// The picture a mod jar or a pack carries, as file bytes (usually PNG):
+/// the one its metadata names (Fabric's and Quilt's `icon`, the
+/// `logoFile` of a mods.toml), else `pack.png` at its root, which resource
+/// packs have and many mods carry too. A folder (an unzipped pack) is
+/// looked in for `pack.png`. `None` when there is no picture, or none of
+/// at most [`MAX_ICON_BYTES`]; a jar that cannot be opened is an error.
+pub fn read_icon(path: &Path) -> Result<Option<Vec<u8>>, ScanError> {
+    if path.is_dir() {
+        let file = path.join(PACK_PNG);
+        return Ok(match fs::metadata(&file) {
+            Ok(m) if m.is_file() && m.len() <= MAX_ICON_BYTES => fs::read(&file).ok(),
+            _ => None,
+        });
+    }
+    let mut jar = Jar::open(path)?;
+    let mut entries = Vec::new();
+    for file in ICON_FILES {
+        if let Ok(bytes) = jar.read_limited(file, MAX_METADATA_BYTES) {
+            entries.extend(icon_entries(file, &bytes));
+        }
+    }
+    entries.push(PACK_PNG.to_owned());
+    for entry in entries {
+        match jar.read_limited(&entry, MAX_ICON_BYTES) {
+            Ok(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
 /// Whether a file name is one the loaders load from a `mods` folder: a
 /// visible `.jar` file.
 pub fn is_mod_file_name(name: &str) -> bool {
@@ -644,5 +677,51 @@ mod tests {
 
         let (empty, _) = scan_dir(&dir.path().join("none"), ModLoader::Fabric).unwrap();
         assert!(empty.jars().is_empty());
+    }
+
+    #[test]
+    fn icons_from_metadata_or_pack_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = zip_bytes(&[
+            (
+                FABRIC_MOD_JSON,
+                br#"{"id": "a", "icon": {"32": "missing.png", "128": "assets/a/big.png"}}"#,
+            ),
+            ("assets/a/big.png", b"BIG"),
+            ("pack.png", b"PACK"),
+        ]);
+        write(dir.path(), "named.jar", &named);
+        assert_eq!(
+            read_icon(&dir.path().join("named.jar")).unwrap().as_deref(),
+            Some(&b"BIG"[..])
+        );
+
+        let missing = zip_bytes(&[
+            (
+                NEOFORGE_MODS_TOML,
+                b"[[mods]]\nmodId=\"b\"\nlogoFile=\"gone.png\"\n",
+            ),
+            ("pack.png", b"PACK"),
+        ]);
+        write(dir.path(), "missing.jar", &missing);
+        assert_eq!(
+            read_icon(&dir.path().join("missing.jar"))
+                .unwrap()
+                .as_deref(),
+            Some(&b"PACK"[..]),
+            "a named picture that is not there falls back to pack.png"
+        );
+
+        write(dir.path(), "none.jar", &zip_bytes(&[("x.class", b"x")]));
+        assert_eq!(read_icon(&dir.path().join("none.jar")).unwrap(), None);
+
+        let folder = dir.path().join("folder-pack");
+        fs::create_dir(&folder).unwrap();
+        assert_eq!(read_icon(&folder).unwrap(), None);
+        write(&folder, "pack.png", b"FOLDER");
+        assert_eq!(read_icon(&folder).unwrap().as_deref(), Some(&b"FOLDER"[..]));
+
+        write(dir.path(), "broken.jar", b"not a zip");
+        assert!(read_icon(&dir.path().join("broken.jar")).is_err());
     }
 }
