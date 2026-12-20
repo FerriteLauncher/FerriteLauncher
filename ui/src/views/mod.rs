@@ -6,6 +6,7 @@ pub mod advanced_tab;
 pub mod history_tab;
 pub mod import_modpack;
 pub mod jobs;
+pub mod mod_list;
 pub mod mods_tab;
 pub mod new_profile;
 pub mod packs_tab;

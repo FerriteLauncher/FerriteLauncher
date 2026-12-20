@@ -403,6 +403,23 @@ impl ModsTab {
                         super::add_dialog::open(&p, super::add_dialog::Adding::Mods, window, cx)
                     }),
             )
+            .child({
+                let p = profile.clone();
+                Button::new("import-list")
+                    .outline()
+                    .icon(Icon::new(IconName::Download))
+                    .label(s::IMPORT_LIST)
+                    .disabled(busy)
+                    .on_click(move |_, window, cx| super::mod_list::open_import(&p, window, cx))
+            })
+            .child({
+                let p = profile.clone();
+                Button::new("export-list")
+                    .outline()
+                    .icon(Icon::new(IconName::Upload))
+                    .label(s::EXPORT_LIST)
+                    .on_click(move |_, window, cx| super::mod_list::open_export(&p, window, cx))
+            })
             .child(
                 Button::new("check-updates")
                     .outline()

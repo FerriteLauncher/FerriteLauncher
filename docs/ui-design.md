@@ -22,7 +22,7 @@ thinks about it:
 | Install and launch | `prepare_profile` (install + Java), mods check before launch, `launch` with output lines, `after_exit` (git), `record_played` | `profile install`, `profile launch`, `launch` |
 | Java | auto / major version / path, runtime download on or off, installed runtimes, Java mismatch warning | `java`, profile `--java` |
 | Accounts | offline accounts, Microsoft device-code sign-in, tokens in the OS keychain, refresh on use, remove (and forget tokens) | `login`, `accounts` |
-| Mods | search Modrinth / CurseForge, versions, plan with dependencies, apply, list, untracked files, update check, remove (refuses when required unless forced), mods check | `mod search/versions/add/list/update/remove/check` |
+| Mods | search Modrinth / CurseForge, versions, plan with dependencies, apply, list, untracked files, update check, remove (refuses when required unless forced), mods check, mod lists (export / import) | `mod search/versions/add/list/update/remove/check/export/import` |
 | Dependency overrides | list, add, remove `mod:dependency` | `profile overrides` |
 | Libraries | list with overrides, set version or local jar, add, remove, reset, probe downloads | `profile library` |
 | Resource packs and shaders | search, versions, add (remote or local `.zip`), switch on/off, update, remove, shader mod support and Iris/Oculus plan | `resourcepack`, `shader` |
@@ -388,7 +388,7 @@ sheets sit on top.
 | Tab | Contents | Built on |
 | --- | --- | --- |
 | Play | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
-| Mods | table of installed mods (icon, name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Remove; dependency overrides in a section below | `flows::mods`, mods check |
+| Mods | table of installed mods (icon, name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Import list and Export list (mod lists, section 6.3), Remove; dependency overrides in a section below | `flows::mods`, mods check, mod lists |
 | Resource packs | list with on/off switches and order, Add (search or local `.zip`, also by drag and drop), update, remove | `flows::packs` |
 | Shaders | shader mod state (Iris / Oculus / none for this version), pick the active shader pack, add, update, remove | `flows::packs`, `shader_support` |
 | Versions & Java | Minecraft version picker, loader and loader version, Java (auto / version / path with file dialog), runtime download switch, memory, window size; "Install now" | `flows::profile::save_checked` |
@@ -416,6 +416,19 @@ sheets sit on top.
   stays "asked for", and nothing is downloaded unless every project can
   be installed. The plan lists what is added ("required by …") and
   Install runs it as one job.
+- **Export mod list** (Mods tab): format (Modrinth `.mrpack` or
+  CurseForge `.zip`), then the list as it will be written: every mod it
+  names and every jar it leaves out with the reason (the source does not
+  know the file, no CurseForge key, file missing). The list holds no mod
+  files, so nothing else can stand in for a left-out jar. "Save to" has a
+  path field (Downloads and the profile's name by default) and Choose…;
+  Save list writes it.
+- **Import mod list** (Mods tab): a file field with Choose… and Read,
+  then what the list adds to this profile: the install plan as Add mods
+  shows it, mods that stay as installed, listed versions swapped for ones
+  that fit this profile, and warnings for mods with no fitting version,
+  files to download by hand and files nobody knows. The list's overrides
+  are not copied. Add mods runs it as one job.
 - **Microsoft sign-in:** checks the keychain first, shows the code with a
   Copy button and "Open sign-in page" (`open_url`), waits with a spinner,
   Cancel at any time.

@@ -1946,6 +1946,7 @@ dependencies = [
  "ferrite-meta",
  "ferrite-mod",
  "ferrite-mod-check",
+ "ferrite-mod-list",
  "ferrite-mod-scan",
  "ferrite-modpack-import",
  "ferrite-modrinth",
@@ -2082,6 +2083,26 @@ dependencies = [
  "ferrite-mod-scan",
  "ferrite-mod-version",
  "serde",
+]
+
+[[package]]
+name = "ferrite-mod-list"
+version = "0.1.0"
+dependencies = [
+ "ferrite-cfpack",
+ "ferrite-curseforge",
+ "ferrite-download",
+ "ferrite-mod",
+ "ferrite-modpack",
+ "ferrite-modpack-import",
+ "ferrite-modrinth",
+ "ferrite-mods",
+ "ferrite-mrpack",
+ "serde_json",
+ "sha1_smol",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]

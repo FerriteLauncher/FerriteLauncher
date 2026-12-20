@@ -314,6 +314,8 @@ pub const CHECK_UPDATES: &str = "Check for updates";
 pub const CHECK_MODS: &str = "Check mods";
 pub const OPEN_MODS_FOLDER: &str = "Open folder";
 pub const OPEN_MODS: &str = "Open Mods";
+pub const EXPORT_LIST: &str = "Export list";
+pub const IMPORT_LIST: &str = "Import list";
 pub const NO_LOADER_FOR_MODS: &str = "This profile has no mod loader. Choose Fabric, Quilt, Forge or NeoForge in Versions & Java to add mods.";
 pub const NO_MODS: &str = "No mods yet. Add some from Modrinth or CurseForge.";
 pub const COL_NAME: &str = "Name";
@@ -765,6 +767,108 @@ pub fn pushed_to(remote: &str) -> String {
 
 pub fn commit_by_hand(profile: &str) -> String {
     format!("Commit of {profile} by hand")
+}
+
+// Mod lists (export and import)
+pub const EXPORT_MOD_LIST: &str = "Export mod list";
+pub const IMPORT_MOD_LIST: &str = "Import mod list";
+pub const EXPORT_LIST_HELP: &str = "A mod list names where each mod is downloaded from. It holds no mod files: the launcher that reads it downloads the mods itself.";
+pub const LIST_FORMAT_MODRINTH: &str = "Modrinth (.mrpack)";
+pub const LIST_FORMAT_CURSEFORGE: &str = "CurseForge (.zip)";
+pub const LIST_FORMAT_MODRINTH_HELP: &str = "Read by the Modrinth App, Prism Launcher, ATLauncher and others. Each mod is looked up on Modrinth by its file.";
+pub const LIST_FORMAT_CURSEFORGE_HELP: &str = "Read by the CurseForge app, Prism Launcher and others. Mods from elsewhere are looked up on CurseForge by their file, which needs an API key.";
+pub const SAVE_TO: &str = "Save to";
+pub const SAVE_LIST: &str = "Save list";
+pub const LIST_PATH_HELP: &str = "Type the path to save the list to.";
+pub const IMPORT_LIST_HELP: &str = "Add the mods of a Modrinth .mrpack or CurseForge modpack zip to this profile. Mods already installed stay as they are; versions are picked to fit this profile.";
+pub const LIST_FILE_PLACEHOLDER: &str = "Path to a .mrpack or .zip";
+pub const LIST_FILE_HELP: &str = "Choose the file or type its path.";
+pub const READ_LIST: &str = "Read";
+pub const READING_LIST: &str = "Reading the list and looking up its mods…";
+pub const ADD_LISTED_MODS: &str = "Add mods";
+
+pub fn looking_up_mods(source: &str) -> String {
+    format!("Looking up this profile's mods on {source}…")
+}
+
+pub fn list_counts(listed: usize, left_out: usize) -> String {
+    let mods = match listed {
+        1 => "1 mod".to_owned(),
+        n => format!("{n} mods"),
+    };
+    match left_out {
+        0 => format!("The list names {mods}."),
+        n => format!("The list names {mods}; {n} left out."),
+    }
+}
+
+pub fn list_left_out(title: &str, why: &str) -> String {
+    format!("{title} is left out: {why}.")
+}
+
+pub fn list_saved(n: usize, path: &str) -> String {
+    match n {
+        1 => format!("Saved a list of 1 mod to {path}."),
+        n => format!("Saved a list of {n} mods to {path}."),
+    }
+}
+
+pub fn job_mod_list(profile: &str) -> String {
+    format!("Mod list into {profile}")
+}
+
+pub fn list_for(format: &str, minecraft: &str, loader: &str) -> String {
+    format!("{format} list for Minecraft {minecraft}, {loader}")
+}
+
+pub fn list_adds(n: usize) -> String {
+    match n {
+        0 => "Nothing to add.".to_owned(),
+        1 => "Adds 1 mod:".to_owned(),
+        n => format!("Adds {n} mods:"),
+    }
+}
+
+pub fn list_direct(file: &str) -> String {
+    format!("Add {file} (not on Modrinth; from the list's own address)")
+}
+
+pub fn list_file_present(file: &str) -> String {
+    format!("{file} is already in the mods folder.")
+}
+
+pub fn list_other_version(title: &str, listed: &str, chosen: &str) -> String {
+    format!("{title} {listed} does not fit this profile; {chosen} is installed instead.")
+}
+
+pub fn list_unavailable(title: &str) -> String {
+    format!("{title} has no version for this profile; not added.")
+}
+
+pub fn list_manual(title: &str, file: &str) -> String {
+    format!(
+        "The author of {title} allows downloads only on CurseForge; download {file} there and put it into the mods folder."
+    )
+}
+
+pub fn list_unknown(file: &str) -> String {
+    format!(
+        "{file} could not be found, and the list gives no address it may be downloaded from; not added."
+    )
+}
+
+pub fn list_left_out_of_import(what: &str) -> String {
+    format!("Left out: {what}.")
+}
+
+pub fn list_not_mods(n: usize) -> String {
+    format!(
+        "{n} file(s) of the list are not mods (resource packs, shaders, settings); import it as a modpack to get them."
+    )
+}
+
+pub fn list_overrides(n: usize) -> String {
+    format!("The list carries {n} file(s) of its own; they are not copied.")
 }
 
 #[cfg(test)]
