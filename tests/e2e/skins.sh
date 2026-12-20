@@ -109,7 +109,7 @@ check "a skin must be 64 x 64 or 64 x 32 pixels; this picture is 32 x 32"
 [ "$(changes)" = "$before" ] || { echo "FAILED: a bad skin reached the server" >&2; exit 1; }
 run skin reset
 check "Skin reset to the default."
-check "the default skin Steve, classic arms"
+check "the default skin Alex, slim arms"
 
 echo "== capes"
 run cape

@@ -221,8 +221,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if self.path == "/minecraft/profile/skins/active":
+            # The default picture served is Alex's (slim).
             state["skin"] = None
-            state["variant"] = "CLASSIC"
+            state["variant"] = "SLIM"
             print("CHANGE skin reset", file=sys.stderr, flush=True)
         elif self.path == "/minecraft/profile/capes/active":
             state["cape"] = None
