@@ -2,6 +2,7 @@
 
 pub mod appearance;
 pub mod history;
+pub mod kept_look;
 pub mod login;
 pub mod modpack;
 pub mod mods;

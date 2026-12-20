@@ -16,6 +16,7 @@ use ferrite_skin::{
     TextureError,
 };
 
+use crate::flows::kept_look::{self, KeepError};
 use crate::flows::session::{self, SessionError};
 
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +49,10 @@ pub enum AppearanceError {
     /// The skin step of a change worked, the cape step did not.
     #[error("the skin was changed, but the cape was not: {0}")]
     CapeAfterSkin(#[source] ApiError),
+    /// The change was saved, but the look kept for every launch could not
+    /// follow it.
+    #[error("the change was saved, but could not be kept for the next launches: {0}")]
+    KeepAfterChange(#[source] KeepError),
 }
 
 /// A Microsoft account's skin and capes as Minecraft services have them.
@@ -193,7 +198,14 @@ pub fn apply(
             .profile(&token)
             .map_err(|e| sign_in_error(e, &account))?,
     };
-    Ok(look(&api, profile))
+    let look = look(&api, profile);
+    let uploaded = match &change.skin {
+        Some(SkinChange::Upload { png, .. }) => Some(png.as_slice()),
+        _ => None,
+    };
+    kept_look::follow(launcher, &account.id(), &look, uploaded)
+        .map_err(AppearanceError::KeepAfterChange)?;
+    Ok(look)
 }
 
 fn find(launcher: &Launcher, id_or_name: &str) -> Result<Account, AppearanceError> {
@@ -452,6 +464,51 @@ mod tests {
             .collect();
         assert_eq!(methods, [Method::Post, Method::Delete]);
         assert!(matches!(t.requests()[0].body, Body::Raw { .. }));
+    }
+
+    #[test]
+    fn a_kept_look_follows_changes_saved_here() {
+        use crate::flows::kept_look::{self, KeptLook, KeptSkin};
+        let (_d, t, launcher) = setup();
+        let id = "069a79f444e94726a5befca90e38aaf5";
+        // The answer names a default skin; give it an own skin instead.
+        let own = String::from_utf8(profile("ACTIVE", "ACTIVE"))
+            .unwrap()
+            .replace(r#","alias":"ALEX""#, "");
+        t.route(&format!("{BASE}/minecraft/profile/skins"), 200, own);
+        t.route("http://tex.test/skin", 500, b"".to_vec());
+        let upload = |rgba| Change {
+            skin: Some(SkinChange::Upload {
+                png: png(64, 64, rgba),
+                model: SkinModel::Classic,
+            }),
+            cape: None,
+        };
+        // Without the option nothing is kept.
+        apply(&launcher, "Alex", &upload([9, 9, 9, 255])).unwrap();
+        assert_eq!(kept_look::kept(&launcher, id).unwrap(), None);
+
+        kept_look::keep(
+            &launcher,
+            id,
+            &KeptLook {
+                skin: KeptSkin::Default,
+                cape: None,
+            },
+        )
+        .unwrap();
+        // The picture could not be fetched back, so the one sent is kept.
+        apply(&launcher, "Alex", &upload([8, 8, 8, 255])).unwrap();
+        let kept = kept_look::kept(&launcher, id).unwrap().unwrap();
+        assert_eq!(
+            kept.skin,
+            KeptSkin::Own {
+                png: png(64, 64, [8, 8, 8, 255]),
+                model: SkinModel::Slim,
+                url: Some("http://tex.test/skin".into()),
+            }
+        );
+        assert_eq!(kept.cape.unwrap().id, "c1");
     }
 
     #[test]
