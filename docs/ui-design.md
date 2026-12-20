@@ -207,12 +207,14 @@ ui/                   its own workspace (see section 2), not under crates/
     main.rs           Wayland check, load settings, start gpui, open the window
     state.rs          AppState (Global): Services, settings, model entities
     background.rs     run short blocking work on a thread, await the result
+    icons.rs          fetch or read a mod's or pack's picture, shrink it, cache it
     strings.rs        every user-facing text (for a later translation)
     models/
       profiles.rs     ProfilesModel: list, selection, reload
       accounts.rs     AccountsModel
       jobs.rs         JobsModel, Job (progress, log, state), per-profile busy check
       catalog.rs      CatalogModel: version manifest, loader versions (cached per session)
+      icons.rs        IconsModel: pictures loaded by worker threads (per session)
     views/
       shell.rs        window layout: title bar, sidebar, content, status bar
       profile.rs      profile header and tabs
@@ -232,6 +234,17 @@ ui/                   its own workspace (see section 2), not under crates/
 Settings live in `AppState` rather than a model entity of their own, and
 there are no custom gpui actions or key bindings yet; the console is part
 of the Play tab.
+
+Icons of mods and packs (Mods tab, Resource packs and Shaders tabs, the
+add dialog) come from the address the source gave (Modrinth's `icon_url`,
+CurseForge's logo thumbnail; kept in the installed record as `icon_url`)
+or, without one or when it cannot be fetched, from the file itself
+(Fabric's and Quilt's `icon`, a mods.toml `logoFile`, else `pack.png`).
+Four worker threads fetch them while the row shows a tile with the
+name's first letter; each is shrunk to a 64 px square PNG under
+`<root>/cache/icons`, named by a hash of its address or of the file's
+path, size and time of change. Nothing prunes that folder yet; the files
+are a few kilobytes each.
 
 Name: crate `ferrite-ui`; the binary is `ferrite-ui` while it is built, and
 the packaged app is called "Ferrite" (section 9).
@@ -375,7 +388,7 @@ sheets sit on top.
 | Tab | Contents | Built on |
 | --- | --- | --- |
 | Play | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
-| Mods | table of installed mods (name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Remove; dependency overrides in a section below | `flows::mods`, mods check |
+| Mods | table of installed mods (icon, name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Remove; dependency overrides in a section below | `flows::mods`, mods check |
 | Resource packs | list with on/off switches and order, Add (search or local `.zip`, also by drag and drop), update, remove | `flows::packs` |
 | Shaders | shader mod state (Iris / Oculus / none for this version), pick the active shader pack, add, update, remove | `flows::packs`, `shader_support` |
 | Versions & Java | Minecraft version picker, loader and loader version, Java (auto / version / path with file dialog), runtime download switch, memory, window size; "Install now" | `flows::profile::save_checked` |
