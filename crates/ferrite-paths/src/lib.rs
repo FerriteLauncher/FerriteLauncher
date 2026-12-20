@@ -155,6 +155,23 @@ impl Layout {
         self.root.join("accounts.json")
     }
 
+    /// Skins and capes Ferrite keeps for Microsoft accounts, to put
+    /// back at every launch.
+    pub fn kept_looks_dir(&self) -> PathBuf {
+        self.root.join("skins")
+    }
+
+    /// What account `id` keeps: the arm model, the cape and where the
+    /// skin came from.
+    pub fn kept_look(&self, id: &str) -> PathBuf {
+        self.kept_looks_dir().join(format!("{id}.json"))
+    }
+
+    /// The skin picture account `id` keeps.
+    pub fn kept_skin(&self, id: &str) -> PathBuf {
+        self.kept_looks_dir().join(format!("{id}.png"))
+    }
+
     /// Directory holding one JSON file per launch profile.
     pub fn profiles_dir(&self) -> PathBuf {
         self.root.join("profiles")
