@@ -46,7 +46,8 @@ use ferrite_mod_scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
 
 /// File name of the installed-mods record inside the game directory.
 pub const MANIFEST_FILE: &str = "ferrite-mods.json";
-/// Most mods one plan may contain (guards against dependency loops).
+/// Most mods one plan may contain (guards against dependency loops); a
+/// plan of many requests may hold half as many again as it asks for.
 pub const MAX_PLAN: usize = 128;
 /// Search results per source checked for a mod id that is not a slug.
 pub const SEARCH_CANDIDATES: usize = 3;
@@ -90,8 +91,8 @@ pub enum ModsError {
     FileConflict { file_name: String, owner: String },
     #[error("{title} is incompatible with {other}")]
     Incompatible { title: String, other: String },
-    #[error("more than {MAX_PLAN} mods would be installed at once")]
-    PlanTooLarge,
+    #[error("more than {0} mods would be installed at once")]
+    PlanTooLarge(usize),
     #[error("no installed mod matches {0:?}")]
     NotInstalled(String),
     #[error("{key:?} matches several installed mods: {}; name the source or use the project id", matches.join(", "))]
@@ -433,8 +434,42 @@ impl ModManager {
     /// least stable channel any of those requests accepts. A request for
     /// a project that an earlier one already names is ignored.
     pub fn plan_install_many(&self, requests: &[InstallRequest]) -> Result<InstallPlan> {
+        self.plan_install_with_jars(requests, &[])
+    }
+
+    /// Like [`ModManager::plan_install_many`], with `jars`: jar files that
+    /// the caller will put into the mods folder beside the plan (such as
+    /// the hand-added jars of an imported mod list). They count as
+    /// present, so a dependency one of them provides is not installed
+    /// again. Their names must not clash with planned files; the caller
+    /// checks that against the plan.
+    ///
+    /// A plan may hold [`MAX_PLAN`] mods besides the ones asked for, so a
+    /// long list can be planned at once.
+    pub fn plan_install_with_jars(
+        &self,
+        requests: &[InstallRequest],
+        jars: &[PathBuf],
+    ) -> Result<InstallPlan> {
         let manifest = self.manifest()?;
         let mut planner = Planner::new(self, &manifest);
+        planner.limit = MAX_PLAN.max(requests.len() + MAX_PLAN / 2);
+        for path in jars {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let jar = match ferrite_mod_scan::read_jar(path, self.target.loader) {
+                Ok(jar) => jar,
+                Err(e) => {
+                    planner.note(format!(
+                        "could not read {name} to see which mods it contains: {e}"
+                    ));
+                    ScannedJar::default()
+                }
+            };
+            planner.index().insert(name, jar);
+        }
         let mut channel: Option<Channel> = None;
         for request in requests {
             let source = request.source;
@@ -726,6 +761,8 @@ struct Planner<'a> {
     fetched: Vec<PathBuf>,
     /// Mod ids already looked up on the sources.
     looked_up: HashSet<String>,
+    /// Most mods the plan may hold.
+    limit: usize,
 }
 
 /// Outcome of looking a mod id up on the sources.
@@ -748,6 +785,7 @@ impl<'a> Planner<'a> {
             scanned: HashMap::new(),
             fetched: Vec::new(),
             looked_up: HashSet::new(),
+            limit: MAX_PLAN,
         }
     }
 
@@ -914,8 +952,8 @@ impl<'a> Planner<'a> {
                 return Ok(None);
             }
         }
-        if self.plan.mods.len() >= MAX_PLAN {
-            return Err(ModsError::PlanTooLarge);
+        if self.plan.mods.len() >= self.limit {
+            return Err(ModsError::PlanTooLarge(self.limit));
         }
         self.plan.mods.push(PlannedMod {
             project,
@@ -1077,8 +1115,8 @@ impl<'a> Planner<'a> {
             match self.look_up(r, source, channel) {
                 Lookup::Found(found) => {
                     let (project, version) = *found;
-                    if self.plan.mods.len() >= MAX_PLAN {
-                        return Err(ModsError::PlanTooLarge);
+                    if self.plan.mods.len() >= self.limit {
+                        return Err(ModsError::PlanTooLarge(self.limit));
                     }
                     self.add(project, version, false, Some(title))?;
                     added = true;

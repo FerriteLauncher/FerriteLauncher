@@ -1001,3 +1001,64 @@ fn one_mod_without_a_fitting_version_names_it() {
         "{err}"
     );
 }
+
+#[test]
+fn jars_put_in_beside_the_plan_count_as_installed() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("FAPI", "Fabric API");
+    let alpha = fabric_jar("alpha", "1.0", &[("fabric-api", "*")], &[]);
+    e.jar_version(
+        &e.fake,
+        "A",
+        "a1",
+        &[("FAPI", DependencyKind::Required)],
+        alpha,
+    );
+    e.jar_version(
+        &e.fake,
+        "FAPI",
+        "f1",
+        &[],
+        fabric_jar("fabric-api", "0.116.7", &[], &[]),
+    );
+    // The jar is staged elsewhere; the mods folder does not exist yet.
+    let staged = e.game.with_file_name("staged");
+    fs::create_dir_all(&staged).unwrap();
+    let own = staged.join("fabric-api-own-build.jar");
+    fs::write(&own, fabric_jar("fabric-api", "0.116.0", &[], &[])).unwrap();
+
+    let plan = e
+        .manager
+        .plan_install_with_jars(&requests(&[(ModSource::Modrinth, "A")]), &[own])
+        .unwrap();
+    assert_eq!(titles(&plan), ["Alpha"]);
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n.contains("fabric-api-own-build.jar")),
+        "{:?}",
+        plan.notes
+    );
+}
+
+#[test]
+fn a_long_list_may_be_planned_at_once() {
+    let e = env();
+    let mut specs = Vec::new();
+    for i in 0..(MAX_PLAN + 10) {
+        let id = format!("P{i}");
+        e.fake.project(&id, &id);
+        e.version(&id, "v1", "2024-01", &[]);
+        specs.push(id);
+    }
+    let reqs: Vec<InstallRequest> = specs
+        .iter()
+        .map(|s| InstallRequest {
+            dependencies: false,
+            ..InstallRequest::new(ModSource::Modrinth, s.as_str())
+        })
+        .collect();
+    let plan = e.manager.plan_install_many(&reqs).unwrap();
+    assert_eq!(plan.mods.len(), MAX_PLAN + 10);
+}
