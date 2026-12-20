@@ -128,7 +128,7 @@ impl From<PackFormat> for ListFormat {
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
     /// The source's error already names the source and what was asked.
-    #[error("{0}")]
+    #[error(transparent)]
     Provider(#[from] ProviderError),
     #[error(transparent)]
     Mods(#[from] ModsError),
