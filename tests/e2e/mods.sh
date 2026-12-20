@@ -83,6 +83,17 @@ fails mod add evil
 check "unsafe file"
 [ ! -e "$work/root/instances/fab/evil.jar" ] || { echo "FAILED: file escaped the mods folder" >&2; exit 1; }
 
+echo "== several mods are one plan: nothing is added unless all of them can be"
+fails mod add cloth-config badhash
+check "sha1 mismatch"
+absent cloth-config-15.0.140.jar
+run mod add cloth-config fastmod
+check "Fast Mod 2.0 is already installed"
+check "Add Cloth Config 15.0.140"
+check "1 mod(s) added"
+exists cloth-config-15.0.140.jar
+run mod remove cloth-config
+
 echo "== CurseForge needs an API key"
 fails mod search cf --source curseforge
 check "FERRITE_CURSEFORGE_API_KEY"

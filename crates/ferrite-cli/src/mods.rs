@@ -170,19 +170,24 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
                 bail!("--version needs exactly one project");
             }
             let (profile, mods) = open(&launcher, common.profile.as_deref())?;
-            let mut added = 0;
-            for spec in &projects {
-                let (source, project) = split_source(spec, common.source);
-                let request = InstallRequest {
-                    source,
-                    project: project.to_owned(),
-                    version: version.clone(),
-                    channel,
-                    dependencies: !no_deps,
-                };
-                let plan = mods.plan_install(&request)?;
-                added += apply(&mods, &plan, dry_run)?;
-            }
+            // One plan for all of them, so shared dependencies are
+            // checked together and nothing is downloaded unless every
+            // mod can be installed.
+            let requests: Vec<InstallRequest> = projects
+                .iter()
+                .map(|spec| {
+                    let (source, project) = split_source(spec, common.source);
+                    InstallRequest {
+                        source,
+                        project: project.to_owned(),
+                        version: version.clone(),
+                        channel,
+                        dependencies: !no_deps,
+                    }
+                })
+                .collect();
+            let plan = mods.plan_install_many(&requests)?;
+            let added = apply(&mods, &plan, dry_run)?;
             if !dry_run {
                 println!("{added} mod(s) added to {}.", profile.name);
             }

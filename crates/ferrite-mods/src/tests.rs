@@ -818,3 +818,155 @@ fn no_deps_reads_no_jars() {
     assert!(plan.missing.is_empty());
     assert_eq!(e.net.request_count("https://cdn/modrinth/A/a1.jar"), 0);
 }
+
+fn requests(specs: &[(ModSource, &str)]) -> Vec<InstallRequest> {
+    specs
+        .iter()
+        .map(|(source, id)| InstallRequest::new(*source, *id))
+        .collect()
+}
+
+#[test]
+fn installs_several_mods_as_one_plan() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("B", "Beta");
+    e.fake.project("LIB", "Lib");
+    e.version("A", "a1", "1", &[("LIB", DependencyKind::Required)]);
+    e.version("B", "b1", "1", &[("LIB", DependencyKind::Required)]);
+    e.version("LIB", "l1", "1", &[]);
+    e.install("A").unwrap();
+
+    let plan = e
+        .manager
+        .plan_install_many(&requests(&[
+            (ModSource::Modrinth, "B"),
+            (ModSource::Modrinth, "A"),
+            (ModSource::Modrinth, "B"),
+        ]))
+        .unwrap();
+    // Beta is new, Alpha and the shared Lib are there already, and Beta
+    // asked for twice is planned once.
+    assert_eq!(titles(&plan), ["Beta"]);
+    assert_eq!(plan.unchanged.len(), 1);
+    assert_eq!(plan.unchanged[0].title, "Alpha");
+}
+
+#[test]
+fn several_mods_share_their_dependencies() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("B", "Beta");
+    e.fake.project("LIB", "Lib");
+    e.version("A", "a1", "1", &[("LIB", DependencyKind::Required)]);
+    e.version("B", "b1", "1", &[("LIB", DependencyKind::Required)]);
+    e.version("LIB", "l1", "1", &[]);
+
+    let plan = e
+        .manager
+        .plan_install_many(&requests(&[
+            (ModSource::Modrinth, "A"),
+            (ModSource::Modrinth, "B"),
+        ]))
+        .unwrap();
+    assert_eq!(titles(&plan), ["Alpha", "Beta", "Lib"]);
+    assert_eq!(plan.mods[2].required_by.as_deref(), Some("Alpha"));
+    e.manager
+        .apply(&plan, &CancelToken::new(), &|_| {})
+        .unwrap();
+    let manifest = e.manager.manifest().unwrap();
+    assert!(manifest.get(ModSource::Modrinth, "A").unwrap().explicit);
+    assert!(manifest.get(ModSource::Modrinth, "B").unwrap().explicit);
+    assert!(!manifest.get(ModSource::Modrinth, "LIB").unwrap().explicit);
+}
+
+#[test]
+fn a_dependency_asked_for_with_its_dependent_counts_as_asked_for() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("LIB", "Lib");
+    e.version("A", "a1", "1", &[("LIB", DependencyKind::Required)]);
+    e.version("LIB", "l1", "1", &[]);
+    let plan = e
+        .manager
+        .plan_install_many(&requests(&[
+            (ModSource::Modrinth, "A"),
+            (ModSource::Modrinth, "LIB"),
+        ]))
+        .unwrap();
+    assert_eq!(titles(&plan), ["Alpha", "Lib"]);
+    assert!(plan.mods.iter().all(|m| m.explicit && m.required_by.is_none()));
+}
+
+#[test]
+fn a_mod_asked_for_from_another_source_stands_in_for_a_dependency() {
+    let e = env_two();
+    e.fake.project("A", "Alpha");
+    e.fake.project("LIB", "Lib");
+    e.cf.project("200", "Lib on CurseForge");
+    e.jar_version(
+        &e.fake,
+        "A",
+        "a1",
+        &[("LIB", DependencyKind::Required)],
+        fabric_jar("alpha", "1", &[("lib", "*")], &[]),
+    );
+    e.jar_version(
+        &e.fake,
+        "LIB",
+        "l1",
+        &[],
+        fabric_jar("lib", "1.0", &[], &[]),
+    );
+    e.jar_version(&e.cf, "200", "2", &[], fabric_jar("lib", "1.0", &[], &[]));
+
+    let plan = e
+        .manager
+        .plan_install_many(&requests(&[
+            (ModSource::Modrinth, "A"),
+            (ModSource::CurseForge, "200"),
+        ]))
+        .unwrap();
+    assert_eq!(titles(&plan), ["Alpha", "Lib on CurseForge"]);
+    assert!(
+        !plan.notes.iter().any(|n| n.contains("two copies")),
+        "{:?}",
+        plan.notes
+    );
+}
+
+#[test]
+fn only_the_mods_asked_with_dependencies_get_them() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("B", "Beta");
+    e.fake.project("LIB", "Lib");
+    e.fake.project("LIB2", "Lib Two");
+    e.version("A", "a1", "1", &[("LIB", DependencyKind::Required)]);
+    e.version("B", "b1", "1", &[("LIB2", DependencyKind::Required)]);
+    e.version("LIB", "l1", "1", &[]);
+    e.version("LIB2", "m1", "1", &[]);
+    let mut list = requests(&[(ModSource::Modrinth, "A"), (ModSource::Modrinth, "B")]);
+    list[0].dependencies = false;
+    let plan = e.manager.plan_install_many(&list).unwrap();
+    assert_eq!(titles(&plan), ["Alpha", "Beta", "Lib Two"]);
+}
+
+#[test]
+fn one_mod_without_a_fitting_version_names_it() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("B", "Beta");
+    e.version("A", "a1", "1", &[]);
+    let err = e
+        .manager
+        .plan_install_many(&requests(&[
+            (ModSource::Modrinth, "A"),
+            (ModSource::Modrinth, "B"),
+        ]))
+        .unwrap_err();
+    assert!(
+        matches!(&err, ModsError::NoCompatibleVersion { title, .. } if title == "Beta"),
+        "{err}"
+    );
+}

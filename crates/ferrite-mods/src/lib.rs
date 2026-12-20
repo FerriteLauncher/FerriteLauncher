@@ -417,27 +417,48 @@ impl ModManager {
 
     /// Plan installing one mod and, if asked, its required dependencies.
     pub fn plan_install(&self, request: &InstallRequest) -> Result<InstallPlan> {
+        self.plan_install_many(std::slice::from_ref(request))
+    }
+
+    /// Plan installing several mods at once, as one plan: dependencies
+    /// that two of them share are installed once, a mod asked for that
+    /// another one also requires is installed as asked for, and the jars
+    /// of all of them are read before any dependency is looked up, so a
+    /// mod one request brings is not fetched again for another.
+    ///
+    /// Dependencies are added for the requests that ask for them, in the
+    /// least stable channel any of those requests accepts. A request for
+    /// a project that an earlier one already names is ignored.
+    pub fn plan_install_many(&self, requests: &[InstallRequest]) -> Result<InstallPlan> {
         let manifest = self.manifest()?;
-        let source = request.source;
-        let project = self.call(source, |p| p.project(&request.project))?;
-        let version = match &request.version {
-            Some(id) => {
-                let v = self.call(source, |p| p.version(&project.id, id))?;
-                if !v.supports(&self.target) {
-                    return Err(ModsError::WrongTarget {
-                        title: project.title,
-                        version: v.version_number,
-                        target: self.target.clone(),
-                    });
-                }
-                v
-            }
-            None => self.newest(&project, request.channel)?,
-        };
         let mut planner = Planner::new(self, &manifest);
-        planner.add(project, version, true, None)?;
-        if request.dependencies {
-            planner.resolve_dependencies(request.channel)?;
+        let mut channel: Option<Channel> = None;
+        for request in requests {
+            let source = request.source;
+            let project = self.call(source, |p| p.project(&request.project))?;
+            let version = match &request.version {
+                Some(id) => {
+                    let v = self.call(source, |p| p.version(&project.id, id))?;
+                    if !v.supports(&self.target) {
+                        return Err(ModsError::WrongTarget {
+                            title: project.title,
+                            version: v.version_number,
+                            target: self.target.clone(),
+                        });
+                    }
+                    v
+                }
+                None => self.newest(&project, request.channel)?,
+            };
+            let added = planner.add(project, version, true, None)?;
+            if request.dependencies {
+                channel = channel.max(Some(request.channel));
+            } else if let Some(i) = added {
+                planner.skip_dependencies(i);
+            }
+        }
+        if let Some(channel) = channel {
+            planner.resolve_dependencies(channel)?;
         }
         planner.finish()
     }
@@ -872,17 +893,19 @@ impl<'a> Planner<'a> {
         version: ModVersion,
         explicit: bool,
         required_by: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<Option<usize>> {
         if self.planned(project.source, &project.id) {
-            return Ok(());
+            return Ok(None);
         }
         let existing = self.manifest.get(project.source, &project.id);
         if let Some(old) = existing {
             let same = old.version_id == version.id && old.target == self.manager.target;
             let promote = explicit && !old.explicit;
             if same && !promote && self.file_is_intact(old) {
-                self.plan.unchanged.push(old.clone());
-                return Ok(());
+                if !self.plan.unchanged.contains(old) {
+                    self.plan.unchanged.push(old.clone());
+                }
+                return Ok(None);
             }
         }
         if self.plan.mods.len() >= MAX_PLAN {
@@ -896,8 +919,15 @@ impl<'a> Planner<'a> {
             required_by,
             needs: Vec::new(),
         });
-        self.pending.push_back(self.plan.mods.len() - 1);
-        Ok(())
+        let i = self.plan.mods.len() - 1;
+        self.pending.push_back(i);
+        Ok(Some(i))
+    }
+
+    /// Leave planned mod `i` out of dependency resolution: it was asked
+    /// for without its dependencies.
+    fn skip_dependencies(&mut self, i: usize) {
+        self.pending.retain(|&p| p != i);
     }
 
     fn file_is_intact(&self, m: &InstalledMod) -> bool {
@@ -914,9 +944,17 @@ impl<'a> Planner<'a> {
     /// sources declare, then those the planned jars declare.
     fn resolve_dependencies(&mut self, channel: Channel) -> Result<()> {
         loop {
-            while let Some(i) = self.pending.pop_front() {
-                self.read_planned(i);
-                self.source_dependencies(i, channel)?;
+            while !self.pending.is_empty() {
+                // Read every jar waiting here before looking anything up,
+                // so that one of them can stand in for a dependency of
+                // another (the same mod from another source).
+                let batch: Vec<usize> = self.pending.drain(..).collect();
+                for &i in &batch {
+                    self.read_planned(i);
+                }
+                for i in batch {
+                    self.source_dependencies(i, channel)?;
+                }
             }
             if !self.jar_dependencies(channel)? {
                 return Ok(());
