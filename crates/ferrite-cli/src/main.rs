@@ -10,6 +10,7 @@ mod overrides;
 mod packs;
 mod profile;
 mod progress;
+mod skins;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -117,6 +118,16 @@ enum Command {
     Accounts {
         #[command(subcommand)]
         action: Option<AccountsAction>,
+    },
+    /// Show or change a Microsoft account's skin, or draw a preview.
+    Skin {
+        #[command(subcommand)]
+        action: skins::SkinAction,
+    },
+    /// List, show or hide a Microsoft account's capes.
+    Cape {
+        #[command(subcommand)]
+        action: Option<skins::CapeAction>,
     },
     /// Manage launch profiles (saved sets of launch settings).
     Profile {
@@ -377,6 +388,13 @@ fn run() -> Result<()> {
         Command::Accounts { action } => {
             accounts(&Launcher::new(cfg), action.unwrap_or(AccountsAction::List))
         }
+        Command::Skin { action } => skins::run_skin(cfg, action),
+        Command::Cape { action } => skins::run_cape(
+            cfg,
+            action.unwrap_or(skins::CapeAction::List {
+                account: skins::AccountArg::default(),
+            }),
+        ),
         Command::Profile { action } => profile::run(
             cfg,
             action.unwrap_or(profile::ProfileAction::List { json: false }),

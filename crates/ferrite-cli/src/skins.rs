@@ -1,0 +1,399 @@
+//! `ferrite skin ...` and `ferrite cape ...`: the skin and cape of a
+//! Microsoft account, and pictures of how a skin looks.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use clap::{Args, Subcommand, ValueEnum};
+use ferrite_app::flows::appearance::{
+    self, AccountLook, CapeChange, Change, Look, OfflineLook, SkinChange,
+};
+use ferrite_launcher::{Launcher, LauncherConfig};
+use ferrite_skin::{CapeTexture, Scene, SkinModel};
+
+#[derive(Subcommand)]
+pub enum SkinAction {
+    /// Show the account's skin and capes.
+    Show {
+        #[command(flatten)]
+        account: AccountArg,
+    },
+    /// Use a skin file (PNG, 64 x 64 or 64 x 32). Without a file, upload
+    /// the current skin again with the arm model given by --model.
+    Set {
+        file: Option<PathBuf>,
+        /// Arm width: classic (4 pixels) or slim (3 pixels). With a file
+        /// the default is classic; without one, it is required.
+        #[arg(long, value_enum)]
+        model: Option<ModelArg>,
+        #[command(flatten)]
+        account: AccountArg,
+    },
+    /// Go back to the game's default skin.
+    Reset {
+        #[command(flatten)]
+        account: AccountArg,
+    },
+    /// Draw the player with a skin and save the picture as PNG: a skin
+    /// file, or the account's current skin and cape.
+    Preview {
+        /// Skin file to draw instead of the account's skin.
+        file: Option<PathBuf>,
+        /// Where to save the picture.
+        #[arg(long, short)]
+        out: PathBuf,
+        /// Arm width (default: the account's, or classic for a file).
+        #[arg(long, value_enum)]
+        model: Option<ModelArg>,
+        /// Cape file to draw (64 x 32 PNG).
+        #[arg(long, conflicts_with = "no_cape")]
+        cape: Option<PathBuf>,
+        /// Draw no cape.
+        #[arg(long)]
+        no_cape: bool,
+        /// Turn in degrees: 0 shows the front, 180 the back.
+        #[arg(long, default_value_t = ferrite_skin::render::FRONT_YAW, allow_negative_numbers = true)]
+        yaw: f32,
+        /// Tilt in degrees: positive looks from above.
+        #[arg(long, default_value_t = ferrite_skin::render::DEFAULT_PITCH, allow_negative_numbers = true)]
+        pitch: f32,
+        /// Height of the picture in pixels.
+        #[arg(long, default_value_t = 400)]
+        height: u32,
+        #[command(flatten)]
+        account: AccountArg,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum CapeAction {
+    /// List the capes the account owns (default).
+    List {
+        #[command(flatten)]
+        account: AccountArg,
+    },
+    /// Show an owned cape, by name or id.
+    Use {
+        cape: String,
+        #[command(flatten)]
+        account: AccountArg,
+    },
+    /// Show no cape.
+    Hide {
+        #[command(flatten)]
+        account: AccountArg,
+    },
+}
+
+#[derive(Args, Default)]
+pub struct AccountArg {
+    /// Account (default: the selected one).
+    #[arg(long)]
+    account: Option<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ModelArg {
+    Classic,
+    Slim,
+}
+
+impl From<ModelArg> for SkinModel {
+    fn from(m: ModelArg) -> Self {
+        match m {
+            ModelArg::Classic => SkinModel::Classic,
+            ModelArg::Slim => SkinModel::Slim,
+        }
+    }
+}
+
+pub fn run_skin(cfg: LauncherConfig, action: SkinAction) -> Result<()> {
+    let launcher = Launcher::new(cfg);
+    match action {
+        SkinAction::Show { account } => {
+            let id = account_id(&launcher, &account)?;
+            print_look(&appearance::load(&launcher, &id)?);
+            Ok(())
+        }
+        SkinAction::Set {
+            file,
+            model,
+            account,
+        } => {
+            let id = account_id(&launcher, &account)?;
+            let (png, model) = match file {
+                Some(path) => {
+                    let (png, _) = appearance::read_skin_file(&path)?;
+                    (png, model.map(SkinModel::from).unwrap_or_default())
+                }
+                None => {
+                    let Some(model) = model else {
+                        bail!("give a skin file, or --model to change the arms of the current skin")
+                    };
+                    let look = microsoft_look(&launcher, &id)?;
+                    let png = look
+                        .skin_png
+                        .context("the current skin picture could not be fetched")?;
+                    (png, model.into())
+                }
+            };
+            let change = Change {
+                skin: Some(SkinChange::Upload { png, model }),
+                cape: None,
+            };
+            let look = appearance::apply(&launcher, &id, &change)?;
+            println!("Skin changed.");
+            print_look(&AccountLook::Microsoft(look));
+            Ok(())
+        }
+        SkinAction::Reset { account } => {
+            let id = account_id(&launcher, &account)?;
+            let change = Change {
+                skin: Some(SkinChange::Reset),
+                cape: None,
+            };
+            let look = appearance::apply(&launcher, &id, &change)?;
+            println!("Skin reset to the default.");
+            print_look(&AccountLook::Microsoft(look));
+            Ok(())
+        }
+        SkinAction::Preview {
+            file,
+            out,
+            model,
+            cape,
+            no_cape,
+            yaw,
+            pitch,
+            height,
+            account,
+        } => {
+            if !(32..=4096).contains(&height) {
+                bail!("--height must be between 32 and 4096");
+            }
+            let (skin, mut skin_model, mut cape_texture) = match &file {
+                Some(path) => (
+                    appearance::read_skin_file(path)?.1,
+                    SkinModel::Classic,
+                    None,
+                ),
+                None => {
+                    let id = account_id(&launcher, &account)?;
+                    match appearance::load(&launcher, &id)? {
+                        AccountLook::Microsoft(look) => {
+                            let cape = look.active_cape().and_then(|active| {
+                                look.capes
+                                    .iter()
+                                    .find(|(c, _)| c.id == active)
+                                    .and_then(|(_, t)| t.clone())
+                            });
+                            let skin = look
+                                .skin
+                                .context("the current skin picture could not be fetched")?;
+                            (skin, look.model, cape)
+                        }
+                        AccountLook::Offline(look) => {
+                            let skin = look.texture.context(
+                                "the default skin's picture comes from an installed Minecraft \
+                                 1.19.3 or newer; install one first",
+                            )?;
+                            (skin, look.skin.model, None)
+                        }
+                    }
+                }
+            };
+            if let Some(m) = model {
+                skin_model = m.into();
+            }
+            if let Some(path) = &cape {
+                cape_texture = Some(read_cape(path)?);
+            }
+            if no_cape {
+                cape_texture = None;
+            }
+            let picture = ferrite_skin::render(
+                &Scene {
+                    skin: &skin,
+                    model: skin_model,
+                    cape: cape_texture.as_ref(),
+                    yaw,
+                    pitch,
+                    outer_layer: true,
+                },
+                height * 3 / 5,
+                height,
+            );
+            std::fs::write(&out, picture.encode_png())
+                .with_context(|| format!("cannot write {}", out.display()))?;
+            println!("Saved {}", out.display());
+            Ok(())
+        }
+    }
+}
+
+pub fn run_cape(cfg: LauncherConfig, action: CapeAction) -> Result<()> {
+    let launcher = Launcher::new(cfg);
+    match action {
+        CapeAction::List { account } => {
+            let id = account_id(&launcher, &account)?;
+            print_capes(&microsoft_look(&launcher, &id)?);
+            Ok(())
+        }
+        CapeAction::Use { cape, account } => {
+            let id = account_id(&launcher, &account)?;
+            let look = microsoft_look(&launcher, &id)?;
+            let found = look
+                .capes
+                .iter()
+                .map(|(c, _)| c)
+                .find(|c| c.id == cape || c.name().eq_ignore_ascii_case(&cape));
+            let Some(found) = found else {
+                if look.capes.is_empty() {
+                    bail!("{} owns no capes", look.profile.name);
+                }
+                let names: Vec<_> = look.capes.iter().map(|(c, _)| c.name()).collect();
+                bail!(
+                    "{} owns no cape {cape:?}; it owns {}",
+                    look.profile.name,
+                    names.join(", ")
+                );
+            };
+            let change = Change {
+                skin: None,
+                cape: Some(CapeChange::Show(found.id.clone())),
+            };
+            let look = appearance::apply(&launcher, &id, &change)?;
+            println!("Cape changed.");
+            print_capes(&look);
+            Ok(())
+        }
+        CapeAction::Hide { account } => {
+            let id = account_id(&launcher, &account)?;
+            let change = Change {
+                skin: None,
+                cape: Some(CapeChange::Hide),
+            };
+            let look = appearance::apply(&launcher, &id, &change)?;
+            println!("Cape hidden.");
+            print_capes(&look);
+            Ok(())
+        }
+    }
+}
+
+/// The id of the account named by `--account`, or of the selected one.
+fn account_id(launcher: &Launcher, arg: &AccountArg) -> Result<String> {
+    let accounts = launcher.load_accounts()?;
+    match accounts.find(arg.account.as_deref()) {
+        Some(a) => Ok(a.id()),
+        None => match &arg.account {
+            Some(a) => bail!("no account {a:?}"),
+            None => bail!("no account; add one with `ferrite login` first"),
+        },
+    }
+}
+
+fn microsoft_look(launcher: &Launcher, id: &str) -> Result<Look> {
+    match appearance::load(launcher, id)? {
+        AccountLook::Microsoft(look) => Ok(look),
+        AccountLook::Offline(look) => Err(appearance::AppearanceError::Offline(look.name).into()),
+    }
+}
+
+fn read_cape(path: &Path) -> Result<CapeTexture> {
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    CapeTexture::from_png(&bytes).with_context(|| path.display().to_string())
+}
+
+fn arms(model: SkinModel) -> &'static str {
+    match model {
+        SkinModel::Classic => "classic arms",
+        SkinModel::Slim => "slim arms",
+    }
+}
+
+fn print_look(look: &AccountLook) {
+    match look {
+        AccountLook::Microsoft(look) => {
+            println!("{} (Microsoft account)", look.profile.name);
+            match &look.default_name {
+                Some(name) => println!("Skin:  the default skin {name}, {}", arms(look.model)),
+                None => println!("Skin:  your own, {}", arms(look.model)),
+            }
+            print_capes(look);
+            for m in &look.missing {
+                println!("warning: could not fetch {m}");
+            }
+        }
+        AccountLook::Offline(OfflineLook {
+            name,
+            skin,
+            texture,
+        }) => {
+            println!("{name} (offline account)");
+            println!(
+                "Skin:  the default skin {}, {}, picked by the game from the name",
+                skin.display_name(),
+                arms(skin.model)
+            );
+            println!("Cape:  none");
+            println!(
+                "Offline accounts cannot change their skin or wear a cape: Minecraft keeps \
+                 skins and capes for Microsoft accounts."
+            );
+            if texture.is_none() {
+                println!(
+                    "(`ferrite skin preview` needs an installed Minecraft 1.19.3 or newer to draw it.)"
+                );
+            }
+        }
+    }
+}
+
+fn print_capes(look: &Look) {
+    let active = look.active_cape();
+    match look
+        .capes
+        .iter()
+        .find(|(c, _)| Some(c.id.as_str()) == active)
+    {
+        Some((c, _)) => println!("Cape:  {}", c.name()),
+        None => println!("Cape:  none"),
+    }
+    if look.capes.is_empty() {
+        println!("Owned capes: none");
+    } else {
+        println!("Owned capes:");
+        for (c, _) in &look.capes {
+            let mark = if Some(c.id.as_str()) == active {
+                " (shown)"
+            } else {
+                ""
+            };
+            println!("  {}{mark}  [{}]", c.name(), c.id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct T {
+        #[command(subcommand)]
+        a: super::SkinAction,
+    }
+
+    #[test]
+    fn preview_takes_negative_angles() {
+        let t = T::try_parse_from([
+            "t", "preview", "--out", "x.png", "--yaw", "-90", "--pitch", "-20",
+        ])
+        .unwrap();
+        let super::SkinAction::Preview { yaw, pitch, .. } = t.a else {
+            panic!()
+        };
+        assert_eq!((yaw, pitch), (-90., -20.));
+    }
+}

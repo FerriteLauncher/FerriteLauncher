@@ -772,6 +772,7 @@ dependencies = [
  "ferrite-paths",
  "ferrite-process",
  "ferrite-processors",
+ "ferrite-skin",
  "serde_json",
 ]
 
