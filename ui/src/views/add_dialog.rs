@@ -1,6 +1,7 @@
-//! The Add mods / resource packs / shader packs dialog: search a source,
-//! choose a project and its version, review the plan (with dependencies
-//! for mods), then install it as a job.
+//! The Add mods / resource packs / shader packs dialog: search a source
+//! (or both, one after the other) and select projects, pick a version
+//! for each, review the one plan for all of them (with the dependencies
+//! of the mods), then install it as a job.
 
 use ferrite_app::Problem;
 use ferrite_launcher::{
@@ -79,10 +80,38 @@ pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) 
     });
 }
 
-struct Chosen {
+/// A project in the selection.
+struct Selected {
     project: Project,
-    /// Compatible versions, newest first; `None` while loading.
-    versions: Option<Vec<ModVersion>>,
+    /// Compatible versions, newest first; `None` while loading, `Err`
+    /// when they could not be loaded.
+    versions: Option<Result<Vec<ModVersion>, ()>>,
+    /// "Newest that fits" first, then `versions`.
+    version: Entity<SelectState<Vec<SharedString>>>,
+}
+
+impl Selected {
+    fn is(&self, source: ModSource, id: &str) -> bool {
+        self.project.source == source && self.project.id == id
+    }
+
+    /// The version picked in the list; `None` for the newest that fits.
+    fn picked(&self, cx: &App) -> Option<String> {
+        let row = self.version.read(cx).selected_index(cx)?.row;
+        let versions = self.versions.as_ref()?.as_ref().ok()?;
+        row.checked_sub(1)
+            .and_then(|i| versions.get(i))
+            .map(|v| v.id.clone())
+    }
+
+    /// It cannot be planned: no version fits, or none could be loaded.
+    fn blocked(&self) -> bool {
+        match &self.versions {
+            Some(Ok(v)) => v.is_empty(),
+            Some(Err(())) => true,
+            None => false,
+        }
+    }
 }
 
 pub struct AddView {
@@ -95,8 +124,12 @@ pub struct AddView {
     /// Projects already installed: (source, project id).
     installed: Vec<(ModSource, String)>,
     searching: bool,
-    chosen: Option<Chosen>,
-    version: Entity<SelectState<Vec<SharedString>>>,
+    /// Projects picked from the results, in the order they were picked.
+    /// The selection stays while the search text or the source changes.
+    selected: Vec<Selected>,
+    /// Showing the selection (versions and options) instead of the
+    /// search.
+    reviewing: bool,
     allow_beta: bool,
     /// Mods: also install required dependencies.
     dependencies: bool,
@@ -119,7 +152,6 @@ impl AddView {
             }
         })
         .detach();
-        let version = cx.new(|cx| SelectState::new(Vec::<SharedString>::new(), None, window, cx));
         let mut this = Self {
             profile: profile.clone(),
             what,
@@ -129,8 +161,8 @@ impl AddView {
             total: None,
             installed: Vec::new(),
             searching: false,
-            chosen: None,
-            version,
+            selected: Vec::new(),
+            reviewing: false,
             allow_beta: false,
             dependencies: true,
             any_version: false,
@@ -183,10 +215,6 @@ impl AddView {
         });
         self.searching = true;
         self.problem = None;
-        if !more {
-            self.chosen = None;
-            self.plan = None;
-        }
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -224,14 +252,52 @@ impl AddView {
         }
     }
 
-    fn choose(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
-        let (services, profile) = (AppState::services(cx), self.profile.clone());
-        let (source, id, what, any) = (
-            project.source,
-            project.id.clone(),
+    fn is_selected(&self, source: ModSource, id: &str) -> bool {
+        self.selected.iter().any(|s| s.is(source, id))
+    }
+
+    /// Put `project` into the selection, or take it out.
+    fn toggle(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
+        let (source, id) = (project.source, project.id.clone());
+        if self.is_selected(source, &id) {
+            self.unselect(source, &id, cx);
+            return;
+        }
+        let version = cx.new(|cx| SelectState::new(Vec::<SharedString>::new(), None, window, cx));
+        self.selected.push(Selected {
+            project,
+            versions: None,
+            version,
+        });
+        self.load_versions(source, id, window, cx);
+        cx.notify();
+    }
+
+    fn unselect(&mut self, source: ModSource, id: &str, cx: &mut Context<Self>) {
+        self.selected.retain(|s| !s.is(source, id));
+        if self.selected.is_empty() {
+            self.reviewing = false;
+        }
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Load the versions of a selected project in the background; they
+    /// are usually there before the selection step is opened.
+    fn load_versions(
+        &mut self,
+        source: ModSource,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (services, profile, what, any) = (
+            AppState::services(cx),
+            self.profile.clone(),
             self.what,
             self.any_version,
         );
+        let key = id.clone();
         let work = background::run(move || -> Result<Vec<ModVersion>, LauncherError> {
             let launcher = services.launcher_for(&profile);
             match what {
@@ -242,39 +308,38 @@ impl AddView {
                     .1),
             }
         });
-        self.chosen = Some(Chosen {
-            project,
-            versions: None,
-        });
-        self.plan = None;
-        self.problem = None;
-        self.version
-            .update(cx, |v, cx| v.set_items(Vec::new(), window, cx));
-        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(Ok(versions)) => {
-                        let mut items = vec![SharedString::from(s::NEWEST_FITTING)];
-                        items.extend(versions.iter().map(|v| {
-                            let date = v.published.get(..10).unwrap_or(&v.published);
-                            SharedString::from(format!(
-                                "{} ({}, {date})",
-                                v.version_number, v.channel
-                            ))
-                        }));
-                        this.version.update(cx, |state, cx| {
-                            state.set_items(items, window, cx);
-                            state.set_selected_index(Some(IndexPath::new(0)), window, cx);
-                        });
-                        if let Some(c) = &mut this.chosen {
-                            c.versions = Some(versions);
-                        }
+                // It may have been taken out meanwhile.
+                let Some(i) = this.selected.iter().position(|s| s.is(source, &key)) else {
+                    return;
+                };
+                let versions = match result {
+                    Ok(Ok(versions)) => versions,
+                    Ok(Err(e)) => {
+                        this.problem = Some(Problem::from_error(&e));
+                        this.selected[i].versions = Some(Err(()));
+                        cx.notify();
+                        return;
                     }
-                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
-                    Err(e) => this.problem = Some(Problem::new(e)),
-                }
+                    Err(e) => {
+                        this.problem = Some(Problem::new(e));
+                        this.selected[i].versions = Some(Err(()));
+                        cx.notify();
+                        return;
+                    }
+                };
+                let mut items = vec![SharedString::from(s::NEWEST_FITTING)];
+                items.extend(versions.iter().map(|v| {
+                    let date = v.published.get(..10).unwrap_or(&v.published);
+                    SharedString::from(format!("{} ({}, {date})", v.version_number, v.channel))
+                }));
+                this.selected[i].version.update(cx, |state, cx| {
+                    state.set_items(items, window, cx);
+                    state.set_selected_index(Some(IndexPath::new(0)), window, cx);
+                });
+                this.selected[i].versions = Some(Ok(versions));
                 cx.notify();
             })
             .ok();
@@ -282,49 +347,73 @@ impl AddView {
         .detach();
     }
 
+    /// Load every selected project's versions again (for packs, after
+    /// "Any Minecraft version" changed which versions fit).
+    fn reload_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let keys: Vec<(ModSource, String)> = self
+            .selected
+            .iter()
+            .map(|s| (s.project.source, s.project.id.clone()))
+            .collect();
+        for s in &mut self.selected {
+            s.versions = None;
+            s.version
+                .update(cx, |v, cx| v.set_items(Vec::new(), window, cx));
+        }
+        for (source, id) in keys {
+            self.load_versions(source, id, window, cx);
+        }
+    }
+
     fn review(&mut self, cx: &mut Context<Self>) {
-        let Some(chosen) = &self.chosen else {
+        if self.selected.is_empty() || self.selected.iter().any(Selected::blocked) {
             return;
-        };
-        let picked = self
-            .version
-            .read(cx)
-            .selected_index(cx)
-            .map(|i| i.row)
-            .filter(|row| *row > 0)
-            .and_then(|row| chosen.versions.as_ref()?.get(row - 1))
-            .map(|v| v.id.clone());
+        }
         let channel = if self.allow_beta {
             Channel::Alpha
         } else {
             Channel::Release
         };
-        let (source, project) = (chosen.project.source, chosen.project.id.clone());
+        let picked: Vec<(ModSource, String, Option<String>)> = self
+            .selected
+            .iter()
+            .map(|s| (s.project.source, s.project.id.clone(), s.picked(cx)))
+            .collect();
         let (what, dependencies, any_version) = (self.what, self.dependencies, self.any_version);
         let (services, profile) = (AppState::services(cx), self.profile.clone());
         let work = background::run(move || -> Result<Plan, LauncherError> {
             let launcher = services.launcher_for(&profile);
             match what {
                 Adding::Mods => {
-                    let request = InstallRequest {
-                        source,
-                        project,
-                        version: picked,
-                        channel,
-                        dependencies,
-                    };
-                    Ok(Plan::Mods(launcher.mods(&profile)?.plan_install(&request)?))
+                    let requests: Vec<InstallRequest> = picked
+                        .into_iter()
+                        .map(|(source, project, version)| InstallRequest {
+                            source,
+                            project,
+                            version,
+                            channel,
+                            dependencies,
+                        })
+                        .collect();
+                    Ok(Plan::Mods(
+                        launcher.mods(&profile)?.plan_install_many(&requests)?,
+                    ))
                 }
                 Adding::Packs(kind) => {
-                    let request = PackAddRequest {
-                        kind,
-                        source,
-                        project,
-                        version: picked,
-                        channel,
-                        any_version,
-                    };
-                    Ok(Plan::Packs(launcher.packs(&profile)?.plan_add(&request)?))
+                    let requests: Vec<PackAddRequest> = picked
+                        .into_iter()
+                        .map(|(source, project, version)| PackAddRequest {
+                            kind,
+                            source,
+                            project,
+                            version,
+                            channel,
+                            any_version,
+                        })
+                        .collect();
+                    Ok(Plan::Packs(
+                        launcher.packs(&profile)?.plan_add_many(&requests)?,
+                    ))
                 }
             }
         });
@@ -387,6 +476,7 @@ impl AddView {
             let project = p.clone();
             let icon = IconRequest::from_url(p.icon_url.as_deref());
             let icon = project_icon(icon.as_ref(), &p.title, px(40.), cx);
+            let selected = self.is_selected(p.source, &p.id);
             let action = if installed {
                 div()
                     .text_xs()
@@ -394,12 +484,21 @@ impl AddView {
                     .child(s::INSTALLED)
                     .into_any_element()
             } else {
-                Button::new(SharedString::from(format!("choose-{i}")))
-                    .small()
-                    .outline()
-                    .label(s::CHOOSE)
+                let button = Button::new(SharedString::from(format!("select-{i}"))).small();
+                let button = if selected {
+                    button
+                        .primary()
+                        .icon(Icon::new(IconName::Check))
+                        .label(s::SELECTED)
+                } else {
+                    button
+                        .outline()
+                        .icon(Icon::new(IconName::Plus))
+                        .label(s::SELECT)
+                };
+                button
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose(project.clone(), window, cx)
+                        this.toggle(project.clone(), window, cx)
                     }))
                     .into_any_element()
             };
@@ -410,6 +509,7 @@ impl AddView {
                     .py_1p5()
                     .rounded(theme.radius)
                     .hover(|d| d.bg(theme.secondary))
+                    .when(selected, |d| d.bg(theme.accent))
                     .child(icon)
                     .child(
                         v_flex()
@@ -470,59 +570,150 @@ impl AddView {
                     .overflow_y_scroll()
                     .child(list),
             )
+            .child(self.render_selection_bar(cx))
     }
 
-    fn render_chosen(&self, chosen: &Chosen, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Under the results: what is selected so far, and the way on.
+    fn render_selection_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let loading = chosen.versions.is_none();
-        let none_fit = chosen.versions.as_ref().is_some_and(|v| v.is_empty());
-        let icon = IconRequest::from_url(chosen.project.icon_url.as_deref());
-        let icon = project_icon(icon.as_ref(), &chosen.project.title, px(48.), cx);
-        v_flex()
-            .gap_3()
+        let titles: Vec<&str> = self
+            .selected
+            .iter()
+            .map(|s| s.project.title.as_str())
+            .collect();
+        let any = !titles.is_empty();
+        h_flex()
+            .gap_2()
+            .pt_2()
+            .border_t_1()
+            .border_color(theme.border)
             .child(
-                h_flex().gap_3().items_start().child(icon).child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_semibold()
-                                .child(chosen.project.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(theme.muted_foreground)
-                                .child(chosen.project.summary.clone()),
-                        ),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .truncate()
+                    .when(!any, |d| d.text_color(theme.muted_foreground))
+                    .child(s::n_selected(&titles)),
             )
+            .when(any, |d| {
+                d.child(
+                    Button::new("clear-selection")
+                        .small()
+                        .ghost()
+                        .label(s::CLEAR_SELECTION)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.selected.clear();
+                            this.problem = None;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
+                Button::new("to-selection")
+                    .small()
+                    .primary()
+                    .icon(Icon::new(IconName::ChevronRight))
+                    .label(s::NEXT)
+                    .disabled(!any)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.reviewing = true;
+                        this.problem = None;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn render_selection(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let loading = self.selected.iter().any(|s| s.versions.is_none());
+        let blocked = self.selected.iter().any(Selected::blocked);
+        let several = self.selected.len() > 1;
+        let mut rows = v_flex().gap_1();
+        for (i, sel) in self.selected.iter().enumerate() {
+            let project = &sel.project;
+            let icon = IconRequest::from_url(project.icon_url.as_deref());
+            let icon = project_icon(icon.as_ref(), &project.title, px(36.), cx);
+            let status = match &sel.versions {
+                None => div()
+                    .w(px(260.))
+                    .child(Select::new(&sel.version).small().disabled(true)),
+                Some(Ok(v)) if v.is_empty() => div()
+                    .w(px(260.))
+                    .text_xs()
+                    .text_color(theme.warning)
+                    .child(s::no_fitting_version(&project.title)),
+                Some(Ok(_)) => div().w(px(260.)).child(Select::new(&sel.version).small()),
+                Some(Err(())) => div()
+                    .w(px(260.))
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(s::VERSIONS_NOT_LOADED),
+            };
+            let (source, id) = (project.source, project.id.clone());
+            rows = rows.child(
                 h_flex()
                     .gap_3()
-                    .child(div().w(px(80.)).text_sm().child(s::COL_VERSION))
+                    .px_2()
+                    .py_1()
+                    .rounded(theme.radius)
+                    .when(sel.blocked(), |d| d.bg(theme.warning.opacity(0.08)))
+                    .child(icon)
                     .child(
-                        div()
-                            .w(px(320.))
-                            .child(Select::new(&self.version).disabled(loading)),
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .truncate()
+                                    .child(project.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .truncate()
+                                    .child(format!(
+                                        "{} · {}",
+                                        project.source.name(),
+                                        project.summary.replace(['\n', '\r'], " ")
+                                    )),
+                            ),
                     )
-                    .when(loading, |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(s::LOADING),
-                        )
-                    }),
+                    .child(status)
+                    .child(
+                        Button::new(SharedString::from(format!("unselect-{i}")))
+                            .small()
+                            .ghost()
+                            .icon(Icon::new(IconName::X))
+                            .tooltip(s::UNSELECT)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.unselect(source, &id, cx)),
+                            ),
+                    ),
+            );
+        }
+        v_flex()
+            .gap_3()
+            .child(div().text_sm().font_medium().child(s::selection_heading(
+                self.selected.len(),
+                self.what == Adding::Mods,
+            )))
+            .child(
+                div()
+                    .id("selection")
+                    .max_h(px(300.))
+                    .overflow_y_scroll()
+                    .child(rows),
             )
-            .when(none_fit, |d| {
+            .when(blocked, |d| {
                 d.child(
                     div()
                         .text_sm()
                         .text_color(theme.warning)
-                        .child(s::no_fitting_version(&chosen.project.title)),
+                        .child(s::SELECTION_BLOCKED),
                 )
             })
             .child(
@@ -546,9 +737,11 @@ impl AddView {
                 ),
                 Adding::Packs(kind) => d.child(
                     Checkbox::new("switch-on")
-                        .label(match kind {
-                            PackKind::ResourcePack => s::SWITCH_ON_AFTER,
-                            PackKind::Shader => s::USE_AFTER,
+                        .label(match (kind, several) {
+                            (PackKind::ResourcePack, false) => s::SWITCH_ON_AFTER,
+                            (PackKind::ResourcePack, true) => s::SWITCH_ON_ALL_AFTER,
+                            (PackKind::Shader, false) => s::USE_AFTER,
+                            (PackKind::Shader, true) => s::USE_FIRST_AFTER,
                         })
                         .checked(self.switch_on)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -567,7 +760,7 @@ impl AddView {
                             .icon(Icon::new(IconName::ChevronLeft))
                             .label(s::BACK)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.chosen = None;
+                                this.reviewing = false;
                                 this.problem = None;
                                 cx.notify();
                             })),
@@ -577,7 +770,7 @@ impl AddView {
                             .primary()
                             .label(s::REVIEW)
                             .loading(self.planning)
-                            .disabled(loading || self.planning)
+                            .disabled(loading || blocked || self.planning)
                             .on_click(cx.listener(|this, _, _, cx| this.review(cx))),
                     ),
             )
@@ -655,8 +848,8 @@ impl Render for AddView {
         let mut body = v_flex().gap_3();
         if let Some(plan) = &self.plan {
             body = body.child(self.render_plan(plan, cx));
-        } else if let Some(chosen) = &self.chosen {
-            body = body.child(self.render_chosen(chosen, cx));
+        } else if self.reviewing {
+            body = body.child(self.render_selection(cx));
         } else {
             let source = self.source;
             body = body
@@ -699,9 +892,10 @@ impl Render for AddView {
                         Checkbox::new("any-version")
                             .label(s::ANY_MINECRAFT_VERSION)
                             .checked(self.any_version)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            .on_click(cx.listener(|this, checked: &bool, window, cx| {
                                 this.any_version = *checked;
                                 this.search(false, cx);
+                                this.reload_versions(window, cx);
                             })),
                     )
                 })

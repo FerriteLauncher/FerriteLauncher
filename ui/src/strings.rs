@@ -396,7 +396,12 @@ pub const SEARCH_MODS_PLACEHOLDER: &str = "Search mods";
 pub const MORE_RESULTS: &str = "More results";
 pub const NOTHING_FOUND: &str = "Nothing found.";
 pub const INSTALLED: &str = "Installed";
-pub const CHOOSE: &str = "Choose";
+pub const SELECT: &str = "Select";
+pub const SELECTED: &str = "Selected";
+pub const CLEAR_SELECTION: &str = "Clear";
+pub const NEXT: &str = "Next";
+pub const UNSELECT: &str = "Take out of the selection";
+pub const VERSIONS_NOT_LOADED: &str = "Could not load its versions.";
 pub const BACK: &str = "Back";
 pub const REVIEW: &str = "Review";
 pub const NEWEST_FITTING: &str = "Newest that fits";
@@ -453,6 +458,28 @@ pub fn no_fitting_version(title: &str) -> String {
     format!("{title} has no version for this profile's Minecraft version and loader.")
 }
 
+/// "3 selected: Sodium, Lithium, Iris" under the search results.
+pub fn n_selected(titles: &[&str]) -> String {
+    match titles {
+        [] => "Select the ones to add; the selection stays when you search again.".into(),
+        titles => format!("{} selected: {}", titles.len(), titles.join(", ")),
+    }
+}
+
+/// Heading of the selection step.
+pub fn selection_heading(n: usize, mods: bool) -> String {
+    let what = match (mods, n) {
+        (true, 1) => "mod",
+        (true, _) => "mods",
+        (false, 1) => "pack",
+        (false, _) => "packs",
+    };
+    format!("{n} {what} selected. Pick a version for each, or keep the newest that fits.")
+}
+
+pub const SELECTION_BLOCKED: &str =
+    "Take out the ones without a fitting version to review the rest.";
+
 pub fn install_n_mods(n: usize) -> String {
     match n {
         1 => "Install 1 mod".into(),
@@ -468,6 +495,8 @@ pub const SEARCH_RESOURCE_PACKS_PLACEHOLDER: &str = "Search resource packs";
 pub const SEARCH_SHADERS_PLACEHOLDER: &str = "Search shader packs";
 pub const SWITCH_ON_AFTER: &str = "Switch it on after adding";
 pub const USE_AFTER: &str = "Use it after adding";
+pub const USE_FIRST_AFTER: &str = "Use the first one after adding (only one shader pack is in use)";
+pub const SWITCH_ON_ALL_AFTER: &str = "Switch them on after adding";
 pub const ANY_MINECRAFT_VERSION: &str = "Any Minecraft version";
 pub const PACK_PLAN_INTRO: &str = "These files are added to the pack folder:";
 pub const NO_RESOURCE_PACKS: &str =

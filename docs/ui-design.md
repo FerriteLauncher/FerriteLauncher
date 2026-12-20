@@ -405,9 +405,17 @@ sheets sit on top.
   and loader version, file count and size, optional files with switches),
   the profile name, Import, and at the end the blocked-files step
   (section 7).
-- **Add mods / packs:** search with source filter, results list, a version
-  picker per result, then the plan with dependencies ("also installs …")
-  and Confirm.
+- **Add mods / packs:** search with source filter and a results list where
+  each result can be selected; the selection stays while the search text
+  or the source changes, and a bar under the results names it. Next shows
+  the selection with a version picker per project ("Newest that fits" by
+  default) and a button to take one out; a project with no fitting
+  version blocks Review until it is taken out. Review builds one plan for
+  the whole selection (`plan_install_many` / `plan_add_many`), so shared
+  dependencies are added once, a selected mod that another one requires
+  stays "asked for", and nothing is downloaded unless every project can
+  be installed. The plan lists what is added ("required by …") and
+  Install runs it as one job.
 - **Microsoft sign-in:** checks the keychain first, shows the code with a
   Copy button and "Open sign-in page" (`open_url`), waits with a spinner,
   Cancel at any time.
