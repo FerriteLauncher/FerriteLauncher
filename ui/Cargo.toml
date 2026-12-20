@@ -26,6 +26,8 @@ ferrite-accounts = { path = "../crates/ferrite-accounts" }
 ferrite-auth = { path = "../crates/ferrite-auth" }
 ferrite-download = { path = "../crates/ferrite-download" }
 ferrite-paths = { path = "../crates/ferrite-paths" }
+ferrite-mod-scan = { path = "../crates/ferrite-mod-scan" }
+ferrite-net = { path = "../crates/ferrite-net" }
 ferrite-process = { path = "../crates/ferrite-process" }
 serde_json = "1"
 # Pinned: gpui is pre-1.0 and its releases can break the API, so upgrades
@@ -34,6 +36,8 @@ gpui = "=0.3.0"
 gpui-component = "=1.0.0"
 gpui-kit-assets = "=1.0.0"
 async-channel = "2"
+# Already built for gpui; used to shrink mod and pack icons for the cache.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 anyhow = "1"
 
 # Linux: Wayland only (no X11 backend, no xcb libraries).
@@ -67,3 +71,4 @@ winresource = "0.1"
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }

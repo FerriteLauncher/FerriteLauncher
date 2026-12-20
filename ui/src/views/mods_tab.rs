@@ -27,10 +27,11 @@ use gpui_kit_assets::IconName;
 use super::play::report_lines;
 use super::problem::problem_panel;
 use crate::background;
+use crate::icons::IconRequest;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::help;
+use crate::widgets::{help, project_icon};
 
 /// Download and install `plan` into `profile`, as a job.
 pub fn start_apply(profile: &Profile, plan: InstallPlan, cx: &mut App) -> Entity<Job> {
@@ -544,8 +545,13 @@ impl ModsTab {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme();
         let m = &row.installed;
+        let file = (!row.file_missing)
+            .then(|| self.mods_dir.as_ref().map(|d| d.join(&m.file_name)))
+            .flatten();
+        let icon = IconRequest::new(m.icon_url.as_deref(), file);
+        let icon = project_icon(icon.as_ref(), &m.title, px(32.), cx);
+        let theme = cx.theme();
         let badge = |text: String, color: gpui::Hsla| {
             div()
                 .px_1p5()
@@ -577,6 +583,7 @@ impl ModsTab {
             .px_2()
             .border_b_1()
             .border_color(theme.border)
+            .child(icon)
             .child(div().flex_1().min_w_0().child(name))
             .child(
                 div()
@@ -639,6 +646,8 @@ impl ModsTab {
             .text_color(theme.muted_foreground)
             .border_b_1()
             .border_color(theme.border)
+            // The name column starts after the icon.
+            .child(div().w(px(32.)))
             .child(div().flex_1().child(s::COL_NAME))
             .child(div().w(px(150.)).child(s::COL_VERSION))
             .child(div().w(px(90.)).child(s::COL_SOURCE))
@@ -653,12 +662,25 @@ impl ModsTab {
         v_flex().child(header).children(rows)
     }
 
-    fn render_untracked(&self, list: &InstalledMods, cx: &App) -> impl IntoElement {
+    fn render_untracked(&self, list: &InstalledMods, cx: &mut Context<Self>) -> impl IntoElement {
+        let files: Vec<_> = list
+            .untracked
+            .iter()
+            .map(|name| {
+                let file = self.mods_dir.as_ref().map(|d| d.join(name));
+                let icon = IconRequest::new(None, file);
+                h_flex()
+                    .gap_1p5()
+                    .text_sm()
+                    .child(project_icon(icon.as_ref(), name, px(20.), cx))
+                    .child(name.clone())
+            })
+            .collect();
         v_flex()
             .gap_1()
             .child(div().text_sm().font_medium().child(s::UNTRACKED_TITLE))
             .child(help(s::UNTRACKED_HELP, cx))
-            .child(div().text_sm().child(list.untracked.join(", ")))
+            .child(h_flex().flex_wrap().gap_x_4().gap_y_1().children(files))
     }
 
     fn render_overrides(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {

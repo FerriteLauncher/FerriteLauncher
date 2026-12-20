@@ -145,6 +145,11 @@ impl Layout {
         self.root.join("cache").join("mods")
     }
 
+    /// Icons of mods and packs, shrunk for lists by the desktop app.
+    pub fn icon_cache_dir(&self) -> PathBuf {
+        self.root.join("cache").join("icons")
+    }
+
     /// File used to persist signed-in accounts.
     pub fn accounts_file(&self) -> PathBuf {
         self.root.join("accounts.json")

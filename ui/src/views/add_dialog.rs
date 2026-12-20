@@ -26,8 +26,10 @@ use super::mods_tab::{plan_panel, start_apply};
 use super::packs_tab::{pack_plan_panel, start_pack_apply};
 use super::problem::problem_panel;
 use crate::background;
+use crate::icons::IconRequest;
 use crate::state::AppState;
 use crate::strings as s;
+use crate::widgets::project_icon;
 
 const PAGE: u32 = 20;
 
@@ -383,6 +385,8 @@ impl AddView {
                 meta.insert(0, s::by_author(a));
             }
             let project = p.clone();
+            let icon = IconRequest::from_url(p.icon_url.as_deref());
+            let icon = project_icon(icon.as_ref(), &p.title, px(40.), cx);
             let action = if installed {
                 div()
                     .text_xs()
@@ -406,6 +410,7 @@ impl AddView {
                     .py_1p5()
                     .rounded(theme.radius)
                     .hover(|d| d.bg(theme.secondary))
+                    .child(icon)
                     .child(
                         v_flex()
                             .flex_1()
@@ -471,22 +476,28 @@ impl AddView {
         let theme = cx.theme().clone();
         let loading = chosen.versions.is_none();
         let none_fit = chosen.versions.as_ref().is_some_and(|v| v.is_empty());
+        let icon = IconRequest::from_url(chosen.project.icon_url.as_deref());
+        let icon = project_icon(icon.as_ref(), &chosen.project.title, px(48.), cx);
         v_flex()
             .gap_3()
             .child(
-                v_flex()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_semibold()
-                            .child(chosen.project.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(chosen.project.summary.clone()),
-                    ),
+                h_flex().gap_3().items_start().child(icon).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .child(chosen.project.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(chosen.project.summary.clone()),
+                        ),
+                ),
             )
             .child(
                 h_flex()

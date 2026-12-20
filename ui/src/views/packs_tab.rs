@@ -26,10 +26,11 @@ use super::add_dialog::{self, Adding};
 use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
 use crate::background;
+use crate::icons::IconRequest;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::help;
+use crate::widgets::{help, project_icon};
 
 /// Download and install `plan` into `profile`, as a job; with `switch_on`
 /// the new packs are switched on (the first one on top).
@@ -601,6 +602,12 @@ impl PacksTab {
         position: Option<(usize, usize)>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let file = (!row.file_missing)
+            .then(|| self.dir.as_ref().map(|d| d.join(&row.name)))
+            .flatten();
+        let url = row.installed.as_ref().and_then(|p| p.icon_url.as_deref());
+        let icon = IconRequest::new(url, file);
+        let icon = project_icon(icon.as_ref(), row.title(), px(32.), cx);
         let theme = cx.theme().clone();
         let busy = self.busy(cx);
         let badge = |text: String, color: gpui::Hsla| {
@@ -708,6 +715,7 @@ impl PacksTab {
             .border_b_1()
             .border_color(theme.border)
             .child(control)
+            .child(icon)
             .child(div().flex_1().min_w_0().child(name))
             .child(
                 div()

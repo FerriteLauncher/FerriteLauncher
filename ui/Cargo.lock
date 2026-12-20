@@ -2326,15 +2326,19 @@ dependencies = [
  "ferrite-auth",
  "ferrite-download",
  "ferrite-launcher",
+ "ferrite-mod-scan",
+ "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "image",
  "serde_json",
  "tempfile",
  "winresource",
+ "zip",
 ]
 
 [[package]]

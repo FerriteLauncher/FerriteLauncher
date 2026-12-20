@@ -8,6 +8,7 @@
 
 mod assets;
 mod background;
+mod icons;
 mod models;
 mod state;
 mod strings;

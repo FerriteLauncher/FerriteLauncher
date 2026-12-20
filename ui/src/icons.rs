@@ -1,0 +1,290 @@
+//! Pictures of mods and packs for lists: fetched or read once, shrunk,
+//! and kept on disk.
+//!
+//! A picture comes from the address its source gave (Modrinth's icon,
+//! CurseForge's logo thumbnail) or, without one or when that cannot be
+//! fetched, from the jar or pack file itself (see
+//! [`ferrite_mod_scan::read_icon`]). Either is decoded, shrunk to fit a
+//! square of [`ICON_PIXELS`] and saved as PNG under the icon cache, so a
+//! list draws small pictures whatever the originals were, and later
+//! sessions read them from disk without asking the source again.
+//!
+//! Everything here blocks; [`crate::models::icons`] runs it on worker
+//! threads.
+
+use std::fs;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use ferrite_net::Client;
+use image::{DynamicImage, GenericImageView as _, ImageFormat, RgbaImage, imageops};
+
+/// Edge of a cached picture in pixels: lists draw icons at 32 to 40
+/// logical pixels, so this is sharp on screens with twice the density.
+pub const ICON_PIXELS: u32 = 64;
+/// Largest picture downloaded.
+const MAX_DOWNLOAD_BYTES: u64 = 4 << 20;
+/// Largest edge decoded, so a huge or hostile picture cannot take much
+/// memory.
+const MAX_DECODED_EDGE: u32 = 4096;
+
+/// Where to get one project's picture, in the order tried.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IconRequest {
+    /// Address the source gave for the project's icon.
+    pub url: Option<String>,
+    /// The installed jar or pack (a file or an unzipped pack folder).
+    pub file: Option<PathBuf>,
+}
+
+impl IconRequest {
+    /// `None` when there is nowhere to look.
+    pub fn new(url: Option<&str>, file: Option<PathBuf>) -> Option<Self> {
+        let url = url
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+            .map(str::to_owned);
+        (url.is_some() || file.is_some()).then_some(Self { url, file })
+    }
+
+    pub fn from_url(url: Option<&str>) -> Option<Self> {
+        Self::new(url, None)
+    }
+}
+
+/// The cached picture for `request`, fetching or reading it if it is not
+/// cached yet. `None` when no place has a picture that can be decoded.
+pub fn load(request: &IconRequest, client: &Client, cache_dir: &Path) -> Option<PathBuf> {
+    if let Some(url) = &request.url {
+        match from_url(url, client, cache_dir) {
+            Ok(path) => return Some(path),
+            Err(e) => log(&format!("icon {url}: {e}")),
+        }
+    }
+    if let Some(file) = &request.file {
+        match from_file(file, cache_dir) {
+            Ok(Some(path)) => return Some(path),
+            Ok(None) => {}
+            Err(e) => log(&format!("icon of {}: {e}", file.display())),
+        }
+    }
+    None
+}
+
+fn from_url(url: &str, client: &Client, cache_dir: &Path) -> Result<PathBuf, String> {
+    let cached = cache_dir.join(format!("u-{:016x}.png", fnv1a(url.as_bytes())));
+    if cached.is_file() {
+        return Ok(cached);
+    }
+    let mut body = client.open(url).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    body.by_ref()
+        .take(MAX_DOWNLOAD_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_DOWNLOAD_BYTES {
+        return Err(format!("larger than {MAX_DOWNLOAD_BYTES} bytes"));
+    }
+    save(&shrink(&bytes)?, &cached)?;
+    Ok(cached)
+}
+
+/// The picture inside `file`. The cache key includes the file's size and
+/// time of change, so an updated jar gets its new picture.
+fn from_file(file: &Path, cache_dir: &Path) -> Result<Option<PathBuf>, String> {
+    // An unzipped pack's picture is its pack.png, whose time changes when
+    // the picture does (the folder's own time does not).
+    let stamped = if file.is_dir() {
+        let picture = file.join("pack.png");
+        if !picture.is_file() {
+            return Ok(None);
+        }
+        picture
+    } else {
+        file.to_owned()
+    };
+    let meta = fs::metadata(&stamped).map_err(|e| e.to_string())?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let key = format!("{}\0{}\0{modified}", file.display(), meta.len());
+    let cached = cache_dir.join(format!("f-{:016x}.png", fnv1a(key.as_bytes())));
+    if cached.is_file() {
+        return Ok(Some(cached));
+    }
+    let Some(bytes) = ferrite_mod_scan::read_icon(file).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    save(&shrink(&bytes)?, &cached)?;
+    Ok(Some(cached))
+}
+
+/// Decode a picture and fit it into an [`ICON_PIXELS`] square, centred
+/// on transparency. Small pixel-art icons are enlarged by whole steps
+/// without smoothing, so they stay crisp; larger ones are scaled down.
+pub fn shrink(bytes: &[u8]) -> Result<RgbaImage, String> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODED_EDGE);
+    limits.max_image_height = Some(MAX_DECODED_EDGE);
+    reader.limits(limits);
+    let picture: DynamicImage = reader.decode().map_err(|e| e.to_string())?;
+    let (w, h) = picture.dimensions();
+    if w == 0 || h == 0 {
+        return Err("the picture is empty".into());
+    }
+    let longest = w.max(h);
+    let fitted = if longest <= ICON_PIXELS / 2 {
+        let step = ICON_PIXELS / longest;
+        picture.resize(w * step, h * step, imageops::FilterType::Nearest)
+    } else if longest == ICON_PIXELS && w == h {
+        picture
+    } else {
+        picture.resize(ICON_PIXELS, ICON_PIXELS, imageops::FilterType::Lanczos3)
+    }
+    .to_rgba8();
+    let mut square = RgbaImage::new(ICON_PIXELS, ICON_PIXELS);
+    let x = (ICON_PIXELS - fitted.width()) / 2;
+    let y = (ICON_PIXELS - fitted.height()) / 2;
+    imageops::overlay(&mut square, &fitted, x.into(), y.into());
+    Ok(square)
+}
+
+/// Write `picture` as PNG to `path` through a temporary file, so a
+/// reader never sees half a picture.
+fn save(picture: &RgbaImage, path: &Path) -> Result<(), String> {
+    let dir = path.parent().ok_or("the cache path has no folder")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!(
+        ".{}.{}-{:?}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("icon"),
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    picture
+        .save_with_format(&tmp, ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// 64-bit FNV-1a: a stable name for a cache file (std's hasher may change
+/// between Rust releases).
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// A missing icon is no problem worth a dialog; it goes to stderr for
+/// whoever runs the app from a terminal.
+fn log(message: &str) {
+    eprintln!("ferrite-ui: {message}");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+    use std::sync::Arc;
+
+    use ferrite_net::memory::MemoryTransport;
+    use image::Rgba;
+
+    use super::*;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let picture = RgbaImage::from_pixel(w, h, Rgba([200, 30, 30, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut out, ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn jar(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, data) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn requests_need_a_place_to_look() {
+        assert_eq!(IconRequest::new(None, None), None);
+        assert_eq!(IconRequest::from_url(Some("")), None);
+        assert_eq!(IconRequest::from_url(Some("file:///etc/passwd")), None);
+        assert!(IconRequest::from_url(Some("https://cdn/x.png")).is_some());
+        assert!(IconRequest::new(None, Some("a.jar".into())).is_some());
+    }
+
+    #[test]
+    fn shrinks_into_a_square() {
+        let wide = shrink(&png(400, 100)).unwrap();
+        assert_eq!(wide.dimensions(), (ICON_PIXELS, ICON_PIXELS));
+        assert_eq!(wide.get_pixel(0, 0)[3], 0, "padding is transparent");
+        assert_eq!(wide.get_pixel(32, 32)[3], 255);
+
+        let tiny = shrink(&png(16, 16)).unwrap();
+        assert_eq!(tiny.dimensions(), (ICON_PIXELS, ICON_PIXELS));
+        assert_eq!(tiny.get_pixel(0, 0)[3], 255, "16 px fills 64 px");
+
+        assert!(shrink(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn downloads_once_then_falls_back_to_the_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("icons");
+        let t = Arc::new(MemoryTransport::new());
+        let client = Client::new(t.clone());
+        t.route("https://cdn/a.png", 200, png(128, 128));
+
+        let request = IconRequest::from_url(Some("https://cdn/a.png")).unwrap();
+        let first = load(&request, &client, &cache).unwrap();
+        assert_eq!(image::open(&first).unwrap().dimensions(), (64, 64));
+        assert_eq!(load(&request, &client, &cache).unwrap(), first);
+        assert_eq!(t.requests().len(), 1, "the second time comes from disk");
+
+        // The address fails; the jar's own picture is used.
+        let file = dir.path().join("b.jar");
+        jar(
+            &file,
+            &[
+                ("fabric.mod.json", br#"{"id": "b", "icon": "b.png"}"#),
+                ("b.png", &png(32, 32)),
+            ],
+        );
+        let request = IconRequest::new(Some("https://cdn/gone.png"), Some(file.clone())).unwrap();
+        let from_jar = load(&request, &client, &cache).unwrap();
+        assert!(from_jar.starts_with(&cache));
+        assert_ne!(from_jar, first);
+
+        // Nothing anywhere.
+        let bare = dir.path().join("c.jar");
+        jar(&bare, &[("c.class", b"x")]);
+        assert_eq!(
+            load(
+                &IconRequest::new(None, Some(bare)).unwrap(),
+                &client,
+                &cache
+            ),
+            None
+        );
+        assert!(
+            fs::read_dir(&cache).unwrap().all(|e| !e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")),
+            "no temporary files are left"
+        );
+    }
+}

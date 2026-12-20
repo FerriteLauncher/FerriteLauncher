@@ -2,9 +2,9 @@
 
 use gpui::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Stateful,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    Styled as _, StyledImage as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName;
 
 /// A left-aligned row with an icon and a label, for the sidebar and for
@@ -45,4 +45,50 @@ pub fn help(text: impl Into<gpui::SharedString>, cx: &App) -> impl IntoElement {
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
+}
+
+/// A mod's or pack's picture as a `size` square: the cached icon when it
+/// is loaded, otherwise (while it loads, or when there is none) a tile
+/// with the first letter of `title`.
+pub fn project_icon(
+    request: Option<&crate::icons::IconRequest>,
+    title: &str,
+    size: gpui::Pixels,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let icons = crate::state::AppState::get(cx).icons.clone();
+    let picture = request.and_then(|r| icons.update(cx, |icons, _| icons.get(r)));
+    let letter: gpui::SharedString = title
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default()
+        .into();
+    let theme = cx.theme();
+    let (radius, bg, fg) = (px(6.), theme.muted, theme.muted_foreground);
+    let tile = move || {
+        div()
+            .size(size)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(radius)
+            .bg(bg)
+            .text_color(fg)
+            .text_sm()
+            .font_medium()
+            .child(letter.clone())
+            .into_any_element()
+    };
+    match picture {
+        Some(path) => gpui::img(path)
+            .size(size)
+            .flex_none()
+            .rounded(radius)
+            .with_loading(tile.clone())
+            .with_fallback(tile)
+            .into_any_element(),
+        None => tile(),
+    }
 }
