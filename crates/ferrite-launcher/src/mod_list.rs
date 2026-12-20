@@ -139,7 +139,8 @@ impl Launcher {
         cancel: &CancelToken,
     ) -> Result<ModListImport, LauncherError> {
         let mods = self.mods(profile)?;
-        let mut archive = PackArchive::open(path)?;
+        // A file that is no list is the mod list's problem, not a modpack's.
+        let mut archive = PackArchive::open(path).map_err(ModListError::from)?;
         let (modrinth, curseforge) = (self.modrinth(), self.curseforge());
         let sources = Sources {
             modrinth: &modrinth,
