@@ -895,7 +895,11 @@ fn a_dependency_asked_for_with_its_dependent_counts_as_asked_for() {
         ]))
         .unwrap();
     assert_eq!(titles(&plan), ["Alpha", "Lib"]);
-    assert!(plan.mods.iter().all(|m| m.explicit && m.required_by.is_none()));
+    assert!(
+        plan.mods
+            .iter()
+            .all(|m| m.explicit && m.required_by.is_none())
+    );
 }
 
 #[test]

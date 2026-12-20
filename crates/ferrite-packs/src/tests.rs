@@ -513,7 +513,11 @@ fn adds_several_packs_as_one_plan() {
         .manager
         .plan_add_many(&[req("R2"), req("RP"), req("stay true")])
         .unwrap();
-    let titles: Vec<_> = plan.packs.iter().map(|p| p.project.title.as_str()).collect();
+    let titles: Vec<_> = plan
+        .packs
+        .iter()
+        .map(|p| p.project.title.as_str())
+        .collect();
     assert_eq!(titles, ["Stay True"], "asked for twice, planned once");
     assert_eq!(plan.unchanged.len(), 1);
     assert_eq!(plan.unchanged[0].title, "Faithful");
