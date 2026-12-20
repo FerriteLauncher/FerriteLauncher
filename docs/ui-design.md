@@ -380,7 +380,7 @@ keeps the same assumption for anything that writes:
   panel (a sheet) with every job, its warnings and errors.
 
 Navigation is one `Route` held in a `Navigator` entity:
-`Profile { id, tab } | Settings | Accounts`. No back stack; dialogs and
+`Profile { id, tab } | Settings | Accounts | Appearance(account id)`. No back stack; dialogs and
 sheets sit on top.
 
 ### 6.2 Profile tabs
@@ -433,7 +433,31 @@ sheets sit on top.
   Copy button and "Open sign-in page" (`open_url`), waits with a spinner,
   Cancel at any time.
 - **Accounts:** list, select, add offline, remove (with the keychain
-  outcome).
+  outcome), and "Skin and cape" on each account.
+- **Skin and cape** (a page, `Route::Appearance(account id)`, with a back
+  button to Accounts): on the left the player drawn by
+  `ferrite_skin::render` into a `RenderImage` at the window's pixel
+  density, turned by dragging (anywhere on the page once started), with
+  Front, Back and an outer-layer switch; on the right, for a Microsoft
+  account, the skin (file field with Choose…, Enter and drop; classic or
+  slim arms; "Use the default skin") and the owned capes as tiles with
+  their outer side and "No cape". Every choice is pending and shown in the
+  preview; "Save changes" sends the skin first, then the cape
+  (`flows::appearance::apply`), Discard drops them. An offline account
+  shows the default skin the game gives its name and why it cannot
+  change.
+
+  Why a turnable 3D preview drawn in software: gpui 0.3 has no 3D or
+  custom shader API, and its paths fill only flat polygons, so a model of
+  about 70 textured faces would mean thousands of paths per frame. The
+  renderer is a few hundred lines of plain Rust (orthographic projection,
+  each face filled with an exact affine texture mapping, a depth buffer,
+  twice the size averaged down), needs no UI toolkit and is unit tested.
+  In an optimized build (the UI's debug build optimizes its dependencies)
+  it draws a 480 x 800 picture, the preview on a screen with twice the
+  density, in about 20 ms, and the 240 x 400 one in about a quarter of
+  that, so it runs on the UI thread while dragging. A 2D front-and-back picture would not show
+  the sides, the outer layer's depth or how a cape hangs.
 - **Settings:** data folder (read-only, with "Open"), Microsoft client id,
   CurseForge API key (stored in the keychain), concurrency, theme, and a
   collapsed "Mirrors" section for the endpoint URLs.
