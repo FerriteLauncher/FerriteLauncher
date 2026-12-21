@@ -224,6 +224,17 @@ impl Layout {
         self.instances_dir().join(id)
     }
 
+    /// Directory holding the dedicated servers of profiles.
+    pub fn servers_dir(&self) -> PathBuf {
+        self.root.join("servers")
+    }
+
+    /// Directory the server of profile `id` runs in (its world,
+    /// `server.properties`, `mods`).
+    pub fn server_dir(&self, id: &str) -> PathBuf {
+        self.servers_dir().join(id)
+    }
+
     /// Directory holding the git repositories of profiles.
     pub fn repos_dir(&self) -> PathBuf {
         self.root.join("repos")

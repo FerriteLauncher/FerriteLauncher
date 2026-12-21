@@ -280,6 +280,95 @@ impl FromStr for Resolution {
     }
 }
 
+/// The dedicated server of a profile. It runs the profile's Minecraft
+/// version and mod loader in a directory of its own
+/// (`<root>/servers/<id>`). Its mods are the profile's mods that work on
+/// a server, without the ones listed in `left_out` and with the ones in
+/// `kept`, plus mods added to the server alone (kept in the server
+/// directory's own record).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerSetting {
+    /// Which Java runs the server.
+    #[serde(default)]
+    pub java: JavaSetting,
+    /// Maximum heap in MiB (`-Xmx`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_memory_mb: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jvm_args: Vec<String>,
+    /// Profile mods the server goes without although they work on a
+    /// server, by [`shared mod key`](shared_mod_key).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
+    /// Profile mods the server gets although their source or their jar
+    /// says they are for the client only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
+    /// Fields written by a newer launcher, kept as they are.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl ServerSetting {
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        if let Some(mb) = self.max_memory_mb {
+            if !(MEMORY_RANGE_MB.0..=MEMORY_RANGE_MB.1).contains(&mb) {
+                return Err(ProfileError::MemoryOutOfRange {
+                    what: "server memory",
+                });
+            }
+        }
+        match &self.java {
+            JavaSetting::Path { path } if path.as_os_str().is_empty() => {
+                Err(ProfileError::EmptyJavaPath)
+            }
+            JavaSetting::Version { major }
+                if !(JAVA_MAJOR_RANGE.0..=JAVA_MAJOR_RANGE.1).contains(major) =>
+            {
+                Err(ProfileError::InvalidJavaVersion(*major))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the profile mod `key` goes onto the server, given whether
+    /// it works on one (`None` when nobody says).
+    pub fn includes(&self, key: &str, runs_on_server: Option<bool>) -> bool {
+        if runs_on_server == Some(false) {
+            self.kept.iter().any(|k| k == key)
+        } else {
+            !self.left_out.iter().any(|k| k == key)
+        }
+    }
+
+    /// Put the profile mod `key` on the server (`true`) or leave it off,
+    /// recording only what differs from what `runs_on_server` suggests.
+    pub fn set_included(&mut self, key: &str, runs_on_server: Option<bool>, on: bool) {
+        self.left_out.retain(|k| k != key);
+        self.kept.retain(|k| k != key);
+        let default = runs_on_server != Some(false);
+        if on != default {
+            let list = if on {
+                &mut self.kept
+            } else {
+                &mut self.left_out
+            };
+            list.push(key.to_owned());
+            list.sort();
+        }
+    }
+}
+
+/// The key a profile mod has in [`ServerSetting::left_out`] and
+/// [`ServerSetting::kept`]: `<source>:<project id>` for a recorded mod,
+/// `file:<file name>` for a jar added by hand.
+pub fn shared_mod_key(source: Option<(&str, &str)>, file_name: &str) -> String {
+    match source {
+        Some((source, project)) => format!("{source}:{project}"),
+        None => format!("file:{file_name}"),
+    }
+}
+
 /// Git history of a profile's game directory. Ferrite commits the
 /// directory before each launch and after the game exits, when anything
 /// changed, and can push those commits.
@@ -413,6 +502,9 @@ pub struct Profile {
     /// Git history of the game directory; off when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<GitSetting>,
+    /// The profile's dedicated server; `None` when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerSetting>,
     /// Unix time (seconds) the profile was created.
     #[serde(default)]
     pub created_at: u64,
@@ -447,6 +539,7 @@ impl Profile {
             dependency_overrides: Vec::new(),
             library_overrides: Vec::new(),
             git: None,
+            server: None,
             created_at: 0,
             last_played: None,
             extra: BTreeMap::new(),
@@ -525,6 +618,9 @@ impl Profile {
             {
                 return Err(ProfileError::DuplicateLibraryOverride(o.library.clone()));
             }
+        }
+        if let Some(server) = &self.server {
+            server.validate()?;
         }
         if let Some(git) = &self.git {
             git.validate()?;
@@ -1266,5 +1362,55 @@ mod tests {
             ))
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+
+    #[test]
+    fn server_mods_follow_what_works_on_a_server_unless_changed() {
+        let mut s = ServerSetting::default();
+        let (a, client_only, unknown) = ("modrinth:A", "modrinth:S", "file:x.jar");
+        assert!(s.includes(a, Some(true)));
+        assert!(!s.includes(client_only, Some(false)));
+        assert!(s.includes(unknown, None));
+
+        s.set_included(a, Some(true), false);
+        s.set_included(client_only, Some(false), true);
+        s.set_included(unknown, None, false);
+        assert_eq!(s.left_out, ["file:x.jar", "modrinth:A"]);
+        assert_eq!(s.kept, ["modrinth:S"]);
+        assert!(!s.includes(a, Some(true)));
+        assert!(s.includes(client_only, Some(false)));
+        assert!(!s.includes(unknown, None));
+
+        // Back to what the mod suggests: nothing is recorded.
+        s.set_included(a, Some(true), true);
+        s.set_included(client_only, Some(false), false);
+        assert_eq!(s.left_out, ["file:x.jar"]);
+        assert!(s.kept.is_empty());
+        assert_eq!(shared_mod_key(Some(("modrinth", "A")), "a.jar"), a);
+        assert_eq!(shared_mod_key(None, "x.jar"), unknown);
+    }
+
+    #[test]
+    fn server_setting_round_trips_and_is_checked() {
+        let mut p = Profile::new("p", "P", "1.21.1");
+        p.server = Some(ServerSetting {
+            max_memory_mb: Some(2048),
+            left_out: vec!["modrinth:A".into()],
+            ..ServerSetting::default()
+        });
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""server":{"java":{"mode":"auto"},"max_memory_mb":2048,"left_out":["modrinth:A"]}"#), "{json}");
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p);
+        p.validate().unwrap();
+        p.server.as_mut().unwrap().max_memory_mb = Some(1);
+        assert!(p.validate().is_err());
+        let plain = serde_json::to_string(&Profile::new("p", "P", "1.21.1")).unwrap();
+        assert!(!plain.contains("server"));
     }
 }
