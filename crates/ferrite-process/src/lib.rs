@@ -1,8 +1,8 @@
 //! Starts the game JVM and forwards its output line by line.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -113,9 +113,27 @@ impl Process for Child {
 pub struct GameProcess {
     process: Box<dyn Process>,
     readers: Vec<JoinHandle<()>>,
+    /// The process's input, for programs that read commands from it
+    /// (see [`spawn_with_input`]).
+    stdin: Option<ChildStdin>,
 }
 
 impl GameProcess {
+    /// Send one line to the process's input, as typed in its console.
+    /// Fails for a process started without input.
+    pub fn send_line(&mut self, line: &str) -> std::io::Result<()> {
+        let stdin = self.stdin.as_mut().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the process was started without input",
+            )
+        })?;
+        let line = line.trim_end_matches(['\r', '\n']);
+        stdin.write_all(line.as_bytes())?;
+        stdin.write_all(b"\n")?;
+        stdin.flush()
+    }
+
     pub fn id(&self) -> u32 {
         self.process.id()
     }
@@ -159,11 +177,29 @@ pub fn spawn_confined(
     spawn_isolated(spec, on_line, isolation)
 }
 
+/// Like [`spawn`], with a pipe to the process's input, so that lines can
+/// be sent to it with [`GameProcess::send_line`] (a server's console).
+pub fn spawn_with_input(
+    spec: &LaunchSpec,
+    on_line: Arc<LineHandler>,
+) -> Result<GameProcess, ProcessError> {
+    start(spec, on_line, Isolation::None, true)
+}
+
 /// Like [`spawn`], with the process isolated as `isolation` says.
 pub fn spawn_isolated(
     spec: &LaunchSpec,
     on_line: Arc<LineHandler>,
     isolation: Isolation,
+) -> Result<GameProcess, ProcessError> {
+    start(spec, on_line, isolation, false)
+}
+
+fn start(
+    spec: &LaunchSpec,
+    on_line: Arc<LineHandler>,
+    isolation: Isolation,
+    input: bool,
 ) -> Result<GameProcess, ProcessError> {
     std::fs::create_dir_all(&spec.working_dir).map_err(|source| ProcessError::WorkingDir {
         path: spec.working_dir.clone(),
@@ -184,13 +220,14 @@ pub fn spawn_isolated(
             return Ok(GameProcess {
                 process: spawned.process,
                 readers,
+                stdin: None,
             });
         }
     };
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args)
         .current_dir(&spec.working_dir)
-        .stdin(Stdio::null())
+        .stdin(if input { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if spec.clear_env {
@@ -214,9 +251,11 @@ pub fn spawn_isolated(
     if let Some(err) = child.stderr.take() {
         readers.push(forward(err, Stream::Stderr, on_line));
     }
+    let stdin = child.stdin.take();
     Ok(GameProcess {
         process: Box::new(child),
         readers,
+        stdin,
     })
 }
 
@@ -290,6 +329,35 @@ mod tests {
                 .iter()
                 .any(|(_, l)| std::path::Path::new(l) == canonical)
         );
+    }
+
+    #[test]
+    fn lines_reach_the_input_of_a_process_started_with_one() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let spec = LaunchSpec {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                "while read l; do echo \"got $l\"; [ \"$l\" = stop ] && exit 0; done".into(),
+            ],
+            working_dir: std::env::temp_dir(),
+            env: vec![],
+            clear_env: false,
+        };
+        let mut p = spawn_with_input(
+            &spec,
+            Arc::new(move |_, l| sink.lock().unwrap().push(l.to_owned())),
+        )
+        .unwrap();
+        p.send_line("list\n").unwrap();
+        p.send_line("stop").unwrap();
+        assert!(p.wait().unwrap().success());
+        assert_eq!(*lines.lock().unwrap(), ["got list", "got stop"]);
+
+        let mut p = spawn(&spec, Arc::new(|_, _| {})).unwrap();
+        assert!(p.send_line("stop").is_err());
+        p.wait().unwrap();
     }
 
     #[test]
