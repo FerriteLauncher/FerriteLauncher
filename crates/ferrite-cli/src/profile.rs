@@ -462,6 +462,15 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 }
                 None => {}
             }
+            let server_repo = launcher.layout().server_repo(&deleted.profile.id);
+            match deleted.server_repo {
+                Some(repo) => println!("Deleted its server's git history {}", repo.display()),
+                None if server_repo.exists() => println!(
+                    "Its server's git history was kept: {}",
+                    server_repo.display()
+                ),
+                None => {}
+            }
         }
         ProfileAction::Git { action } => return crate::history::run(&launcher, action),
         ProfileAction::Library { action } => return crate::libraries::run(&launcher, action),

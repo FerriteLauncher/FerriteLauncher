@@ -87,6 +87,8 @@ pub struct Deleted {
     /// The profile's server directory (world included), if it was
     /// deleted too.
     pub server: Option<PathBuf>,
+    /// The git history of the server directory, if it was deleted too.
+    pub server_repo: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -239,7 +241,8 @@ impl ProfileStore {
     /// directories are never deleted. The git history of the game
     /// directory (`repos/<id>.git`) goes with it: it is deleted only
     /// when the game directory is. So does the profile's server directory
-    /// (`servers/<id>`), whatever game directory the profile uses.
+    /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
+    /// whatever game directory the profile uses.
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
         let profile = self.find(key)?;
         let was_selected = self.read_state()?.selected.as_deref() == Some(profile.id.as_str());
@@ -302,11 +305,28 @@ impl ProfileStore {
                 }
             }
         }
+        // So does the server's own history.
+        let mut server_repo = None;
+        if delete_game_dir {
+            let dir = self.layout.server_repo(&profile.id);
+            match fs::remove_dir_all(&dir) {
+                Ok(()) => server_repo = Some(dir),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(ProfilesError::GameDir {
+                        id: profile.id,
+                        path: dir,
+                        source,
+                    });
+                }
+            }
+        }
         Ok(Deleted {
             profile,
             game_dir: removed,
             repo,
             server,
+            server_repo,
         })
     }
 
@@ -359,6 +379,7 @@ impl ProfileStore {
                 || self.layout.instance_dir(id).exists()
                 || self.layout.profile_repo(id).exists()
                 || self.layout.server_dir(id).exists()
+                || self.layout.server_repo(id).exists()
         })
     }
 }
@@ -541,7 +562,11 @@ mod tests {
         fs::create_dir_all(&b_repo).unwrap();
         let b_server = s.layout().server_dir(&b.id);
         fs::create_dir_all(b_server.join("world")).unwrap();
+        let b_server_repo = s.layout().server_repo(&b.id);
+        fs::create_dir_all(&b_server_repo).unwrap();
         let gone = s.delete(&b.id, true).unwrap();
+        assert_eq!(gone.server_repo, Some(b_server_repo.clone()));
+        assert!(!b_server_repo.exists());
         assert_eq!(gone.game_dir, Some(b_dir.clone()));
         assert_eq!(gone.repo, Some(b_repo.clone()));
         assert_eq!(gone.server, Some(b_server.clone()));
@@ -556,6 +581,15 @@ mod tests {
         assert_eq!(
             s.create("D", "1.21", &ProfileEdit::default()).unwrap().id,
             "d-2"
+        );
+
+        // So does a kept server history.
+        let e = s.create("E", "1.21", &ProfileEdit::default()).unwrap();
+        fs::create_dir_all(s.layout().server_repo(&e.id)).unwrap();
+        assert_eq!(s.delete("E", false).unwrap().server_repo, None);
+        assert_eq!(
+            s.create("E", "1.21", &ProfileEdit::default()).unwrap().id,
+            "e-2"
         );
 
         // A kept repository also keeps its id from being reused.

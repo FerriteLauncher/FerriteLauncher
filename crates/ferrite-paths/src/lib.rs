@@ -246,6 +246,14 @@ impl Layout {
     pub fn profile_repo(&self, id: &str) -> PathBuf {
         self.repos_dir().join(format!("{id}.git"))
     }
+
+    /// Git directory of the server of profile `id`: a repository of its
+    /// own, apart from the profile's, and outside the server directory.
+    /// (`servers` has no `.git` ending, so no profile repository can be
+    /// named like it.)
+    pub fn server_repo(&self, id: &str) -> PathBuf {
+        self.repos_dir().join("servers").join(format!("{id}.git"))
+    }
 }
 
 /// Whether `id` can be used as a version directory name.
@@ -329,6 +337,10 @@ mod tests {
         );
         assert_eq!(l.instance_dir("pvp"), PathBuf::from("/r/instances/pvp"));
         assert_eq!(l.profile_repo("pvp"), PathBuf::from("/r/repos/pvp.git"));
+        assert_eq!(
+            l.server_repo("pvp"),
+            PathBuf::from("/r/repos/servers/pvp.git")
+        );
         assert_eq!(
             l.template_file("fabric-qol"),
             PathBuf::from("/r/templates/fabric-qol.json")
