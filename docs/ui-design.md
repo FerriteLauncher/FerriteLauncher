@@ -443,9 +443,14 @@ sheets sit on top.
   slim arms; "Use the default skin") and the owned capes as tiles with
   their outer side and "No cape". Every choice is pending and shown in the
   preview; "Save changes" sends the skin first, then the cape
-  (`flows::appearance::apply`), Discard drops them. An offline account
-  shows the default skin the game gives its name and why it cannot
-  change.
+  (`flows::appearance::apply`), Discard drops them. Under them, "Every
+  launch" has the switch "Put this skin and cape back at every launch"
+  (`flows::kept_look`): on keeps what Minecraft services show now (not
+  pending choices), and later saves on this page become the kept look; a
+  note says when the services show something else, which the next launch
+  puts back. A play job shows a put-back as a note and a failure as a
+  warning. An offline account shows the default skin the game gives its
+  name and why it cannot change.
 
   Why a turnable 3D preview drawn in software: gpui 0.3 has no 3D or
   custom shader API, and its paths fill only flat polygons, so a model of

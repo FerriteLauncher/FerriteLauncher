@@ -152,6 +152,8 @@ target/release/ferrite cape use Migrator                # by name or id
 target/release/ferrite cape hide
 target/release/ferrite skin preview my-skin.png --model slim --yaw 180 -o back.png
 target/release/ferrite skin preview -o me.png           # the account's skin and cape
+target/release/ferrite skin keep                        # put this skin and cape back at every launch
+target/release/ferrite skin keep --off
 ```
 
 `skin preview` draws the player with the outer layer (and a cape) from
@@ -161,6 +163,20 @@ name (one of the nine characters since 1.19.3); `skin show` names it, and
 there is nothing to change. `--services-url` (`FERRITE_SERVICES_URL`)
 replaces `https://api.minecraftservices.com` for the sign-in's
 Minecraft steps and for these calls, for tests.
+
+`skin keep` is for a skin that other launchers, the Minecraft website or
+another device keep changing: Ferrite remembers the account's skin
+picture, arm model and cape as they are now (in `kept-looks/<uuid>.json`
+and `.png` under the data directory, out of a sandboxed game's reach),
+and before every launch with that account it reads the profile from
+Minecraft services and sends back only what differs. A launch with the
+look in place costs one request. Skins and capes changed later with
+Ferrite (the commands above or the desktop app) become the kept ones. A
+failure (no network, a refused sign-in, a cape the account no longer
+owns) is a warning, and the game starts anyway. It is kept per account,
+not per profile, because Minecraft services hold one skin per account
+for every game; removing the account forgets it. The desktop app has the
+same switch on the skin and cape page.
 
 `login` prints a URL and a code. You open the URL in a browser, enter the
 code and sign in there; the launcher never sees your password.
@@ -827,6 +843,7 @@ bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake 
 bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands against the same fake APIs
 bash tests/e2e/modlist.sh     # end-to-end mod list export and import against the same fake APIs
 bash tests/e2e/skins.sh       # end-to-end skin and cape commands against fake Minecraft services
+bash tests/e2e/kept_skin.sh   # a kept skin and cape put back before launches of the fake game
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -909,6 +926,16 @@ refused before anything is sent, resets the skin, switches, refuses and
 hides capes, saves previews of the account and of a file, checks the
 message for a token the server refuses, and that offline accounts have
 nothing to change.
+
+`tests/e2e/kept_skin.sh` combines the same fake services and keyring
+with the fake game and mirror of `run.sh`. It checks that nothing is sent
+while no look is kept, keeps a skin and cape, launches with them in place
+(nothing sent), changes both on the fake server as another launcher
+would and checks that the next launch puts both back before the game
+starts, then only the cape. It checks that changes saved with Ferrite
+become the kept look, that a refused sign-in is a warning and the game
+still starts, that offline launches and `skin keep --off` send nothing,
+and that removing the account forgets the kept look.
 
 `tests/e2e/packs.sh` uses the same fake server, which also serves
 resource packs, a shader with an Iris version and a newer Canvas-only
@@ -1848,6 +1875,31 @@ Functional limits:
 - **The default skin's picture** comes from an installed client jar of
   1.19.3 or newer; without one, an offline account's page shows no
   picture.
+
+### Stage 1n: a kept skin and cape
+
+What was verified:
+
+- Unit tests of `ferrite_app::flows::kept_look`: keeping, reading and
+  forgetting a look (own skin or the default, cape or none), nothing
+  sent when the look is in place (the texture address compared by the
+  hash it ends in, also over https), a changed skin, a changed arm model
+  alone, the default skin and no cape put back, a refused sign-in, and a
+  cape that is no longer owned stopping only the cape; and that a change
+  saved with `appearance::apply` is followed only while a look is kept.
+- `tests/e2e/kept_skin.sh` (see Testing), and the switch on the desktop
+  page against the fake services in a headless sway session.
+
+Not tried:
+
+- **The real Minecraft services**, for the same reason as Stage 1m. The
+  check relies on the real service giving an uploaded skin an address
+  that ends in a hash of the picture and the game's own skins an
+  `alias`, as the fake does; if it did not, a kept skin would only be
+  uploaded again at each launch.
+- **How soon the game sees a skin put back.** It is sent before the game
+  starts, but servers and the game read skins through Mojang's session
+  servers, which may answer with the old one for a while.
 
 ### Stage 2: gpui UI
 
