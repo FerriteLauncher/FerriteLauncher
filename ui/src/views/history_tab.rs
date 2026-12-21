@@ -230,7 +230,7 @@ impl Render for HistoryTab {
         if let Some(st) = &self.status {
             body = body.child(label_row(
                 s::GAME_FOLDER,
-                div().text_sm().child(st.game_dir.display().to_string()),
+                div().text_sm().child(st.dir.display().to_string()),
             ));
             if !on && st.repository.is_some() {
                 body = body.child(help(s::HISTORY_OFF_KEPT, cx));

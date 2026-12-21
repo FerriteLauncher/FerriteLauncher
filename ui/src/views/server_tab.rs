@@ -182,6 +182,16 @@ fn fold_server(job: &mut Job, msg: ServerMsg) {
                 job.log.push(LogStream::Launcher, s::SERVER_STOPPING);
             }
             ServerRunEvent::Killed => job.log.push(LogStream::Launcher, s::SERVER_KILLED),
+            // The server's own history; the stage keeps saying where the
+            // server is.
+            ServerRunEvent::History(e) => {
+                if let Some((level, text)) = note(&e) {
+                    job.log.push(LogStream::Launcher, text.clone());
+                    if level == NoteLevel::Warning {
+                        job.warnings.push(text);
+                    }
+                }
+            }
             ServerRunEvent::Exited(exit) => {
                 job.game_running = false;
                 let text = s::server_exited(exit.status.code());

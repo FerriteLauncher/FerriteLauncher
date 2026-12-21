@@ -54,6 +54,10 @@ pub enum ServerRunEvent {
     Killed,
     /// The server exited.
     Exited(ServerExit),
+    /// The server's own git history: a commit before the start, a commit
+    /// and a push after the exit, or a warning when one failed (a
+    /// [`LaunchEvent::History`] or [`LaunchEvent::Warning`]).
+    History(LaunchEvent),
 }
 
 /// How the server ended.
@@ -242,7 +246,9 @@ pub fn ensure_installed(
 }
 
 /// The whole start: the EULA, the install, the shared mods, the mods
-/// check, the start, then the console until the server exits.
+/// check, a commit of the server's history (when it is on), the start,
+/// then the console until the server exits, and a commit and push of the
+/// history after it.
 /// `mod_check` replaces the profile's mode for this start (`Off` to start
 /// anyway).
 pub fn run(
@@ -297,12 +303,16 @@ pub fn run(
                 .collect(),
         ),
     )));
+    let history = |e| on_event(ServerRunEvent::History(e));
+    let pending = launcher.server_history_before_start(profile, &history);
     let process = ferrite_process::spawn_with_input(&spec, on_line).map_err(LauncherError::from)?;
     on_event(ServerRunEvent::Started {
         pid: process.id(),
         label: record.label(),
     });
-    Ok(wait(process, control, commands, on_event)?)
+    let exit = wait(process, control, commands, on_event)?;
+    launcher.server_history_after_exit(profile, exit.status.code(), pending, &history);
+    Ok(exit)
 }
 
 /// Pass commands to the server until it exits; on a stop, send the stop

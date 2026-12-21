@@ -1,16 +1,20 @@
-//! The git history of a profile's game directory, as both front ends
-//! show it.
+//! The git histories of a profile's game directory and of its server, as
+//! both front ends show them.
 
 use std::path::PathBuf;
 
+pub use ferrite_launcher::HistoryKind;
 use ferrite_launcher::{CommitInfo, GitSetting, Launcher, LauncherError, Profile, redact_url};
 
-/// Where the history of a profile stands.
+/// Where a history of a profile stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryStatus {
-    /// The profile's setting; `None` when the history is off.
+    pub kind: HistoryKind,
+    /// The setting of this history; `None` when it is off.
     pub setting: Option<GitSetting>,
-    pub game_dir: PathBuf,
+    /// The directory the history keeps: the game directory, or the
+    /// server directory.
+    pub dir: PathBuf,
     /// The repository, when one exists (it is kept when the history is
     /// turned off).
     pub repository: Option<PathBuf>,
@@ -23,12 +27,24 @@ pub struct HistoryStatus {
     pub changes: Vec<String>,
 }
 
+/// Where the history of the game directory stands.
 pub fn status(launcher: &Launcher, profile: &Profile) -> Result<HistoryStatus, LauncherError> {
-    let repo = launcher.profile_repo(profile);
-    let remote = profile.git.clone().unwrap_or_default().remote;
+    status_of(launcher, profile, HistoryKind::Game)
+}
+
+/// Where the history `kind` of `profile` stands.
+pub fn status_of(
+    launcher: &Launcher,
+    profile: &Profile,
+    kind: HistoryKind,
+) -> Result<HistoryStatus, LauncherError> {
+    let repo = launcher.history_repo(profile, kind);
+    let setting = kind.setting(profile).cloned();
+    let remote = setting.clone().unwrap_or_default().remote;
     let mut out = HistoryStatus {
-        setting: profile.git.clone(),
-        game_dir: repo.work_tree().to_path_buf(),
+        kind,
+        setting,
+        dir: repo.work_tree().to_path_buf(),
         repository: None,
         remote: remote.clone(),
         remote_url: None,
