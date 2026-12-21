@@ -304,6 +304,10 @@ pub struct ServerSetting {
     /// says they are for the client only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<String>,
+    /// Git history of the server directory, kept in a repository of its
+    /// own (not the profile's); `None` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitSetting>,
     /// Fields written by a newer launcher, kept as they are.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -317,6 +321,9 @@ impl ServerSetting {
                     what: "server memory",
                 });
             }
+        }
+        if let Some(git) = &self.git {
+            git.validate()?;
         }
         match &self.java {
             JavaSetting::Path { path } if path.as_os_str().is_empty() => {
@@ -712,6 +719,11 @@ impl Profile {
             id: id.into(),
             name: name.into(),
             git: None,
+            // Each history belongs to one profile's repositories.
+            server: self
+                .server
+                .clone()
+                .map(|s| ServerSetting { git: None, ..s }),
             created_at: 0,
             last_played: None,
             ..self.clone()
@@ -1412,5 +1424,32 @@ mod server_tests {
         assert!(p.validate().is_err());
         let plain = serde_json::to_string(&Profile::new("p", "P", "1.21.1")).unwrap();
         assert!(!plain.contains("server"));
+    }
+
+    #[test]
+    fn server_git_setting_is_its_own() {
+        let mut p = Profile::new("p", "P", "1.21.1");
+        p.git = Some(GitSetting::default());
+        p.server = Some(ServerSetting {
+            git: Some(GitSetting {
+                push: true,
+                remote: "server-backup".into(),
+            }),
+            ..ServerSetting::default()
+        });
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(
+            json.contains(r#""git":{"push":true,"remote":"server-backup"}"#),
+            "{json}"
+        );
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p);
+        p.validate().unwrap();
+        p.server.as_mut().unwrap().git.as_mut().unwrap().remote = "bad name".into();
+        assert!(p.validate().is_err());
+
+        let d = p.duplicate("copy", "Copy");
+        assert_eq!(d.git, None);
+        assert_eq!(d.server.as_ref().map(|s| s.git.clone()), Some(None));
     }
 }
