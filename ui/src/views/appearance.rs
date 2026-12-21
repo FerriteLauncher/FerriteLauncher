@@ -5,6 +5,12 @@
 //! pending change shown in the preview until "Save changes" sends it to
 //! Minecraft services. The preview is drawn by `ferrite_skin::render` on
 //! the UI thread at the screen's pixel density; dragging turns it.
+//!
+//! Below the skin is the skin library (`ferrite_app::flows::skin_library`):
+//! skins added from files and the own skins Ferrite saw on the user's
+//! accounts. Choosing one makes it the pending skin like a file would, so
+//! saving it is an ordinary skin change, which a look kept for every
+//! launch follows.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,7 +19,9 @@ use ferrite_app::Problem;
 use ferrite_app::flows::appearance::{
     self, AccountLook, CapeChange, Change, Look, OfflineLook, SkinChange,
 };
-use ferrite_app::flows::kept_look::{self, KeptLook};
+use ferrite_app::flows::kept_look::{self, KeptLook, KeptSkin};
+use ferrite_app::flows::skin_library::{self, LibrarySkin};
+use ferrite_launcher::Launcher;
 use ferrite_skin::{CapeTexture, DefaultSkin, Image, Scene, SkinModel, SkinTexture};
 use gpui::{
     AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
@@ -46,6 +54,10 @@ const PREVIEW_H: f32 = 400.;
 const DRAG_DEGREES: f32 = 0.7;
 /// Each cape pixel is drawn this many pixels wide in the cape list.
 const CAPE_THUMB_SCALE: u32 = 3;
+/// Size of a skin in the library list, in logical pixels; it is drawn at
+/// twice that and shrunk, which also smooths its edges.
+const THUMB_W: f32 = 42.;
+const THUMB_H: f32 = 70.;
 
 enum Loaded {
     Loading,
@@ -63,6 +75,12 @@ enum Loaded {
 struct NewSkin {
     png: Vec<u8>,
     texture: SkinTexture,
+}
+
+/// A skin in the library with its small picture.
+struct LibraryItem {
+    skin: LibrarySkin,
+    thumb: Option<Arc<RenderImage>>,
 }
 
 /// What the preview was drawn from, to draw again only when it changes.
@@ -103,6 +121,15 @@ pub struct AppearanceView {
     /// Turning "keep" on or off is under way.
     keeping: bool,
     keep_problem: Option<Problem>,
+    /// The library id of the kept skin, to mark it in the library.
+    kept_id: Option<String>,
+    // The skin library.
+    library: Vec<LibraryItem>,
+    /// The library skin chosen as the pending skin.
+    library_choice: Option<String>,
+    library_name: Entity<InputState>,
+    library_busy: bool,
+    library_problem: Option<Problem>,
 }
 
 impl AppearanceView {
@@ -128,6 +155,19 @@ impl AppearanceView {
             },
         )
         .detach();
+        let library_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(s::SKIN_NAME_PLACEHOLDER));
+        cx.subscribe_in(
+            &library_name,
+            window,
+            |this, input, event: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let name = input.read(cx).value().trim().to_owned();
+                    this.rename_library_skin(name, cx);
+                }
+            },
+        )
+        .detach();
         let mut view = Self {
             account_id,
             account_name,
@@ -149,6 +189,12 @@ impl AppearanceView {
             problem: None,
             keeping: false,
             keep_problem: None,
+            kept_id: None,
+            library: Vec::new(),
+            library_choice: None,
+            library_name,
+            library_busy: false,
+            library_problem: None,
         };
         view.load(cx);
         view
@@ -171,22 +217,31 @@ impl AppearanceView {
                 AccountLook::Microsoft(_) => kept_look::kept(&launcher, &id),
                 AccountLook::Offline(_) => Ok(None),
             };
-            Ok::<_, appearance::AppearanceError>((look, default, kept))
+            // Read after the look, which may have added the skin in use.
+            let library = match &look {
+                AccountLook::Microsoft(_) => Some(library_with_pictures(&launcher)),
+                AccountLook::Offline(_) => None,
+            };
+            Ok::<_, appearance::AppearanceError>((look, default, kept, library))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.loaded = match result {
-                    Ok(Ok((AccountLook::Microsoft(look), default_skin, kept))) => {
+                    Ok(Ok((AccountLook::Microsoft(look), default_skin, kept, library))) => {
                         this.take_look(&look);
                         this.keep_problem = kept.as_ref().err().map(|e| Problem::from_error(e));
+                        this.kept_id = kept.as_ref().ok().and_then(|k| kept_skin_id(k.as_ref()?));
+                        if let Some(library) = library {
+                            this.take_library(library);
+                        }
                         Loaded::Microsoft {
                             look: Box::new(look),
                             default_skin,
                             kept: kept.ok().flatten(),
                         }
                     }
-                    Ok(Ok((AccountLook::Offline(look), _, _))) => {
+                    Ok(Ok((AccountLook::Offline(look), _, _, _))) => {
                         this.model = look.skin.model;
                         Loaded::Offline(look)
                     }
@@ -205,6 +260,7 @@ impl AppearanceView {
     fn take_look(&mut self, look: &Look) {
         self.model = look.model;
         self.new_skin = None;
+        self.library_choice = None;
         self.reset_skin = false;
         self.cape = None;
         self.cape_thumbs = look
@@ -267,6 +323,7 @@ impl AppearanceView {
                     Ok(Ok((png, texture))) => {
                         this.file_error = None;
                         this.new_skin = Some(NewSkin { png, texture });
+                        this.library_choice = None;
                         this.reset_skin = false;
                         this.skin_serial += 1;
                     }
@@ -283,6 +340,7 @@ impl AppearanceView {
     fn use_default(&mut self, cx: &mut Context<Self>) {
         self.reset_skin = true;
         self.new_skin = None;
+        self.library_choice = None;
         if let Loaded::Microsoft {
             default_skin: Some((d, _)),
             ..
@@ -365,6 +423,7 @@ impl AppearanceView {
                             **old = look;
                         }
                         this.reload_kept(cx);
+                        this.reload_library(cx);
                         this.skin_serial += 1;
                         this.path.update(cx, |p, cx| p.set_value("", window, cx));
                         window.push_notification(Notification::success(s::SKIN_SAVED), cx);
@@ -397,7 +456,10 @@ impl AppearanceView {
             this.update(cx, |this, cx| {
                 if let Loaded::Microsoft { kept, .. } = &mut this.loaded {
                     match result {
-                        Ok(Ok(k)) => *kept = k,
+                        Ok(Ok(k)) => {
+                            this.kept_id = k.as_ref().and_then(kept_skin_id);
+                            *kept = k;
+                        }
                         Ok(Err(e)) => this.keep_problem = Some(Problem::from_error(&e)),
                         Err(e) => this.keep_problem = Some(Problem::new(e)),
                     }
@@ -441,6 +503,7 @@ impl AppearanceView {
                 this.keeping = false;
                 match result {
                     Ok(Ok(new)) => {
+                        this.kept_id = new.as_ref().and_then(kept_skin_id);
                         if let Loaded::Microsoft { kept, .. } = &mut this.loaded {
                             *kept = new;
                         }
@@ -453,6 +516,237 @@ impl AppearanceView {
             .ok();
         })
         .detach();
+    }
+
+    /// Show the library as read by [`library_with_pictures`].
+    fn take_library(&mut self, library: Result<Vec<(LibrarySkin, Option<Image>)>, String>) {
+        match library {
+            Ok(items) => {
+                self.library = items
+                    .into_iter()
+                    .map(|(skin, picture)| LibraryItem {
+                        skin,
+                        thumb: picture.as_ref().map(render_image),
+                    })
+                    .collect();
+                if self
+                    .library_choice
+                    .as_ref()
+                    .is_some_and(|id| !self.library.iter().any(|i| &i.skin.id == id))
+                {
+                    self.library_choice = None;
+                }
+            }
+            Err(e) => self.library_problem = Some(Problem::new(s::library_problem(&e))),
+        }
+    }
+
+    /// Read the library again, after it changed.
+    fn reload_library(&mut self, cx: &mut Context<Self>) {
+        let services = AppState::services(cx);
+        let work = background::run(move || library_with_pictures(&services.launcher()));
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.take_library(result.and_then(|r| r));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Make library skin `id` the pending skin, with its arms.
+    fn choose_library_skin(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.library.iter().find(|i| i.skin.id == id) else {
+            return;
+        };
+        let name = item.skin.name.clone().unwrap_or_default();
+        let model = item.skin.model;
+        self.library_name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.path.update(cx, |p, cx| p.set_value("", window, cx));
+        let services = AppState::services(cx);
+        let work = background::run(move || {
+            skin_library::picture(&services.launcher(), &id).map(|p| (id, p))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok((id, (png, texture)))) => {
+                        this.file_error = None;
+                        this.library_problem = None;
+                        this.new_skin = Some(NewSkin { png, texture });
+                        this.library_choice = Some(id);
+                        this.reset_skin = false;
+                        this.model = model;
+                        this.skin_serial += 1;
+                    }
+                    Ok(Err(e)) => this.library_problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.library_problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Run `work` on the library, then read it again. `then` gets the
+    /// result on the UI thread.
+    fn change_library<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&Launcher) -> Result<T, skin_library::LibraryError> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.library_busy {
+            return;
+        }
+        self.library_busy = true;
+        self.library_problem = None;
+        let services = AppState::services(cx);
+        let job = background::run(move || {
+            let launcher = services.launcher();
+            let done = work(&launcher)?;
+            Ok::<_, skin_library::LibraryError>((done, library_with_pictures(&launcher)))
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            this.update_in(cx, |this, window, cx| {
+                this.library_busy = false;
+                match result {
+                    Ok(Ok((done, library))) => {
+                        this.take_library(library);
+                        then(this, done, window, cx);
+                    }
+                    Ok(Err(e)) => this.library_problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.library_problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Put the skin chosen from a file into the library.
+    fn add_pending_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(new) = &self.new_skin else {
+            return;
+        };
+        let png = new.png.clone();
+        let model = self.model;
+        let path = self.path.read(cx).value().trim().to_owned();
+        let name = std::path::Path::new(&path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned());
+        self.change_library(
+            move |launcher| skin_library::add(launcher, &png, name.as_deref(), Some(model)),
+            |this, skin, window, cx| {
+                this.library_choice = Some(skin.id.clone());
+                let name = skin.name.unwrap_or_default();
+                this.library_name
+                    .update(cx, |input, cx| input.set_value(name, window, cx));
+                window.push_notification(Notification::success(s::ADDED_TO_LIBRARY), cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Ask for skin files and add them all.
+    fn add_library_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(s::ADD_SKIN_FILES.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = paths.await;
+            this.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) if !paths.is_empty() => {
+                    this.add_files_to_library(paths, window, cx);
+                }
+                Ok(Err(e)) => window.push_notification(
+                    Notification::error(format!(
+                        "{} {}",
+                        s::file_picker_failed(&e.to_string()),
+                        s::SKIN_FILE_HELP
+                    )),
+                    cx,
+                ),
+                _ => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn add_files_to_library(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_library(
+            move |launcher| {
+                paths
+                    .iter()
+                    .map(|p| skin_library::add_file(launcher, p, None, None))
+                    .collect::<Result<Vec<_>, _>>()
+            },
+            |_, added, window, cx| {
+                window.push_notification(Notification::success(s::skins_added(added.len())), cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn rename_library_skin(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(id) = self.library_choice.clone() else {
+            return;
+        };
+        let services = AppState::services(cx);
+        let work = background::run(move || {
+            let launcher = services.launcher();
+            let name = (!name.is_empty()).then_some(name);
+            skin_library::rename(&launcher, &id, name.as_deref())?;
+            Ok::<_, skin_library::LibraryError>(library_with_pictures(&launcher))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(library)) => this.take_library(library),
+                    Ok(Err(e)) => this.library_problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.library_problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Take the chosen skin out of the library; it stays pending.
+    fn remove_library_skin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.library_choice.clone() else {
+            return;
+        };
+        self.change_library(
+            move |launcher| skin_library::remove(launcher, &id),
+            |_, _, window, cx| {
+                window.push_notification(Notification::success(s::REMOVED_FROM_LIBRARY), cx);
+            },
+            window,
+            cx,
+        );
     }
 
     /// The skin, arms and cape the preview shows.
@@ -598,7 +892,13 @@ impl AppearanceView {
 
     fn render_skin(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let current = if self.new_skin.is_some() {
+        let chosen = self
+            .library_choice
+            .as_ref()
+            .and_then(|id| self.library.iter().find(|i| &i.skin.id == id));
+        let current = if let Some(item) = chosen {
+            s::from_library(&library_label(&item.skin)).into()
+        } else if self.new_skin.is_some() {
             SharedString::from(s::NEW_SKIN_FROM_FILE)
         } else if self.reset_skin {
             match &self.loaded {
@@ -678,19 +978,187 @@ impl AppearanceView {
             })
             .child(help(s::SKIN_FILE_HELP, cx))
             .child(
-                h_flex().child(
-                    Button::new("skin-default")
-                        .small()
-                        .ghost()
-                        .icon(Icon::new(IconName::RotateCcw))
-                        .label(s::USE_DEFAULT_SKIN)
-                        .disabled(
-                            self.reset_skin
-                                || (look.default_name.is_some() && self.new_skin.is_none()),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.use_default(cx))),
-                ),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("skin-default")
+                            .small()
+                            .ghost()
+                            .icon(Icon::new(IconName::RotateCcw))
+                            .label(s::USE_DEFAULT_SKIN)
+                            .disabled(
+                                self.reset_skin
+                                    || (look.default_name.is_some() && self.new_skin.is_none()),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.use_default(cx))),
+                    )
+                    .when(
+                        self.new_skin.is_some() && self.library_choice.is_none(),
+                        |d| {
+                            d.child(
+                                Button::new("skin-to-library")
+                                    .small()
+                                    .ghost()
+                                    .icon(Icon::new(IconName::Plus))
+                                    .label(s::ADD_TO_LIBRARY)
+                                    .disabled(self.library_busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.add_pending_to_library(window, cx)
+                                    })),
+                            )
+                        },
+                    ),
             )
+    }
+
+    fn render_library(&self, look: &Look, kept: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        // With nothing pending, the skin in use is the one marked.
+        let marked = match &self.library_choice {
+            Some(id) => Some(id.as_str()),
+            None if self.new_skin.is_none() && !self.reset_skin => look.library_id.as_deref(),
+            None => None,
+        };
+        let mut grid = h_flex().gap_2().flex_wrap();
+        for item in &self.library {
+            let skin = &item.skin;
+            let id = skin.id.clone();
+            let selected = marked == Some(skin.id.as_str());
+            let note = if look.library_id.as_deref() == Some(skin.id.as_str()) {
+                SharedString::from(s::IN_USE)
+            } else if self.kept_id.as_deref() == Some(skin.id.as_str()) {
+                s::KEPT.into()
+            } else if let Some(seen) = skin
+                .seen
+                .first()
+                .filter(|seen| seen.at >= skin.added_at || !skin.added)
+            {
+                s::seen_ago(&s::ago(seen.at, now)).into()
+            } else {
+                s::ADDED.into()
+            };
+            let picture = match &item.thumb {
+                Some(t) => img(t.clone())
+                    .w(px(THUMB_W))
+                    .h(px(THUMB_H))
+                    .into_any_element(),
+                None => div()
+                    .w(px(THUMB_W))
+                    .h(px(THUMB_H))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(s::CAPE_PICTURE_MISSING)
+                    .into_any_element(),
+            };
+            grid = grid.child(
+                v_flex()
+                    .id(SharedString::from(format!("library-{}", skin.id)))
+                    .w(px(84.))
+                    .gap_1()
+                    .p_2()
+                    .items_center()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(if selected {
+                        theme.primary
+                    } else {
+                        theme.border
+                    })
+                    .when(selected, |d| d.bg(theme.accent))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.accent))
+                    .child(picture)
+                    .child(
+                        div()
+                            .w_full()
+                            .text_xs()
+                            .text_center()
+                            .truncate()
+                            .child(library_label(skin)),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_xs()
+                            .text_center()
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(note),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_library_skin(id.clone(), window, cx)
+                    })),
+            );
+        }
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().text_sm().font_medium().child(s::SKIN_LIBRARY))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(s::library_count(self.library.len())),
+                    )
+                    .child(div().flex_1())
+                    .when(self.library_busy, |d| d.child(Spinner::new().small()))
+                    .child(
+                        Button::new("library-add")
+                            .small()
+                            .outline()
+                            .icon(Icon::new(IconName::Plus))
+                            .label(s::ADD_SKIN_FILES)
+                            .disabled(self.library_busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.add_library_files(window, cx)
+                            })),
+                    ),
+            )
+            .child(help(s::SKIN_LIBRARY_HELP, cx))
+            .when(kept, |d| d.child(help(s::SKIN_LIBRARY_KEEP_HELP, cx)))
+            .map(|d| {
+                if self.library.is_empty() {
+                    d.child(help(s::SKIN_LIBRARY_EMPTY, cx))
+                } else {
+                    d.child(grid)
+                }
+            })
+            .when(self.library_choice.is_some(), |d| {
+                d.child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().child(Input::new(&self.library_name).small()))
+                        .child(
+                            Button::new("library-remove")
+                                .small()
+                                .ghost()
+                                .icon(Icon::new(IconName::Trash))
+                                .label(s::REMOVE_FROM_LIBRARY)
+                                .disabled(self.library_busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.remove_library_skin(window, cx)
+                                })),
+                        ),
+                )
+            })
+            .when_some(look.library_problem.clone(), |d, p| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(s::library_problem(&p)),
+                )
+            })
+            .when_some(self.library_problem.clone(), |d, p| {
+                d.child(problem_panel("appearance-library", &p, None, cx))
+            })
     }
 
     fn render_capes(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
@@ -907,6 +1375,7 @@ impl Render for AppearanceView {
                     .gap_5()
                     .w(px(400.))
                     .child(self.render_skin(&look, cx))
+                    .child(self.render_library(&look, kept.is_some(), cx))
                     .child(self.render_capes(&look, cx))
                     .when(!look.missing.is_empty(), |d| {
                         d.child(
@@ -970,6 +1439,52 @@ impl Render for AppearanceView {
                     )
                     .child(side),
             )
+    }
+}
+
+/// The library with a small front picture of each skin, newest first.
+/// Runs on a worker thread; errors are messages.
+fn library_with_pictures(launcher: &Launcher) -> Result<Vec<(LibrarySkin, Option<Image>)>, String> {
+    let skins = skin_library::list(launcher).map_err(|e| Problem::from_error(&e).full_text())?;
+    Ok(skins
+        .into_iter()
+        .map(|skin| {
+            let picture = skin_library::picture(launcher, &skin.id)
+                .ok()
+                .map(|(_, texture)| {
+                    ferrite_skin::render(
+                        &Scene {
+                            skin: &texture,
+                            model: skin.model,
+                            cape: None,
+                            yaw: ferrite_skin::render::FRONT_YAW,
+                            pitch: ferrite_skin::render::DEFAULT_PITCH,
+                            outer_layer: true,
+                        },
+                        (THUMB_W * 2.) as u32,
+                        (THUMB_H * 2.) as u32,
+                    )
+                });
+            (skin, picture)
+        })
+        .collect())
+}
+
+/// A library skin's name for the list.
+fn library_label(skin: &LibrarySkin) -> String {
+    s::library_skin_name(
+        skin.name.as_deref(),
+        skin.seen.first().map(|seen| seen.account.as_str()),
+    )
+}
+
+/// The library id of a kept own skin.
+fn kept_skin_id(kept: &KeptLook) -> Option<String> {
+    match &kept.skin {
+        KeptSkin::Own { png, .. } => SkinTexture::from_png(png)
+            .ok()
+            .map(|t| skin_library::skin_id(&t)),
+        KeptSkin::Default => None,
     }
 }
 

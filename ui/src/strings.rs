@@ -945,6 +945,58 @@ pub fn look_not_put_back(problem: &str) -> String {
     format!("Your kept skin and cape were not put back: {problem}")
 }
 
+// Skin library
+pub const SKIN_LIBRARY: &str = "Skin library";
+pub const SKIN_LIBRARY_HELP: &str = "Skins you add, and every own skin Ferrite saw on your accounts. Minecraft services keep no history of earlier skins, so a skin shows here once Ferrite has seen it. Choose one, then save.";
+pub const SKIN_LIBRARY_KEEP_HELP: &str =
+    "The skin you choose here and save also becomes the one put back at every launch.";
+pub const SKIN_LIBRARY_EMPTY: &str = "Nothing here yet. Add skin files, or save a skin from a file; the skins this account uses come in by themselves.";
+pub const ADD_SKIN_FILES: &str = "Add skin files…";
+pub const ADD_TO_LIBRARY: &str = "Add to library";
+pub const REMOVE_FROM_LIBRARY: &str = "Remove from library";
+pub const SKIN_NAME_PLACEHOLDER: &str = "Name (press Enter to save it)";
+pub const KEPT: &str = "Kept";
+pub const ADDED: &str = "Added";
+pub const ADDED_TO_LIBRARY: &str = "Added to the skin library";
+pub const REMOVED_FROM_LIBRARY: &str = "Removed from the skin library. No account's skin changed.";
+
+pub fn library_count(n: usize) -> String {
+    if n == 1 {
+        "1 skin".into()
+    } else {
+        format!("{n} skins")
+    }
+}
+
+/// A library skin's name, or whose skin it was.
+pub fn library_skin_name(name: Option<&str>, seen_on: Option<&str>) -> String {
+    match (name, seen_on) {
+        (Some(n), _) => n.to_owned(),
+        (None, Some(player)) => format!("{player}'s skin"),
+        (None, None) => "Unnamed skin".to_owned(),
+    }
+}
+
+pub fn seen_ago(when: &str) -> String {
+    format!("Seen {when}")
+}
+
+pub fn from_library(name: &str) -> String {
+    format!("From the library: {name}")
+}
+
+pub fn library_problem(problem: &str) -> String {
+    format!("The skin library could not be updated: {problem}")
+}
+
+pub fn skins_added(n: usize) -> String {
+    if n == 1 {
+        "Added 1 skin to the library".into()
+    } else {
+        format!("Added {n} skins to the library")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
