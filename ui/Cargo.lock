@@ -1763,6 +1763,7 @@ dependencies = [
  "ferrite-process",
  "ferrite-processors",
  "ferrite-profiles",
+ "ferrite-server",
  "ferrite-skin",
  "serde",
  "serde_json",
@@ -1964,6 +1965,7 @@ dependencies = [
  "ferrite-profiles",
  "ferrite-rules",
  "ferrite-sandbox",
+ "ferrite-server",
  "ferrite-templates",
  "serde_json",
  "thiserror 2.0.21",
@@ -2337,6 +2339,25 @@ name = "ferrite-seccomp"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "ferrite-server"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-libraries",
+ "ferrite-maven",
+ "ferrite-meta",
+ "ferrite-mod",
+ "ferrite-mod-scan",
+ "ferrite-paths",
+ "ferrite-process",
+ "ferrite-profile",
+ "ferrite-rules",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

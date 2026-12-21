@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ferrite_download::CancelToken;
 use ferrite_launcher::{
     LaunchEvent, Launcher, LauncherError, ModCheck, ModCheckReport, Profile, ServerEvent,
-    ServerState, Severity,
+    ServerSetting, ServerState, Severity,
 };
 use ferrite_process::{GameProcess, LineHandler};
 pub use ferrite_server::eula::EULA_URL;
@@ -120,6 +120,42 @@ impl ServerControl {
 /// `profile`. Only call this when the user agreed, in their own action.
 pub fn accept_eula(launcher: &Launcher, profile: &Profile) -> Result<(), LauncherError> {
     Ok(eula::accept(&launcher.server_dir(profile))?)
+}
+
+/// Change the server setting of the stored profile `id` (`None` removes
+/// the server from the profile, not its directory) and save it. Works on
+/// the stored profile, so changes made elsewhere meanwhile are kept.
+pub fn change_setting(
+    launcher: &Launcher,
+    id: &str,
+    change: impl FnOnce(&mut Option<ServerSetting>),
+) -> Result<Profile, LauncherError> {
+    let store = launcher.profiles();
+    let mut profile = store.get(id)?;
+    change(&mut profile.server);
+    store.save(&profile)?;
+    Ok(profile)
+}
+
+/// Put the profile mod `key` on the server (`on`) or leave it off,
+/// then copy the server's mods again when it is installed. Returns the
+/// saved profile.
+pub fn set_shared(
+    launcher: &Launcher,
+    id: &str,
+    key: &str,
+    runs_on_server: Option<bool>,
+    on: bool,
+) -> Result<Profile, LauncherError> {
+    let profile = change_setting(launcher, id, |s| {
+        if let Some(s) = s {
+            s.set_included(key, runs_on_server, on);
+        }
+    })?;
+    if profile.server.is_some() && launcher.server_dir(&profile).record()?.is_some() {
+        launcher.sync_server_mods(&profile)?;
+    }
+    Ok(profile)
 }
 
 /// The settings `server.properties` holds that front ends show.
