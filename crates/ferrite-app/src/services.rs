@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ferrite_accounts::{Keychain, TokenStore};
 use ferrite_launcher::{
-    LAUNCHER_NAME, LAUNCHER_VERSION, Launcher, LauncherConfig, Profile, ProfileStore,
+    LAUNCHER_NAME, LAUNCHER_VERSION, Launcher, LauncherConfig, Profile, ProfileStore, TemplateStore,
 };
 use ferrite_net::Client;
 
@@ -132,6 +132,10 @@ impl Services {
 
     pub fn profiles(&self) -> ProfileStore {
         self.launcher().profiles()
+    }
+
+    pub fn templates(&self) -> TemplateStore {
+        self.launcher().templates()
     }
 }
 
