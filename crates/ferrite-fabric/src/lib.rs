@@ -140,6 +140,20 @@ impl FabricMeta {
         Ok((json, bytes))
     }
 
+    /// Fetch Fabric's profile for a dedicated server of `game` with
+    /// `loader`: the libraries and main class the server starts with.
+    pub fn server_profile(&self, game: &str, loader: &str) -> Result<VersionJson, FabricError> {
+        let url = self.url(&["loader", game, loader, "server", "json"]);
+        let json = VersionJson::from_slice(&self.client.get_bytes(&url)?)?;
+        if json.inherits_from.as_deref() != Some(game) || json.main_class.is_none() {
+            return Err(FabricError::InvalidProfile(format!(
+                "server profile {} does not fit Minecraft {game}",
+                json.id
+            )));
+        }
+        Ok(json)
+    }
+
     /// Fetch the profile and store it in `layout`. With `loader` unset the
     /// newest stable loader for `game` is used.
     pub fn install(
@@ -319,6 +333,24 @@ mod tests {
             m.pick_loader("9.9", None),
             Err(FabricError::NoLoader(_))
         ));
+    }
+
+    #[test]
+    fn fetches_the_server_profile() {
+        let (t, m) = meta();
+        let server = PROFILE.replace("KnotClient", "KnotServer");
+        t.route(
+            "http://fabric/v2/versions/loader/1.21.1/0.16.9/server/json",
+            200,
+            server.as_str(),
+        );
+        let json = m.server_profile("1.21.1", "0.16.9").unwrap();
+        assert_eq!(
+            json.main_class.as_deref(),
+            Some("net.fabricmc.loader.impl.launch.knot.KnotServer")
+        );
+        assert_eq!(json.libraries.len(), 3);
+        assert!(m.server_profile("1.20.1", "0.16.9").is_err());
     }
 
     #[test]
