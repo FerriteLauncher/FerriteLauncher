@@ -977,8 +977,8 @@ pub fn library_skin_name(name: Option<&str>, seen_on: Option<&str>) -> String {
     }
 }
 
-pub fn seen_ago(when: &str) -> String {
-    format!("Seen {when}")
+pub fn own_skin_named(name: &str) -> String {
+    format!("{OWN_SKIN}: {name}")
 }
 
 pub fn from_library(name: &str) -> String {

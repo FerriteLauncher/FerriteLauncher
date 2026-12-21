@@ -58,6 +58,8 @@ const CAPE_THUMB_SCALE: u32 = 3;
 /// twice that and shrunk, which also smooths its edges.
 const THUMB_W: f32 = 42.;
 const THUMB_H: f32 = 70.;
+/// Width of a skin's tile in the library list: four fit the column.
+const LIBRARY_TILE_W: f32 = 92.;
 
 enum Loaded {
     Loading,
@@ -909,9 +911,15 @@ impl AppearanceView {
                 _ => s::CHANGE_DEFAULT_SKIN.into(),
             }
         } else {
-            match &look.default_name {
-                Some(name) => s::default_skin_named(name).into(),
-                None => s::OWN_SKIN.into(),
+            let named = look
+                .library_id
+                .as_ref()
+                .and_then(|id| self.library.iter().find(|i| &i.skin.id == id))
+                .and_then(|i| i.skin.name.as_deref());
+            match (&look.default_name, named) {
+                (Some(name), _) => s::default_skin_named(name).into(),
+                (None, Some(name)) => s::own_skin_named(name).into(),
+                (None, None) => s::OWN_SKIN.into(),
             }
         };
         let can_change_arms = self.new_skin.is_some() || self.reset_skin || look.skin_png.is_some();
@@ -1037,7 +1045,7 @@ impl AppearanceView {
                 .first()
                 .filter(|seen| seen.at >= skin.added_at || !skin.added)
             {
-                s::seen_ago(&s::ago(seen.at, now)).into()
+                s::ago(seen.at, now).into()
             } else {
                 s::ADDED.into()
             };
@@ -1058,7 +1066,7 @@ impl AppearanceView {
             grid = grid.child(
                 v_flex()
                     .id(SharedString::from(format!("library-{}", skin.id)))
-                    .w(px(84.))
+                    .w(px(LIBRARY_TILE_W))
                     .gap_1()
                     .p_2()
                     .items_center()
