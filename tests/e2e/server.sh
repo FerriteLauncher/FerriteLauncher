@@ -202,12 +202,72 @@ check "Stopping the server"
 exists neo/libraries/net/neoforged/neoforge/21.1.77/unix_args.txt
 contains neo/ferrite-server.json '"kind": "argsfile"'
 
+echo "== the server keeps a git history of its own, apart from the profile's"
+history="$work/root/repos/servers/vanilla.git"
+remote="$work/server-history.git"
+git init --quiet --bare "$remote"
+run server show --profile vanilla
+check "Git history: off"
+run server git status vanilla
+check "History  *off"
+check "Server dir  *.*servers/vanilla"
+check "Repository  *none yet"
+fails server git enable Fab --push
+check "has no URL; give one with --remote"
+run server git enable vanilla --remote "$remote" --push
+check "The server's git history is on for \"Vanilla\""
+check "Committed .* \"Start history of the server of Vanilla\""
+check "Pushes to origin"
+[ -d "$history" ] || { echo "FAILED: no $history" >&2; exit 1; }
+[ ! -e "$work/root/repos/vanilla.git" ] || { echo "FAILED: the profile got a history" >&2; exit 1; }
+tracked="$(git --git-dir="$history" ls-tree -r --name-only HEAD)"
+echo "$tracked"
+for f in .gitignore eula.txt ferrite-server.json ferrite-server-setting.json server.properties; do
+    grep -qx "$f" <<<"$tracked" || { echo "FAILED: $f is not in the server's history" >&2; exit 1; }
+done
+if grep -qE '^(server.jar|logs/)' <<<"$tracked"; then echo "FAILED: the history keeps server.jar or logs" >&2; exit 1; fi
+run server show --profile vanilla
+check "Git history: on, pushes to origin"
+run server set --profile vanilla --motd "Kept in git"
+feed 'stop\n' server start --profile vanilla
+check "History: committed .* \"Before starting the server of Vanilla (1.21.1, Vanilla)\""
+check "History: committed .* \"After the server of Vanilla stopped (exit code 0)\""
+check "History: pushed to origin"
+[ "$(git --git-dir="$history" rev-parse main)" = "$(git --git-dir="$remote" rev-parse main)" ] \
+    || { echo "FAILED: the server's history was not pushed" >&2; exit 1; }
+git --git-dir="$history" show main:world/level.dat | grep -qx 2 \
+    || { echo "FAILED: the saved world is not in the history" >&2; exit 1; }
+run server git status vanilla
+check "Commits  *3, last"
+check "Changes  *none since the last commit"
+run server git run --profile vanilla -- log --format=%s
+check "After the server of Vanilla stopped"
+run server git commit vanilla
+check "Nothing changed since the last commit"
+
+echo "== the profile's own history is another repository"
+run profile git enable vanilla
+check "Git history is on for \"Vanilla\""
+[ -d "$work/root/repos/vanilla.git" ] || { echo "FAILED: no profile history" >&2; exit 1; }
+if git --git-dir="$work/root/repos/vanilla.git" ls-tree -r --name-only HEAD | grep -q server.properties; then
+    echo "FAILED: the profile's history holds the server" >&2; exit 1
+fi
+run server git status vanilla
+check "History  *on, pushes to origin"
+run server git disable vanilla
+check "The server's git history is off for \"Vanilla\"; the repository was kept"
+run server show --profile vanilla
+check "Git history: off"
+run profile git status vanilla
+check "History  *on"
+
 echo "== deleting a server asks for the world explicitly"
 fails server delete --profile vanilla
 check "pass --delete-world"
 exists vanilla/server.jar
 run server delete --profile vanilla --delete-world
 check "Removed the server of Vanilla"
+check "Its git history was kept at .*repos/servers/vanilla.git"
 absent vanilla
 fails server show --profile vanilla
 check "has no server"
@@ -216,5 +276,8 @@ echo "== deleting a profile with its files takes its server"
 run profile delete Neo --delete-game-dir
 check "Deleted its server"
 absent neo
+run profile delete Vanilla --delete-game-dir
+check "Deleted its server's git history"
+[ ! -e "$history" ] || { echo "FAILED: $history is still there" >&2; exit 1; }
 
 echo "server e2e: OK"

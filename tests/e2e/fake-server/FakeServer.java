@@ -11,7 +11,8 @@ import java.util.List;
 /**
  * Stands in for Minecraft's dedicated server in the end-to-end tests: it
  * stops at the EULA like the real one, lists its mods folder, writes a
- * server.properties and answers console commands until `stop`.
+ * server.properties and a log, answers console commands until `stop`, and
+ * saves its "world" (a count of saves) when it stops.
  */
 public class FakeServer {
     public static void main(String[] args) throws Exception {
@@ -38,6 +39,8 @@ public class FakeServer {
         if (!Files.exists(props)) {
             Files.write(props, List.of("#Minecraft server properties", "motd=A Minecraft Server", "server-port=25565"));
         }
+        Files.createDirectories(Paths.get("logs"));
+        Files.write(Paths.get("logs", "latest.log"), List.of("started"));
         System.out.println("[Server thread/INFO]: Done (0.042s)! For help, type \"help\"");
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String line;
@@ -46,6 +49,10 @@ public class FakeServer {
             if (line.equals("stop")) {
                 System.out.println("[Server thread/INFO]: Stopping the server");
                 System.out.println("[Server thread/INFO]: Saving worlds");
+                Path level = Paths.get("world", "level.dat");
+                Files.createDirectories(level.getParent());
+                int saves = Files.exists(level) ? Integer.parseInt(Files.readString(level).trim()) : 0;
+                Files.writeString(level, (saves + 1) + "\n");
                 System.exit(0);
             } else if (line.equals("list")) {
                 System.out.println("[Server thread/INFO]: There are 0 of a max of 20 players online:");
