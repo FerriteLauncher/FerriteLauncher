@@ -344,6 +344,7 @@ fn record(
                     model: skin.model(),
                     png,
                     uploaded: if in_use { uploaded } else { None },
+                    in_use,
                 },
             )
         })();

@@ -345,6 +345,7 @@ pub fn put_back(launcher: &Launcher, session: &Session) -> Result<Option<PutBack
                         model: *model,
                         png: None,
                         uploaded: Some(png),
+                        in_use: true,
                     },
                 );
             }

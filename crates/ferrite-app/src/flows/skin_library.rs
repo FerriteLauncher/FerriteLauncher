@@ -455,6 +455,9 @@ pub struct Sighting<'a> {
     /// The picture just uploaded that Minecraft services now serve at
     /// `url`. They may store it changed, so it decides the entry.
     pub uploaded: Option<&'a [u8]>,
+    /// It is the skin in use. An earlier skin Minecraft services still
+    /// list is seen once per account: listing it again is no new use.
+    pub in_use: bool,
 }
 
 /// Whether the library already has the skin served at `url`, so its
@@ -497,6 +500,15 @@ fn remember_at(
     if !key.is_empty() && !skin.urls.contains(&key) {
         skin.urls.insert(0, key);
         skin.urls.truncate(MAX_URLS);
+    }
+    let before = skin
+        .seen
+        .iter()
+        .position(|seen| seen.account_id == s.account_id);
+    if !s.in_use && before.is_some() {
+        let skin = skin.clone();
+        library.save()?;
+        return Ok(Some(skin));
     }
     skin.seen.retain(|seen| seen.account_id != s.account_id);
     skin.seen.insert(
@@ -558,6 +570,7 @@ mod tests {
             model: SkinModel::Classic,
             png,
             uploaded: None,
+            in_use: true,
         }
     }
 
@@ -704,6 +717,18 @@ mod tests {
             ["Sam", "Alex"]
         );
         assert_eq!(list(&launcher).unwrap().len(), 1);
+
+        // Listed again as an earlier skin, it is not used again.
+        let mut earlier = seen("http://t/texture/aaa", None);
+        earlier.in_use = false;
+        let same = remember_at(&launcher, &earlier, 90).unwrap().unwrap();
+        assert_eq!(same.last_activity(), 30);
+        // An earlier skin new to the library is seen once.
+        let other_png = png([6, 6, 6, 255]);
+        let mut new = seen("http://t/texture/ddd", Some(&other_png));
+        new.in_use = false;
+        let first_time = remember_at(&launcher, &new, 95).unwrap().unwrap();
+        assert_eq!(first_time.last_activity(), 95);
     }
 
     #[test]
