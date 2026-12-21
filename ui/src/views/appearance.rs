@@ -1045,7 +1045,7 @@ impl AppearanceView {
                 .first()
                 .filter(|seen| seen.at >= skin.added_at || !skin.added)
             {
-                s::ago(seen.at, now).into()
+                s::ago_short(seen.at, now).into()
             } else {
                 s::ADDED.into()
             };

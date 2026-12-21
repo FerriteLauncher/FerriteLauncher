@@ -87,6 +87,20 @@ pub fn ago(unix: u64, now: u64) -> String {
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
+/// A shorter [`ago`] for narrow tiles: "5 min ago", "3 h ago".
+pub fn ago_short(unix: u64, now: u64) -> String {
+    let secs = now.saturating_sub(unix);
+    match secs {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86400 => format!("{} h ago", secs / 3600),
+        _ => {
+            let days = secs / 86400;
+            format!("{days} day{} ago", if days == 1 { "" } else { "s" })
+        }
+    }
+}
+
 // Jobs and play
 pub const GAME_STOPPED: &str = "The game was stopped.";
 pub const NO_ACCOUNT_TO_PLAY: &str = "There is no account to play with.";
@@ -1008,6 +1022,9 @@ mod tests {
         assert_eq!(ago(0, 7200), "2 hours ago");
         assert_eq!(ago(0, 86400 * 3), "3 days ago");
         assert_eq!(ago(10, 5), "just now");
+        assert_eq!(ago_short(0, 150), "2 min ago");
+        assert_eq!(ago_short(0, 7200), "2 h ago");
+        assert_eq!(ago_short(0, 86400), "1 day ago");
     }
 
     #[test]
