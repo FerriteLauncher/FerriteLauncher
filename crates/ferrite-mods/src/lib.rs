@@ -40,7 +40,7 @@ use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Pro
 pub use ferrite_mod::{
     Channel, Dependency, DependencyKind, InstalledMod, ManifestError, ModFile, ModLoader,
     ModManifest, ModProvider, ModRef, ModSource, ModVersion, Project, ProviderError, SearchPage,
-    SearchQuery, Target, is_safe_jar_name, pick_version,
+    SearchQuery, ServerSupport, Target, is_safe_jar_name, pick_version,
 };
 use ferrite_mod_scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
 
@@ -537,6 +537,7 @@ impl ModManager {
                 downloads: 0,
                 page_url: None,
                 icon_url: u.installed.icon_url.clone(),
+                server: None,
             };
             planner.add(project, u.latest.clone(), u.installed.explicit, None)?;
         }

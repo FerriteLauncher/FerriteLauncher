@@ -145,6 +145,37 @@ impl SearchQuery {
     }
 }
 
+/// Whether a mod runs on Minecraft's dedicated server, as its source
+/// says (Modrinth's `server_side`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerSupport {
+    /// The mod must be on the server too.
+    Required,
+    /// The mod works on the server, but does not have to be there.
+    Optional,
+    /// The mod does nothing on a server (a client-only mod).
+    Unsupported,
+}
+
+impl ServerSupport {
+    /// Modrinth's `server_side` value; `None` for `unknown` or anything
+    /// else.
+    pub fn from_modrinth(value: &str) -> Option<ServerSupport> {
+        match value {
+            "required" => Some(ServerSupport::Required),
+            "optional" => Some(ServerSupport::Optional),
+            "unsupported" => Some(ServerSupport::Unsupported),
+            _ => None,
+        }
+    }
+
+    /// Whether the mod belongs on a server.
+    pub fn runs_on_server(self) -> bool {
+        self != ServerSupport::Unsupported
+    }
+}
+
 /// A mod project (all its versions together).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
@@ -168,6 +199,9 @@ pub struct Project {
     /// source has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
+    /// Whether it runs on a dedicated server, if the source says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerSupport>,
 }
 
 /// One page of search results.
@@ -405,6 +439,10 @@ pub struct InstalledMod {
     /// install or last update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
+    /// Whether it runs on a dedicated server, as the source said at the
+    /// install or last update (or when it was looked up later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerSupport>,
     /// Unix time (seconds) of the install or last update.
     #[serde(default)]
     pub installed_at: u64,
@@ -422,6 +460,7 @@ impl InstalledMod {
             slug: project.slug.clone(),
             title: project.title.clone(),
             icon_url: project.icon_url.clone(),
+            server: project.server,
             version_id: version.id.clone(),
             version_number: version.version_number.clone(),
             channel: version.channel,
@@ -651,6 +690,7 @@ mod tests {
             requires: requires.iter().map(|s| s.to_string()).collect(),
             needs: Vec::new(),
             icon_url: None,
+            server: None,
             installed_at: 0,
             extra: BTreeMap::new(),
         }

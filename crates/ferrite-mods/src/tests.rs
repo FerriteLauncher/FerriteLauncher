@@ -46,6 +46,7 @@ impl FakeProvider {
                 downloads: 0,
                 page_url: Some(format!("https://site/{id}")),
                 icon_url: Some(format!("https://site/{id}/icon.png")),
+                server: None,
             },
         );
     }
@@ -535,6 +536,7 @@ fn rejects_a_tampered_manifest() {
             downloads: 0,
             page_url: None,
             icon_url: None,
+            server: None,
         },
         &ModVersion {
             source: ModSource::Modrinth,

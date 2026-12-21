@@ -138,6 +138,7 @@ impl Env {
                     downloads: 0,
                     page_url: Some(format!("https://site/{id}")),
                     icon_url: Some(format!("https://site/{id}/icon.png")),
+                    server: None,
                 },
             ),
         );

@@ -530,6 +530,7 @@ impl PackManager {
                 downloads: 0,
                 page_url: None,
                 icon_url: i.icon_url.clone(),
+                server: None,
             };
             let game = i.game_version.as_ref().map(|_| self.game_version.clone());
             self.push(

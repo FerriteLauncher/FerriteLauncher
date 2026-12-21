@@ -9,7 +9,7 @@
 
 use ferrite_mod::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
-    ProviderError, SearchPage, SearchQuery, Target,
+    ProviderError, SearchPage, SearchQuery, ServerSupport, Target,
 };
 use ferrite_pack::{PackKind, PackProvider, PackQuery};
 use std::collections::BTreeMap;
@@ -248,6 +248,10 @@ fn project_from(raw: RawProject, kind: &str) -> Project {
         author: None,
         downloads: raw.downloads,
         icon_url: icon_url(raw.icon_url),
+        server: raw
+            .server_side
+            .as_deref()
+            .and_then(ServerSupport::from_modrinth),
     }
 }
 
@@ -315,6 +319,10 @@ impl ModProvider for Modrinth {
                     author: h.author,
                     downloads: h.downloads,
                     icon_url: icon_url(h.icon_url),
+                    server: h
+                        .server_side
+                        .as_deref()
+                        .and_then(ServerSupport::from_modrinth),
                 })
                 .collect(),
         })
@@ -423,6 +431,10 @@ impl PackProvider for Modrinth {
                     author: h.author,
                     downloads: h.downloads,
                     icon_url: icon_url(h.icon_url),
+                    server: h
+                        .server_side
+                        .as_deref()
+                        .and_then(ServerSupport::from_modrinth),
                 })
                 .collect(),
         })
@@ -489,6 +501,8 @@ struct RawHit {
     downloads: u64,
     #[serde(default)]
     icon_url: Option<String>,
+    #[serde(default)]
+    server_side: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -504,6 +518,8 @@ struct RawProject {
     project_type: Option<String>,
     #[serde(default)]
     icon_url: Option<String>,
+    #[serde(default)]
+    server_side: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -907,11 +923,13 @@ mod tests {
         t.route(
             &url,
             200,
-            json!([{"id": "P1", "slug": "sodium", "title": "Sodium", "project_type": "mod"}])
-                .to_string(),
+            json!([{"id": "P1", "slug": "sodium", "title": "Sodium", "project_type": "mod",
+                "client_side": "required", "server_side": "unsupported"}])
+            .to_string(),
         );
         let projects = m.projects(&["P1".to_owned()]).unwrap();
         assert_eq!(projects[0].title, "Sodium");
+        assert_eq!(projects[0].server, Some(ServerSupport::Unsupported));
         assert_eq!(
             projects[0].page_url.as_deref(),
             Some("https://modrinth.com/mod/sodium")

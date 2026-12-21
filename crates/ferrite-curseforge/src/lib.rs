@@ -495,6 +495,7 @@ fn project(raw: RawMod) -> Project {
             .logo
             .and_then(|l| l.thumbnail_url.or(l.url))
             .filter(|u| !u.trim().is_empty()),
+        server: None,
     }
 }
 

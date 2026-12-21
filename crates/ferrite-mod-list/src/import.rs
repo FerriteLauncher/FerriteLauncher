@@ -300,6 +300,7 @@ fn find_modrinth(
                         downloads: 0,
                         page_url: None,
                         icon_url: None,
+                        server: None,
                     });
                 found.push(Found {
                     project,
