@@ -9,6 +9,7 @@ pub mod mods;
 pub mod packs;
 pub mod play;
 pub mod profile;
+pub mod server;
 pub mod session;
 pub mod skin_library;
 pub mod templates;

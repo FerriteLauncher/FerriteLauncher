@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-launcher.workspace = true
+ferrite-server.workspace = true
 ferrite-accounts.workspace = true
 ferrite-auth.workspace = true
 ferrite-download.workspace = true

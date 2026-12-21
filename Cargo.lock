@@ -712,6 +712,7 @@ dependencies = [
  "ferrite-process",
  "ferrite-processors",
  "ferrite-profiles",
+ "ferrite-server",
  "ferrite-skin",
  "serde",
  "serde_json",

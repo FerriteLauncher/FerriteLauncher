@@ -32,6 +32,8 @@ pub enum Hint {
     OpenPage { url: String },
     /// There is no account to play with.
     AddAccount,
+    /// A server only starts once the user agreed to the Minecraft EULA.
+    AgreeToEula,
 }
 
 impl Hint {
@@ -81,6 +83,15 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
                 });
             }
             _ => {}
+        }
+    }
+    {
+        use crate::flows::server::ServerRunError;
+        match e.downcast_ref::<ServerRunError>() {
+            Some(ServerRunError::EulaNotAccepted) => return Some(Hint::AgreeToEula),
+            Some(ServerRunError::ModCheckFailed(_)) => return Some(Hint::FixMods),
+            Some(ServerRunError::Launcher(l)) => return hint_of_one(l),
+            None => {}
         }
     }
     if let Some(AuthError::Expired | AuthError::Declined) = e.downcast_ref::<AuthError>() {
