@@ -6,7 +6,7 @@
 
 use std::process::ExitStatus;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ferrite_download::CancelToken;
@@ -284,22 +284,17 @@ pub fn wait(
         if process.try_wait()?.is_some() {
             break;
         }
-        loop {
-            match commands.try_recv() {
-                Ok(line) => {
-                    let line = line.trim().to_owned();
-                    if line.is_empty() {
-                        continue;
-                    }
-                    if process.send_line(&line).is_ok() {
-                        on_event(ServerRunEvent::Command(line.clone()));
-                        if line == STOP_COMMAND && stopping.is_none() {
-                            stopping = Some(Instant::now());
-                            on_event(ServerRunEvent::Stopping);
-                        }
-                    }
+        while let Ok(line) = commands.try_recv() {
+            let line = line.trim().to_owned();
+            if line.is_empty() {
+                continue;
+            }
+            if process.send_line(&line).is_ok() {
+                on_event(ServerRunEvent::Command(line.clone()));
+                if line == STOP_COMMAND && stopping.is_none() {
+                    stopping = Some(Instant::now());
+                    on_event(ServerRunEvent::Stopping);
                 }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
         if control.stop.is_cancelled() && stopping.is_none() {
