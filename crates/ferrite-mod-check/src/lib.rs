@@ -34,8 +34,8 @@ use std::fmt;
 
 use ferrite_dep_override::{DependencyOverride, Overrides};
 use ferrite_mod_scan::{
-    IndexedJar, ModIndex, ModLoader, Ordering, Relation, RelationKind, ScanError, VersionRange,
-    builtin_ids,
+    IndexedJar, ModIndex, ModLoader, Ordering, Relation, RelationKind, ScanError, Side,
+    VersionRange, builtin_ids,
 };
 use ferrite_mod_version::{compare, fabric_minecraft_version};
 use serde::Serialize;
@@ -54,6 +54,14 @@ pub struct Environment {
     pub fml_version: Option<String>,
     /// Java major version.
     pub java: Option<u32>,
+    /// The kind of game: [`Side::Client`] or [`Side::Server`]. Relations
+    /// declared for the other side are not checked.
+    #[serde(serialize_with = "side_name")]
+    pub side: Side,
+}
+
+fn side_name<S: serde::Serializer>(side: &Side, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(side.name())
 }
 
 impl Environment {
@@ -64,6 +72,7 @@ impl Environment {
             loader_version: None,
             fml_version: None,
             java: None,
+            side: Side::Client,
         }
     }
 }
@@ -1017,7 +1026,7 @@ pub fn check_with(
         for r in &j.jar.relations {
             // A mod naming one of its own ids (or a bundled copy naming
             // the outer mod) is no relation to check.
-            if r.id == r.by || !seen.insert((&r.by, &r.id, r.kind)) {
+            if r.id == r.by || !r.side.includes(env.side) || !seen.insert((&r.by, &r.id, r.kind)) {
                 continue;
             }
             if !checker.loads(j, &r.by) {

@@ -3,12 +3,13 @@
 //! A loader reads one file from each mod jar to learn which mods it
 //! contains and which other mods they need:
 //!
-//! - Fabric: `fabric.mod.json` (`id`, `version`, `provides`, `depends`,
-//!   `recommends`, `suggests`, `breaks`, `conflicts`,
-//!   and `jars` for jars nested inside it).
+//! - Fabric: `fabric.mod.json` (`id`, `version`, `provides`,
+//!   `environment`, `depends`, `recommends`, `suggests`, `breaks`,
+//!   `conflicts`, and `jars` for jars nested inside it).
 //! - NeoForge: `META-INF/neoforge.mods.toml` (Minecraft 1.20.5 and later)
 //!   or `META-INF/mods.toml` (older, the Forge format), with nested jars
-//!   listed in `META-INF/jarjar/metadata.json`.
+//!   listed in `META-INF/jarjar/metadata.json`. A dependency's `side`
+//!   says whether it applies on the client, the server or both.
 //!
 //! This crate parses those files from bytes; reading them out of jars is
 //! `ferrite-mod-scan`'s job. It does no I/O.
@@ -72,6 +73,46 @@ pub fn is_valid_mod_id(id: &str) -> bool {
         })
 }
 
+/// Which kind of game something applies to: Minecraft's client, its
+/// dedicated server, or both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Side {
+    #[default]
+    Both,
+    Client,
+    Server,
+}
+
+impl Side {
+    /// Whether something on this side applies in a game of `game`'s kind
+    /// (`Side::Client` or `Side::Server`).
+    pub fn includes(self, game: Side) -> bool {
+        self == Side::Both || game == Side::Both || self == game
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Both => "both",
+            Side::Client => "client",
+            Side::Server => "server",
+        }
+    }
+
+    /// Fabric's `environment` value (`*`, `client`, `server`) or a
+    /// NeoForge `side` (`BOTH`, `CLIENT`, `SERVER`); unknown values mean
+    /// both.
+    pub fn parse(value: &str) -> Side {
+        let v = value.trim();
+        if v.eq_ignore_ascii_case("client") {
+            Side::Client
+        } else if v.eq_ignore_ascii_case("server") {
+            Side::Server
+        } else {
+            Side::Both
+        }
+    }
+}
+
 /// One mod declared by a jar.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ModEntry {
@@ -82,6 +123,9 @@ pub struct ModEntry {
     pub name: Option<String>,
     /// Other ids this mod also counts as (Fabric `provides`).
     pub provides: Vec<String>,
+    /// Where the loader loads it (Fabric `environment`). NeoForge mods
+    /// declare no side, so theirs is [`Side::Both`].
+    pub side: Side,
 }
 
 impl ModEntry {
@@ -156,6 +200,9 @@ pub struct Relation {
     pub by: String,
     /// Load order relative to the other mod.
     pub ordering: Ordering,
+    /// The kind of game the relation applies in (NeoForge `side`;
+    /// Fabric relations apply in both).
+    pub side: Side,
 }
 
 /// The language loader a `mods.toml` asks for (`modLoader` and
@@ -170,10 +217,11 @@ pub struct LanguageLoader {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct JarMetadata {
     pub mods: Vec<ModEntry>,
-    /// The required relations, the ones the install planner acts on.
+    /// The required relations on the client, the ones the install
+    /// planner acts on.
     pub requires: Vec<Requirement>,
-    /// Every relation the file declares that matters on the client,
-    /// required ones included.
+    /// Every relation the file declares, on either side, required ones
+    /// included; [`Relation::side`] says where each applies.
     pub relations: Vec<Relation>,
     /// The language loader (NeoForge and Forge only).
     pub language: Option<LanguageLoader>,
@@ -187,7 +235,7 @@ impl JarMetadata {
         self.requires = self
             .relations
             .iter()
-            .filter(|r| r.kind == RelationKind::Required)
+            .filter(|r| r.kind == RelationKind::Required && r.side.includes(Side::Client))
             .map(|r| Requirement {
                 id: r.id.clone(),
                 range: r.range.clone(),
@@ -228,6 +276,9 @@ struct FabricModJson {
     name: Option<String>,
     #[serde(default)]
     provides: Vec<String>,
+    /// `*`, `client` or `server`.
+    #[serde(default)]
+    environment: Option<String>,
     #[serde(default)]
     depends: BTreeMap<String, OneOrMany>,
     #[serde(default)]
@@ -282,6 +333,7 @@ pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
                 }),
                 by: id.clone(),
                 ordering: Ordering::None,
+                side: Side::Both,
             },
         ));
     }
@@ -294,6 +346,11 @@ pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
                 .into_iter()
                 .filter(|p| is_valid_mod_id(p))
                 .collect(),
+            side: raw
+                .environment
+                .as_deref()
+                .map(Side::parse)
+                .unwrap_or_default(),
             id,
         }],
         requires: Vec::new(),
@@ -350,16 +407,8 @@ struct TomlDependency {
 }
 
 impl TomlDependency {
-    /// The relation on the client, or `None` for a server-only entry or
-    /// an unknown type.
-    fn client_kind(&self) -> Option<RelationKind> {
-        if self
-            .side
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case("server"))
-        {
-            return None;
-        }
+    /// The kind of relation, or `None` for an unknown type.
+    fn kind(&self) -> Option<RelationKind> {
         match (&self.kind, self.mandatory) {
             (Some(kind), _) => match kind.to_ascii_lowercase().as_str() {
                 "required" => Some(RelationKind::Required),
@@ -411,6 +460,7 @@ pub fn parse_mods_toml(
             version,
             name: m.display_name,
             provides: Vec::new(),
+            side: Side::Both,
         });
     }
     if out.mods.is_empty() {
@@ -422,7 +472,7 @@ pub fn parse_mods_toml(
         }
         for d in deps {
             let id = d.mod_id.trim().to_owned();
-            let Some(kind) = d.client_kind() else {
+            let Some(kind) = d.kind() else {
                 continue;
             };
             if !is_valid_mod_id(&id) {
@@ -446,6 +496,7 @@ pub fn parse_mods_toml(
                     Some("AFTER") => Ordering::After,
                     _ => Ordering::None,
                 },
+                side: d.side.as_deref().map(Side::parse).unwrap_or_default(),
             });
         }
     }
@@ -662,8 +713,27 @@ modId="ignored"
                 ("neoforge", Ordering::None),
                 ("mezz_config", Ordering::After),
                 ("optional_thing", Ordering::Before),
+                ("server_only", Ordering::None),
             ]
         );
+        assert_eq!(m.relations[3].side, Side::Server);
+        assert_eq!(m.relations[0].side, Side::Both);
+        assert_eq!(m.mods[0].side, Side::Both);
+    }
+
+    #[test]
+    fn reads_the_fabric_environment() {
+        let m = parse_fabric(br#"{"id":"a","environment":"client"}"#).unwrap();
+        assert_eq!(m.mods[0].side, Side::Client);
+        let m = parse_fabric(br#"{"id":"a","environment":"*"}"#).unwrap();
+        assert_eq!(m.mods[0].side, Side::Both);
+        let m = parse_fabric(br#"{"id":"a","environment":"server"}"#).unwrap();
+        assert_eq!(m.mods[0].side, Side::Server);
+        let m = parse_fabric(br#"{"id":"a"}"#).unwrap();
+        assert_eq!(m.mods[0].side, Side::Both);
+        assert!(Side::Client.includes(Side::Client));
+        assert!(!Side::Client.includes(Side::Server));
+        assert!(Side::Both.includes(Side::Server));
     }
 
     #[test]
@@ -751,7 +821,16 @@ type="something-new"
             .iter()
             .map(|r| (r.id.as_str(), r.kind))
             .collect();
-        assert_eq!(kinds, [("b", Optional), ("c", Breaks), ("d", Conflicts)]);
+        assert_eq!(
+            kinds,
+            [
+                ("b", Optional),
+                ("c", Breaks),
+                ("d", Conflicts),
+                ("e", Breaks)
+            ]
+        );
+        assert_eq!(m.relations[3].side, Side::Server);
         assert!(m.requires.is_empty());
         let lang = m.language.unwrap();
         assert_eq!(lang.name, "javafml");

@@ -49,6 +49,7 @@ impl Launcher {
             loader_version: Some(loader.version),
             fml_version: loader.fml_version,
             java: Some(prepared.java.major),
+            side: ferrite_mod_scan::Side::Client,
         })
     }
 
@@ -101,6 +102,7 @@ impl Launcher {
             minecraft: Some(minecraft),
             loader_version,
             fml_version,
+            side: ferrite_mod_scan::Side::Client,
         };
         check_dir(
             &profile.game_dir_path(&self.layout),

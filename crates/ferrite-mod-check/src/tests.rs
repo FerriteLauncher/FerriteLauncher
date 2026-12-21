@@ -10,6 +10,7 @@ fn entry(id: &str, version: &str) -> ModEntry {
         version: Some(version.into()),
         name: None,
         provides: Vec::new(),
+        side: Default::default(),
     }
 }
 
@@ -24,6 +25,7 @@ fn rel(kind: RelationKind, by: &str, id: &str, range: VersionRange) -> Relation 
         range,
         by: by.into(),
         ordering: Default::default(),
+        side: Default::default(),
     }
 }
 
@@ -43,6 +45,7 @@ fn fabric_env() -> Environment {
         loader_version: Some("0.16.10".into()),
         fml_version: None,
         java: Some(21),
+        side: Side::Client,
     }
 }
 
@@ -362,6 +365,7 @@ fn neoforge_env(minecraft: &str) -> Environment {
         loader_version: Some("21.1.268".into()),
         fml_version: Some("4.0.42".into()),
         java: Some(21),
+        side: Side::Client,
     }
 }
 
@@ -625,4 +629,49 @@ fn neoforge_keeps_the_declared_load_order() {
             .iter()
             .all(|u| u.dropped[0].effect == Effect::Dropped)
     );
+}
+
+#[test]
+fn relations_of_the_other_side_are_not_checked() {
+    use RelationKind::*;
+    let maven = |r: &str| VersionRange::Maven(r.into());
+    let side = |mut r: Relation, s: Side| {
+        r.side = s;
+        r
+    };
+    let mut index = ModIndex::default();
+    index.insert(
+        "a.jar",
+        neo_jar(
+            vec![entry("a", "1")],
+            vec![
+                side(
+                    rel(Required, "a", "client_lib", maven("[1,)")),
+                    Side::Client,
+                ),
+                side(
+                    rel(Required, "a", "server_lib", maven("[1,)")),
+                    Side::Server,
+                ),
+            ],
+            NEOFORGE_MODS_TOML,
+        ),
+    );
+    let missing = |env: &Environment| -> Vec<String> {
+        check(&index, &[], env)
+            .problems
+            .iter()
+            .filter_map(|p| match &p.issue {
+                Issue::Missing { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let client = neoforge_env("1.21.1");
+    assert_eq!(missing(&client), ["client_lib"]);
+    let server = Environment {
+        side: Side::Server,
+        ..client
+    };
+    assert_eq!(missing(&server), ["server_lib"]);
 }

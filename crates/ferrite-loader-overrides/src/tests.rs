@@ -90,6 +90,7 @@ fn neoforge_keeps_the_load_order_and_fabric_drops_all() {
             range: VersionRange::Maven("[1.0,1.1)".into()),
             by: "create".into(),
             ordering: Ordering::After,
+            side: Default::default(),
         }],
         installed: BTreeSet::from(["flywheel".to_owned()]),
     };

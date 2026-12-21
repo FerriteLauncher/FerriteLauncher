@@ -121,6 +121,7 @@ mod tests {
             range: VersionRange::Any,
             by: by.into(),
             ordering,
+            side: Default::default(),
         }
     }
 
