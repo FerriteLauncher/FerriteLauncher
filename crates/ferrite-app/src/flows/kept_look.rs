@@ -331,8 +331,23 @@ pub fn put_back(launcher: &Launcher, session: &Session) -> Result<Option<PutBack
         sent.skin = true;
         // Remember where the picture is served now, so the next launch
         // sees that it is in place.
-        if let KeptSkin::Own { url, .. } = &mut look.skin {
+        if let KeptSkin::Own { url, png, model } = &mut look.skin {
             *url = profile.active_skin().map(|s| s.url.clone());
+            // The skin library learns where the picture is served now. It
+            // is only a list to choose from, so a failure is left out.
+            if let Some(served) = url.as_deref() {
+                let _ = crate::flows::skin_library::remember(
+                    launcher,
+                    &crate::flows::skin_library::Sighting {
+                        account_id: &session.uuid,
+                        account: &session.name,
+                        url: served,
+                        model: *model,
+                        png: None,
+                        uploaded: Some(png),
+                    },
+                );
+            }
         }
         keep(launcher, &session.uuid, &look)?;
     }
@@ -602,6 +617,10 @@ mod tests {
             panic!()
         };
         assert_eq!(url.as_deref(), Some("http://textures.test/texture/ccc"));
+        // The skin library knows the skin by its new address.
+        let skins = crate::flows::skin_library::list(&launcher).unwrap();
+        assert_eq!(skins.len(), 1);
+        assert!(skins[0].served_at("http://textures.test/texture/ccc"));
     }
 
     #[test]
