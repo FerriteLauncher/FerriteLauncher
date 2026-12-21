@@ -22,6 +22,8 @@
 //! - [`properties`]: reading and changing `server.properties` lines,
 //!   keeping every other line.
 //! - [`command`]: the command line that starts the server.
+//! - [`SERVER_GITIGNORE`]: what the server's own git history leaves out
+//!   (the history itself is run by `ferrite-launcher`).
 //!
 //! Downloads and running Java are left to the caller (`ferrite-launcher`);
 //! this crate plans them and works on the files.
@@ -47,6 +49,37 @@ pub const SERVER_JAR: &str = "server.jar";
 pub const NOGUI: &str = "nogui";
 /// Version of the record format written by this crate.
 pub const SCHEMA_VERSION: u32 = 1;
+/// File in the server directory that holds the profile's server setting,
+/// written before each commit of the server's history. Ferrite only
+/// writes it; it never reads it back.
+pub const SETTING_SNAPSHOT_FILE: &str = "ferrite-server-setting.json";
+
+/// `.gitignore` written into a server directory that has none when its
+/// history is turned on. It leaves out files that change on every start,
+/// and the server jar and libraries the install downloads again (what
+/// was installed is in [`RECORD_FILE`], which is kept). The world, the
+/// settings, the player lists and the mods are kept.
+pub const SERVER_GITIGNORE: &str = "\
+# Written by Ferrite when git history was turned on for this server.
+# Files that change on every start, and files the install downloads again.
+/logs/
+/crash-reports/
+/debug/
+/libraries/
+/versions/
+/server.jar
+/.fabric/
+/.mixin.out/
+/.cache/
+/usercache.json
+/usernamecache.json
+*.jar.log
+session.lock
+*.tmp
+*.ferrite-part
+.DS_Store
+Thumbs.db
+";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
