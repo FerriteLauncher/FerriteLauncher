@@ -10,6 +10,7 @@ mod overrides;
 mod packs;
 mod profile;
 mod progress;
+mod server;
 mod skins;
 mod templates;
 
@@ -141,6 +142,11 @@ enum Command {
     Template {
         #[command(subcommand)]
         action: Option<templates::TemplateAction>,
+    },
+    /// The dedicated server of a profile: install, EULA, start, mods.
+    Server {
+        #[command(subcommand)]
+        action: server::ServerAction,
     },
     /// Search Modrinth and CurseForge, and manage the mods of a profile.
     Mod {
@@ -312,6 +318,7 @@ fn cli_hint(hint: &Hint) -> Option<&'static str> {
         Hint::ChooseJava { .. } => " (install one, pass --java, or allow runtime downloads)",
         Hint::InstallFirst => "; install it with `ferrite profile install`",
         Hint::AddRemote { .. } => "; give one with --remote",
+        Hint::AgreeToEula => "; read it, then agree with `ferrite server eula --agree`",
         _ => return None,
     })
 }
@@ -412,6 +419,7 @@ fn run() -> Result<()> {
             action.unwrap_or(templates::TemplateAction::List { json: false }),
         ),
         Command::Mod { action } => mods::run(cfg, action),
+        Command::Server { action } => server::run(cfg, action),
         Command::Resourcepack { action } => {
             packs::run(cfg, ferrite_launcher::PackKind::ResourcePack, action)
         }

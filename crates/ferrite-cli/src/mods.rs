@@ -448,7 +448,7 @@ fn versions(launcher: &Launcher, common: &Common, spec: &str) -> Result<()> {
 
 /// Print the plan and, unless `dry_run`, carry it out. Returns how many
 /// mods were installed.
-fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Result<usize> {
+pub(crate) fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Result<usize> {
     for m in &plan.unchanged {
         println!("{} {} is already installed.", m.title, m.version_number);
     }

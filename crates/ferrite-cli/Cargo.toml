@@ -22,6 +22,7 @@ ferrite-java.workspace = true
 ferrite-paths.workspace = true
 ferrite-launch-args.workspace = true
 ferrite-process.workspace = true
+ferrite-server.workspace = true
 ferrite-loaders.workspace = true
 ferrite-loader-installer.workspace = true
 ferrite-processors.workspace = true
