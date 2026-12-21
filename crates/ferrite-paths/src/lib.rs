@@ -172,6 +172,22 @@ impl Layout {
         self.kept_looks_dir().join(format!("{id}.png"))
     }
 
+    /// Skins kept to choose from later: those added by the user and those
+    /// Minecraft services showed on an account. Shared by all accounts.
+    pub fn skin_library_dir(&self) -> PathBuf {
+        self.root.join("skin-library")
+    }
+
+    /// The list of skins in the library, with their names and arm models.
+    pub fn skin_library_file(&self) -> PathBuf {
+        self.skin_library_dir().join("library.json")
+    }
+
+    /// The picture of library skin `id`.
+    pub fn library_skin(&self, id: &str) -> PathBuf {
+        self.skin_library_dir().join(format!("{id}.png"))
+    }
+
     /// Directory holding one JSON file per launch profile.
     pub fn profiles_dir(&self) -> PathBuf {
         self.root.join("profiles")
