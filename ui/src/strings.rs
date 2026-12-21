@@ -927,6 +927,11 @@ pub fn missing_pictures(list: &[String]) -> String {
     format!("Could not fetch {}.", list.join("; "))
 }
 
+pub const EVERY_LAUNCH: &str = "Every launch";
+pub const KEEP_LOOK: &str = "Put this skin and cape back at every launch";
+pub const KEEP_LOOK_HELP: &str = "Before the game starts, Ferrite checks the skin and cape on Minecraft services and changes them back if another launcher, the Minecraft website or another device changed them. Only what differs is sent. Changes you save here become the ones kept.";
+pub const KEPT_LOOK_DIFFERS: &str = "Minecraft services show another skin or cape than the kept one now; Ferrite puts the kept one back at the next launch.";
+
 pub fn look_put_back(skin: bool, cape: bool) -> String {
     let what = match (skin, cape) {
         (true, true) => "skin and cape",

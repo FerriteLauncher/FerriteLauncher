@@ -13,6 +13,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::appearance::{
     self, AccountLook, CapeChange, Change, Look, OfflineLook, SkinChange,
 };
+use ferrite_app::flows::kept_look::{self, KeptLook};
 use ferrite_skin::{CapeTexture, DefaultSkin, Image, Scene, SkinModel, SkinTexture};
 use gpui::{
     AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
@@ -52,6 +53,8 @@ enum Loaded {
     Microsoft {
         look: Box<Look>,
         default_skin: Option<(DefaultSkin, Option<SkinTexture>)>,
+        /// The look put back before every launch, if that is on.
+        kept: Option<KeptLook>,
     },
     Offline(OfflineLook),
 }
@@ -97,6 +100,9 @@ pub struct AppearanceView {
     file_error: Option<String>,
     saving: bool,
     problem: Option<Problem>,
+    /// Turning "keep" on or off is under way.
+    keeping: bool,
+    keep_problem: Option<Problem>,
 }
 
 impl AppearanceView {
@@ -141,6 +147,8 @@ impl AppearanceView {
             file_error: None,
             saving: false,
             problem: None,
+            keeping: false,
+            keep_problem: None,
         };
         view.load(cx);
         view
@@ -158,20 +166,27 @@ impl AppearanceView {
                 }
                 AccountLook::Offline(_) => None,
             };
-            Ok::<_, appearance::AppearanceError>((look, default))
+            // A kept look that cannot be read shows as off, with why.
+            let kept = match &look {
+                AccountLook::Microsoft(_) => kept_look::kept(&launcher, &id),
+                AccountLook::Offline(_) => Ok(None),
+            };
+            Ok::<_, appearance::AppearanceError>((look, default, kept))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.loaded = match result {
-                    Ok(Ok((AccountLook::Microsoft(look), default_skin))) => {
+                    Ok(Ok((AccountLook::Microsoft(look), default_skin, kept))) => {
                         this.take_look(&look);
+                        this.keep_problem = kept.as_ref().err().map(|e| Problem::from_error(e));
                         Loaded::Microsoft {
                             look: Box::new(look),
                             default_skin,
+                            kept: kept.ok().flatten(),
                         }
                     }
-                    Ok(Ok((AccountLook::Offline(look), _))) => {
+                    Ok(Ok((AccountLook::Offline(look), _, _))) => {
                         this.model = look.skin.model;
                         Loaded::Offline(look)
                     }
@@ -349,6 +364,7 @@ impl AppearanceView {
                         if let Loaded::Microsoft { look: old, .. } = &mut this.loaded {
                             **old = look;
                         }
+                        this.reload_kept(cx);
                         this.skin_serial += 1;
                         this.path.update(cx, |p, cx| p.set_value("", window, cx));
                         window.push_notification(Notification::success(s::SKIN_SAVED), cx);
@@ -371,6 +387,74 @@ impl AppearanceView {
         .detach();
     }
 
+    /// Read the kept look again, after a save it followed.
+    fn reload_kept(&mut self, cx: &mut Context<Self>) {
+        let services = AppState::services(cx);
+        let id = self.account_id.clone();
+        let work = background::run(move || kept_look::kept(&services.launcher(), &id));
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                if let Loaded::Microsoft { kept, .. } = &mut this.loaded {
+                    match result {
+                        Ok(Ok(k)) => *kept = k,
+                        Ok(Err(e)) => this.keep_problem = Some(Problem::from_error(&e)),
+                        Err(e) => this.keep_problem = Some(Problem::new(e)),
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Turn putting the saved skin and cape back at every launch on or
+    /// off. On keeps what Minecraft services have now, not pending
+    /// choices.
+    fn set_keep(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(look) = self.look().cloned() else {
+            return;
+        };
+        if self.keeping {
+            return;
+        }
+        self.keeping = true;
+        self.keep_problem = None;
+        let services = AppState::services(cx);
+        let id = self.account_id.clone();
+        let work = background::run(move || {
+            let launcher = services.launcher();
+            if on {
+                let kept = KeptLook::from_look(&look, None)?;
+                kept_look::keep(&launcher, &id, &kept)?;
+                Ok(Some(kept))
+            } else {
+                kept_look::forget(&launcher, &id)?;
+                Ok(None)
+            }
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result: Result<Result<Option<KeptLook>, kept_look::KeepError>, _> = work.await;
+            this.update(cx, |this, cx| {
+                this.keeping = false;
+                match result {
+                    Ok(Ok(new)) => {
+                        if let Loaded::Microsoft { kept, .. } = &mut this.loaded {
+                            *kept = new;
+                        }
+                    }
+                    Ok(Err(e)) => this.keep_problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.keep_problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The skin, arms and cape the preview shows.
     fn shown(
         &self,
@@ -380,7 +464,9 @@ impl AppearanceView {
         Option<(&str, &CapeTexture)>,
     ) {
         match &self.loaded {
-            Loaded::Microsoft { look, default_skin } => {
+            Loaded::Microsoft {
+                look, default_skin, ..
+            } => {
                 let skin = if let Some(new) = &self.new_skin {
                     Some(&new.texture)
                 } else if self.reset_skin {
@@ -694,6 +780,43 @@ impl AppearanceView {
             })
     }
 
+    fn render_keep(
+        &self,
+        look: &Look,
+        kept: Option<&KeptLook>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let elsewhere = kept.is_some_and(|k| kept_look::differences(k, &look.profile).any());
+        v_flex()
+            .gap_2()
+            .child(div().text_sm().font_medium().child(s::EVERY_LAUNCH))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Switch::new("skin-keep")
+                            .checked(kept.is_some())
+                            .label(s::KEEP_LOOK)
+                            .disabled(self.keeping || self.saving)
+                            .on_click(cx.listener(|this, on: &bool, _, cx| this.set_keep(*on, cx))),
+                    )
+                    .when(self.keeping, |d| d.child(Spinner::new().small())),
+            )
+            .child(help(s::KEEP_LOOK_HELP, cx))
+            .when(elsewhere, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(s::KEPT_LOOK_DIFFERS),
+                )
+            })
+            .when_some(self.keep_problem.clone(), |d, p| {
+                d.child(problem_panel("appearance-keep", &p, None, cx))
+            })
+    }
+
     fn render_save(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let (change, parts) = self.change();
@@ -775,8 +898,9 @@ impl Render for AppearanceView {
                     d.child(help(s::OFFLINE_NO_TEXTURE, cx))
                 })
                 .into_any_element(),
-            Loaded::Microsoft { look, .. } => {
+            Loaded::Microsoft { look, kept, .. } => {
                 let look = look.clone();
+                let kept = kept.clone();
                 let replaced = AppState::get(cx).settings.mirrors.services_url.is_some()
                     || AppState::get(cx).env_mirrors.services_url.is_some();
                 v_flex()
@@ -796,6 +920,7 @@ impl Render for AppearanceView {
                         d.child(problem_panel("appearance-save", &p, None, cx))
                     })
                     .child(self.render_save(cx))
+                    .child(self.render_keep(&look, kept.as_ref(), cx))
                     .when(replaced, |d| d.child(help(s::SKIN_TEST_SERVICES, cx)))
                     .into_any_element()
             }
