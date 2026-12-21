@@ -372,7 +372,8 @@ keeps the same assumption for anything that writes:
 ```
 
 - **Sidebar:** profiles (recently played first, a loader badge each),
-  "New profile", "Import modpack", the account switcher, Settings.
+  "New profile", "Import modpack", "Templates", the account switcher,
+  Settings.
 - **Main area:** the selected profile. There is no separate home page;
   with no profiles, the main area shows an empty state with "New profile"
   and "Import modpack".
@@ -380,7 +381,8 @@ keeps the same assumption for anything that writes:
   panel (a sheet) with every job, its warnings and errors.
 
 Navigation is one `Route` held in a `Navigator` entity:
-`Profile { id, tab } | Settings | Accounts | Appearance(account id)`. No back stack; dialogs and
+`Profile { id, tab } | Settings | Accounts | Appearance(account id) |
+Templates | Template(id)`. No back stack; dialogs and
 sheets sit on top.
 
 ### 6.2 Profile tabs
@@ -397,9 +399,32 @@ sheets sit on top.
 
 ### 6.3 Dialogs
 
-- **New profile:** name, version (releases by default, a switch for
-  snapshots and old versions), loader and its version, game directory
-  (own / shared / folder). Version problems show inline before saving.
+- **New profile:** template (none by default), name, version (releases
+  by default, a switch for snapshots and old versions), loader and its
+  version, game directory (own / shared / folder). Version problems show
+  inline before saving. With a template the loader comes from it (newest
+  stable version, not changeable here) and, each time the version or the
+  folder changes, `flows::templates::plan` runs in the background: a
+  panel lists each mod and pack of the template with the version it gets
+  or why it is left out (no version for this Minecraft, download on
+  CurseForge's site only, could not be looked up), and the mods added
+  because others need them. Create saves the profile, opens it, names
+  what was left out in a notification and installs the plan as one job;
+  the packs the template has on are switched on.
+- **Templates** (a page, `Route::Templates`): the templates with their
+  summary (loader and counts) and description, New profile and Delete on
+  each, and "New template": a name and either a loader (empty template)
+  or a profile to start from, which shows what the template gets, the
+  dependencies left out and the files added by hand that cannot go in.
+  The same dialog opens as "Save as template" from a profile's header.
+- **A template** (a page, `Route::Template(id)`): name, description and
+  loader; the mods, resource packs and shader packs with their icons and
+  a button to take each out (packs with On, the shader pack with In use);
+  "Add …" opens the Add mods / packs search, which here only collects
+  the selected projects (no versions, no plan) for the Minecraft version
+  the template was made from; and the settings new profiles get (memory,
+  JVM arguments, sandbox, mods check, each "Default" when unset). Changes
+  stay a draft until Save; Discard drops them.
 - **Import modpack:** source (file picker or dropped file, or search
   Modrinth / CurseForge modpacks), then a preview of the plan (Minecraft
   and loader version, file count and size, optional files with switches),

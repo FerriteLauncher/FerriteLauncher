@@ -24,6 +24,7 @@ both front ends share one data directory and behave the same.
 | 1i | Changing what a profile runs: Minecraft and loader versions (checked before saving), the Java version, and the version's libraries (another version, a local jar, left out, added) | Done |
 | 1j | Modpacks: import a Modrinth `.mrpack` or a CurseForge modpack (from a file or by name) as a new profile | Done; Modrinth packs tried for real (Fabric and NeoForge games started), CurseForge only against a fake API |
 | 1k | Resource packs and shaders: search Modrinth and CurseForge, add (or copy a local `.zip`), switch on, update and remove per profile; Iris added for shaders | Done; Modrinth tried for real (pack and shader loaded in a started game), CurseForge only against a fake API |
+| 1p | Profile templates: a mod loader, mods, packs and settings saved apart from any Minecraft version; a new profile from a template gets the versions that fit its Minecraft version | Done; against a fake Modrinth only |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); not built or run on Windows or macOS |
 
 ## Crate layout
@@ -49,6 +50,7 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
+             ferrite-templates
              ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
              ferrite-mod-metadata  ferrite-dep-override  ferrite-library-override
              ferrite-modpack
@@ -86,6 +88,7 @@ all of them are tested without network access.
 | `ferrite-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
 | `ferrite-profile` | Launch profile model: settings, validation, ids, partial edits | No |
 | `ferrite-profiles` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
+| `ferrite-templates` | Profile templates: a loader, mods and packs named by project (not file), settings for new profiles; validation and a JSON file store | Disk |
 | `ferrite-sandbox` | Sandbox levels and the policy for a launch: which paths, devices and sockets the game may use, its environment and extra JVM arguments | No |
 | `ferrite-seccomp` | Build and install a seccomp BPF filter that refuses network sockets | Process (Linux) |
 | `ferrite-sandbox-linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
@@ -697,6 +700,44 @@ you downloaded before importing are picked up at once. Until every file
 is there, the game most likely does not start, and the mods check before
 the launch names what is missing.
 
+Profile templates (a starting point for new profiles):
+
+```sh
+target/release/ferrite template new "Fabric performance" --from "Modded 1.21"
+target/release/ferrite template new Empty --loader fabric --description "Just a start"
+target/release/ferrite template show "Fabric performance"
+target/release/ferrite template add "Fabric performance" sodium lithium
+target/release/ferrite template add "Fabric performance" --kind resource-pack faithful-32x --on
+target/release/ferrite template remove "Fabric performance" lithium
+target/release/ferrite template edit "Fabric performance" --memory 6144 --sandbox filesystem
+target/release/ferrite profile create "Old world" 1.20.1 --template "Fabric performance" --dry-run
+target/release/ferrite profile create "Old world" 1.20.1 --template "Fabric performance"
+target/release/ferrite template list                   # --json for scripts
+target/release/ferrite template delete "Fabric performance"
+```
+
+A template holds a mod loader (Fabric, NeoForge or none), mods, resource
+packs and shader packs, and the settings a new profile gets (memory, JVM
+and game arguments, sandbox level, mods check). It holds no Minecraft
+version and no files: each mod and pack is named by its project on
+Modrinth or CurseForge. `--from` takes them from a profile: its loader,
+the mods added on purpose (a mod only installed because another needs it
+is left out and named), the recorded resource and shader packs with
+which of them are on, and its settings. Jars and packs added by hand
+cannot be named by a project and are left out with a note.
+
+`profile create --template` picks, for the Minecraft version given, the
+newest version of each mod and pack that fits (in the channel the
+template allows) and plans the mods together with the mods they require,
+as `mod add` does. A mod or pack without a fitting version, or one whose
+author only allows downloads on CurseForge's site, is left out and
+named, so the profile can still be made; `--dry-run` shows the list
+first. The loader is the newest stable one for that version, and the
+versions are checked before anything is saved (`--force` makes the
+profile anyway). The packs the template has on are switched on in the new
+profile. Templates live in `<root>/templates/<id>.json`; deleting one
+leaves the profiles made from it as they are.
+
 Git history (keeps a profile's whole game directory in git):
 
 ```sh
@@ -867,6 +908,7 @@ bash tests/e2e/modlist.sh     # end-to-end mod list export and import against th
 bash tests/e2e/skins.sh       # end-to-end skin and cape commands against fake Minecraft services
 bash tests/e2e/kept_skin.sh   # a kept skin and cape put back before launches of the fake game
 bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft services
+bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -937,6 +979,16 @@ for Minecraft 1.20.1 gets the 1.21.1 version with its dependency, a
 list's overrides are not copied, a CurseForge list asks for the key, and
 a mod whose author forbids other launchers is named for download by
 hand.
+
+`tests/e2e/templates.sh` uses the same fake server, which also serves a
+small version list and Fabric's loader list, so new profiles pass the
+version check. It saves a profile with mods, a resource pack, a shader
+pack and a jar added by hand as a template (the dependency and the jar
+left out), edits it, refuses a Minecraft version Fabric does not
+support, makes a 1.20.1 profile (the older Fast Mod and its dependency;
+the rest named as left out), a 1.21.1 profile (everything, packs
+switched on) and a 1.21.4 profile (only the resource pack), and deletes
+the template.
 
 `tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
 of the Minecraft services profile calls with one player, a skin and two
@@ -1038,6 +1090,11 @@ export FERRITE_CURSEFORGE_URL=http://127.0.0.1:8766/cf
 export FERRITE_CURSEFORGE_API_KEY=test-key
 cargo run --manifest-path ui/Cargo.toml
 ```
+
+For templates, also point `FERRITE_MANIFEST_URL` at
+`http://127.0.0.1:8766/mojang/version_manifest_v2.json` and
+`FERRITE_FABRIC_META_URL` at `http://127.0.0.1:8766/fabric-meta`, so the
+New profile dialog can check versions without the fake mirror.
 
 For the skin and cape page, also run `python3 -I
 tests/e2e/fake_services.py 8769 [default-skin.png]` with
@@ -1959,6 +2016,36 @@ Not tried:
   the skin in use only. Either way the library holds what Ferrite saw.
 - **Skins used before Ferrite** cannot be listed; there is no call that
   returns them.
+
+### Stage 1p: profile templates
+
+What was verified:
+
+- Unit tests of `ferrite-templates` (the file format with unknown fields
+  kept, validation, finding and the store) and of
+  `ferrite_app::flows::templates` (a template from a profile with mods,
+  dependencies, packs that are on, a jar added by hand, settings).
+- `tests/e2e/templates.sh` against the fake API (see Testing), and on the
+  desktop: the Templates page, a template's page (search to add, take
+  out, packs on and off, settings), Save as template from a profile, and
+  New profile with a template for 1.20.1 and 1.21.1 in a headless sway
+  session.
+
+Functional limits:
+
+- **Not tried against the real Modrinth or CurseForge.** Templates use
+  the same lookups as `mod add` and `mod import`, which were.
+- **Projects, not versions.** A template keeps no version of a mod; each
+  new profile gets the newest that fits. To keep exact versions, export a
+  mod list instead.
+- **Only what the sources know.** Jars and packs added by hand, configs
+  and other files are not part of a template.
+- **Searches in the template's page** are for the Minecraft version the
+  template was made from (the newest release for an empty one), so a mod
+  without a version for it is not found there; `ferrite template add`
+  takes any project.
+- **No shader mod is added on its own.** When a template has shader
+  packs but no Iris or Oculus, the plan says so.
 
 ### Stage 2: gpui UI
 
