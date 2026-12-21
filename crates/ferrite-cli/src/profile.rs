@@ -81,7 +81,8 @@ pub enum ProfileAction {
     Delete {
         profile: String,
         /// Also delete the profile's own game directory (saves, mods,
-        /// options). Shared and custom directories are never deleted.
+        /// options) and its server (world included). Shared and custom
+        /// game directories are never deleted.
         #[arg(long)]
         delete_game_dir: bool,
     },
@@ -451,6 +452,14 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             match deleted.repo {
                 Some(repo) => println!("Deleted its git history {}", repo.display()),
                 None if repo.exists() => println!("Its git history was kept: {}", repo.display()),
+                None => {}
+            }
+            let server = launcher.layout().server_dir(&deleted.profile.id);
+            match deleted.server {
+                Some(dir) => println!("Deleted its server {}", dir.display()),
+                None if server.exists() => {
+                    println!("Its server was kept: {}", server.display())
+                }
                 None => {}
             }
         }

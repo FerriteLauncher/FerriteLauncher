@@ -51,6 +51,8 @@ pub struct SharedMod {
     /// Where it comes from; `None` for a jar added by hand.
     pub source: Option<ModSource>,
     pub project_id: Option<String>,
+    /// The project's readable id at its source.
+    pub slug: Option<String>,
     pub icon_url: Option<String>,
     /// Added by the user (rather than as another mod's dependency).
     pub explicit: bool,
@@ -86,6 +88,7 @@ pub fn shared_mods(
             title: m.title.clone(),
             source: Some(m.source),
             project_id: Some(m.project_id.clone()),
+            slug: m.slug.clone(),
             icon_url: m.icon_url.clone(),
             explicit: m.explicit,
             runs_on_server: runs,
@@ -103,6 +106,7 @@ pub fn shared_mods(
             title: file.clone(),
             source: None,
             project_id: None,
+            slug: None,
             icon_url: None,
             explicit: true,
             runs_on_server: runs,

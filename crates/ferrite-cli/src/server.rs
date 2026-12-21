@@ -462,8 +462,8 @@ fn start(launcher: &Launcher, p: &Profile, force: bool) -> Result<()> {
     }
 }
 
-/// The profile mods that `key` names: key, title, file name or project
-/// id, ignoring case.
+/// The profile mods that `key` names: key, title, file name, project id
+/// or slug, ignoring case.
 fn find<'a>(shared: &'a [SharedMod], key: &str) -> Result<&'a SharedMod> {
     let k = key.to_lowercase();
     let matches: Vec<&SharedMod> = shared
@@ -475,6 +475,7 @@ fn find<'a>(shared: &'a [SharedMod], key: &str) -> Result<&'a SharedMod> {
                 || m.project_id
                     .as_deref()
                     .is_some_and(|p| p.to_lowercase() == k)
+                || m.slug.as_deref().is_some_and(|p| p.to_lowercase() == k)
         })
         .collect();
     match matches.as_slice() {
