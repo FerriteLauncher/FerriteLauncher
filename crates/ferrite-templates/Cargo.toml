@@ -1,0 +1,18 @@
+[package]
+name = "ferrite-templates"
+description = "Profile templates: a mod loader, mods, packs and settings to start new profiles from, and their on-disk store."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-mod.workspace = true
+ferrite-paths.workspace = true
+ferrite-profile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
