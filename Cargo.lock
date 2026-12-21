@@ -1358,6 +1358,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-server"
+version = "0.1.0"
+dependencies = [
+ "ferrite-download",
+ "ferrite-libraries",
+ "ferrite-maven",
+ "ferrite-meta",
+ "ferrite-mod",
+ "ferrite-mod-scan",
+ "ferrite-paths",
+ "ferrite-process",
+ "ferrite-profile",
+ "ferrite-rules",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "ferrite-skin"
 version = "0.1.0"
 dependencies = [

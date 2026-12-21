@@ -1,0 +1,26 @@
+[package]
+name = "ferrite-server"
+description = "Dedicated servers of profiles: server files for vanilla, Fabric and NeoForge, the profile mods a server shares, the EULA, server.properties and the command that starts it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-download.workspace = true
+ferrite-libraries.workspace = true
+ferrite-maven.workspace = true
+ferrite-meta.workspace = true
+ferrite-mod.workspace = true
+ferrite-mod-scan.workspace = true
+ferrite-paths.workspace = true
+ferrite-process.workspace = true
+ferrite-profile.workspace = true
+ferrite-rules.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
