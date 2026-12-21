@@ -950,6 +950,7 @@ dependencies = [
  "ferrite-profiles",
  "ferrite-rules",
  "ferrite-sandbox",
+ "ferrite-server",
  "ferrite-templates",
  "serde_json",
  "tempfile",

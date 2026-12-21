@@ -91,6 +91,7 @@ mod mod_list;
 mod modpack;
 mod overrides;
 mod packs;
+mod server;
 mod versions;
 pub use ferrite_modpack_import::{FillReport, ImportEvent, ImportPlan, PackRecord};
 pub use ferrite_pack::{InstalledPack, PackKind, PackManifest};
@@ -117,6 +118,7 @@ pub use modpack::{
     PackFormat, PackInfo, PackLoader, PackSide, PackSource,
 };
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
+pub use server::{ServerEvent, ServerState, ServerStep};
 pub use versions::VersionCheck;
 
 pub const LAUNCHER_NAME: &str = "ferrite";
@@ -399,6 +401,12 @@ pub enum LauncherError {
         title: String,
         page_url: Option<String>,
     },
+    #[error(transparent)]
+    Server(#[from] ferrite_server::ServerError),
+    #[error("profile {0:?} has no server")]
+    NoServer(String),
+    #[error("downloading the server files failed")]
+    ServerDownload(#[source] ferrite_download::DownloadError),
     #[error("cancelled")]
     Cancelled,
 }
@@ -604,8 +612,26 @@ impl Launcher {
         cancel: &CancelToken,
         on_event: &(dyn Fn(LaunchEvent) + Sync),
     ) -> Result<JavaInstall, LauncherError> {
-        let required = installed.java_major();
-        match &self.config.java {
+        self.resolve_java_with(
+            &self.config.java,
+            installed.java_major(),
+            installed.java_component(),
+            cancel,
+            on_event,
+        )
+    }
+
+    /// The Java for a version that asks for Java `required` (in the Mojang
+    /// runtime `component`), as `choice` says.
+    fn resolve_java_with(
+        &self,
+        choice: &JavaChoice,
+        required: u32,
+        component: &str,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> Result<JavaInstall, LauncherError> {
+        match choice {
             JavaChoice::Path(path) => {
                 let java = probe_java(path)?;
                 if java.major != required {
@@ -617,10 +643,13 @@ impl Launcher {
                 }
                 Ok(java)
             }
-            JavaChoice::Auto => {
-                let component = installed.java_component().to_owned();
-                self.find_java(required, Some(component), false, cancel, on_event)
-            }
+            JavaChoice::Auto => self.find_java(
+                required,
+                Some(component.to_owned()),
+                false,
+                cancel,
+                on_event,
+            ),
             JavaChoice::Version(major) => {
                 let major = *major;
                 if major != required {
@@ -629,7 +658,7 @@ impl Launcher {
                 // The version's own runtime component holds the right
                 // Java when the versions agree; otherwise the index is
                 // asked which component holds `major`.
-                let component = (major == required).then(|| installed.java_component().to_owned());
+                let component = (major == required).then(|| component.to_owned());
                 self.find_java(major, component, true, cancel, on_event)
             }
         }
