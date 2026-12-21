@@ -122,6 +122,8 @@ MR_VERSIONS = [
     mr_version("v2", "P1", "2.0", "2024-02-01T00:00:00Z", "fastmod-2.0.jar",
                deps=[{"project_id": "P2", "version_id": None, "dependency_type": "required"}]),
     mr_version("l1", "P2", "1.0", "2024-01-01T00:00:00Z", "fablib-1.0.jar"),
+    # For the older Minecraft, so Fast Mod 0.9 can be installed there.
+    mr_version("l0", "P2", "0.9", "2023-06-01T00:00:00Z", "fablib-0.9.jar", games=("1.20.1",)),
     mr_version("b1", "P3", "1.0", "2024-01-01T00:00:00Z", "badhash-1.0.jar", sha1="0" * 40),
     mr_version("e1", "P4", "1.0", "2024-01-01T00:00:00Z", "../evil.jar"),
     # Declares only Fabric API on the service; its jar also needs Cloth
@@ -302,6 +304,19 @@ CF_MODS[600] = dict(cf_mod(600, "cf-rp", "CF Resource Pack"), classId=12)
 CF_FILES[600] = [cf_file(6001, 600, "cf-rp-1.0.zip", body=pack_zip("pack.mcmeta"), games=("1.21.1",))]
 
 
+# Just enough of Mojang's version list and Fabric's metadata for the
+# version check of a new profile (FERRITE_MANIFEST_URL and
+# FERRITE_FABRIC_META_URL pointing here). 1.21.5 has no Fabric.
+MOJANG_GAMES = ["1.21.5", "1.21.4", "1.21.1", "1.20.1"]
+FABRIC_GAMES = ["1.21.4", "1.21.1", "1.20.1"]
+MOJANG_MANIFEST = {
+    "latest": {"release": MOJANG_GAMES[0], "snapshot": MOJANG_GAMES[0]},
+    "versions": [{"id": g, "type": "release", "url": f"http://127.0.0.1:{PORT}/mojang/{g}.json",
+                  "time": "2024-01-01T00:00:00+00:00", "releaseTime": "2024-01-01T00:00:00+00:00"}
+                 for g in MOJANG_GAMES],
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         sys.stderr.write("%s\n" % (args[0] % args[1:]))
@@ -323,6 +338,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, FILES[parts[1]], "application/java-archive")
         if parts[:1] == ["icons"] and len(parts) == 2 and parts[1] in ICONS:
             return self.send(200, ICONS[parts[1]], "image/png")
+        if parts == ["mojang", "version_manifest_v2.json"]:
+            return self.send(200, MOJANG_MANIFEST)
+        if parts[:4] == ["fabric-meta", "v2", "versions", "loader"] and len(parts) == 5:
+            if parts[4] not in FABRIC_GAMES:
+                return self.send(404, b"", "text/plain")
+            return self.send(200, [{"loader": {"version": "0.16.14", "stable": True}}])
         if parts[:2] == ["modrinth", "v2"]:
             if not self.headers.get("User-Agent", "").startswith("ferrite/"):
                 return self.send(400, {"error": "bad_request", "description": "set a User-Agent"})
