@@ -452,6 +452,18 @@ sheets sit on top.
   warning. An offline account shows the default skin the game gives its
   name and why it cannot change.
 
+  Under the skin, the **skin library** (`flows::skin_library`): skins
+  added from files ("Add skin files…", or "Add to library" for a file
+  just chosen) and the own skins Ferrite saw on the user's accounts, as
+  tiles with a small front view drawn on a worker thread, the skin's name
+  (or whose skin it was) and a note: In use, Kept (the look put back at
+  every launch), how long ago it was seen, or Added. Choosing a tile makes
+  that skin the pending skin with its arm model, like a file, so "Save
+  changes" sends it and a kept look follows; the chosen skin can be
+  renamed (Enter) or removed from the library, which changes no account.
+  Minecraft services keep no history, so the help text says that earlier
+  skins show once Ferrite has seen them.
+
   Why a turnable 3D preview drawn in software: gpui 0.3 has no 3D or
   custom shader API, and its paths fill only flat polygons, so a model of
   about 70 textured faces would mean thousands of paths per frame. The

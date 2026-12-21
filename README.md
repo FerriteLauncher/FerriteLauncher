@@ -154,6 +154,11 @@ target/release/ferrite skin preview my-skin.png --model slim --yaw 180 -o back.p
 target/release/ferrite skin preview -o me.png           # the account's skin and cape
 target/release/ferrite skin keep                        # put this skin and cape back at every launch
 target/release/ferrite skin keep --off
+target/release/ferrite skin library                     # skins to choose from later
+target/release/ferrite skin library add a.png b.png     # named after the files; --name, --model
+target/release/ferrite skin library rename a "Red Knight"
+target/release/ferrite skin library remove "Red Knight"
+target/release/ferrite skin use "Red Knight"            # upload a library skin with its arms
 ```
 
 `skin preview` draws the player with the outer layer (and a cape) from
@@ -177,6 +182,23 @@ owns) is a warning, and the game starts anyway. It is kept per account,
 not per profile, because Minecraft services hold one skin per account
 for every game; removing the account forgets it. The desktop app has the
 same switch on the skin and cape page.
+
+The skin library keeps skins to choose from later, shared by all
+accounts, in `skin-library/` under the data directory (`library.json`
+and one PNG per skin). Skins come in two ways: added from files (`skin
+library add`, or the desktop page), and by themselves when Ferrite reads
+an account's skin (`skin show`, `skin set`, the desktop page, a kept look
+put back): the own skin in use and any other own skin the profile still
+lists. Minecraft services keep no history of earlier skins and the
+documented profile lists only the skin in use, so the skins listed are
+the ones Ferrite has seen since; skins used before Ferrite are not
+there. A skin is listed once however often it is added or seen: its id is
+a hash of its pixels as the game draws them, and a skin uploaded from the
+library stays one entry even when Minecraft services store the file
+changed. `skin use` uploads a library skin like `skin set` does, so with
+a kept look the chosen skin becomes the kept one. The game's default
+skins stay out (`skin reset` reaches them), and removing a skin from the
+library changes no account.
 
 `login` prints a URL and a code. You open the URL in a browser, enter the
 code and sign in there; the launcher never sees your password.
@@ -844,6 +866,7 @@ bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands aga
 bash tests/e2e/modlist.sh     # end-to-end mod list export and import against the same fake APIs
 bash tests/e2e/skins.sh       # end-to-end skin and cape commands against fake Minecraft services
 bash tests/e2e/kept_skin.sh   # a kept skin and cape put back before launches of the fake game
+bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft services
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -936,6 +959,17 @@ starts, then only the cape. It checks that changes saved with Ferrite
 become the kept look, that a refused sign-in is a warning and the game
 still starts, that offline launches and `skin keep --off` send nothing,
 and that removing the account forgets the kept look.
+
+`tests/e2e/skin_library.sh` uses the same fake services and keyring, with
+the fake listing earlier uploads as inactive skins
+(`FAKE_SERVICES_LIST_EARLIER=1`). It checks that the library starts
+empty and the default skin stays out, that two skins uploaded elsewhere
+come in when Ferrite reads the account (the one in use and the earlier
+one) without fetching known pictures again, adds, renames and re-adds
+files (one entry per picture, the name kept), refuses a broken file,
+uses a library skin (uploaded with its arms, still one entry, seen on the
+account), checks that with a kept look the chosen skin becomes the kept
+picture, and removes one.
 
 `tests/e2e/packs.sh` uses the same fake server, which also serves
 resource packs, a shader with an Iris version and a newer Canvas-only
@@ -1868,8 +1902,7 @@ Functional limits:
   server plugin, which Ferrite does not set up.
 - **Only owned capes** can be shown; Minecraft services decide which
   those are.
-- **No skin library.** Earlier skins are not kept; a new one is uploaded
-  from a file each time (or the current one again with other arms).
+- **No skin library** at this stage; Stage 1o added one.
 - **Rate limits.** Minecraft services allow only a few skin changes in a
   short time; a refused change says so and changes nothing.
 - **The default skin's picture** comes from an installed client jar of
@@ -1900,6 +1933,32 @@ Not tried:
 - **How soon the game sees a skin put back.** It is sent before the game
   starts, but servers and the game read skins through Mojang's session
   servers, which may answer with the old one for a while.
+
+### Stage 1o: the skin library
+
+What was verified:
+
+- Unit tests of `ferrite_app::flows::skin_library`: the id of a skin
+  (the same pixels as drawn, invisible pixels of any colour alike), the
+  guess of slim arms from a picture, adding, renaming, re-adding (the name
+  kept), finding by name or id start (two skins of one name refused) and
+  removing; skins seen on accounts (known by address without a picture,
+  a second account first in the list), and an upload deciding the entry
+  of what is served. Tests of `flows::appearance` that the own skin in
+  use and an earlier own skin listed come into the library and default
+  skins stay out, that a known earlier picture is not fetched again, and
+  that a library skin uploaded stays one entry; of `flows::kept_look`
+  that a kept skin put back is known by its new address.
+- `tests/e2e/skin_library.sh` (see Testing), and the library on the
+  desktop page against the fake services in a headless sway session.
+
+Not tried:
+
+- **The real Minecraft services.** Whether their profile ever lists
+  earlier skins as inactive is not known; the documented example lists
+  the skin in use only. Either way the library holds what Ferrite saw.
+- **Skins used before Ferrite** cannot be listed; there is no call that
+  returns them.
 
 ### Stage 2: gpui UI
 
