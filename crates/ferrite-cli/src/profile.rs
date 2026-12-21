@@ -47,6 +47,14 @@ pub enum ProfileAction {
         /// support it).
         #[arg(long)]
         force: bool,
+        /// Start from this template: its loader, settings, and the
+        /// versions of its mods and packs that fit VERSION (see
+        /// `ferrite template`). Only --game-dir of the settings applies.
+        #[arg(long)]
+        template: Option<String>,
+        /// With --template: only show what the profile would get.
+        #[arg(long, requires = "template")]
+        dry_run: bool,
     },
     /// Change settings of a profile.
     Edit {
@@ -368,7 +376,28 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             settings,
             select,
             force,
+            template,
+            dry_run,
         } => {
+            if let Some(template) = template {
+                let others = ProfileEdit {
+                    game_dir: None,
+                    ..settings.edit()
+                };
+                if !others.is_empty() {
+                    bail!(
+                        "with --template only --game-dir applies; change other settings afterwards with `ferrite profile edit`"
+                    );
+                }
+                let game_dir = settings.game_dir.clone().unwrap_or(GameDir::Instance);
+                let made = crate::templates::create_profile(
+                    &launcher, &template, &name, &version, game_dir, force, dry_run,
+                )?;
+                if let (Some(p), true) = (made, select) {
+                    store.select(&p.id)?;
+                }
+                return Ok(());
+            }
             warn_unknown_account(&launcher, settings.account.as_deref());
             let edit = settings.edit();
             let p = saved(flows::profile::create(

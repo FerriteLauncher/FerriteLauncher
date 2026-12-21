@@ -11,6 +11,7 @@ mod packs;
 mod profile;
 mod progress;
 mod skins;
+mod templates;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -133,6 +134,13 @@ enum Command {
     Profile {
         #[command(subcommand)]
         action: Option<profile::ProfileAction>,
+    },
+    /// Profile templates: a mod loader, mods, packs and settings to start
+    /// new profiles from (`ferrite profile create --template`).
+    #[command(alias = "templates")]
+    Template {
+        #[command(subcommand)]
+        action: Option<templates::TemplateAction>,
     },
     /// Search Modrinth and CurseForge, and manage the mods of a profile.
     Mod {
@@ -398,6 +406,10 @@ fn run() -> Result<()> {
         Command::Profile { action } => profile::run(
             cfg,
             action.unwrap_or(profile::ProfileAction::List { json: false }),
+        ),
+        Command::Template { action } => templates::run(
+            cfg,
+            action.unwrap_or(templates::TemplateAction::List { json: false }),
         ),
         Command::Mod { action } => mods::run(cfg, action),
         Command::Resourcepack { action } => {
