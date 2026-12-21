@@ -18,6 +18,7 @@ use ferrite_skin::{
 
 use crate::flows::kept_look::{self, KeepError};
 use crate::flows::session::{self, SessionError};
+use crate::flows::skin_library::{self, Sighting};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppearanceError {
@@ -72,6 +73,11 @@ pub struct Look {
     pub capes: Vec<(Cape, Option<CapeTexture>)>,
     /// Pictures that could not be fetched, as messages.
     pub missing: Vec<String>,
+    /// The id of the skin in use in the skin library, when it is an own
+    /// skin (see [`skin_library`]).
+    pub library_id: Option<String>,
+    /// Why the skins shown could not be put in the skin library.
+    pub library_problem: Option<String>,
 }
 
 impl Look {
@@ -107,7 +113,9 @@ pub fn load(launcher: &Launcher, id_or_name: &str) -> Result<AccountLook, Appear
             let profile = api
                 .profile(&token)
                 .map_err(|e| sign_in_error(e, &account))?;
-            Ok(AccountLook::Microsoft(look(&api, profile)))
+            let mut look = look(&api, profile);
+            record(launcher, &account, &api, &mut look, None);
+            Ok(AccountLook::Microsoft(look))
         }
     }
 }
@@ -198,11 +206,12 @@ pub fn apply(
             .profile(&token)
             .map_err(|e| sign_in_error(e, &account))?,
     };
-    let look = look(&api, profile);
+    let mut look = look(&api, profile);
     let uploaded = match &change.skin {
         Some(SkinChange::Upload { png, .. }) => Some(png.as_slice()),
         _ => None,
     };
+    record(launcher, &account, &api, &mut look, uploaded);
     kept_look::follow(launcher, &account.id(), &look, uploaded)
         .map_err(AppearanceError::KeepAfterChange)?;
     Ok(look)
@@ -285,7 +294,66 @@ fn look(api: &ProfileApi, profile: Profile) -> Look {
         skin_png,
         capes,
         missing,
+        library_id: None,
+        library_problem: None,
         profile,
+    }
+}
+
+/// Put the account's own skins that Minecraft services list into the
+/// skin library: the one in use, with `uploaded` when it was just sent,
+/// and any other they still list. Minecraft services keep no history, so
+/// this is how earlier skins get into the library. A failure leaves the
+/// look as it is, with why in [`Look::library_problem`].
+fn record(
+    launcher: &Launcher,
+    account: &Account,
+    api: &ProfileApi,
+    look: &mut Look,
+    uploaded: Option<&[u8]>,
+) {
+    let active = look.profile.active_skin().map(|s| s.id.clone());
+    let skins: Vec<_> = look
+        .profile
+        .skins
+        .iter()
+        // The game's own skins have a name and are always there.
+        .filter(|s| s.alias.is_none())
+        .cloned()
+        .collect();
+    for skin in skins {
+        let in_use = active.as_deref() == Some(skin.id.as_str());
+        let result = (|| {
+            let fetched;
+            let png = if in_use {
+                look.skin_png.as_deref()
+            } else if skin_library::knows(launcher, &skin.url)? {
+                None
+            } else {
+                // A skin listed but not in use: fetch it once. One that
+                // cannot be fetched is left out.
+                fetched = api.texture(&skin.url).ok();
+                fetched.as_deref()
+            };
+            skin_library::remember(
+                launcher,
+                &Sighting {
+                    account_id: &account.id(),
+                    account: &look.profile.name,
+                    url: &skin.url,
+                    model: skin.model(),
+                    png,
+                    uploaded: if in_use { uploaded } else { None },
+                },
+            )
+        })();
+        match result {
+            Ok(Some(entry)) if in_use => look.library_id = Some(entry.id),
+            Ok(_) => {}
+            Err(e) => {
+                look.library_problem.get_or_insert_with(|| e.to_string());
+            }
+        }
     }
 }
 
@@ -509,6 +577,84 @@ mod tests {
             }
         );
         assert_eq!(kept.cape.unwrap().id, "c1");
+    }
+
+    #[test]
+    fn own_skins_shown_go_into_the_library() {
+        let (_d, t, launcher) = setup();
+        // In use: an own skin. Also listed: an earlier own skin and a
+        // default one, which stays out.
+        let body = r#"{"id":"069a79f444e94726a5befca90e38aaf5","name":"Alex",
+            "skins":[{"id":"s1","state":"ACTIVE","url":"http://tex.test/aaa","variant":"SLIM"},
+                     {"id":"s2","state":"INACTIVE","url":"http://tex.test/bbb","variant":"CLASSIC"},
+                     {"id":"s3","state":"INACTIVE","url":"http://tex.test/ccc","alias":"STEVE"}],
+            "capes":[]}"#;
+        t.route(
+            &format!("{BASE}/minecraft/profile"),
+            200,
+            body.as_bytes().to_vec(),
+        );
+        t.route("http://tex.test/aaa", 200, png(64, 64, [1, 1, 1, 255]));
+        t.route("http://tex.test/bbb", 200, png(64, 64, [2, 2, 2, 255]));
+        t.route("http://tex.test/ccc", 200, png(64, 64, [3, 3, 3, 255]));
+        let AccountLook::Microsoft(look) = load(&launcher, "Alex").unwrap() else {
+            panic!()
+        };
+        assert!(look.library_problem.is_none(), "{:?}", look.library_problem);
+        let skins = skin_library::list(&launcher).unwrap();
+        assert_eq!(skins.len(), 2);
+        let in_use = skins
+            .iter()
+            .find(|s| Some(&s.id) == look.library_id.as_ref())
+            .unwrap();
+        assert_eq!(in_use.model, SkinModel::Slim);
+        assert_eq!(in_use.seen[0].account, "Alex");
+        assert!(skins.iter().any(|s| s.served_at("http://tex.test/bbb")));
+
+        // Read again, the earlier skin is known by its address and not
+        // fetched again.
+        let fetches = |t: &MemoryTransport| {
+            t.requests()
+                .iter()
+                .filter(|r| r.url == "http://tex.test/bbb")
+                .count()
+        };
+        let before = fetches(&t);
+        load(&launcher, "Alex").unwrap();
+        assert_eq!(fetches(&t), before);
+        assert_eq!(skin_library::list(&launcher).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_skin_chosen_from_the_library_stays_one_entry() {
+        let (_d, t, launcher) = setup();
+        let mine =
+            skin_library::add(&launcher, &png(64, 64, [4, 4, 4, 255]), Some("Mine"), None).unwrap();
+        // Minecraft services serve the upload as a slightly other file.
+        let own = String::from_utf8(profile("ACTIVE", "ACTIVE"))
+            .unwrap()
+            .replace(r#","alias":"ALEX""#, "");
+        t.route(&format!("{BASE}/minecraft/profile/skins"), 200, own);
+        t.route("http://tex.test/skin", 200, png(64, 64, [4, 4, 5, 255]));
+        t.route("http://tex.test/cape", 200, png(64, 32, [4, 5, 6, 255]));
+        let (picture, _) = skin_library::picture(&launcher, &mine.id).unwrap();
+        let look = apply(
+            &launcher,
+            "Alex",
+            &Change {
+                skin: Some(SkinChange::Upload {
+                    png: picture,
+                    model: SkinModel::Slim,
+                }),
+                cape: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(look.library_id.as_deref(), Some(mine.id.as_str()));
+        let skins = skin_library::list(&launcher).unwrap();
+        assert_eq!(skins.len(), 1);
+        assert_eq!(skins[0].name.as_deref(), Some("Mine"));
+        assert_eq!(skins[0].seen[0].account, "Alex");
     }
 
     #[test]
