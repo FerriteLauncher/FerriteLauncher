@@ -15,6 +15,7 @@ pub mod play;
 pub mod problem;
 pub mod profile;
 pub mod profile_actions;
+pub mod server_tab;
 pub mod settings;
 pub mod shell;
 pub mod template_edit;

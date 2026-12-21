@@ -30,6 +30,7 @@ ferrite-mod-scan = { path = "../crates/ferrite-mod-scan" }
 ferrite-net = { path = "../crates/ferrite-net" }
 ferrite-skin = { path = "../crates/ferrite-skin" }
 ferrite-process = { path = "../crates/ferrite-process" }
+ferrite-server = { path = "../crates/ferrite-server" }
 serde_json = "1"
 # Pinned: gpui is pre-1.0 and its releases can break the API, so upgrades
 # are deliberate commits. gpui-component 1.0.0 pins gpui =0.3.0.

@@ -2398,6 +2398,7 @@ dependencies = [
  "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
+ "ferrite-server",
  "ferrite-skin",
  "gpui",
  "gpui-component",

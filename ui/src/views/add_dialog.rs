@@ -41,12 +41,15 @@ const PAGE: u32 = 20;
 pub enum Adding {
     Mods,
     Packs(PackKind),
+    /// Mods for the profile's server alone.
+    ServerMods,
 }
 
 impl Adding {
     fn title(self) -> &'static str {
         match self {
             Adding::Mods => s::ADD_MODS,
+            Adding::ServerMods => s::ADD_SERVER_MODS_TITLE,
             Adding::Packs(PackKind::ResourcePack) => s::ADD_RESOURCE_PACKS,
             Adding::Packs(PackKind::Shader) => s::ADD_SHADER_PACKS,
         }
@@ -54,7 +57,7 @@ impl Adding {
 
     fn placeholder(self) -> &'static str {
         match self {
-            Adding::Mods => s::SEARCH_MODS_PLACEHOLDER,
+            Adding::Mods | Adding::ServerMods => s::SEARCH_MODS_PLACEHOLDER,
             Adding::Packs(PackKind::ResourcePack) => s::SEARCH_RESOURCE_PACKS_PLACEHOLDER,
             Adding::Packs(PackKind::Shader) => s::SEARCH_SHADERS_PLACEHOLDER,
         }
@@ -224,8 +227,12 @@ impl AddView {
         let work = background::run(move || -> Result<Found, LauncherError> {
             let launcher = services.launcher_for(&profile);
             match what {
-                Adding::Mods => {
-                    let mods = launcher.mods(&profile)?;
+                Adding::Mods | Adding::ServerMods => {
+                    let mods = if what == Adding::ServerMods {
+                        launcher.server_mods(&profile)?
+                    } else {
+                        launcher.mods(&profile)?
+                    };
                     let page = mods.search(source, &text, PAGE, offset)?;
                     let installed = mods
                         .manifest()?
@@ -342,6 +349,7 @@ impl AddView {
             let launcher = services.launcher_for(&profile);
             match what {
                 Adding::Mods => Ok(launcher.mods(&profile)?.versions(source, &id)?.1),
+                Adding::ServerMods => Ok(launcher.server_mods(&profile)?.versions(source, &id)?.1),
                 Adding::Packs(kind) => Ok(launcher
                     .packs(&profile)?
                     .versions(kind, source, &id, any)?
@@ -424,7 +432,7 @@ impl AddView {
         let work = background::run(move || -> Result<Plan, LauncherError> {
             let launcher = services.launcher_for(&profile);
             match what {
-                Adding::Mods => {
+                Adding::Mods | Adding::ServerMods => {
                     let requests: Vec<InstallRequest> = picked
                         .into_iter()
                         .map(|(source, project, version)| InstallRequest {
@@ -435,9 +443,12 @@ impl AddView {
                             dependencies,
                         })
                         .collect();
-                    Ok(Plan::Mods(
-                        launcher.mods(&profile)?.plan_install_many(&requests)?,
-                    ))
+                    let mods = if what == Adding::ServerMods {
+                        launcher.server_mods(&profile)?
+                    } else {
+                        launcher.mods(&profile)?
+                    };
+                    Ok(Plan::Mods(mods.plan_install_many(&requests)?))
                 }
                 Adding::Packs(kind) => {
                     let requests: Vec<PackAddRequest> = picked
@@ -481,13 +492,16 @@ impl AddView {
             return;
         };
         match (plan, self.what) {
+            (Plan::Mods(plan), Adding::ServerMods) => {
+                super::server_tab::start_server_apply(&self.profile, plan, cx);
+            }
             (Plan::Mods(plan), _) => {
                 start_apply(&self.profile, plan, cx);
             }
             (Plan::Packs(plan), Adding::Packs(kind)) => {
                 start_pack_apply(&self.profile, kind, plan, self.switch_on, cx);
             }
-            (Plan::Packs(_), Adding::Mods) => {}
+            (Plan::Packs(_), Adding::Mods | Adding::ServerMods) => {}
         }
         window.close_dialog(cx);
     }
@@ -762,7 +776,7 @@ impl AddView {
             .gap_3()
             .child(div().text_sm().font_medium().child(s::selection_heading(
                 self.selected.len(),
-                self.what == Adding::Mods,
+                matches!(self.what, Adding::Mods | Adding::ServerMods),
             )))
             .child(
                 div()
@@ -789,7 +803,7 @@ impl AddView {
                     })),
             )
             .map(|d| match self.what {
-                Adding::Mods => d.child(
+                Adding::Mods | Adding::ServerMods => d.child(
                     Checkbox::new("with-deps")
                         .label(s::WITH_DEPENDENCIES)
                         .checked(self.dependencies)
@@ -841,14 +855,15 @@ impl AddView {
 
     fn render_plan(&self, plan: &Plan, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let busy = AppState::get(cx)
-            .jobs
-            .read(cx)
-            .profile_busy(&self.profile.id, cx);
+        let key = match self.what {
+            Adding::ServerMods => super::server_tab::server_key(&self.profile.id),
+            _ => self.profile.id.clone(),
+        };
+        let busy = AppState::get(cx).jobs.read(cx).profile_busy(&key, cx);
         v_flex()
             .gap_3()
             .child(div().text_sm().font_medium().child(match self.what {
-                Adding::Mods => s::PLAN_INTRO,
+                Adding::Mods | Adding::ServerMods => s::PLAN_INTRO,
                 Adding::Packs(_) => s::PACK_PLAN_INTRO,
             }))
             .child(

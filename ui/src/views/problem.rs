@@ -68,6 +68,19 @@ pub fn problem_panel(
         Some(Hint::AddRemote { remote }) => advice = Some(s::hint_remote(remote)),
         Some(Hint::ChooseLoader) => advice = Some(s::HINT_LOADER.to_owned()),
         Some(Hint::FixMods) => advice = Some(s::HINT_FIX_MODS.to_owned()),
+        Some(Hint::AgreeToEula) => {
+            if let Some(p) = profile.cloned() {
+                actions = actions.child(
+                    Button::new(SharedString::from(format!("{id}-eula")))
+                        .small()
+                        .primary()
+                        .label(s::HINT_EULA)
+                        .on_click(move |_, window, cx| {
+                            super::server_tab::open_eula(&p, None, window, cx)
+                        }),
+                );
+            }
+        }
         None => {}
     }
     actions = actions.child(

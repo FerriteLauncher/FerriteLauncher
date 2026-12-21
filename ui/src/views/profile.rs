@@ -23,6 +23,7 @@ use super::packs_tab::PacksTab;
 use super::play::{report_lines, start_install, start_play, stop_or_cancel};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
+use super::server_tab::ServerTab;
 use super::shell::profile_subtitle;
 use super::versions_tab::VersionsTab;
 use crate::models::jobs::{Job, JobKind, JobState};
@@ -38,10 +39,11 @@ pub enum ProfileTab {
     Versions,
     Advanced,
     History,
+    Server,
 }
 
 impl ProfileTab {
-    pub const ALL: [ProfileTab; 7] = [
+    pub const ALL: [ProfileTab; 8] = [
         ProfileTab::Play,
         ProfileTab::Mods,
         ProfileTab::ResourcePacks,
@@ -49,6 +51,7 @@ impl ProfileTab {
         ProfileTab::Versions,
         ProfileTab::Advanced,
         ProfileTab::History,
+        ProfileTab::Server,
     ];
 
     pub fn label(self) -> &'static str {
@@ -60,6 +63,7 @@ impl ProfileTab {
             ProfileTab::Versions => s::TAB_VERSIONS,
             ProfileTab::Advanced => s::TAB_ADVANCED,
             ProfileTab::History => s::TAB_HISTORY,
+            ProfileTab::Server => s::TAB_SERVER,
         }
     }
 }
@@ -73,6 +77,7 @@ pub struct ProfileView {
     shaders: Option<Entity<PacksTab>>,
     advanced: Option<Entity<AdvancedTab>>,
     history: Option<Entity<HistoryTab>>,
+    server: Option<Entity<ServerTab>>,
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output.
     console_len: usize,
@@ -93,6 +98,7 @@ impl ProfileView {
             shaders: None,
             advanced: None,
             history: None,
+            server: None,
             console: UniformListScrollHandle::new(),
             console_len: 0,
         }
@@ -544,6 +550,18 @@ impl Render for ProfileView {
                     .child(tab)
                     .into_any_element()
             }
+            ProfileTab::Server => {
+                let tab = self
+                    .server
+                    .get_or_insert_with(|| cx.new(|cx| ServerTab::new(&profile, window, cx)))
+                    .clone();
+                div()
+                    .id("server-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
         };
 
         let tabs = TabBar::new("profile-tabs")
@@ -573,6 +591,11 @@ impl Render for ProfileView {
                     }
                     ProfileTab::History => {
                         if let Some(t) = &this.history {
+                            t.update(cx, |t, cx| t.reload(cx));
+                        }
+                    }
+                    ProfileTab::Server => {
+                        if let Some(t) = &this.server {
                             t.update(cx, |t, cx| t.reload(cx));
                         }
                     }

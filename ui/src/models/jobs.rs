@@ -24,6 +24,8 @@ pub enum JobKind {
     Packs,
     /// Importing a modpack as a new profile.
     Import,
+    /// Installing and running a profile's server.
+    Server,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +65,8 @@ pub struct Job {
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
+    /// Server jobs: commands for the running server and its stop.
+    pub server: Option<ferrite_app::flows::server::ServerControl>,
     _drain: Option<Task<()>>,
 }
 
@@ -162,6 +166,7 @@ impl JobsModel {
                     detail: None,
                     game_running: false,
                     mod_check: None,
+                    server: None,
                     _drain: None,
                 });
                 self.jobs.push(job.clone());
@@ -184,6 +189,7 @@ impl JobsModel {
             detail: None,
             game_running: false,
             mod_check: None,
+            server: None,
             _drain: None,
         });
         let drain = cx.spawn({

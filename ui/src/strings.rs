@@ -1140,6 +1140,136 @@ pub fn template_installed(mods: usize, packs: usize) -> String {
     format!("{mods} mod(s) and {packs} pack(s) installed.")
 }
 
+// Server tab
+pub const TAB_SERVER: &str = "Server";
+pub const HINT_EULA: &str = "Agree to the EULA";
+pub const SERVER_NONE_TITLE: &str = "No server yet";
+pub const SERVER_NONE_TEXT: &str = "A server of this profile runs its Minecraft version and mod loader in a folder of its own, with the profile's mods that work on a server. You can leave mods out of it and add mods for the server alone.";
+pub const CREATE_SERVER: &str = "Create server";
+pub const START_SERVER: &str = "Start server";
+pub const STOP_SERVER: &str = "Stop server";
+pub const KILL_SERVER: &str = "End now";
+pub const INSTALL_SERVER: &str = "Install";
+pub const REINSTALL_SERVER: &str = "Install again";
+pub const DELETE_SERVER: &str = "Delete server";
+pub const OPEN_SERVER_FOLDER: &str = "Open server folder";
+pub const SERVER_NOT_INSTALLED: &str = "Not installed yet; the first start installs it.";
+pub const SERVER_EULA_AGREED: &str = "You agreed to the Minecraft EULA.";
+pub const SERVER_EULA_NOT_AGREED: &str = "The server starts once you agree to the Minecraft EULA.";
+pub const SERVER_CONSOLE_EMPTY: &str = "The server's console shows here once it runs.";
+pub const SERVER_COMMAND_PLACEHOLDER: &str = "Type a command, e.g. list or say hello";
+pub const SEND: &str = "Send";
+pub const SERVER_SETTINGS: &str = "Settings";
+pub const SERVER_MEMORY: &str = "Memory (MiB)";
+pub const SERVER_PORT: &str = "Port";
+pub const SERVER_MOTD: &str = "Message";
+pub const SERVER_MAX_PLAYERS: &str = "Most players";
+pub const SERVER_MEMORY_PLACEHOLDER: &str = "Java's default";
+pub const SERVER_SETTINGS_HELP: &str = "Port, message and most players are kept in the server's server.properties; they apply at the next start.";
+pub const SAVE_SERVER_SETTINGS: &str = "Save";
+pub const SERVER_SAVED: &str = "Server settings saved";
+pub const SHARED_MODS: &str = "Mods from the profile";
+pub const SHARED_MODS_HELP: &str = "The server gets the profile's mods that work on a server. Switch one off to leave it out, or on to give the server a mod made for the client.";
+pub const SERVER_OWN_MODS: &str = "Mods of the server alone";
+pub const SERVER_OWN_MODS_HELP: &str = "These are only on the server, not in the profile.";
+pub const SERVER_OWN_MODS_EMPTY: &str = "None yet.";
+pub const ADD_SERVER_MODS: &str = "Add mods";
+pub const ADD_SERVER_MODS_TITLE: &str = "Add mods to the server";
+pub const NO_LOADER_SERVER_MODS: &str = "A server without a mod loader has no mods.";
+pub const WORKS_ON_SERVERS_SOURCE: &str = "Works on servers (says its source)";
+pub const CLIENT_ONLY_SOURCE: &str = "Client only (says its source)";
+pub const WORKS_ON_SERVERS_JAR: &str = "Works on servers (says its jar)";
+pub const CLIENT_ONLY_JAR: &str = "Client only (says its jar)";
+pub const SERVER_UNKNOWN: &str = "Nobody says whether it works on servers";
+pub const DEPENDENCY_BADGE: &str = "dependency";
+pub const EULA_TITLE: &str = "Minecraft EULA";
+pub const EULA_TEXT: &str = "A Minecraft server only starts once its owner agrees to the Minecraft End User License Agreement. Read it, and agree only if you accept it. Ferrite records your agreement in the server's eula.txt.";
+pub const READ_EULA: &str = "Read the EULA";
+pub const AGREE_EULA: &str = "I have read the EULA and agree";
+pub const DELETE_SERVER_TITLE: &str = "Delete the server?";
+pub const DELETE_SERVER_CONFIRM: &str = "Delete server and world";
+pub const LOOK_UP_FAILED: &str =
+    "Modrinth could not be asked which mods work on servers; the list goes by the mods' jars.";
+
+pub fn job_server(profile: &str) -> String {
+    format!("Server of {profile}")
+}
+
+pub fn server_installed(label: &str) -> String {
+    format!("Installed: Minecraft {label}")
+}
+
+pub fn server_outdated(label: &str) -> String {
+    format!("Installed: Minecraft {label}. The profile changed; the next start installs it again.")
+}
+
+pub fn server_folder(path: &str) -> String {
+    format!("Folder: {path}")
+}
+
+pub fn server_running(label: &str) -> String {
+    format!("Running Minecraft {label}")
+}
+
+pub fn server_started(label: &str, pid: u32) -> String {
+    format!("Started the server (Minecraft {label}, process {pid})")
+}
+
+pub fn server_exited(code: Option<i32>) -> String {
+    match code {
+        Some(0) => "The server stopped.".to_owned(),
+        Some(c) => format!("The server exited with code {c}."),
+        None => "The server was ended.".to_owned(),
+    }
+}
+
+pub const SERVER_STOPPING: &str = "Stopping the server (saving the world)…";
+pub const SERVER_KILLED: &str = "The server did not stop in time and was ended.";
+
+pub fn server_mods_synced(copied: usize, removed: usize) -> String {
+    format!("Mods: {copied} copied from the profile, {removed} taken out")
+}
+
+pub fn server_sync_conflict(file: &str) -> String {
+    format!(
+        "The server already has another file named {file}; the profile's copy was not put there."
+    )
+}
+
+pub fn server_sync_missing(file: &str) -> String {
+    format!("{file} is missing from the profile's mods folder.")
+}
+
+pub fn shared_count(on: usize, all: usize) -> String {
+    format!("{on} of {all} on the server")
+}
+
+pub fn needs_left_out(titles: &str) -> String {
+    format!("Needs {titles}, which the server leaves out")
+}
+
+pub fn delete_server_text(path: &str) -> String {
+    format!(
+        "This deletes the server's folder, with its world, settings and mods: {path}. The profile and its game folder stay."
+    )
+}
+
+pub fn bad_server_memory(text: &str) -> String {
+    format!("Memory: {text:?} is not a number of MiB.")
+}
+
+pub fn bad_server_port(text: &str) -> String {
+    format!("Port: {text:?} is not a port (1 to 65535).")
+}
+
+pub fn bad_max_players(text: &str) -> String {
+    format!("Most players: {text:?} is not a number.")
+}
+
+pub fn server_mods_check_stopped(summary: &str) -> String {
+    format!("The server's mods check found {summary}; it was not started.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
