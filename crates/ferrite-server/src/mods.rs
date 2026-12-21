@@ -22,7 +22,7 @@ use std::io;
 use std::path::Path;
 
 use ferrite_mod::{ModManifest, ModSource};
-use ferrite_mod_scan::{FABRIC_MOD_JSON, Side};
+use ferrite_mod_scan::{FABRIC_MOD_JSON, RelationKind, Side};
 use ferrite_profile::{ModLoader, ServerSetting, shared_mod_key};
 use serde::Serialize;
 
@@ -75,11 +75,13 @@ pub fn shared_mods(
     setting: &ServerSetting,
 ) -> Vec<SharedMod> {
     let mut out = Vec::new();
+    let mut jars = Vec::new();
     for m in &manifest.mods {
         let key = shared_mod_key(Some((m.source.key(), &m.project_id)), &m.file_name);
+        let jar = ferrite_mod_scan::read_jar(&client_mods_dir.join(&m.file_name), loader).ok();
         let (runs, basis) = match m.server {
             Some(s) => (Some(s.runs_on_server()), Basis::Source),
-            None => jar_verdict(&client_mods_dir.join(&m.file_name), loader),
+            None => jar_verdict(jar.as_ref()),
         };
         out.push(SharedMod {
             included: setting.includes(&key, runs),
@@ -95,10 +97,12 @@ pub fn shared_mods(
             basis,
             needs_left_out: Vec::new(),
         });
+        jars.push(jar);
     }
     for file in untracked {
         let key = shared_mod_key(None, file);
-        let (runs, basis) = jar_verdict(&client_mods_dir.join(file), loader);
+        let jar = ferrite_mod_scan::read_jar(&client_mods_dir.join(file), loader).ok();
+        let (runs, basis) = jar_verdict(jar.as_ref());
         out.push(SharedMod {
             included: setting.includes(&key, runs),
             key,
@@ -113,25 +117,46 @@ pub fn shared_mods(
             basis,
             needs_left_out: Vec::new(),
         });
+        jars.push(jar);
     }
-    // Recorded requirements of shared mods that the server goes without.
-    for (i, m) in manifest.mods.iter().enumerate() {
+    // What each shared mod requires on a server (its jar says, or its
+    // source) that only a left-out mod provides. The record's other
+    // links are not used: a jar's requirement may be met by a copy that
+    // another mod bundles.
+    let builtin = ferrite_mod_scan::builtin_ids(loader);
+    let provides = |jar: &Option<ferrite_mod_scan::ScannedJar>, id: &str| {
+        jar.as_ref().is_some_and(|j| j.ids().any(|i| i == id))
+    };
+    for i in 0..out.len() {
         if !out[i].included {
             continue;
         }
         let mut needs: Vec<String> = Vec::new();
-        let wanted = m
-            .requires
-            .iter()
-            .map(|p| (m.source, p.as_str()))
-            .chain(m.needs.iter().map(|r| (r.source, r.project_id.as_str())));
-        for (source, project) in wanted {
-            if let Some(dep) = out
-                .iter()
-                .find(|d| d.source == Some(source) && d.project_id.as_deref() == Some(project))
+        let relations = jars[i].iter().flat_map(|j| j.relations.iter());
+        for r in
+            relations.filter(|r| r.kind == RelationKind::Required && r.side.includes(Side::Server))
+        {
+            if builtin.contains(&r.id.as_str())
+                || provides(&jars[i], &r.id)
+                || (0..out.len()).any(|k| out[k].included && provides(&jars[k], &r.id))
             {
-                if !dep.included && !needs.contains(&dep.title) {
-                    needs.push(dep.title.clone());
+                continue;
+            }
+            if let Some(k) = (0..out.len()).find(|k| provides(&jars[*k], &r.id)) {
+                if !needs.contains(&out[k].title) {
+                    needs.push(out[k].title.clone());
+                }
+            }
+        }
+        // What the source says it requires.
+        if let Some(m) = manifest.mods.get(i) {
+            for p in &m.requires {
+                if let Some(dep) = out.iter().find(|d| {
+                    d.source == Some(m.source) && d.project_id.as_deref() == Some(p.as_str())
+                }) {
+                    if !dep.included && !needs.contains(&dep.title) {
+                        needs.push(dep.title.clone());
+                    }
                 }
             }
         }
@@ -142,8 +167,8 @@ pub fn shared_mods(
 
 /// What a mod's jar says about servers: Fabric jars declare an
 /// environment (none means both); NeoForge jars declare nothing.
-fn jar_verdict(path: &Path, loader: ModLoader) -> (Option<bool>, Basis) {
-    let Ok(jar) = ferrite_mod_scan::read_jar(path, loader) else {
+fn jar_verdict(jar: Option<&ferrite_mod_scan::ScannedJar>) -> (Option<bool>, Basis) {
+    let Some(jar) = jar else {
         return (None, Basis::Unknown);
     };
     if jar.metadata_file != Some(FABRIC_MOD_JSON) || jar.mods.is_empty() {

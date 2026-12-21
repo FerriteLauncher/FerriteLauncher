@@ -203,7 +203,13 @@ fn properties_keep_other_lines() {
 fn profile_mods(dir: &Path) -> (ModManifest, Vec<String>) {
     fs::create_dir_all(dir).unwrap();
     fabric_jar(&dir.join("sodium.jar"), "sodium", Some("client"));
-    fabric_jar(&dir.join("lithium.jar"), "lithium", Some("*"));
+    jar(
+        &dir.join("lithium.jar"),
+        &[(
+            "fabric.mod.json",
+            r#"{"schemaVersion":1,"id":"lithium","version":"1","environment":"*","depends":{"fabric-api":"*","fabricloader":">=0.15"}}"#,
+        )],
+    );
     fabric_jar(&dir.join("zoomify.jar"), "zoomify", Some("client"));
     fabric_jar(&dir.join("api.jar"), "fabric-api", None);
     fabric_jar(&dir.join("hand.jar"), "hand", None);
@@ -214,8 +220,7 @@ fn profile_mods(dir: &Path) -> (ModManifest, Vec<String>) {
             "modLoader=\"javafml\"\nloaderVersion=\"[4,)\"\n[[mods]]\nmodId=\"neo\"\nversion=\"1\"\n",
         )],
     );
-    let mut lithium = recorded("L", "lithium.jar", None);
-    lithium.requires = vec!["API".into()];
+    let lithium = recorded("L", "lithium.jar", None);
     let mut api = recorded("API", "api.jar", Some(ServerSupport::Required));
     api.explicit = false;
     let manifest = ModManifest {
