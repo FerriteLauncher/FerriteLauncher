@@ -1,9 +1,12 @@
 //! `ferrite profile git ...`: git history of a profile's game directory,
 //! committed before each launch and after the game exits.
+//! `ferrite server git ...`: the same for the profile's server, in a
+//! repository of its own, committed before the server starts and after
+//! it stops.
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
-use ferrite_launcher::{GitSetting, Launcher, Profile, Repo, redact_url};
+use ferrite_launcher::{GitSetting, HistoryKind, Launcher, Profile, Repo, redact_url};
 
 #[derive(Subcommand)]
 pub enum GitAction {
@@ -69,7 +72,39 @@ pub struct PushFlags {
     no_push: bool,
 }
 
+/// Words that differ between the two histories.
+struct Words {
+    /// `git history` or `the server's git history`.
+    history: &'static str,
+    /// The command that turns it on.
+    enable: &'static str,
+    /// The label of the directory in `status`.
+    dir_label: &'static str,
+}
+
+fn words(kind: HistoryKind) -> Words {
+    match kind {
+        HistoryKind::Game => Words {
+            history: "git history",
+            enable: "ferrite profile git enable",
+            dir_label: "Game dir",
+        },
+        HistoryKind::Server => Words {
+            history: "the server's git history",
+            enable: "ferrite server git enable",
+            dir_label: "Server dir",
+        },
+    }
+}
+
+/// `ferrite profile git ...`
 pub fn run(launcher: &Launcher, action: GitAction) -> Result<()> {
+    run_of(launcher, HistoryKind::Game, action)
+}
+
+/// `ferrite profile git ...` or `ferrite server git ...`
+pub fn run_of(launcher: &Launcher, kind: HistoryKind, action: GitAction) -> Result<()> {
+    let w = words(kind);
     let store = launcher.profiles();
     let find = |key: Option<&str>| -> Result<Profile> {
         store.resolve(key).with_context(|| {
@@ -88,7 +123,14 @@ pub fn run(launcher: &Launcher, action: GitAction) -> Result<()> {
             push,
         } => {
             let p = find(profile.as_deref())?;
-            let mut setting = p.git.clone().unwrap_or_default();
+            if kind == HistoryKind::Server && p.server.is_none() {
+                bail!(
+                    "{:?} has no server; give it one with `ferrite server create --profile {}`",
+                    p.name,
+                    p.id
+                );
+            }
+            let mut setting = kind.setting(&p).cloned().unwrap_or_default();
             if let Some(name) = remote_name {
                 setting.remote = name;
             }
@@ -97,10 +139,11 @@ pub fn run(launcher: &Launcher, action: GitAction) -> Result<()> {
             } else if push.no_push {
                 setting.push = false;
             }
-            let start = launcher.enable_history(&p.id, setting, remote.as_deref())?;
-            let repo = launcher.profile_repo(&start.profile);
+            let start = launcher.enable_history_of(&p.id, kind, setting, remote.as_deref())?;
+            let repo = launcher.history_repo(&start.profile, kind);
             println!(
-                "Git history is on for {:?}: {}",
+                "{} is on for {:?}: {}",
+                capitalize(w.history),
                 start.profile.name,
                 repo.work_tree().display()
             );
@@ -115,41 +158,47 @@ pub fn run(launcher: &Launcher, action: GitAction) -> Result<()> {
                     repo.work_tree().join(".gitignore").display()
                 );
             }
-            print_push_setting(&repo, start.profile.git.as_ref())?;
+            print_push_setting(&repo, kind.setting(&start.profile))?;
         }
         GitAction::Disable { profile } => {
             let p = find(profile.as_deref())?;
-            let p = launcher.disable_history(&p.id)?;
+            let p = launcher.disable_history_of(&p.id, kind)?;
             println!(
-                "Git history is off for {:?}; the repository was kept at {}",
+                "{} is off for {:?}; the repository was kept at {}",
+                capitalize(w.history),
                 p.name,
-                launcher.profile_repo(&p).git_dir().display()
+                launcher.history_repo(&p, kind).git_dir().display()
             );
         }
         GitAction::Status { profile } => {
             let p = find(profile.as_deref())?;
-            status(launcher, &p)?;
+            status(launcher, &p, kind)?;
         }
         GitAction::Commit { profile, message } => {
             let p = find(profile.as_deref())?;
-            let message = message.unwrap_or_else(|| format!("Commit of {} by hand", p.name));
-            match launcher.commit_history(&p, &message)? {
+            let message = message.unwrap_or_else(|| match kind {
+                HistoryKind::Game => format!("Commit of {} by hand", p.name),
+                HistoryKind::Server => format!("Commit of the server of {} by hand", p.name),
+            });
+            match launcher.commit_history_of(&p, kind, &message)? {
                 Some(c) => println!("Committed {} {:?}", c.short_hash(), c.subject),
                 None => println!("Nothing changed since the last commit"),
             }
         }
         GitAction::Push { profile } => {
             let p = find(profile.as_deref())?;
-            let remote = launcher.push_history(&p)?;
+            let remote = launcher.push_history_of(&p, kind)?;
             println!("Pushed to {remote}");
         }
         GitAction::Run { profile, args } => {
             let p = find(profile.as_deref())?;
-            let repo = launcher.profile_repo(&p);
+            let repo = launcher.history_repo(&p, kind);
             if !repo.exists() {
                 bail!(
-                    "{:?} has no git history yet; turn it on with `ferrite profile git enable`",
-                    p.name
+                    "{:?} has no {} yet; turn it on with `{}`",
+                    p.name,
+                    w.history,
+                    w.enable
                 );
             }
             let status = repo
@@ -186,15 +235,26 @@ fn print_push_setting(repo: &Repo, setting: Option<&GitSetting>) -> Result<()> {
     Ok(())
 }
 
-fn status(launcher: &Launcher, p: &Profile) -> Result<()> {
-    let st = ferrite_app::flows::history::status(launcher, p)?;
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+fn status(launcher: &Launcher, p: &Profile, kind: HistoryKind) -> Result<()> {
+    let w = words(kind);
+    let st = ferrite_app::flows::history::status_of(launcher, p, kind)?;
     let state = match &st.setting {
         Some(g) if g.push => format!("on, pushes to {}", g.remote),
         Some(_) => "on".to_owned(),
         None => "off".to_owned(),
     };
     println!("{:<12} {state}", "History");
-    println!("{:<12} {}", "Game dir", st.game_dir.display());
+    if kind == HistoryKind::Server && p.server.is_none() {
+        println!("{:<12} none", "Server");
+    }
+    println!("{:<12} {}", w.dir_label, st.dir.display());
     let Some(repository) = &st.repository else {
         println!("{:<12} none yet", "Repository");
         return Ok(());
@@ -218,7 +278,7 @@ fn status(launcher: &Launcher, p: &Profile) -> Result<()> {
         ),
         None => println!("{:<12} none", "Commits"),
     }
-    if st.game_dir.is_dir() {
+    if st.dir.is_dir() {
         println!(
             "{:<12} {}",
             "Changes",
@@ -232,7 +292,14 @@ fn status(launcher: &Launcher, p: &Profile) -> Result<()> {
             println!("{:<12} {line}", "");
         }
         if st.changes.len() > 20 {
-            println!("{:<12} ... (`ferrite profile git run -- status`)", "");
+            println!(
+                "{:<12} ... (`{} run -- status`)",
+                "",
+                match kind {
+                    HistoryKind::Game => "ferrite profile git",
+                    HistoryKind::Server => "ferrite server git",
+                }
+            );
         }
     }
     Ok(())

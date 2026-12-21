@@ -8,8 +8,8 @@ use clap::Subcommand;
 use ferrite_app::flows::server::{self as flow, ServerProperties, ServerRunError, ServerRunEvent};
 use ferrite_download::CancelToken;
 use ferrite_launcher::{
-    InstallRequest, JavaSetting, Launcher, LauncherConfig, ModCheck, ModSource, Profile,
-    ServerEvent, ServerSetting, ServerStep,
+    HistoryKind, InstallRequest, JavaSetting, Launcher, LauncherConfig, ModCheck, ModSource,
+    Profile, ServerEvent, ServerSetting, ServerStep,
 };
 use ferrite_process::Stream;
 use ferrite_server::mods::{Basis, SharedMod};
@@ -88,6 +88,13 @@ pub enum ServerAction {
     Mod {
         #[command(subcommand)]
         action: ServerModAction,
+    },
+    /// Git history of the server directory, in a repository of its own
+    /// (with its own remote), committed before the server starts and
+    /// after it stops.
+    Git {
+        #[command(subcommand)]
+        action: crate::history::GitAction,
     },
     /// Remove the server from the profile, and its directory with the
     /// world.
@@ -314,8 +321,16 @@ pub fn run(cfg: LauncherConfig, action: ServerAction) -> Result<()> {
             p.server = None;
             launcher.profiles().save(&p)?;
             println!("Removed the server of {} and its world.", p.name);
+            let repo = launcher.server_repo(&p);
+            if repo.exists() {
+                println!(
+                    "Its git history was kept at {} (it goes with the profile)",
+                    repo.git_dir().display()
+                );
+            }
             Ok(())
         }
+        ServerAction::Git { action } => crate::history::run_of(&base, HistoryKind::Server, action),
     }
 }
 
@@ -382,6 +397,15 @@ fn show(launcher: &Launcher, p: &Profile) -> Result<()> {
             .map_or_else(|| "Java's default".to_owned(), |m| format!("{m} MiB"))
     );
     println!("  Java: {}", s.java.label());
+    println!(
+        "  Git history: {}",
+        match &s.git {
+            Some(g) if g.push =>
+                format!("on, pushes to {} (`ferrite server git status`)", g.remote),
+            Some(_) => "on (`ferrite server git status`)".to_owned(),
+            None => "off (`ferrite server git enable`)".to_owned(),
+        }
+    );
     if p.loader.is_some() {
         let shared = launcher.server_shared_mods(p)?;
         let on = shared.iter().filter(|m| m.included).count();
@@ -477,6 +501,7 @@ fn start(launcher: &Launcher, p: &Profile, force: bool) -> Result<()> {
             Some(c) => eprintln!("The server exited with code {c}."),
             None => eprintln!("The server was ended."),
         },
+        ServerRunEvent::History(e) => printer.launch(&e),
     });
     printer.finish();
     match result {
