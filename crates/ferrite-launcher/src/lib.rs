@@ -106,7 +106,10 @@ pub use ferrite_templates::{
     Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
     TemplateError, TemplateList, TemplateStore, TemplatesError,
 };
-pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
+pub use history::{
+    HistoryEvent, HistoryKind, HistoryStart, PROFILE_SNAPSHOT_FILE, PendingPush, SERVER_GITIGNORE,
+    SETTING_SNAPSHOT_FILE,
+};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
 pub use mod_list::{
     ExportLeftOut, ExportLeftOutReason, ExportListed, ExportReference, ModListApplied,
@@ -450,7 +453,7 @@ pub struct Launcher {
     layout: Layout,
     env: Environment,
     /// The push started before the current game, if any.
-    pending_push: Mutex<Option<history::PendingPush>>,
+    pending_push: Mutex<history::PendingPush>,
     /// Where Microsoft account tokens are kept.
     tokens: Arc<dyn TokenStore>,
 }
@@ -470,7 +473,7 @@ impl Launcher {
             client,
             layout,
             env: Environment::current(),
-            pending_push: Mutex::new(None),
+            pending_push: Mutex::new(history::PendingPush::default()),
             tokens: Arc::new(Keychain::default()),
         }
     }

@@ -1,4 +1,4 @@
-//! Git history of a profile's game directory.
+//! Git histories of a profile's game directory and of its server.
 //!
 //! When a profile has [`GitSetting`] set, its whole game directory (mods,
 //! config, saves, options, resource packs and so on, minus what its
@@ -8,22 +8,37 @@
 //! [`PROFILE_SNAPSHOT_FILE`] before each commit, so the history holds the
 //! settings as well as the files.
 //!
-//! The git directory is `<root>/repos/<id>.git`, outside the game
-//! directory and outside every sandbox, so the game cannot change its
+//! The profile's server has a history of its own, in another repository
+//! with its own remote, set by the `git` of its [`ServerSetting`]: the
+//! server directory (world, settings, player lists, mods, minus what
+//! [`SERVER_GITIGNORE`] leaves out) is committed right before the server
+//! starts and after it stops, with a copy of the server setting as
+//! [`SETTING_SNAPSHOT_FILE`]. [`HistoryKind`] says which history a call is
+//! about.
+//!
+//! The git directories are `<root>/repos/<id>.git` and
+//! `<root>/repos/servers/<id>.git`, outside the game and server
+//! directories and outside every sandbox, so the game cannot change their
 //! hooks or settings.
 //!
 //! Git problems never stop a launch: a commit or push that fails is
 //! reported as a [`LaunchEvent::Warning`] and the game starts (or the
 //! launcher finishes) anyway. The push before a launch runs in the
 //! background while the game plays; [`Launcher::after_exit`] waits for
-//! it, commits, and pushes again.
+//! it, commits, and pushes again. The server does the same through
+//! [`Launcher::server_history_before_start`] and
+//! [`Launcher::server_history_after_exit`].
+//!
+//! [`ServerSetting`]: ferrite_profile::ServerSetting
 
 use std::error::Error;
 use std::fs;
+use std::path::Path;
 use std::thread::JoinHandle;
 
 use ferrite_git::{CommitInfo, GitError, Repo};
 use ferrite_profile::{GitSetting, Profile};
+pub use ferrite_server::{SERVER_GITIGNORE, SETTING_SNAPSHOT_FILE};
 
 use crate::{LaunchEvent, Launcher, LauncherError};
 
@@ -31,7 +46,36 @@ use crate::{LaunchEvent, Launcher, LauncherError};
 /// before each commit. Ferrite only writes it; it never reads it back.
 pub const PROFILE_SNAPSHOT_FILE: &str = "ferrite-profile.json";
 
-/// What happened to the history of the profile being launched.
+/// Which of a profile's two histories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HistoryKind {
+    /// The game directory (the client).
+    Game,
+    /// The server directory, in a repository of its own.
+    Server,
+}
+
+impl HistoryKind {
+    /// The profile's setting for this history; `None` when it is off
+    /// (or, for [`HistoryKind::Server`], when the profile has no server).
+    pub fn setting(self, profile: &Profile) -> Option<&GitSetting> {
+        match self {
+            Self::Game => profile.git.as_ref(),
+            Self::Server => profile.server.as_ref().and_then(|s| s.git.as_ref()),
+        }
+    }
+
+    /// The prefix of the warnings this history gives.
+    fn warning_prefix(self) -> &'static str {
+        match self {
+            Self::Game => "git history",
+            Self::Server => "server git history",
+        }
+    }
+}
+
+/// What happened to the history of the profile being launched (or of
+/// its server being started).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryEvent {
     /// A commit was made.
@@ -42,7 +86,7 @@ pub enum HistoryEvent {
     Pushed(String),
 }
 
-/// What [`Launcher::enable_history`] did.
+/// What [`Launcher::enable_history_of`] did.
 #[derive(Debug)]
 pub struct HistoryStart {
     /// The profile as saved, with its git setting.
@@ -54,8 +98,14 @@ pub struct HistoryStart {
     pub commit: Option<CommitInfo>,
 }
 
-/// A push running in the background during a game.
-pub(crate) type PendingPush = JoinHandle<Result<(), GitError>>;
+/// A push running in the background.
+pub(crate) type PushHandle = JoinHandle<Result<(), GitError>>;
+
+/// The push [`Launcher::server_history_before_start`] started, if any;
+/// give it to [`Launcher::server_history_after_exit`].
+#[derive(Debug, Default)]
+#[must_use]
+pub struct PendingPush(Option<PushHandle>);
 
 impl Launcher {
     /// The git repository of `profile`'s game directory (which may not
@@ -68,36 +118,71 @@ impl Launcher {
         )
     }
 
-    /// Turn the git history of the profile `key` on (or change its
-    /// settings): create the repository if needed, point
-    /// `setting.remote` at `remote_url` when one is given, save the
-    /// profile and commit what the game directory holds now. Pushing
-    /// needs a URL for the remote, given now or before.
+    /// The git repository of `profile`'s server directory (which may not
+    /// exist yet), apart from the profile's.
+    pub fn server_repo(&self, profile: &Profile) -> Repo {
+        Repo::new(
+            self.config.git.clone(),
+            self.layout.server_repo(&profile.id),
+            self.layout.server_dir(&profile.id),
+        )
+        .with_gitignore(SERVER_GITIGNORE)
+    }
+
+    /// The repository of the history `kind` of `profile`.
+    pub fn history_repo(&self, profile: &Profile, kind: HistoryKind) -> Repo {
+        match kind {
+            HistoryKind::Game => self.profile_repo(profile),
+            HistoryKind::Server => self.server_repo(profile),
+        }
+    }
+
+    /// [`Launcher::enable_history_of`] for the game directory.
     pub fn enable_history(
         &self,
         key: &str,
         setting: GitSetting,
         remote_url: Option<&str>,
     ) -> Result<HistoryStart, LauncherError> {
+        self.enable_history_of(key, HistoryKind::Game, setting, remote_url)
+    }
+
+    /// Turn the history `kind` of the profile `key` on (or change its
+    /// settings): create the repository if needed, point
+    /// `setting.remote` at `remote_url` when one is given, save the
+    /// profile and commit what the directory holds now. Pushing needs a
+    /// URL for the remote, given now or before. The server's history
+    /// needs the profile to have a server.
+    pub fn enable_history_of(
+        &self,
+        key: &str,
+        kind: HistoryKind,
+        setting: GitSetting,
+        remote_url: Option<&str>,
+    ) -> Result<HistoryStart, LauncherError> {
         let store = self.profiles();
         let mut profile = store.find(key)?;
-        profile.git = Some(setting.clone());
+        set_setting(&mut profile, kind, Some(setting.clone()))?;
         profile
             .validate()
             .map_err(ferrite_profiles::ProfilesError::from)?;
-        let repo = self.profile_repo(&profile);
+        let repo = self.history_repo(&profile, kind);
         let has_remote =
             remote_url.is_some() || (repo.exists() && repo.remote_url(&setting.remote)?.is_some());
         if setting.push && !has_remote {
             return Err(LauncherError::NoGitRemote(setting.remote));
         }
+        self.prepare_work_tree(&profile, kind)?;
         let created = repo.init()?;
         if let Some(url) = remote_url {
             repo.set_remote(&setting.remote, url)?;
         }
         store.save(&profile)?;
-        let commit =
-            self.commit_history(&profile, &format!("Start history of {}", profile.name))?;
+        let message = match kind {
+            HistoryKind::Game => format!("Start history of {}", profile.name),
+            HistoryKind::Server => format!("Start history of the server of {}", profile.name),
+        };
+        let commit = self.commit_history_of(&profile, kind, &message)?;
         Ok(HistoryStart {
             profile,
             created,
@@ -105,41 +190,97 @@ impl Launcher {
         })
     }
 
-    /// Turn the git history of the profile `key` off. The repository is
-    /// kept, so turning it on again continues the same history.
+    /// [`Launcher::disable_history_of`] for the game directory.
     pub fn disable_history(&self, key: &str) -> Result<Profile, LauncherError> {
+        self.disable_history_of(key, HistoryKind::Game)
+    }
+
+    /// Turn the history `kind` of the profile `key` off. The repository
+    /// is kept, so turning it on again continues the same history.
+    pub fn disable_history_of(
+        &self,
+        key: &str,
+        kind: HistoryKind,
+    ) -> Result<Profile, LauncherError> {
         let store = self.profiles();
         let mut profile = store.find(key)?;
-        profile.git = None;
+        if kind.setting(&profile).is_none() {
+            return Ok(profile);
+        }
+        set_setting(&mut profile, kind, None)?;
         store.save(&profile)?;
         Ok(profile)
     }
 
-    /// Write the profile's settings into its game directory and commit
-    /// the directory if anything changed. Creates the repository when
-    /// the profile has a git setting but no repository yet (for example
-    /// after its file was edited by hand).
+    /// [`Launcher::commit_history_of`] for the game directory.
     pub fn commit_history(
         &self,
         profile: &Profile,
         message: &str,
     ) -> Result<Option<CommitInfo>, LauncherError> {
-        let repo = self.profile_repo(profile);
+        self.commit_history_of(profile, HistoryKind::Game, message)
+    }
+
+    /// Write the settings snapshot into the directory of the history
+    /// `kind` and commit the directory if anything changed. Creates the
+    /// repository when the history is on but has no repository yet (for
+    /// example after the profile file was edited by hand).
+    pub fn commit_history_of(
+        &self,
+        profile: &Profile,
+        kind: HistoryKind,
+        message: &str,
+    ) -> Result<Option<CommitInfo>, LauncherError> {
+        let repo = self.history_repo(profile, kind);
+        if !repo.exists() && kind.setting(profile).is_none() {
+            return Err(GitError::NoRepository(repo.git_dir().to_path_buf()).into());
+        }
+        self.prepare_work_tree(profile, kind)?;
         if !repo.exists() {
-            if profile.git.is_none() {
-                return Err(GitError::NoRepository(repo.git_dir().to_path_buf()).into());
-            }
             repo.init()?;
         }
-        write_snapshot(&repo, profile)?;
+        match kind {
+            HistoryKind::Game => write_snapshot(
+                &repo,
+                PROFILE_SNAPSHOT_FILE,
+                serde_json::to_vec_pretty(&profile.history_snapshot()),
+            )?,
+            HistoryKind::Server => {
+                if let Some(server) = &profile.server {
+                    write_snapshot(
+                        &repo,
+                        SETTING_SNAPSHOT_FILE,
+                        serde_json::to_vec_pretty(server),
+                    )?
+                }
+            }
+        }
         Ok(repo.commit_all(message)?)
     }
 
-    /// Push the profile's history to its remote.
+    /// [`Launcher::push_history_of`] for the game directory.
     pub fn push_history(&self, profile: &Profile) -> Result<String, LauncherError> {
-        let remote = profile.git.clone().unwrap_or_default().remote;
-        self.profile_repo(profile).push(&remote)?;
+        self.push_history_of(profile, HistoryKind::Game)
+    }
+
+    /// Push the history `kind` to its remote. Returns the remote's name.
+    pub fn push_history_of(
+        &self,
+        profile: &Profile,
+        kind: HistoryKind,
+    ) -> Result<String, LauncherError> {
+        let remote = kind.setting(profile).cloned().unwrap_or_default().remote;
+        self.history_repo(profile, kind).push(&remote)?;
         Ok(remote)
+    }
+
+    /// The server directory refuses to be a symbolic link; the game
+    /// directory is the profile's business.
+    fn prepare_work_tree(&self, profile: &Profile, kind: HistoryKind) -> Result<(), LauncherError> {
+        if kind == HistoryKind::Server {
+            self.server_dir(profile).create()?;
+        }
+        Ok(())
     }
 
     /// Commit before the game starts, and start pushing in the
@@ -154,16 +295,8 @@ impl Launcher {
             profile.version,
             profile.loader_label()
         );
-        if !self.history_commit(profile, &message, on_event) {
-            return;
-        }
-        let Some(setting) = profile.git.as_ref().filter(|g| g.push) else {
-            return;
-        };
-        let repo = self.profile_repo(profile);
-        let remote = setting.remote.clone();
-        let handle = std::thread::spawn(move || repo.push(&remote));
-        *self.pending_push.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        let pending = self.history_before(profile, HistoryKind::Game, &message, on_event);
+        *self.pending_push.lock().unwrap_or_else(|e| e.into_inner()) = pending;
     }
 
     /// Call once the game started by [`Launcher::launch`] has exited:
@@ -175,31 +308,93 @@ impl Launcher {
         let Some(profile) = &self.config.history else {
             return;
         };
-        let pending = self
-            .pending_push
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        // The push below sends everything the earlier one did, so only
-        // its outcome is reported.
-        if let Some(handle) = pending {
-            let _ = handle.join();
-        }
-        let how = match exit_code {
-            Some(code) => format!("exit code {code}"),
-            None => "stopped by a signal".to_owned(),
+        let pending =
+            std::mem::take(&mut *self.pending_push.lock().unwrap_or_else(|e| e.into_inner()));
+        let message = format!("After {} exited ({})", profile.name, how(exit_code));
+        self.history_after(profile, HistoryKind::Game, &message, pending, on_event);
+    }
+
+    /// Commit the server directory of `profile` before its server starts,
+    /// and start pushing in the background, when the server's history is
+    /// on. Problems are warnings. Give what it returns to
+    /// [`Launcher::server_history_after_exit`].
+    pub fn server_history_before_start(
+        &self,
+        profile: &Profile,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> PendingPush {
+        let message = format!(
+            "Before starting the server of {} ({}, {})",
+            profile.name,
+            profile.version,
+            profile.loader_label()
+        );
+        self.history_before(profile, HistoryKind::Server, &message, on_event)
+    }
+
+    /// Call once the server of `profile` has exited: waits for the push
+    /// started before it, commits what the server changed and pushes, as
+    /// the server's git setting says. Problems are warnings.
+    pub fn server_history_after_exit(
+        &self,
+        profile: &Profile,
+        exit_code: Option<i32>,
+        pending: PendingPush,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) {
+        let message = format!(
+            "After the server of {} stopped ({})",
+            profile.name,
+            how(exit_code)
+        );
+        self.history_after(profile, HistoryKind::Server, &message, pending, on_event);
+    }
+
+    fn history_before(
+        &self,
+        profile: &Profile,
+        kind: HistoryKind,
+        message: &str,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) -> PendingPush {
+        let Some(setting) = kind.setting(profile) else {
+            return PendingPush::default();
         };
-        let message = format!("After {} exited ({how})", profile.name);
-        self.history_commit(profile, &message, on_event);
-        let Some(setting) = profile.git.as_ref().filter(|g| g.push) else {
+        if !self.history_commit(profile, kind, message, on_event) || !setting.push {
+            return PendingPush::default();
+        }
+        let repo = self.history_repo(profile, kind);
+        let remote = setting.remote.clone();
+        PendingPush(Some(std::thread::spawn(move || repo.push(&remote))))
+    }
+
+    fn history_after(
+        &self,
+        profile: &Profile,
+        kind: HistoryKind,
+        message: &str,
+        pending: PendingPush,
+        on_event: &(dyn Fn(LaunchEvent) + Sync),
+    ) {
+        let Some(setting) = kind.setting(profile) else {
             return;
         };
-        match self.profile_repo(profile).push(&setting.remote) {
+        // The push below sends everything the earlier one did, so only
+        // its outcome is reported.
+        if let Some(handle) = pending.0 {
+            let _ = handle.join();
+        }
+        self.history_commit(profile, kind, message, on_event);
+        if !setting.push {
+            return;
+        }
+        match self.history_repo(profile, kind).push(&setting.remote) {
             Ok(()) => on_event(LaunchEvent::History(HistoryEvent::Pushed(
                 setting.remote.clone(),
             ))),
             Err(e) => on_event(LaunchEvent::Warning(format!(
-                "git history: could not push to {:?}: {}",
+                "{}: could not push to {:?}: {}",
+                kind.warning_prefix(),
                 setting.remote,
                 chain(&e)
             ))),
@@ -210,10 +405,11 @@ impl Launcher {
     fn history_commit(
         &self,
         profile: &Profile,
+        kind: HistoryKind,
         message: &str,
         on_event: &(dyn Fn(LaunchEvent) + Sync),
     ) -> bool {
-        match self.commit_history(profile, message) {
+        match self.commit_history_of(profile, kind, message) {
             Ok(Some(c)) => {
                 on_event(LaunchEvent::History(HistoryEvent::Committed(c)));
                 true
@@ -224,7 +420,8 @@ impl Launcher {
             }
             Err(e) => {
                 on_event(LaunchEvent::Warning(format!(
-                    "git history: could not commit: {}",
+                    "{}: could not commit: {}",
+                    kind.warning_prefix(),
                     chain(&e)
                 )));
                 false
@@ -233,22 +430,60 @@ impl Launcher {
     }
 }
 
-fn write_snapshot(repo: &Repo, profile: &Profile) -> Result<(), LauncherError> {
-    let path = repo.work_tree().join(PROFILE_SNAPSHOT_FILE);
-    let mut json = serde_json::to_vec_pretty(&profile.history_snapshot())
-        .expect("a profile always serializes");
+/// How a process ended, for a commit message.
+fn how(exit_code: Option<i32>) -> String {
+    match exit_code {
+        Some(code) => format!("exit code {code}"),
+        None => "stopped by a signal".to_owned(),
+    }
+}
+
+/// Put `setting` on the history `kind` of `profile`.
+fn set_setting(
+    profile: &mut Profile,
+    kind: HistoryKind,
+    setting: Option<GitSetting>,
+) -> Result<(), LauncherError> {
+    match kind {
+        HistoryKind::Game => profile.git = setting,
+        HistoryKind::Server => {
+            profile
+                .server
+                .as_mut()
+                .ok_or_else(|| LauncherError::NoServer(profile.name.clone()))?
+                .git = setting
+        }
+    }
+    Ok(())
+}
+
+/// Write `json` (settings, which always serialize) as `file` in the work
+/// tree of `repo`.
+fn write_snapshot(
+    repo: &Repo,
+    file: &str,
+    json: serde_json::Result<Vec<u8>>,
+) -> Result<(), LauncherError> {
+    let mut json = json.expect("settings always serialize");
     json.push(b'\n');
-    if fs::read(&path).ok().as_deref() == Some(json.as_slice()) {
+    write_if_changed(&repo.work_tree().join(file), &json)
+}
+
+fn write_if_changed(path: &Path, json: &[u8]) -> Result<(), LauncherError> {
+    if fs::read(path).ok().as_deref() == Some(json) {
         return Ok(());
     }
-    // Never write through a link the game may have put there.
-    if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
-        fs::remove_file(&path).map_err(|source| LauncherError::Snapshot {
-            path: path.clone(),
+    // Never write through a link the game (or server) may have put there.
+    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+        fs::remove_file(path).map_err(|source| LauncherError::Snapshot {
+            path: path.to_path_buf(),
             source,
         })?;
     }
-    fs::write(&path, json).map_err(|source| LauncherError::Snapshot { path, source })
+    fs::write(path, json).map_err(|source| LauncherError::Snapshot {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 /// An error with its causes, `a: b: c`.
@@ -545,5 +780,244 @@ mod tests {
         launcher.after_exit(Some(0), &on_event);
         assert!(events.into_inner().unwrap().is_empty());
         assert!(!dir.path().join("repos").exists());
+    }
+
+    /// A profile with a server, saved.
+    fn with_server(launcher: &Launcher, name: &str) -> Profile {
+        let store = launcher.profiles();
+        let mut p = store
+            .create(name, "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        p.server = Some(ferrite_profile::ServerSetting::default());
+        store.save(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn the_server_has_a_history_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        let plain = launcher
+            .profiles()
+            .create("Plain", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        assert!(matches!(
+            launcher.enable_history_of("Plain", HistoryKind::Server, GitSetting::default(), None),
+            Err(LauncherError::NoServer(_))
+        ));
+        assert!(!launcher.server_repo(&plain).exists());
+
+        let profile = with_server(&launcher, "Survival");
+        let server = launcher.layout().server_dir(&profile.id);
+        fs::create_dir_all(server.join("world")).unwrap();
+        fs::create_dir_all(server.join("mods")).unwrap();
+        fs::create_dir_all(server.join("logs")).unwrap();
+        fs::create_dir_all(server.join("libraries/a")).unwrap();
+        fs::write(server.join("world/level.dat"), "lvl").unwrap();
+        fs::write(server.join("world/session.lock"), "lock").unwrap();
+        fs::write(server.join("mods/a.jar"), "jar").unwrap();
+        fs::write(server.join("server.properties"), "server-port=25565\n").unwrap();
+        fs::write(server.join("ferrite-server.json"), "{}").unwrap();
+        fs::write(server.join("server.jar"), "jar").unwrap();
+        fs::write(server.join("libraries/a/b.jar"), "jar").unwrap();
+        fs::write(server.join("logs/latest.log"), "log").unwrap();
+
+        let server_url = bare_remote(&dir.path().join("server-remote.git"));
+        let start = launcher
+            .enable_history_of(
+                "Survival",
+                HistoryKind::Server,
+                GitSetting {
+                    push: true,
+                    remote: "backup".into(),
+                },
+                Some(&server_url),
+            )
+            .unwrap();
+        assert!(start.created);
+        assert_eq!(
+            start.commit.as_ref().map(|c| c.subject.as_str()),
+            Some("Start history of the server of Survival")
+        );
+        let saved = launcher.profiles().get(&profile.id).unwrap();
+        assert_eq!(saved.git, None, "the game's history stays off");
+        assert_eq!(
+            HistoryKind::Server
+                .setting(&saved)
+                .map(|g| g.remote.as_str()),
+            Some("backup")
+        );
+
+        let repo = launcher.server_repo(&saved);
+        assert_eq!(
+            repo.git_dir(),
+            dir.path().join("repos/servers/survival.git")
+        );
+        assert!(!launcher.profile_repo(&saved).exists());
+        assert!(!server.join(".git").exists());
+        assert_eq!(
+            fs::read_to_string(server.join(".gitignore")).unwrap(),
+            SERVER_GITIGNORE
+        );
+        assert_eq!(
+            tracked(&repo),
+            [
+                ".gitignore",
+                SETTING_SNAPSHOT_FILE,
+                "ferrite-server.json",
+                "mods/a.jar",
+                "server.properties",
+                "world/level.dat",
+            ]
+        );
+        let snapshot: ferrite_profile::ServerSetting =
+            serde_json::from_slice(&fs::read(server.join(SETTING_SNAPSHOT_FILE)).unwrap()).unwrap();
+        assert_eq!(Some(&snapshot), saved.server.as_ref());
+
+        // The game's history is another repository with another remote.
+        let game_url = bare_remote(&dir.path().join("game-remote.git"));
+        let game = launcher
+            .enable_history(
+                "Survival",
+                GitSetting {
+                    push: true,
+                    ..GitSetting::default()
+                },
+                Some(&game_url),
+            )
+            .unwrap();
+        assert_eq!(
+            HistoryKind::Server
+                .setting(&game.profile)
+                .map(|g| g.remote.as_str()),
+            Some("backup"),
+            "the server's setting is kept"
+        );
+        let game_repo = launcher.profile_repo(&game.profile);
+        assert_ne!(game_repo.git_dir(), repo.git_dir());
+        assert_eq!(
+            game_repo.remote_url("origin").unwrap(),
+            Some(game_url.clone())
+        );
+        assert_eq!(repo.remote_url("origin").unwrap(), None);
+        assert_eq!(repo.remote_url("backup").unwrap(), Some(server_url.clone()));
+        assert!(!tracked(&game_repo).iter().any(|f| f.starts_with("world/")));
+
+        assert_eq!(
+            launcher
+                .push_history_of(&game.profile, HistoryKind::Server)
+                .unwrap(),
+            "backup"
+        );
+        assert_eq!(remote_head(&server_url), Some(start.commit.unwrap().hash));
+        assert_eq!(remote_head(&game_url), None, "pushed only the server");
+
+        // Off keeps the repository; the game's history stays on.
+        let off = launcher
+            .disable_history_of("survival", HistoryKind::Server)
+            .unwrap();
+        assert_eq!(HistoryKind::Server.setting(&off), None);
+        assert!(off.server.is_some());
+        assert!(off.git.is_some());
+        assert!(repo.exists());
+        assert!(matches!(
+            launcher.commit_history_of(&plain, HistoryKind::Server, "x"),
+            Err(LauncherError::Git(GitError::NoRepository(_)))
+        ));
+    }
+
+    #[test]
+    fn the_server_commits_before_it_starts_and_after_it_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        with_server(&launcher, "Srv");
+        let url = bare_remote(&dir.path().join("remote.git"));
+        let profile = launcher
+            .enable_history_of(
+                "Srv",
+                HistoryKind::Server,
+                GitSetting {
+                    push: true,
+                    ..GitSetting::default()
+                },
+                Some(&url),
+            )
+            .unwrap()
+            .profile;
+        let server = launcher.layout().server_dir(&profile.id);
+        fs::write(server.join("server.properties"), "motd=Hi\n").unwrap();
+
+        let events = Mutex::new(Vec::new());
+        let on_event = |e: LaunchEvent| events.lock().unwrap().push(e);
+        let pending = launcher.server_history_before_start(&profile, &on_event);
+        let before = match events.lock().unwrap().as_slice() {
+            [LaunchEvent::History(HistoryEvent::Committed(c))] => c.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            before.subject,
+            "Before starting the server of Srv (1.21.1, Vanilla)"
+        );
+
+        fs::create_dir_all(server.join("world")).unwrap();
+        fs::write(server.join("world/level.dat"), "lvl").unwrap();
+        fs::write(server.join("ops.json"), "[]").unwrap();
+        events.lock().unwrap().clear();
+        launcher.server_history_after_exit(&profile, Some(0), pending, &on_event);
+        let after = match events.lock().unwrap().as_slice() {
+            [
+                LaunchEvent::History(HistoryEvent::Committed(c)),
+                LaunchEvent::History(HistoryEvent::Pushed(remote)),
+            ] if remote == "origin" => c.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            after.subject,
+            "After the server of Srv stopped (exit code 0)"
+        );
+        assert_eq!(remote_head(&url), Some(after.hash));
+        let repo = launcher.server_repo(&profile);
+        assert_eq!(repo.commit_count().unwrap(), 3);
+        assert!(tracked(&repo).contains(&"ops.json".to_owned()));
+        assert!(!launcher.profile_repo(&profile).exists());
+
+        // The game's launch does not touch the server's history.
+        let mut config = launcher.config().clone();
+        config.apply_profile(&profile);
+        assert!(config.history.is_none());
+
+        // Without the server's history, nothing happens.
+        let off = launcher
+            .disable_history_of("srv", HistoryKind::Server)
+            .unwrap();
+        events.lock().unwrap().clear();
+        let pending = launcher.server_history_before_start(&off, &on_event);
+        launcher.server_history_after_exit(&off, None, pending, &on_event);
+        assert!(events.lock().unwrap().is_empty());
+        assert_eq!(repo.commit_count().unwrap(), 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_server_directory_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        let profile = with_server(&launcher, "Linked");
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(launcher.layout().servers_dir()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, launcher.layout().server_dir(&profile.id)).unwrap();
+        assert!(matches!(
+            launcher.enable_history_of("Linked", HistoryKind::Server, GitSetting::default(), None),
+            Err(LauncherError::Server(_))
+        ));
+        assert!(!launcher.server_repo(&profile).exists());
+        assert!(!elsewhere.join(".gitignore").exists());
     }
 }
