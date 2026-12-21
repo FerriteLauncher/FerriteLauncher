@@ -13,10 +13,16 @@ Serves one player (token "test-token") with a skin and two owned capes:
 Usage: fake_services.py PORT [DEFAULT_SKIN_PNG [CAPE_PNG...]]
 Without pictures, plain generated ones are served. Each change is
 appended to the log on stderr.
+
+With FAKE_SERVICES_LIST_EARLIER=1 in the environment, the profile also
+lists the own skins uploaded before as INACTIVE, newest first. Whether
+the real services ever do is not known; by default only the skin in use
+is listed.
 """
 
 import hashlib
 import json
+import os
 import struct
 import sys
 import zlib
@@ -90,7 +96,8 @@ capes = [
 for c in capes:
     c["texture"] = texture(c["picture"])
 default_texture = texture(default_skin)
-state = {"skin": None, "variant": "SLIM", "cape": "cape-migrator", "changes": 0}
+state = {"skin": None, "variant": "SLIM", "cape": "cape-migrator", "changes": 0, "earlier": []}
+LIST_EARLIER = os.environ.get("FAKE_SERVICES_LIST_EARLIER") == "1"
 
 
 def profile(base):
@@ -111,9 +118,20 @@ def profile(base):
             "textureKey": state["skin"],
             "variant": state["variant"],
         }
+    earlier = [
+        {
+            "id": f"earlier-skin-{i}",
+            "state": "INACTIVE",
+            "url": f"{base}/textures/{key}",
+            "textureKey": key,
+            "variant": variant,
+        }
+        for i, (key, variant) in enumerate(state["earlier"] if LIST_EARLIER else [])
+        if key != state["skin"]
+    ]
     return {
         **PLAYER,
-        "skins": [skin],
+        "skins": [skin, *earlier],
         "capes": [
             {
                 "id": c["id"],
@@ -196,6 +214,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse("variant must be classic or slim")
         if png_size(fields["file"]) not in ((64, 64), (64, 32)):
             return self.refuse("Could not validate image data.")
+        if state["skin"] is not None:
+            state["earlier"] = [(state["skin"], state["variant"])] + [
+                e for e in state["earlier"] if e[0] != state["skin"]
+            ][:4]
         state["skin"] = texture(fields["file"])
         state["variant"] = variant
         state["changes"] += 1
