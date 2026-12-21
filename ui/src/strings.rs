@@ -1011,6 +1011,135 @@ pub fn skins_added(n: usize) -> String {
     }
 }
 
+// Templates
+pub const TEMPLATES: &str = "Templates";
+pub const TEMPLATE: &str = "Template";
+pub const NEW_TEMPLATE: &str = "New template";
+pub const TEMPLATES_HELP: &str = "A template is a mod loader with mods, resource packs, shader packs and settings. Pick one when you make a new profile: Ferrite picks the versions that fit the Minecraft version you choose, and the mods they require.";
+pub const NO_TEMPLATES: &str = "No templates yet";
+pub const NO_TEMPLATES_HELP: &str =
+    "Save a profile as a template from its page, or start an empty one here.";
+pub const DELETE_TEMPLATE: &str = "Delete template";
+pub const SAVE_AS_TEMPLATE: &str = "Save as template";
+pub const TEMPLATE_NAME: &str = "Name";
+pub const TEMPLATE_NAME_PLACEHOLDER: &str = "Fabric with performance mods";
+pub const TEMPLATE_DESCRIPTION_PLACEHOLDER: &str = "What it is for (optional)";
+pub const DESCRIPTION: &str = "Description";
+pub const START_FROM: &str = "Start from";
+pub const START_EMPTY: &str = "Empty";
+pub const START_PROFILE: &str = "A profile";
+pub const PROFILE: &str = "Profile";
+pub const EMPTY_TEMPLATE_HELP: &str =
+    "Add mods and packs on the template's page after creating it.";
+pub const CREATE_TEMPLATE: &str = "Create template";
+pub const IN_TEMPLATE: &str = "In the template";
+pub const TEMPLATE_GONE: &str = "This template no longer exists.";
+pub const TEMPLATE_SAVED: &str = "Template saved";
+pub const NO_MODS_WITHOUT_LOADER: &str = "Choose Fabric or NeoForge to add mods.";
+pub const TEMPLATE_NO_MODS: &str = "No mods yet.";
+pub const TEMPLATE_NO_RESOURCE_PACKS: &str = "No resource packs.";
+pub const TEMPLATE_NO_SHADERS: &str = "No shader packs.";
+pub const SHADER_PACKS: &str = "Shader packs";
+pub const SWITCHED_ON: &str = "On";
+pub const TAKE_OUT: &str = "Take out of the template";
+pub const NEW_PROFILE_SETTINGS: &str = "Settings of new profiles";
+pub const AS_A_NEW_PROFILE: &str = "Default";
+pub const TEMPLATE_LOADER_HELP: &str = "New profiles use the newest stable version of the loader for their Minecraft version. Without a loader the template holds no mods.";
+pub const UNSAVED_CHANGES: &str = "There are changes that are not saved.";
+pub const TEMPLATE_USE_HELP: &str = "Only the mods added on purpose are kept; the mods they require are found for each new profile.";
+pub const NO_TEMPLATE: &str = "No template";
+pub const CHECKING_TEMPLATE: &str = "Looking for versions that fit…";
+pub const NO_FITTING_VERSION_SHORT: &str = "no version for this Minecraft; left out";
+pub const DOWNLOADING_TEMPLATE: &str = "Downloading mods and packs";
+
+pub fn delete_template_question(name: &str) -> String {
+    format!("Delete the template {name}? Profiles made from it stay as they are.")
+}
+
+pub fn skipped_templates(n: usize) -> String {
+    format!("{n} template file(s) could not be read")
+}
+
+/// "The template gets Fabric · 3 mods · 1 resource pack."
+pub fn template_gets(summary: &str) -> String {
+    format!("The template gets: {summary}.")
+}
+
+pub fn dependencies_not_kept(titles: &[&str]) -> String {
+    format!(
+        "Left out because they were only installed for other mods (found again for each new profile): {}",
+        titles.join(", ")
+    )
+}
+
+pub fn hand_added_left_out(names: &[&str]) -> String {
+    format!(
+        "Added by hand, so not in the template (a template only names mods and packs from Modrinth or CurseForge): {}",
+        names.join(", ")
+    )
+}
+
+pub fn add_n_to_template(n: usize) -> String {
+    match n {
+        0 | 1 => "Add to template".into(),
+        n => format!("Add {n} to template"),
+    }
+}
+
+pub fn memory_not_a_number(text: &str) -> String {
+    format!("{text:?} is not a memory size in MiB.")
+}
+
+pub fn channel_allowed(channel: &str) -> String {
+    format!("{channel} versions allowed")
+}
+
+pub fn loader_from_template(loader: &str) -> String {
+    format!("{loader} (from the template)")
+}
+
+pub fn not_looked_up(why: &str) -> String {
+    format!("could not be looked up: {why}")
+}
+
+pub fn item_kind(kind: &str) -> String {
+    kind.to_owned()
+}
+
+/// "5 of 7 fit Minecraft 1.20.1."
+pub fn template_fit_summary(fitting: usize, total: usize, minecraft: &str) -> String {
+    match total {
+        0 => format!(
+            "The template has no mods or packs; the profile gets its loader and settings for Minecraft {minecraft}."
+        ),
+        _ if fitting == total => {
+            format!("All {total} mods and packs have a version for Minecraft {minecraft}.")
+        }
+        _ => format!(
+            "{fitting} of {total} mods and packs have a version for Minecraft {minecraft}; the others are left out."
+        ),
+    }
+}
+
+pub fn template_dependencies(mods: &[String]) -> String {
+    format!("Added because the mods need them: {}", mods.join(", "))
+}
+
+pub fn template_left_out(minecraft: &str, titles: &[&str]) -> String {
+    format!(
+        "No version for Minecraft {minecraft}, so left out: {}",
+        titles.join(", ")
+    )
+}
+
+pub fn job_template(profile: &str) -> String {
+    format!("Mods and packs of {profile}")
+}
+
+pub fn template_installed(mods: usize, packs: usize) -> String {
+    format!("{mods} mod(s) and {packs} pack(s) installed.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

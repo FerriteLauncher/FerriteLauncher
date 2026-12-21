@@ -187,6 +187,15 @@ impl ProfileView {
             })
             .child({
                 let p = profile.clone();
+                Button::new("save-as-template")
+                    .ghost()
+                    .large()
+                    .icon(Icon::new(IconName::LayoutTemplate))
+                    .tooltip(s::SAVE_AS_TEMPLATE)
+                    .on_click(move |_, window, cx| super::templates::open_new(Some(&p), window, cx))
+            })
+            .child({
+                let p = profile.clone();
                 Button::new("delete")
                     .ghost()
                     .large()

@@ -1,0 +1,657 @@
+//! The page of one template: its name, description and mod loader, the
+//! mods and packs it holds (added by search, taken out, packs switched
+//! on), and the settings new profiles get. Changes are kept in a draft
+//! until Save.
+
+use std::rc::Rc;
+
+use ferrite_app::Problem;
+use ferrite_app::flows::templates as flow;
+use ferrite_launcher::{
+    ModCheck, ModLoader, Profile, Project, SandboxLevel, Template, TemplateItemKind,
+};
+use gpui::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::notification::Notification;
+use gpui_component::switch::Switch;
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _,
+    WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use super::add_dialog::{self, Adding};
+use super::problem::problem_panel;
+use super::version_fields::{LATEST_RELEASE, label_row};
+use crate::background;
+use crate::icons::IconRequest;
+use crate::state::AppState;
+use crate::strings as s;
+use crate::widgets::{help, project_icon};
+
+pub struct TemplateView {
+    id: String,
+    /// The template as saved.
+    saved: Option<Template>,
+    /// The template with the changes made here.
+    draft: Option<Template>,
+    name: Entity<InputState>,
+    description: Entity<InputState>,
+    memory: Entity<InputState>,
+    jvm_args: Entity<TextareaState>,
+    /// The text fields changed since the draft was taken.
+    typed: bool,
+    saving: bool,
+    problem: Option<Problem>,
+}
+
+fn args_text(args: &[String]) -> String {
+    args.join("\n")
+}
+
+fn args_of(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+impl TemplateView {
+    pub fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+        };
+        let name = input(s::TEMPLATE_NAME_PLACEHOLDER, window, cx);
+        let description = input(s::TEMPLATE_DESCRIPTION_PLACEHOLDER, window, cx);
+        let memory = input(s::DEFAULT, window, cx);
+        let jvm_args = cx.new(|cx| TextareaState::new(window, cx).rows(3));
+        for i in [&name, &description, &memory] {
+            cx.subscribe(i, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.typed = true;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        cx.subscribe(&jvm_args, |this, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                this.typed = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        let templates = AppState::get(cx).templates.clone();
+        cx.observe_in(&templates, window, |this, _, window, cx| {
+            this.take_saved(window, cx)
+        })
+        .detach();
+        let mut this = Self {
+            id,
+            saved: None,
+            draft: None,
+            name,
+            description,
+            memory,
+            jvm_args,
+            typed: false,
+            saving: false,
+            problem: None,
+        };
+        this.take_saved(window, cx);
+        this
+    }
+
+    /// Take the saved template into the form, unless there are changes
+    /// here that are not saved yet.
+    fn take_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = AppState::get(cx).templates.read(cx).get(&self.id).cloned();
+        if saved == self.saved {
+            return;
+        }
+        let unchanged = self.draft == self.saved && !self.typed;
+        self.saved = saved.clone();
+        if unchanged {
+            self.reset(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Throw the changes away.
+    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft = self.saved.clone();
+        if let Some(t) = &self.saved {
+            let (name, description) = (t.name.clone(), t.description.clone());
+            let memory = t
+                .settings
+                .max_memory_mb
+                .map(|m| m.to_string())
+                .unwrap_or_default();
+            let jvm = args_text(&t.settings.jvm_args);
+            self.name.update(cx, |i, cx| i.set_value(name, window, cx));
+            self.description
+                .update(cx, |i, cx| i.set_value(description, window, cx));
+            self.memory
+                .update(cx, |i, cx| i.set_value(memory, window, cx));
+            self.jvm_args
+                .update(cx, |i, cx| i.set_value(jvm, window, cx));
+        }
+        self.typed = false;
+        self.problem = None;
+        cx.notify();
+    }
+
+    fn dirty(&self) -> bool {
+        self.typed || self.draft != self.saved
+    }
+
+    fn change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Template)) {
+        if let Some(t) = &mut self.draft {
+            f(t);
+            cx.notify();
+        }
+    }
+
+    /// The draft with the text fields put in.
+    fn edited(&self, cx: &Context<Self>) -> Result<Template, Problem> {
+        let mut t = self
+            .draft
+            .clone()
+            .ok_or_else(|| Problem::new(s::TEMPLATE_GONE))?;
+        t.name = self.name.read(cx).value().trim().to_owned();
+        t.description = self.description.read(cx).value().trim().to_owned();
+        let memory = self.memory.read(cx).value().trim().to_owned();
+        t.settings.max_memory_mb = if memory.is_empty() {
+            None
+        } else {
+            Some(
+                memory
+                    .parse()
+                    .map_err(|_| Problem::new(s::memory_not_a_number(&memory)))?,
+            )
+        };
+        t.settings.jvm_args = args_of(&self.jvm_args.read(cx).value());
+        Ok(t)
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let t = match self.edited(cx) {
+            Ok(t) => t,
+            Err(p) => {
+                self.problem = Some(p);
+                cx.notify();
+                return;
+            }
+        };
+        let services = AppState::services(cx);
+        let work = background::run(move || services.templates().save(&t).map(|()| t));
+        self.saving = true;
+        self.problem = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            this.update_in(cx, |this, window, cx| {
+                this.saving = false;
+                match result {
+                    Ok(Ok(t)) => {
+                        this.saved = Some(t.clone());
+                        this.draft = Some(t.clone());
+                        this.typed = false;
+                        let model = AppState::get(cx).templates.clone();
+                        model.update(cx, |m, cx| m.put(t, cx));
+                        window.push_notification(Notification::success(s::TEMPLATE_SAVED), cx);
+                    }
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Search for mods or packs to put into the draft.
+    fn add(&mut self, kind: TemplateItemKind, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = &self.draft else { return };
+        let what = match flow::pack_kind(kind) {
+            None => Adding::Mods,
+            Some(k) => Adding::Packs(k),
+        };
+        // Searches are for one Minecraft version: the one the template
+        // was made for, or else the newest release.
+        let version = t.made_for.clone().unwrap_or_else(|| LATEST_RELEASE.into());
+        let mut sample = Profile::new("template-search", t.name.clone(), version);
+        sample.loader = t.loader.map(|kind| ferrite_launcher::LoaderSetting {
+            kind,
+            version: None,
+        });
+        let present = t
+            .items(kind)
+            .iter()
+            .map(|i| (i.source, i.project_id.clone()))
+            .collect();
+        let me = cx.entity().downgrade();
+        let collect: add_dialog::Collect = Rc::new(move |projects: Vec<Project>, any, _, cx| {
+            me.update(cx, |this, cx| {
+                this.change(cx, |t| {
+                    for p in &projects {
+                        let mut item = flow::item_of(p);
+                        item.any_version = any && kind != TemplateItemKind::Mod;
+                        // A pack added here is meant to be used.
+                        item.on = kind == TemplateItemKind::ResourcePack;
+                        t.add(kind, item);
+                    }
+                    if kind == TemplateItemKind::Shader
+                        && !t.shaders.iter().any(|s| s.on)
+                        && let Some(first) = projects.first()
+                    {
+                        t.set_shader_on(Some((first.source, &first.id)));
+                    }
+                });
+            })
+            .ok();
+        });
+        add_dialog::open_collect(&sample, what, present, collect, window, cx);
+    }
+
+    fn render_items(
+        &self,
+        t: &Template,
+        kind: TemplateItemKind,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let items = t.items(kind);
+        let mut rows = v_flex().gap_0p5();
+        if items.is_empty() {
+            rows = rows.child(help(
+                match kind {
+                    TemplateItemKind::Mod if t.loader.is_none() => s::NO_MODS_WITHOUT_LOADER,
+                    TemplateItemKind::Mod => s::TEMPLATE_NO_MODS,
+                    TemplateItemKind::ResourcePack => s::TEMPLATE_NO_RESOURCE_PACKS,
+                    TemplateItemKind::Shader => s::TEMPLATE_NO_SHADERS,
+                },
+                cx,
+            ));
+        }
+        for (i, item) in items.iter().enumerate() {
+            let icon = IconRequest::from_url(item.icon_url.as_deref());
+            let icon = project_icon(icon.as_ref(), &item.title, px(32.), cx);
+            let mut meta = vec![item.source.name().to_owned()];
+            if item.channel != ferrite_launcher::Channel::Release {
+                meta.push(s::channel_allowed(item.channel.key()));
+            }
+            if item.any_version {
+                meta.push(s::ANY_MINECRAFT_VERSION.to_owned());
+            }
+            let key = |what: &str| SharedString::from(format!("{}-{what}-{i}", kind.key()));
+            let (source, id) = (item.source, item.project_id.clone());
+            let on_switch = match kind {
+                TemplateItemKind::Mod => None,
+                TemplateItemKind::ResourcePack => {
+                    let id = id.clone();
+                    Some(
+                        Switch::new(key("on"))
+                            .small()
+                            .label(s::SWITCHED_ON)
+                            .checked(item.on)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                let on = *on;
+                                this.change(cx, |t| {
+                                    if let Some(i) = t
+                                        .resource_packs
+                                        .iter_mut()
+                                        .find(|i| i.source == source && i.project_id == id)
+                                    {
+                                        i.on = on;
+                                    }
+                                })
+                            })),
+                    )
+                }
+                TemplateItemKind::Shader => {
+                    let id = id.clone();
+                    Some(
+                        Switch::new(key("use"))
+                            .small()
+                            .label(s::IN_USE)
+                            .checked(item.on)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                let on = *on;
+                                this.change(cx, |t| {
+                                    t.set_shader_on(on.then_some((source, id.as_str())))
+                                })
+                            })),
+                    )
+                }
+            };
+            rows = rows.child(
+                h_flex()
+                    .gap_3()
+                    .px_2()
+                    .py_1()
+                    .rounded(theme.radius)
+                    .hover(|d| d.bg(theme.secondary))
+                    .child(icon)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .truncate()
+                                    .child(item.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .truncate()
+                                    .child(meta.join(" · ")),
+                            ),
+                    )
+                    .children(on_switch)
+                    .child(
+                        Button::new(key("remove"))
+                            .small()
+                            .ghost()
+                            .icon(Icon::new(IconName::X))
+                            .tooltip(s::TAKE_OUT)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.change(cx, |t| {
+                                    t.remove(kind, source, &id);
+                                })
+                            })),
+                    ),
+            );
+        }
+        let heading = match kind {
+            TemplateItemKind::Mod => s::TAB_MODS,
+            TemplateItemKind::ResourcePack => s::TAB_RESOURCE_PACKS,
+            TemplateItemKind::Shader => s::SHADER_PACKS,
+        };
+        let can_add = kind != TemplateItemKind::Mod || t.loader.is_some();
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .font_semibold()
+                            .child(format!("{heading} ({})", items.len())),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("add-{}", kind.key())))
+                            .small()
+                            .outline()
+                            .icon(Icon::new(IconName::Plus))
+                            .label(match kind {
+                                TemplateItemKind::Mod => s::ADD_MODS,
+                                TemplateItemKind::ResourcePack => s::ADD_RESOURCE_PACKS,
+                                TemplateItemKind::Shader => s::ADD_SHADER_PACKS,
+                            })
+                            .disabled(!can_add)
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.add(kind, window, cx)),
+                            ),
+                    ),
+            )
+            .child(rows)
+    }
+
+    fn render_settings(&self, t: &Template, cx: &mut Context<Self>) -> impl IntoElement {
+        let sandboxes: [(Option<SandboxLevel>, &'static str); 4] = [
+            (None, s::AS_A_NEW_PROFILE),
+            (Some(SandboxLevel::Off), s::SANDBOX_OFF),
+            (Some(SandboxLevel::Filesystem), s::SANDBOX_FILES),
+            (Some(SandboxLevel::Strict), s::SANDBOX_STRICT),
+        ];
+        let checks: [(Option<ModCheck>, &'static str); 4] = [
+            (None, s::AS_A_NEW_PROFILE),
+            (Some(ModCheck::Strict), s::MODS_CHECK_STRICT),
+            (Some(ModCheck::Warn), s::MODS_CHECK_WARN),
+            (Some(ModCheck::Off), s::MODS_CHECK_OFF),
+        ];
+        let sandbox = sandboxes
+            .iter()
+            .position(|(l, _)| *l == t.settings.sandbox)
+            .unwrap_or(0);
+        let check = checks
+            .iter()
+            .position(|(c, _)| *c == t.settings.mod_check)
+            .unwrap_or(0);
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .child(s::NEW_PROFILE_SETTINGS),
+            )
+            .child(label_row(
+                s::MEMORY,
+                div().w(px(90.)).child(Input::new(&self.memory).small()),
+            ))
+            .child(label_row(
+                s::JVM_ARGS,
+                div()
+                    .w(px(360.))
+                    .child(Textarea::new(&self.jvm_args).small()),
+            ))
+            .child(label_row(
+                s::SANDBOX,
+                ButtonGroup::new("template-sandbox")
+                    .outline()
+                    .small()
+                    .children(sandboxes.iter().enumerate().map(|(i, (_, label))| {
+                        Button::new(("tsb", i)).label(*label).selected(i == sandbox)
+                    }))
+                    .on_click(cx.listener(move |this, sel: &Vec<usize>, _, cx| {
+                        if let Some(i) = sel.first() {
+                            let level = sandboxes[*i].0;
+                            this.change(cx, |t| t.settings.sandbox = level);
+                        }
+                    })),
+            ))
+            .child(label_row(
+                s::MODS_CHECK,
+                ButtonGroup::new("template-mod-check")
+                    .outline()
+                    .small()
+                    .children(checks.iter().enumerate().map(|(i, (_, label))| {
+                        Button::new(("tmc", i)).label(*label).selected(i == check)
+                    }))
+                    .on_click(cx.listener(move |this, sel: &Vec<usize>, _, cx| {
+                        if let Some(i) = sel.first() {
+                            let c = checks[*i].0;
+                            this.change(cx, |t| t.settings.mod_check = c);
+                        }
+                    })),
+            ))
+    }
+}
+
+impl Render for TemplateView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let Some(t) = self.draft.clone() else {
+            let loaded = AppState::get(cx).templates.read(cx).loaded;
+            return v_flex()
+                .p_6()
+                .child(help(if loaded { s::TEMPLATE_GONE } else { s::LOADING }, cx))
+                .into_any_element();
+        };
+        let loaders = [
+            (None, s::VANILLA),
+            (Some(ModLoader::Fabric), "Fabric"),
+            (Some(ModLoader::NeoForge), "NeoForge"),
+        ];
+        let current = loaders
+            .iter()
+            .position(|(l, _)| *l == t.loader)
+            .unwrap_or(0);
+        let dirty = self.dirty();
+        let saved = self.saved.clone();
+        let id = self.id.clone();
+        v_flex()
+            .size_full()
+            .child(
+                v_flex()
+                    .id("template-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        v_flex()
+                            .max_w(px(760.))
+                            .px_6()
+                            .py_5()
+                            .gap_5()
+                            .child(
+                                h_flex()
+                                    .gap_3()
+                                    .child(
+                                        Icon::new(IconName::LayoutTemplate)
+                                            .size(px(28.))
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div().text_2xl().font_semibold().truncate().child(
+                                                    saved
+                                                        .as_ref()
+                                                        .map(|s| s.name.clone())
+                                                        .unwrap_or_default(),
+                                                ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(theme.muted_foreground)
+                                                    .child(t.summary()),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("template-new-profile")
+                                            .primary()
+                                            .icon(Icon::new(IconName::Plus))
+                                            .label(s::NEW_PROFILE)
+                                            .on_click(move |_, window, cx| {
+                                                super::new_profile::open_with_template(
+                                                    Some(&id),
+                                                    window,
+                                                    cx,
+                                                )
+                                            }),
+                                    )
+                                    .when_some(saved.clone(), |d, saved| {
+                                        d.child(
+                                            Button::new("template-delete")
+                                                .ghost()
+                                                .large()
+                                                .icon(Icon::new(IconName::Trash))
+                                                .tooltip(s::DELETE_TEMPLATE)
+                                                .on_click(move |_, window, cx| {
+                                                    super::templates::confirm_delete(
+                                                        &saved, window, cx,
+                                                    )
+                                                }),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_3()
+                                    .child(label_row(
+                                        s::TEMPLATE_NAME,
+                                        div().w(px(320.)).child(Input::new(&self.name).small()),
+                                    ))
+                                    .child(label_row(
+                                        s::DESCRIPTION,
+                                        div()
+                                            .w(px(420.))
+                                            .child(Input::new(&self.description).small()),
+                                    ))
+                                    .child(label_row(
+                                        s::MOD_LOADER,
+                                        ButtonGroup::new("template-loader")
+                                            .outline()
+                                            .small()
+                                            .children(loaders.iter().enumerate().map(
+                                                |(i, (_, label))| {
+                                                    Button::new(("tel", i))
+                                                        .label(*label)
+                                                        .selected(i == current)
+                                                },
+                                            ))
+                                            .on_click(cx.listener(
+                                                move |this, sel: &Vec<usize>, _, cx| {
+                                                    if let Some(i) = sel.first() {
+                                                        let loader = loaders[*i].0;
+                                                        this.change(cx, |t| {
+                                                            t.set_loader(loader);
+                                                        });
+                                                    }
+                                                },
+                                            )),
+                                    ))
+                                    .child(help(s::TEMPLATE_LOADER_HELP, cx)),
+                            )
+                            .child(self.render_items(&t, TemplateItemKind::Mod, cx))
+                            .child(self.render_items(&t, TemplateItemKind::ResourcePack, cx))
+                            .child(self.render_items(&t, TemplateItemKind::Shader, cx))
+                            .child(self.render_settings(&t, cx)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .px_6()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(div().flex_1().map(|d| match &self.problem {
+                        Some(p) => d.child(problem_panel("template-save", p, None, cx)),
+                        None => d.child(help(
+                            if dirty {
+                                s::UNSAVED_CHANGES
+                            } else {
+                                s::TEMPLATE_USE_HELP
+                            },
+                            cx,
+                        )),
+                    }))
+                    .child(
+                        Button::new("template-discard")
+                            .ghost()
+                            .label(s::DISCARD)
+                            .disabled(!dirty || self.saving)
+                            .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
+                    )
+                    .child(
+                        Button::new("template-save")
+                            .primary()
+                            .label(s::SAVE)
+                            .loading(self.saving)
+                            .disabled(!dirty || self.saving)
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+}

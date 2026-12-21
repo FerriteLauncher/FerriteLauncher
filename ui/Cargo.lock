@@ -1964,6 +1964,7 @@ dependencies = [
  "ferrite-profiles",
  "ferrite-rules",
  "ferrite-sandbox",
+ "ferrite-templates",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -2344,6 +2345,18 @@ version = "0.1.0"
 dependencies = [
  "ferrite-net",
  "png",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ferrite-templates"
+version = "0.1.0"
+dependencies = [
+ "ferrite-mod",
+ "ferrite-paths",
+ "ferrite-profile",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

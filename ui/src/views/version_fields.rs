@@ -27,6 +27,8 @@ pub struct VersionFields {
     /// `None`: the newest stable version.
     pub loader_version: Option<String>,
     show_all: bool,
+    /// The loader comes from a template and cannot be changed here.
+    template_loader: bool,
     version_select: Entity<SelectState<Choices>>,
     loader_version_select: Entity<SelectState<Choices>>,
 }
@@ -84,6 +86,7 @@ impl VersionFields {
             loader,
             loader_version,
             show_all,
+            template_loader: false,
             version_select,
             loader_version_select,
         };
@@ -163,6 +166,22 @@ impl VersionFields {
         }
     }
 
+    /// Use `loader` from a template (newest stable version, not
+    /// changeable here), or with `None` let the loader be chosen again.
+    pub fn set_template_loader(
+        &mut self,
+        loader: Option<Option<ModLoader>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.template_loader = loader.is_some();
+        if let Some(loader) = loader {
+            self.loader = loader;
+            self.loader_version = None;
+        }
+        self.sync(window, cx);
+    }
+
     /// A note about the lists (offline, failed), if any.
     fn status(&self, cx: &App) -> Option<(String, bool)> {
         let c = AppState::get(cx).catalog.read(cx);
@@ -220,25 +239,35 @@ impl Render for VersionFields {
                             })),
                     ),
             ))
-            .child(label_row(
-                s::MOD_LOADER,
-                ButtonGroup::new("loader")
-                    .outline()
-                    .small()
-                    .children(loaders.iter().enumerate().map(|(i, (_, label))| {
-                        Button::new(("loader", i))
-                            .label(*label)
-                            .selected(i == current)
-                    }))
-                    .on_click(cx.listener(move |this, selected: &Vec<usize>, window, cx| {
-                        if let Some(i) = selected.first() {
-                            let loader =
-                                [None, Some(ModLoader::Fabric), Some(ModLoader::NeoForge)][*i];
-                            this.set_loader(loader, window, cx);
-                        }
-                    })),
-            ))
-            .when(self.loader.is_some(), |d| {
+            .when(self.template_loader, |d| {
+                d.child(label_row(
+                    s::MOD_LOADER,
+                    div().text_sm().child(s::loader_from_template(
+                        self.loader.map_or(s::VANILLA, |l| l.name()),
+                    )),
+                ))
+            })
+            .when(!self.template_loader, |d| {
+                d.child(label_row(
+                    s::MOD_LOADER,
+                    ButtonGroup::new("loader")
+                        .outline()
+                        .small()
+                        .children(loaders.iter().enumerate().map(|(i, (_, label))| {
+                            Button::new(("loader", i))
+                                .label(*label)
+                                .selected(i == current)
+                        }))
+                        .on_click(cx.listener(move |this, selected: &Vec<usize>, window, cx| {
+                            if let Some(i) = selected.first() {
+                                let loader =
+                                    [None, Some(ModLoader::Fabric), Some(ModLoader::NeoForge)][*i];
+                                this.set_loader(loader, window, cx);
+                            }
+                        })),
+                ))
+            })
+            .when(self.loader.is_some() && !self.template_loader, |d| {
                 d.child(label_row(
                     s::LOADER_VERSION,
                     div()

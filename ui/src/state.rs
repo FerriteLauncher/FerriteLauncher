@@ -8,7 +8,7 @@ use gpui::{App, AppContext as _, Entity, Global, WeakEntity};
 
 use crate::models::{
     accounts::AccountsModel, catalog::CatalogModel, icons::IconsModel, jobs::JobsModel,
-    profiles::ProfilesModel,
+    profiles::ProfilesModel, templates::TemplatesModel,
 };
 use crate::views::shell::{Route, Shell};
 
@@ -19,6 +19,7 @@ pub struct AppState {
     /// Mirrors from `FERRITE_*` variables; they win over the settings.
     pub env_mirrors: Mirrors,
     pub profiles: Entity<ProfilesModel>,
+    pub templates: Entity<TemplatesModel>,
     pub accounts: Entity<AccountsModel>,
     pub jobs: Entity<JobsModel>,
     pub catalog: Entity<CatalogModel>,
@@ -32,6 +33,7 @@ impl Global for AppState {}
 impl AppState {
     pub fn init(root: PathBuf, settings: AppSettings, services: Services, cx: &mut App) {
         let profiles = cx.new(|_| ProfilesModel::default());
+        let templates = cx.new(|_| TemplatesModel::default());
         let accounts = cx.new(|_| AccountsModel::default());
         let jobs = cx.new(|_| JobsModel::default());
         let catalog = cx.new(|_| CatalogModel::default());
@@ -44,6 +46,7 @@ impl AppState {
             settings,
             env_mirrors: Mirrors::from_env(),
             profiles: profiles.clone(),
+            templates: templates.clone(),
             accounts: accounts.clone(),
             jobs,
             catalog,
@@ -51,6 +54,7 @@ impl AppState {
             shell: None,
         });
         profiles.update(cx, |m, cx| m.reload(cx));
+        templates.update(cx, |m, cx| m.reload(cx));
         accounts.update(cx, |m, cx| m.reload(cx));
     }
 
@@ -74,13 +78,14 @@ impl AppState {
     }
 
     /// Reload what other programs (the `ferrite` command) may have
-    /// changed: profiles and accounts.
+    /// changed: profiles, templates and accounts.
     pub fn reload_from_disk(cx: &mut App) {
-        let (profiles, accounts) = {
+        let (profiles, templates, accounts) = {
             let s = AppState::get(cx);
-            (s.profiles.clone(), s.accounts.clone())
+            (s.profiles.clone(), s.templates.clone(), s.accounts.clone())
         };
         profiles.update(cx, |m, cx| m.reload(cx));
+        templates.update(cx, |m, cx| m.reload(cx));
         accounts.update(cx, |m, cx| m.reload(cx));
     }
 

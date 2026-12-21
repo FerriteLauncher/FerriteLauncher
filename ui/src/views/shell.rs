@@ -20,6 +20,8 @@ use super::appearance::AppearanceView;
 use super::jobs::JobsPanel;
 use super::profile::ProfileView;
 use super::settings::SettingsView;
+use super::template_edit::TemplateView;
+use super::templates::TemplatesPage;
 use crate::assets;
 use crate::models::jobs::JobsModel;
 use crate::state::AppState;
@@ -36,6 +38,10 @@ pub enum Route {
     Accounts,
     /// The skin and cape of the account with this id.
     Appearance(String),
+    /// The list of profile templates.
+    Templates,
+    /// The template with this id.
+    Template(String),
 }
 
 pub struct Shell {
@@ -44,6 +50,8 @@ pub struct Shell {
     settings_view: Option<Entity<SettingsView>>,
     accounts_view: Option<Entity<AccountsView>>,
     appearance_view: Option<Entity<AppearanceView>>,
+    templates_page: Option<Entity<TemplatesPage>>,
+    template_views: HashMap<String, Entity<TemplateView>>,
 }
 
 impl Shell {
@@ -93,6 +101,8 @@ impl Shell {
             settings_view: None,
             accounts_view: None,
             appearance_view: None,
+            templates_page: None,
+            template_views: HashMap::new(),
         }
     }
 
@@ -104,6 +114,12 @@ impl Shell {
         // The skin page reads the account again each time it opens.
         if matches!(route, Route::Appearance(_)) {
             self.appearance_view = None;
+        }
+        // A template's page starts from the saved template each time.
+        if let Route::Template(id) = &route
+            && self.route != route
+        {
+            self.template_views.remove(id);
         }
         self.route = route;
         cx.notify();
@@ -119,7 +135,11 @@ impl Shell {
                 .as_deref()
                 .and_then(|id| model.get(id))
                 .or_else(|| model.profiles.first()),
-            Route::Settings | Route::Accounts | Route::Appearance(_) => None,
+            Route::Settings
+            | Route::Accounts
+            | Route::Appearance(_)
+            | Route::Templates
+            | Route::Template(_) => None,
         }
     }
 
@@ -145,6 +165,7 @@ impl Shell {
         let current = self.current_profile(cx).map(|p| p.id.clone());
         let on_settings = self.route == Route::Settings;
         let on_accounts = matches!(self.route, Route::Accounts | Route::Appearance(_));
+        let on_templates = matches!(self.route, Route::Templates | Route::Template(_));
 
         let mut list = v_flex()
             .id("profile-list")
@@ -163,7 +184,10 @@ impl Shell {
             );
         }
         for p in &model.profiles {
-            let active = !on_settings && !on_accounts && current.as_deref() == Some(p.id.as_str());
+            let active = !on_settings
+                && !on_accounts
+                && !on_templates
+                && current.as_deref() == Some(p.id.as_str());
             let id = p.id.clone();
             list = list.child(
                 v_flex()
@@ -257,6 +281,19 @@ impl Shell {
                             cx,
                         )
                         .on_click(|_, window, cx| super::import_modpack::open(window, cx)),
+                    )
+                    .child(
+                        nav_item(
+                            "templates",
+                            IconName::LayoutTemplate,
+                            s::TEMPLATES,
+                            on_templates,
+                            false,
+                            cx,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.navigate(Route::Templates, cx)),
+                        ),
                     ),
             )
             .child(div().h(px(1.)).bg(theme.sidebar_border))
@@ -365,6 +402,22 @@ impl Render for Shell {
                 let view = self
                     .appearance_view
                     .get_or_insert_with(|| cx.new(|cx| AppearanceView::new(id, window, cx)))
+                    .clone();
+                view.into_any_element()
+            }
+            Route::Templates => {
+                let view = self
+                    .templates_page
+                    .get_or_insert_with(|| cx.new(TemplatesPage::new))
+                    .clone();
+                view.into_any_element()
+            }
+            Route::Template(id) => {
+                let id = id.clone();
+                let view = self
+                    .template_views
+                    .entry(id.clone())
+                    .or_insert_with(|| cx.new(|cx| TemplateView::new(id, window, cx)))
                     .clone();
                 view.into_any_element()
             }

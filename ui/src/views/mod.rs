@@ -17,5 +17,7 @@ pub mod profile;
 pub mod profile_actions;
 pub mod settings;
 pub mod shell;
+pub mod template_edit;
+pub mod templates;
 pub mod version_fields;
 pub mod versions_tab;

@@ -3,6 +3,8 @@
 //! for each, review the one plan for all of them (with the dependencies
 //! of the mods), then install it as a job.
 
+use std::rc::Rc;
+
 use ferrite_app::Problem;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, LauncherError, ModSource, ModVersion, PackAddRequest,
@@ -74,7 +76,29 @@ impl Plan {
 }
 
 pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| AddView::new(profile, what, window, cx));
+    let view = cx.new(|cx| AddView::new(profile, what, None, Vec::new(), window, cx));
+    window.open_dialog(cx, move |d, _, _| {
+        d.title(what.title()).w(px(680.)).child(view.clone())
+    });
+}
+
+/// What the dialog does with the selection instead of installing it: the
+/// projects picked and, for packs, whether any Minecraft version was
+/// allowed.
+pub type Collect = Rc<dyn Fn(Vec<Project>, bool, &mut Window, &mut App)>;
+
+/// The dialog for picking projects to put into a template. It searches
+/// for `sample`'s Minecraft version and loader; `present` are the
+/// projects the template already has.
+pub fn open_collect(
+    sample: &Profile,
+    what: Adding,
+    present: Vec<(ModSource, String)>,
+    collect: Collect,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = cx.new(|cx| AddView::new(sample, what, Some(collect), present, window, cx));
     window.open_dialog(cx, move |d, _, _| {
         d.title(what.title()).w(px(680.)).child(view.clone())
     });
@@ -140,10 +164,19 @@ pub struct AddView {
     plan: Option<Plan>,
     planning: bool,
     problem: Option<Problem>,
+    /// Set when the selection goes into a template instead.
+    collect: Option<Collect>,
 }
 
 impl AddView {
-    fn new(profile: &Profile, what: Adding, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        profile: &Profile,
+        what: Adding,
+        collect: Option<Collect>,
+        present: Vec<(ModSource, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(what.placeholder()));
         query.update(cx, |q, cx| q.focus(window, cx));
         cx.subscribe_in(&query, window, |this, _, e: &InputEvent, _, cx| {
@@ -159,7 +192,7 @@ impl AddView {
             query,
             results: Vec::new(),
             total: None,
-            installed: Vec::new(),
+            installed: present,
             searching: false,
             selected: Vec::new(),
             reviewing: false,
@@ -170,6 +203,7 @@ impl AddView {
             plan: None,
             planning: false,
             problem: None,
+            collect,
         };
         // An empty search lists the most popular ones that fit.
         this.search(false, cx);
@@ -227,7 +261,10 @@ impl AddView {
                         }
                         this.results.extend(page.hits);
                         this.total = page.total;
-                        this.installed = installed;
+                        // A template's own list stays what is marked.
+                        if this.collect.is_none() {
+                            this.installed = installed;
+                        }
                     }
                     Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
                     Err(e) => this.problem = Some(Problem::new(e)),
@@ -269,7 +306,10 @@ impl AddView {
             versions: None,
             version,
         });
-        self.load_versions(source, id, window, cx);
+        // A template keeps projects, not versions.
+        if self.collect.is_none() {
+            self.load_versions(source, id, window, cx);
+        }
         cx.notify();
     }
 
@@ -481,7 +521,11 @@ impl AddView {
                 div()
                     .text_xs()
                     .text_color(theme.success)
-                    .child(s::INSTALLED)
+                    .child(if self.collect.is_some() {
+                        s::IN_TEMPLATE
+                    } else {
+                        s::INSTALLED
+                    })
                     .into_any_element()
             } else {
                 let button = Button::new(SharedString::from(format!("select-{i}"))).small();
@@ -609,19 +653,38 @@ impl AddView {
                         })),
                 )
             })
-            .child(
-                Button::new("to-selection")
-                    .small()
-                    .primary()
-                    .icon(Icon::new(IconName::ChevronRight))
-                    .label(s::NEXT)
-                    .disabled(!any)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.reviewing = true;
-                        this.problem = None;
-                        cx.notify();
-                    })),
-            )
+            .map(|d| match &self.collect {
+                Some(collect) => {
+                    let collect = collect.clone();
+                    d.child(
+                        Button::new("add-to-template")
+                            .small()
+                            .primary()
+                            .icon(Icon::new(IconName::Plus))
+                            .label(s::add_n_to_template(titles.len()))
+                            .disabled(!any)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let projects: Vec<Project> =
+                                    this.selected.iter().map(|s| s.project.clone()).collect();
+                                collect(projects, this.any_version, window, cx);
+                                window.close_dialog(cx);
+                            })),
+                    )
+                }
+                None => d.child(
+                    Button::new("to-selection")
+                        .small()
+                        .primary()
+                        .icon(Icon::new(IconName::ChevronRight))
+                        .label(s::NEXT)
+                        .disabled(!any)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.reviewing = true;
+                            this.problem = None;
+                            cx.notify();
+                        })),
+                ),
+            })
     }
 
     fn render_selection(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -895,7 +958,9 @@ impl Render for AddView {
                             .on_click(cx.listener(|this, checked: &bool, window, cx| {
                                 this.any_version = *checked;
                                 this.search(false, cx);
-                                this.reload_versions(window, cx);
+                                if this.collect.is_none() {
+                                    this.reload_versions(window, cx);
+                                }
                             })),
                     )
                 })
