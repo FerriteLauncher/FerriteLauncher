@@ -209,10 +209,10 @@ pub fn run(cfg: LauncherConfig, action: TemplateAction) -> Result<()> {
                             l.kind, l.name
                         );
                     }
-                    if made.dependencies > 0 {
+                    if !made.dependencies.is_empty() {
                         eprintln!(
-                            "note: {} mods only installed for others are not kept; they are found again for each new profile",
-                            made.dependencies
+                            "note: not kept, because they were only installed for other mods (they are found again for each new profile): {}",
+                            made.dependencies.join(", ")
                         );
                     }
                     made.template

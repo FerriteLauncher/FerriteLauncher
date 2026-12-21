@@ -70,7 +70,7 @@ echo "== a template from it keeps only the mods added on purpose"
 run template new "My Fabric" --from Base --description "Fast and shiny"
 check 'Created template "My Fabric" (id my-fabric): Fabric · 2 mods · 1 resource pack · 1 shader pack'
 check "note: mod own-tool.jar was added by hand"
-check "note: 1 mods only installed for others are not kept"
+check "note: not kept, because they were only installed for other mods (they are found again for each new profile): Fab Lib"
 run template show my-fabric
 check "Fast and shiny"
 check "Mod loader: Fabric"

@@ -58,9 +58,9 @@ pub struct FromProfile {
     /// Files added by hand: a template names projects at a source, so
     /// these cannot go into it.
     pub left_out: Vec<LeftOut>,
-    /// Mods only installed because others require them; they are found
-    /// again for each new profile.
-    pub dependencies: usize,
+    /// Titles of the mods only installed because others require them;
+    /// they are found again for each new profile.
+    pub dependencies: Vec<String>,
 }
 
 fn item(
@@ -104,13 +104,13 @@ pub fn from_profile(
     template.settings = TemplateSettings::of_profile(profile);
     template.made_for = launcher.minecraft_version(profile).ok();
     let mut left_out = Vec::new();
-    let mut dependencies = 0;
+    let mut dependencies = Vec::new();
 
     if loader.is_some() {
         let mods = launcher.mods(profile)?;
         for m in mods.manifest()?.mods {
             if !m.explicit {
-                dependencies += 1;
+                dependencies.push(m.title);
                 continue;
             }
             template.add(
@@ -668,7 +668,7 @@ mod tests {
         assert_eq!(t.mods.len(), 1);
         assert_eq!(t.mods[0].project_id, "iris");
         assert_eq!(t.mods[0].channel, Channel::Beta);
-        assert_eq!(made.dependencies, 1);
+        assert_eq!(made.dependencies, ["SODIUM"]);
         let rp: Vec<(&str, bool, bool)> = t
             .resource_packs
             .iter()
