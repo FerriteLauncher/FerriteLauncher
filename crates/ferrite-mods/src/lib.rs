@@ -391,6 +391,32 @@ impl ModManager {
         fs::rename(&tmp, &path).map_err(io_err(&path))
     }
 
+    /// Record what the source says about servers for installed mods
+    /// (`(source, project id, support)`), for mods installed before the
+    /// record kept it. Returns how many entries changed.
+    pub fn record_server_support(
+        &self,
+        found: &[(ModSource, String, ServerSupport)],
+    ) -> Result<usize> {
+        let mut manifest = self.manifest()?;
+        let mut changed = 0;
+        for m in &mut manifest.mods {
+            if let Some((_, _, s)) = found
+                .iter()
+                .find(|(src, id, _)| *src == m.source && *id == m.project_id)
+            {
+                if m.server != Some(*s) {
+                    m.server = Some(*s);
+                    changed += 1;
+                }
+            }
+        }
+        if changed > 0 {
+            self.save_manifest(&manifest)?;
+        }
+        Ok(changed)
+    }
+
     /// `.jar` files in the mods folder that the record does not list
     /// (added by hand or by another tool).
     pub fn untracked_files(&self) -> Result<Vec<String>> {

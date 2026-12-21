@@ -1064,3 +1064,30 @@ fn a_long_list_may_be_planned_at_once() {
     let plan = e.manager.plan_install_many(&reqs).unwrap();
     assert_eq!(plan.mods.len(), MAX_PLAN + 10);
 }
+
+#[test]
+fn records_what_the_source_says_about_servers() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.version("A", "a1", "2024-01", &[]);
+    e.install("alpha").unwrap();
+    assert_eq!(e.manager.manifest().unwrap().mods[0].server, None);
+    let found = [
+        (
+            ModSource::Modrinth,
+            "A".to_owned(),
+            ServerSupport::Unsupported,
+        ),
+        (
+            ModSource::Modrinth,
+            "GONE".to_owned(),
+            ServerSupport::Required,
+        ),
+    ];
+    assert_eq!(e.manager.record_server_support(&found).unwrap(), 1);
+    assert_eq!(
+        e.manager.manifest().unwrap().mods[0].server,
+        Some(ServerSupport::Unsupported)
+    );
+    assert_eq!(e.manager.record_server_support(&found).unwrap(), 0);
+}
