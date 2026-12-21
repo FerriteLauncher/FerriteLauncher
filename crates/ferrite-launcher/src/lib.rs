@@ -75,7 +75,7 @@ pub use ferrite_mod_check::{
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,
     ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError, Removed, SearchPage,
-    Update,
+    Update, pick_version,
 };
 pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, GameDir, GitSetting, JavaSetting, LibraryChange,
@@ -97,7 +97,7 @@ pub use ferrite_pack::{InstalledPack, PackKind, PackManifest};
 pub use ferrite_pack_options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};
 pub use ferrite_packs::{
     AddRequest as PackAddRequest, LocalAdd, LocalPack, PackManager, PackPlan, PackUpdate,
-    PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck,
+    PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck, pick_pack_version,
 };
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;

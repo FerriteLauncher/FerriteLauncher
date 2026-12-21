@@ -1,0 +1,683 @@
+//! Profile templates: making one from a profile, and making a profile
+//! from one for a Minecraft version.
+//!
+//! A profile is made from a template in two steps, so a front end can
+//! show what fits before anything is written:
+//!
+//! 1. [`plan`] checks the Minecraft and loader versions and, for every
+//!    mod and pack of the template, picks the newest version that fits
+//!    the chosen Minecraft version ([`Fit`]). The mods that fit are
+//!    planned together with the mods they require, as when mods are added
+//!    by hand; the packs that fit are planned as one pack plan.
+//! 2. [`create`] saves the profile, and [`install`] downloads the planned
+//!    mods and packs into it and switches on the packs the template has
+//!    on.
+//!
+//! A mod or pack without a version for the Minecraft version is left out
+//! and named in the plan, so the profile can still be made.
+
+use ferrite_download::{CancelToken, Progress};
+use ferrite_launcher::{
+    Channel, GameDir, InstallPlan, InstallRequest, InstalledPack, Launcher, LauncherError,
+    ModSource, ModVersion, PackAddRequest, PackKind, PackPlan, Profile, ProfileEdit, Template,
+    TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck,
+};
+
+use super::profile::{SaveError, check_versions};
+
+/// The pack kind of a template list (`None` for mods).
+pub fn pack_kind(kind: TemplateItemKind) -> Option<PackKind> {
+    match kind {
+        TemplateItemKind::Mod => None,
+        TemplateItemKind::ResourcePack => Some(PackKind::ResourcePack),
+        TemplateItemKind::Shader => Some(PackKind::Shader),
+    }
+}
+
+fn item_kind(kind: PackKind) -> TemplateItemKind {
+    match kind {
+        PackKind::ResourcePack => TemplateItemKind::ResourcePack,
+        PackKind::Shader => TemplateItemKind::Shader,
+    }
+}
+
+// ---- making a template ---------------------------------------------------
+
+/// Something of a profile a template cannot hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    pub kind: TemplateItemKind,
+    /// The file or folder name.
+    pub name: String,
+}
+
+/// A template made from a profile (not saved yet).
+#[derive(Debug, Clone)]
+pub struct FromProfile {
+    pub template: Template,
+    /// Files added by hand: a template names projects at a source, so
+    /// these cannot go into it.
+    pub left_out: Vec<LeftOut>,
+    /// Mods only installed because others require them; they are found
+    /// again for each new profile.
+    pub dependencies: usize,
+}
+
+fn item(
+    source: ModSource,
+    project_id: &str,
+    slug: Option<&str>,
+    title: &str,
+    channel: Channel,
+    icon_url: Option<&str>,
+) -> TemplateItem {
+    let mut i = TemplateItem::new(source, project_id, title);
+    i.slug = slug.map(str::to_owned);
+    i.channel = channel;
+    i.icon_url = icon_url.map(str::to_owned);
+    i
+}
+
+fn pack_item(p: &InstalledPack) -> TemplateItem {
+    let mut i = item(
+        p.source,
+        &p.project_id,
+        p.slug.as_deref(),
+        &p.title,
+        p.channel,
+        p.icon_url.as_deref(),
+    );
+    i.any_version = p.game_version.is_none();
+    i
+}
+
+/// Make a template named `name` from `profile`: its mod loader, the mods
+/// added on purpose, the recorded resource and shader packs (with which
+/// are on), and its memory, arguments, sandbox and mods check.
+pub fn from_profile(
+    launcher: &Launcher,
+    profile: &Profile,
+    name: &str,
+) -> Result<FromProfile, LauncherError> {
+    let loader = profile.loader.as_ref().map(|l| l.kind);
+    let mut template = Template::new(String::new(), name.trim(), loader);
+    template.settings = TemplateSettings::of_profile(profile);
+    template.made_for = launcher.minecraft_version(profile).ok();
+    let mut left_out = Vec::new();
+    let mut dependencies = 0;
+
+    if loader.is_some() {
+        let mods = launcher.mods(profile)?;
+        for m in mods.manifest()?.mods {
+            if !m.explicit {
+                dependencies += 1;
+                continue;
+            }
+            template.add(
+                TemplateItemKind::Mod,
+                item(
+                    m.source,
+                    &m.project_id,
+                    m.slug.as_deref(),
+                    &m.title,
+                    m.channel,
+                    m.icon_url.as_deref(),
+                ),
+            );
+        }
+        left_out.extend(mods.untracked_files()?.into_iter().map(|name| LeftOut {
+            kind: TemplateItemKind::Mod,
+            name,
+        }));
+    }
+
+    let packs = launcher.packs(profile)?;
+    let manifest = packs.manifest()?;
+    // Resource packs that are on first, highest priority first.
+    let enabled = launcher.enabled_resource_packs(profile)?;
+    let mut resource: Vec<&InstalledPack> = manifest.of_kind(PackKind::ResourcePack).collect();
+    resource.sort_by_key(|p| {
+        enabled
+            .iter()
+            .position(|e| e == &p.file_name)
+            .unwrap_or(usize::MAX)
+    });
+    for p in resource {
+        let mut i = pack_item(p);
+        i.on = enabled.contains(&p.file_name);
+        template.add(TemplateItemKind::ResourcePack, i);
+    }
+    let shader = launcher.shader_selection(profile)?;
+    let picked = shader.pack.filter(|_| shader.enabled);
+    for p in manifest.of_kind(PackKind::Shader) {
+        let mut i = pack_item(p);
+        i.on = picked.as_deref() == Some(p.file_name.as_str());
+        template.add(TemplateItemKind::Shader, i);
+    }
+    for kind in [PackKind::ResourcePack, PackKind::Shader] {
+        left_out.extend(packs.local_packs(kind)?.into_iter().map(|l| LeftOut {
+            kind: item_kind(kind),
+            name: l.name,
+        }));
+    }
+    Ok(FromProfile {
+        template,
+        left_out,
+        dependencies,
+    })
+}
+
+// ---- making a profile from a template -----------------------------------
+
+/// How a template's mod or pack fits the chosen Minecraft version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fit {
+    /// This version is installed.
+    Version(String),
+    /// No version of it fits the Minecraft version and loader.
+    NoVersion,
+    /// The fitting version may only be downloaded on its source's site.
+    Manual {
+        file_name: String,
+        page_url: Option<String>,
+    },
+    /// Its source could not tell (offline, no CurseForge key, gone).
+    Failed(String),
+}
+
+/// One mod or pack of the template and how it fits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemFit {
+    pub kind: TemplateItemKind,
+    pub source: ModSource,
+    pub project_id: String,
+    pub title: String,
+    pub fit: Fit,
+}
+
+impl ItemFit {
+    /// It goes into the new profile.
+    pub fn fits(&self) -> bool {
+        matches!(self.fit, Fit::Version(_))
+    }
+}
+
+/// What making a profile from a template does.
+#[derive(Debug, Clone)]
+pub struct TemplatePlan {
+    /// The profile it makes (not saved), with the id it would get.
+    pub profile: Profile,
+    pub check: VersionCheck,
+    /// The Minecraft version mods and packs were picked for.
+    pub minecraft: Option<String>,
+    /// The mods that fit, with the mods they require.
+    pub mods: InstallPlan,
+    /// The resource and shader packs that fit.
+    pub packs: PackPlan,
+    /// Every mod and pack of the template, in the template's order.
+    pub fits: Vec<ItemFit>,
+    /// Mods and packs were not looked at, because the versions cannot
+    /// work (see `check`).
+    pub items_unchecked: bool,
+    pub notes: Vec<String>,
+}
+
+impl TemplatePlan {
+    /// The mods and packs left out of the new profile.
+    pub fn left_out(&self) -> impl Iterator<Item = &ItemFit> {
+        self.fits.iter().filter(|f| !f.fits())
+    }
+
+    /// Mods only added because a mod of the template requires them.
+    pub fn dependencies(&self) -> usize {
+        self.mods.mods.iter().filter(|m| !m.explicit).count()
+    }
+}
+
+/// The settings of a new profile made from `template`.
+pub fn profile_edit(template: &Template, game_dir: GameDir) -> ProfileEdit {
+    ProfileEdit {
+        game_dir: Some(game_dir),
+        ..template.profile_edit()
+    }
+}
+
+/// Plan making a profile named `name` for Minecraft `version` from
+/// `template`. Nothing is written; mods and packs are only looked up.
+pub fn plan(
+    launcher: &Launcher,
+    template: &Template,
+    name: &str,
+    version: &str,
+    game_dir: GameDir,
+    cancel: &CancelToken,
+) -> Result<TemplatePlan, LauncherError> {
+    let name = name.trim();
+    let name = if name.is_empty() {
+        template.name.as_str()
+    } else {
+        name
+    };
+    let id = launcher.profiles().free_id(name);
+    let mut profile = Profile::new(id, name, version);
+    profile_edit(template, game_dir)
+        .apply(&mut profile)
+        .map_err(|e| LauncherError::Profiles(e.into()))?;
+    let check = launcher.check_versions(&profile);
+    plan_for(launcher, template, profile, check, cancel)
+}
+
+/// Plan the mods and packs of `template` for `profile`.
+fn plan_for(
+    launcher: &Launcher,
+    template: &Template,
+    profile: Profile,
+    check: VersionCheck,
+    cancel: &CancelToken,
+) -> Result<TemplatePlan, LauncherError> {
+    let mut out = TemplatePlan {
+        minecraft: check.minecraft.clone(),
+        profile,
+        check,
+        mods: InstallPlan::default(),
+        packs: PackPlan::default(),
+        fits: Vec::new(),
+        items_unchecked: false,
+        notes: Vec::new(),
+    };
+    let has_items = TemplateItemKind::ALL
+        .iter()
+        .any(|k| !template.items(*k).is_empty());
+    if !out.check.is_ok() {
+        out.items_unchecked = has_items;
+        return Ok(out);
+    }
+    if !template.mods.is_empty() {
+        let mods = launcher.mods(&out.profile)?;
+        let target = mods.target().clone();
+        let mut requests = Vec::new();
+        for i in &template.mods {
+            if cancel.is_cancelled() {
+                return Err(LauncherError::Cancelled);
+            }
+            let fit = match mods.versions(i.source, &i.project_id) {
+                Err(e) => Fit::Failed(e.to_string()),
+                Ok((project, versions)) => {
+                    match ferrite_launcher::pick_version(&versions, &target, i.channel) {
+                        None => Fit::NoVersion,
+                        Some(v) => match version_fit(v, project.page_url.as_deref()) {
+                            fit @ Fit::Version(_) => {
+                                requests.push(InstallRequest {
+                                    source: i.source,
+                                    project: project.id.clone(),
+                                    version: Some(v.id.clone()),
+                                    channel: i.channel,
+                                    dependencies: true,
+                                });
+                                fit
+                            }
+                            other => other,
+                        },
+                    }
+                }
+            };
+            out.fits.push(fit_of(TemplateItemKind::Mod, i, fit));
+        }
+        if !requests.is_empty() {
+            out.mods = mods.plan_install_many(&requests)?;
+        }
+    }
+    let pack_items: Vec<(PackKind, &TemplateItem)> = [PackKind::ResourcePack, PackKind::Shader]
+        .into_iter()
+        .flat_map(|k| template.items(item_kind(k)).iter().map(move |i| (k, i)))
+        .collect();
+    if !pack_items.is_empty() {
+        let packs = launcher.packs(&out.profile)?;
+        let game = out.minecraft.clone();
+        let mut requests = Vec::new();
+        for (kind, i) in pack_items {
+            if cancel.is_cancelled() {
+                return Err(LauncherError::Cancelled);
+            }
+            let fit = match packs.versions(kind, i.source, &i.project_id, i.any_version) {
+                Err(e) => Fit::Failed(e.to_string()),
+                Ok((project, versions)) => {
+                    let game = game.as_deref().filter(|_| !i.any_version);
+                    match ferrite_launcher::pick_pack_version(&versions, kind, game, i.channel) {
+                        None => Fit::NoVersion,
+                        Some(v) => match version_fit(v, project.page_url.as_deref()) {
+                            fit @ Fit::Version(_) => {
+                                requests.push(PackAddRequest {
+                                    kind,
+                                    source: i.source,
+                                    project: project.id.clone(),
+                                    version: Some(v.id.clone()),
+                                    channel: i.channel,
+                                    any_version: i.any_version,
+                                });
+                                fit
+                            }
+                            other => other,
+                        },
+                    }
+                }
+            };
+            out.fits.push(fit_of(item_kind(kind), i, fit));
+        }
+        if !requests.is_empty() {
+            out.packs = packs.plan_add_many(&requests)?;
+        }
+    }
+    let shaders_fit = out
+        .fits
+        .iter()
+        .any(|f| f.kind == TemplateItemKind::Shader && f.fits());
+    if shaders_fit && !plans_shader_mod(&out.mods) {
+        out.notes.push(
+            "shader packs only load with a shader mod (Iris or Oculus), and the template has none"
+                .to_owned(),
+        );
+    }
+    Ok(out)
+}
+
+fn version_fit(v: &ModVersion, page_url: Option<&str>) -> Fit {
+    if v.file.url.is_none() {
+        Fit::Manual {
+            file_name: v.file.file_name.clone(),
+            page_url: page_url.map(str::to_owned),
+        }
+    } else {
+        Fit::Version(v.version_number.clone())
+    }
+}
+
+fn fit_of(kind: TemplateItemKind, i: &TemplateItem, fit: Fit) -> ItemFit {
+    ItemFit {
+        kind,
+        source: i.source,
+        project_id: i.project_id.clone(),
+        title: i.title.clone(),
+        fit,
+    }
+}
+
+/// Whether the plan installs Iris or Oculus (by their Modrinth slugs or
+/// titles; the jar check before a launch tells for sure).
+fn plans_shader_mod(plan: &InstallPlan) -> bool {
+    plan.mods.iter().any(|m| {
+        let p = &m.project;
+        ["iris", "oculus"].iter().any(|s| {
+            p.slug
+                .as_deref()
+                .is_some_and(|slug| slug.eq_ignore_ascii_case(s))
+                || p.title.to_ascii_lowercase().starts_with(s)
+        })
+    })
+}
+
+/// Save the planned profile. Fails with [`SaveError::VersionCheckFailed`]
+/// when the versions cannot work, unless `force`. When the saved profile
+/// got another game directory than the planned one (another profile took
+/// the id meanwhile), the mods and packs are planned again for it.
+pub fn create(
+    launcher: &Launcher,
+    template: &Template,
+    plan: TemplatePlan,
+    force: bool,
+    cancel: &CancelToken,
+) -> Result<(Profile, TemplatePlan), CreateError> {
+    if !plan.check.is_ok() && !force {
+        return Err(SaveError::VersionCheckFailed(plan.check).into());
+    }
+    let planned = &plan.profile;
+    let edit = profile_edit(template, planned.game_dir.clone());
+    let profile = launcher
+        .profiles()
+        .create(&planned.name, &planned.version, &edit)
+        .map_err(SaveError::from)?;
+    let layout = launcher.layout();
+    if profile.game_dir_path(layout) == planned.game_dir_path(layout) {
+        let mut plan = plan;
+        plan.profile = profile.clone();
+        return Ok((profile, plan));
+    }
+    let check = check_versions(launcher, &profile, true)?;
+    let plan = plan_for(launcher, template, profile.clone(), check, cancel)?;
+    Ok((profile, plan))
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CreateError {
+    #[error(transparent)]
+    Save(#[from] SaveError),
+    #[error(transparent)]
+    Launcher(#[from] LauncherError),
+}
+
+/// What [`install`] put into the profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    /// Mods downloaded, dependencies included.
+    pub mods: usize,
+    pub packs: usize,
+    /// Packs switched on.
+    pub switched_on: usize,
+}
+
+/// Download the planned mods and packs into `profile` (the one
+/// [`create`] saved) and switch on the packs the template has on. The
+/// mods go first, so a shader pack is picked for the shader mod the
+/// profile then has.
+pub fn install(
+    launcher: &Launcher,
+    template: &Template,
+    profile: &Profile,
+    plan: &TemplatePlan,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(&Progress) + Sync),
+) -> Result<Installed, LauncherError> {
+    let mut out = Installed::default();
+    if !plan.mods.is_empty() {
+        out.mods = launcher
+            .mods(profile)?
+            .apply(&plan.mods, cancel, on_progress)?
+            .len();
+    }
+    if plan.packs.is_empty() {
+        return Ok(out);
+    }
+    let installed = launcher
+        .packs(profile)?
+        .apply(&plan.packs, cancel, on_progress)?;
+    out.packs = installed.len();
+    let file_of = |kind: TemplateItemKind, i: &TemplateItem| {
+        let kind = pack_kind(kind)?;
+        installed
+            .iter()
+            .find(|p| p.kind == kind && p.source == i.source && p.project_id == i.project_id)
+            .map(|p| p.file_name.clone())
+    };
+    // Switching a resource pack on puts it at the highest priority, so the
+    // lowest goes first.
+    let on: Vec<String> = template
+        .resource_packs
+        .iter()
+        .filter(|i| i.on)
+        .filter_map(|i| file_of(TemplateItemKind::ResourcePack, i))
+        .collect();
+    for file in on.iter().rev() {
+        launcher.enable_pack(profile, PackKind::ResourcePack, file)?;
+        out.switched_on += 1;
+    }
+    if let Some(file) = template
+        .shaders
+        .iter()
+        .find(|i| i.on)
+        .and_then(|i| file_of(TemplateItemKind::Shader, i))
+    {
+        launcher.enable_pack(profile, PackKind::Shader, &file)?;
+        out.switched_on += 1;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrite_launcher::{LauncherConfig, LoaderSetting, ModLoader, SandboxLevel};
+
+    fn entry(id: &str, explicit: bool) -> serde_json::Value {
+        serde_json::json!({
+            "source": "modrinth",
+            "project_id": id,
+            "slug": id,
+            "title": id.to_uppercase(),
+            "version_id": format!("{id}-v1"),
+            "version_number": "1.0",
+            "channel": "beta",
+            "file_name": format!("{id}.jar"),
+            "target": {"game_version": "1.21.1", "loader": "fabric"},
+            "explicit": explicit,
+        })
+    }
+
+    fn pack(kind: &str, id: &str, file: &str, game: Option<&str>) -> serde_json::Value {
+        let mut v = serde_json::json!({
+            "kind": kind,
+            "source": "modrinth",
+            "project_id": id,
+            "title": id.to_uppercase(),
+            "version_id": format!("{id}-v1"),
+            "version_number": "1.0",
+            "channel": "release",
+            "file_name": file,
+        });
+        if let Some(g) = game {
+            v["game_version"] = g.into();
+        }
+        v
+    }
+
+    #[test]
+    fn a_template_from_a_profile_keeps_what_was_added_on_purpose() {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        let mut profile = Profile::new("p", "P", "1.21.1");
+        profile.loader = Some(LoaderSetting {
+            kind: ModLoader::Fabric,
+            version: Some("0.16.9".into()),
+        });
+        profile.max_memory_mb = Some(4096);
+        profile.sandbox = SandboxLevel::Strict;
+        let game = profile.game_dir_path(launcher.layout());
+        let mods = game.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(
+            game.join("ferrite-mods.json"),
+            serde_json::json!({
+                "schema": 1,
+                "mods": [entry("iris", true), entry("sodium", false)],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(mods.join("own.jar"), b"").unwrap();
+        std::fs::write(
+            game.join("ferrite-packs.json"),
+            serde_json::json!({
+                "schema": 1,
+                "packs": [
+                    pack("resourcepack", "low", "low.zip", Some("1.21.1")),
+                    pack("resourcepack", "high", "high.zip", None),
+                    pack("resourcepack", "off", "off.zip", Some("1.21.1")),
+                    pack("shader", "comp", "comp.zip", None),
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            game.join("options.txt"),
+            "resourcePacks:[\"vanilla\",\"file/low.zip\",\"file/high.zip\"]\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(game.join("config")).unwrap();
+        std::fs::write(
+            game.join("config/iris.properties"),
+            "shaderPack=comp.zip\nenableShaders=true\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(game.join("resourcepacks")).unwrap();
+        std::fs::write(game.join("resourcepacks/mine.zip"), b"").unwrap();
+
+        let made = from_profile(&launcher, &profile, " My mods ").unwrap();
+        let t = &made.template;
+        assert_eq!(t.name, "My mods");
+        assert_eq!(t.loader, Some(ModLoader::Fabric));
+        assert_eq!(t.made_for.as_deref(), Some("1.21.1"));
+        assert_eq!(t.mods.len(), 1);
+        assert_eq!(t.mods[0].project_id, "iris");
+        assert_eq!(t.mods[0].channel, Channel::Beta);
+        assert_eq!(made.dependencies, 1);
+        let rp: Vec<(&str, bool, bool)> = t
+            .resource_packs
+            .iter()
+            .map(|i| (i.project_id.as_str(), i.on, i.any_version))
+            .collect();
+        assert_eq!(
+            rp,
+            [
+                ("high", true, true),
+                ("low", true, false),
+                ("off", false, false)
+            ]
+        );
+        assert!(t.shaders[0].on);
+        assert_eq!(t.settings.max_memory_mb, Some(4096));
+        assert_eq!(t.settings.sandbox, Some(SandboxLevel::Strict));
+        assert_eq!(
+            made.left_out,
+            [
+                LeftOut {
+                    kind: TemplateItemKind::Mod,
+                    name: "own.jar".into()
+                },
+                LeftOut {
+                    kind: TemplateItemKind::ResourcePack,
+                    name: "mine.zip".into()
+                },
+            ]
+        );
+        let saved = launcher.templates().insert(made.template).unwrap();
+        assert_eq!(saved.id, "my-mods");
+    }
+
+    #[test]
+    fn versions_that_cannot_work_leave_the_items_unchecked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = LauncherConfig::new(dir.path());
+        config.endpoints.manifest_url = "http://127.0.0.1:9/manifest.json".into();
+        let launcher = Launcher::new(config);
+        let mut t = Template::new("t", "Base", Some(ModLoader::Fabric));
+        t.add(
+            TemplateItemKind::Mod,
+            TemplateItem::new(ModSource::Modrinth, "x", "X"),
+        );
+        let cancel = CancelToken::default();
+        let p = plan(&launcher, &t, "", "1.21.1", GameDir::Instance, &cancel);
+        // Nothing answers, so either the check could not confirm the
+        // version (a warning; the mod lookup then fails too) or it failed.
+        match p {
+            Ok(p) => {
+                assert_eq!(p.profile.name, "Base");
+                assert_eq!(p.profile.id, "base");
+                assert!(p.items_unchecked || p.fits.len() == 1);
+                if let Some(f) = p.fits.first() {
+                    assert!(matches!(f.fit, Fit::Failed(_)));
+                }
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
