@@ -54,6 +54,10 @@ pub enum ServerAction {
         /// Start even when the server's mods check finds errors.
         #[arg(long)]
         force: bool,
+        /// Install and copy the mods as for a start, then print the
+        /// command instead of running it.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Change the server's settings.
     Set {
@@ -239,8 +243,15 @@ pub fn run(cfg: LauncherConfig, action: ServerAction) -> Result<()> {
             }
             Ok(())
         }
-        ServerAction::Start { profile, force } => {
+        ServerAction::Start {
+            profile,
+            force,
+            dry_run,
+        } => {
             let (p, launcher) = with_server(profile.as_deref())?;
+            if dry_run {
+                return dry_run_command(&launcher, &p);
+            }
             start(&launcher, &p, force)
         }
         ServerAction::Set {
@@ -378,6 +389,30 @@ fn show(launcher: &Launcher, p: &Profile) -> Result<()> {
         let own = launcher.server_mods(p)?.manifest()?.mods.len();
         println!("  Mods of the server alone: {own}");
     }
+    Ok(())
+}
+
+fn dry_run_command(launcher: &Launcher, p: &Profile) -> Result<()> {
+    let printer = progress::Printer::new();
+    let cancel = CancelToken::new();
+    let record = flow::ensure_installed(launcher, p, &cancel, &|e| {
+        if let ServerRunEvent::Install(e) = e {
+            print_install(&printer, &e)
+        }
+    })?;
+    printer.finish();
+    if p.loader.is_some() {
+        let report = launcher.sync_server_mods(p)?;
+        eprintln!(
+            "Mods: {} copied from the profile, {} taken out",
+            report.copied.len(),
+            report.removed.len()
+        );
+    }
+    let java = launcher.server_java(p, &record, &cancel, &|e| printer.launch(&e))?;
+    let spec = launcher.server_command(p, &record, &java)?;
+    println!("cd {}", spec.working_dir.display());
+    println!("{} {}", spec.program.display(), spec.args.join(" "));
     Ok(())
 }
 
