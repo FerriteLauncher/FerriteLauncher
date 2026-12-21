@@ -12,6 +12,7 @@ the filtering the real services do (loader, game version, API key).
 import hashlib
 import io
 import json
+import os
 import struct
 import sys
 import zipfile
@@ -56,11 +57,14 @@ def icon(key, size=128):
     return f"{BASE}/icons/{key}.png"
 
 
-def fabric_jar(mod_id, version, depends=None, with_icon=False):
+def fabric_jar(mod_id, version, depends=None, with_icon=False, environment=None):
     """A jar with a fabric.mod.json, so the launcher can read its mod id
-    and the mods it requires; with_icon puts a picture in it too."""
+    and the mods it requires; with_icon puts a picture in it too, and
+    environment says where it loads (`client`, `server`, `*`)."""
     buf = io.BytesIO()
     meta = {"schemaVersion": 1, "id": mod_id, "version": version, "depends": depends or {}}
+    if environment:
+        meta["environment"] = environment
     if with_icon:
         meta["icon"] = f"assets/{mod_id}/icon.png"
     with zipfile.ZipFile(buf, "w") as z:
@@ -304,6 +308,24 @@ CF_MODS[600] = dict(cf_mod(600, "cf-rp", "CF Resource Pack"), classId=12)
 CF_FILES[600] = [cf_file(6001, 600, "cf-rp-1.0.zip", body=pack_zip("pack.mcmeta"), games=("1.21.1",))]
 
 
+# Mods for a profile's server: Zoomy is for the client only (says
+# Modrinth and its jar); Server Tools is for servers only and is added to
+# the server alone.
+MR_PROJECTS["ZM"] = {"id": "ZM", "slug": "zoomy", "title": "Zoomy", "description": "Zoom in",
+                     "downloads": 5, "project_type": "mod", "client_side": "required",
+                     "server_side": "unsupported"}
+MR_PROJECTS["SV"] = {"id": "SV", "slug": "server-tools", "title": "Server Tools",
+                     "description": "Backups", "downloads": 5, "project_type": "mod",
+                     "client_side": "unsupported", "server_side": "required"}
+MR_VERSIONS += [
+    mr_version("z1", "ZM", "1.0", "2024-01-01T00:00:00Z", "zoomy-1.0.jar",
+               body=fabric_jar("zoomy", "1.0", environment="client")),
+    mr_version("sv1", "SV", "1.0", "2024-01-01T00:00:00Z", "server-tools-1.0.jar",
+               body=fabric_jar("server_tools", "1.0", {"fabric-api": "*"}, environment="server"),
+               deps=[{"project_id": "P7", "version_id": None, "dependency_type": "required"}]),
+]
+
+
 # Just enough of Mojang's version list and Fabric's metadata for the
 # version check of a new profile (FERRITE_MANIFEST_URL and
 # FERRITE_FABRIC_META_URL pointing here). 1.21.5 has no Fabric.
@@ -315,6 +337,46 @@ MOJANG_MANIFEST = {
                   "time": "2024-01-01T00:00:00+00:00", "releaseTime": "2024-01-01T00:00:00+00:00"}
                  for g in MOJANG_GAMES],
 }
+
+
+# Server files for `ferrite server` (server.sh): fake server jars built
+# from tests/e2e/fake-server, in the folder FERRITE_E2E_SERVER_FILES
+# names. Served under /server-files, the Fabric loader also under /maven,
+# the NeoForge installer under /neo.
+SERVER_FILES = {}
+NEOFORGE_VERSION = "21.1.77"
+_server_dir = os.environ.get("FERRITE_E2E_SERVER_FILES")
+if _server_dir:
+    for _name in os.listdir(_server_dir):
+        with open(os.path.join(_server_dir, _name), "rb") as _f:
+            SERVER_FILES[_name] = _f.read()
+
+
+def version_json(game):
+    out = {"id": game, "type": "release", "mainClass": "net.minecraft.client.main.Main",
+           "javaVersion": {"component": "java-runtime-delta", "majorVersion": 21},
+           "libraries": [], "downloads": {}}
+    if "server.jar" in SERVER_FILES:
+        body = SERVER_FILES["server.jar"]
+        out["downloads"]["server"] = {"url": f"{BASE}/server-files/server.jar", "size": len(body),
+                                      "sha1": hashlib.sha1(body).hexdigest()}
+    return out
+
+
+def fabric_server_json(game, loader):
+    body = SERVER_FILES.get("fabric-loader.jar", b"")
+    return {"id": f"fabric-loader-{loader}-{game}", "inheritsFrom": game, "type": "release",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotServer",
+            "arguments": {"game": []},
+            "libraries": [{"name": f"net.fabricmc:fabric-loader:{loader}", "url": f"{BASE}/maven/",
+                           "sha1": hashlib.sha1(body).hexdigest(), "size": len(body)}]}
+
+
+NEOFORGE_METADATA = (
+    "<metadata><groupId>net.neoforged</groupId><artifactId>neoforge</artifactId><versioning>"
+    f"<latest>{NEOFORGE_VERSION}</latest><release>{NEOFORGE_VERSION}</release>"
+    f"<versions><version>{NEOFORGE_VERSION}</version></versions></versioning></metadata>"
+).encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -340,6 +402,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, ICONS[parts[1]], "image/png")
         if parts == ["mojang", "version_manifest_v2.json"]:
             return self.send(200, MOJANG_MANIFEST)
+        if len(parts) == 2 and parts[0] == "mojang" and parts[1][:-5] in MOJANG_GAMES:
+            return self.send(200, version_json(parts[1][:-5]))
+        if parts[:1] == ["server-files"] and len(parts) == 2 and parts[1] in SERVER_FILES:
+            return self.send(200, SERVER_FILES[parts[1]], "application/java-archive")
+        if parts[:4] == ["fabric-meta", "v2", "versions", "loader"] and parts[6:] == ["server", "json"]:
+            return self.send(200, fabric_server_json(parts[4], parts[5]))
+        if parts[:3] == ["maven", "net", "fabricmc"] and parts[-1].startswith("fabric-loader-"):
+            return self.send(200, SERVER_FILES["fabric-loader.jar"], "application/java-archive")
+        if parts == ["neo", "net", "neoforged", "neoforge", "maven-metadata.xml"]:
+            return self.send(200, NEOFORGE_METADATA, "text/xml")
+        if parts[:4] == ["neo", "net", "neoforged", "neoforge"] and parts[-1].endswith("-installer.jar"):
+            return self.send(200, SERVER_FILES["neoforge-installer.jar"], "application/java-archive")
         if parts[:4] == ["fabric-meta", "v2", "versions", "loader"] and len(parts) == 5:
             if parts[4] not in FABRIC_GAMES:
                 return self.send(404, b"", "text/plain")
@@ -406,7 +480,8 @@ class Handler(BaseHTTPRequestHandler):
                 if proj["project_type"] == kind and vs and text in proj["title"].lower():
                     hits.append({"project_id": proj["id"], "slug": proj["slug"], "title": proj["title"],
                                  "description": proj["description"], "author": "dev",
-                                 "downloads": proj["downloads"], "icon_url": proj.get("icon_url", "")})
+                                 "downloads": proj["downloads"], "icon_url": proj.get("icon_url", ""),
+                                 **({"server_side": proj["server_side"]} if "server_side" in proj else {})})
             return self.send(200, {"hits": hits, "total_hits": len(hits), "offset": 0, "limit": 10})
         if len(p) >= 2 and p[0] == "project":
             proj = MR_PROJECTS.get(p[1]) or next((x for x in MR_PROJECTS.values() if x["slug"] == p[1]), None)

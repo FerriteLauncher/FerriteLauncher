@@ -1,0 +1,57 @@
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * Stands in for Minecraft's dedicated server in the end-to-end tests: it
+ * stops at the EULA like the real one, lists its mods folder, writes a
+ * server.properties and answers console commands until `stop`.
+ */
+public class FakeServer {
+    public static void main(String[] args) throws Exception {
+        System.out.println("[Server thread/INFO]: Starting minecraft server version fake (args: "
+                + String.join(" ", args) + ")");
+        System.out.println("[Server thread/INFO]: Max memory " + (Runtime.getRuntime().maxMemory() >> 20) + " MiB");
+        Path eula = Paths.get("eula.txt");
+        boolean agreed = Files.exists(eula)
+                && Files.readAllLines(eula).stream().anyMatch(l -> l.trim().equals("eula=true"));
+        if (!agreed) {
+            if (!Files.exists(eula)) {
+                Files.write(eula, List.of("#fake server", "eula=false"));
+            }
+            System.out.println("[Server thread/INFO]: You need to agree to the EULA in order to run the server. Go to eula.txt for more info.");
+            return;
+        }
+        String[] mods = new File("mods").list();
+        if (mods == null) {
+            mods = new String[0];
+        }
+        Arrays.sort(mods);
+        System.out.println("[Server thread/INFO]: Mods: " + String.join(", ", mods));
+        Path props = Paths.get("server.properties");
+        if (!Files.exists(props)) {
+            Files.write(props, List.of("#Minecraft server properties", "motd=A Minecraft Server", "server-port=25565"));
+        }
+        System.out.println("[Server thread/INFO]: Done (0.042s)! For help, type \"help\"");
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        String line;
+        while ((line = in.readLine()) != null) {
+            line = line.trim();
+            if (line.equals("stop")) {
+                System.out.println("[Server thread/INFO]: Stopping the server");
+                System.out.println("[Server thread/INFO]: Saving worlds");
+                System.exit(0);
+            } else if (line.equals("list")) {
+                System.out.println("[Server thread/INFO]: There are 0 of a max of 20 players online:");
+            } else {
+                System.out.println("[Server thread/INFO]: Unknown or incomplete command: " + line);
+            }
+        }
+    }
+}
