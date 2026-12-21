@@ -396,6 +396,7 @@ sheets sit on top.
 | Versions & Java | Minecraft version picker, loader and loader version, Java (auto / version / path with file dialog), runtime download switch, memory, window size; "Install now" | `flows::profile::save_checked` |
 | Advanced | sandbox level with what this machine enforces and what stays unprotected, mods check mode, game directory, JVM and game arguments, libraries (list, set, add, remove, reset) | `sandbox_support`, library overrides |
 | History | git on/off, remote, last commit and changes, Commit now, Push now | history API |
+| Server | "Create server" when the profile has none; then what is installed (or that the profile changed since), whether the user agreed to the Minecraft EULA, the server folder, Install / Install again, Delete (with its world, after a confirmation), Start / Stop / End now; progress of an install; the server's console with a command field; memory and the `server.properties` port, message and player count; the profile mods with a switch each (on: the server gets it; what says whether it works on a server; left-out mods another one needs); the mods of the server alone with Add (the search dialog for the server) and Remove. Start before the EULA opens a dialog with "Read the EULA" and "I have read the EULA and agree"; only that button records the agreement | `flows::server` |
 
 ### 6.3 Dialogs
 

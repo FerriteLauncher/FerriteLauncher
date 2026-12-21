@@ -25,6 +25,7 @@ both front ends share one data directory and behave the same.
 | 1j | Modpacks: import a Modrinth `.mrpack` or a CurseForge modpack (from a file or by name) as a new profile | Done; Modrinth packs tried for real (Fabric and NeoForge games started), CurseForge only against a fake API |
 | 1k | Resource packs and shaders: search Modrinth and CurseForge, add (or copy a local `.zip`), switch on, update and remove per profile; Iris added for shaders | Done; Modrinth tried for real (pack and shader loaded in a started game), CurseForge only against a fake API |
 | 1p | Profile templates: a mod loader, mods, packs and settings saved apart from any Minecraft version; a new profile from a template gets the versions that fit its Minecraft version | Done; against a fake Modrinth only |
+| 1q | Profile servers: a dedicated server per profile (vanilla, Fabric, NeoForge) that shares the profile's mods that work on a server, with mods left out or added for the server alone; console, EULA, server.properties | Done; real servers installed and started up to their EULA stop, a full run only against a fake server |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); not built or run on Windows or macOS |
 
 ## Crate layout
@@ -39,7 +40,7 @@ facade       ferrite-launcher
 pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
              ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
-             ferrite-mod-list
+             ferrite-mod-list  ferrite-server
 features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-auth  ferrite-launch-args  ferrite-process
              ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
@@ -117,6 +118,7 @@ all of them are tested without network access.
 | `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods, installed-packs and pack records, put hand-downloaded files in place | Network, disk |
 | `ferrite-mod-list` | Mod lists: write a game directory's mods as a Modrinth `.mrpack` or CurseForge zip that names where each mod comes from (no jar files), and plan adding such a list to a profile with version and dependency checks | Network, disk |
 | `ferrite-skin` | Skins and capes: read skin and cape pictures as the game does (old 64 x 32 skins, opaque base layer), the default skin the game picks for a UUID, a software renderer of the player model for previews, and the Minecraft services calls that read and change a Microsoft account's skin and cape | Network |
+| `ferrite-server` | The dedicated server of a profile: server files for vanilla (Mojang's server jar), Fabric (its server libraries) and NeoForge (its installer with `--installServer`), the record of the install, which profile mods the server shares (what Modrinth or a Fabric jar says about servers, then what the user left out or kept) and copying them into the server's `mods` folder, `eula.txt`, `server.properties`, the start command | Disk, process |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape) | All |
@@ -738,6 +740,62 @@ profile anyway). The packs the template has on are switched on in the new
 profile. Templates live in `<root>/templates/<id>.json`; deleting one
 leaves the profiles made from it as they are.
 
+A profile's server (a dedicated server with the profile's Minecraft
+version, loader and mods):
+
+```sh
+target/release/ferrite server create --profile "Modded 1.21" --memory 4096
+target/release/ferrite server eula --profile "Modded 1.21"           # where to read the Minecraft EULA
+target/release/ferrite server eula --profile "Modded 1.21" --agree   # only if you agree to it
+target/release/ferrite server start --profile "Modded 1.21"          # console in the terminal; type `stop`
+target/release/ferrite server start --profile "Modded 1.21" --dry-run  # install, copy mods, print the command
+target/release/ferrite server show --profile "Modded 1.21"
+target/release/ferrite server set --profile "Modded 1.21" --port 25570 --motd "Our world" --max-players 8
+target/release/ferrite server mod list --profile "Modded 1.21"       # --json for scripts
+target/release/ferrite server mod leave-out --profile "Modded 1.21" "Mod Menu"
+target/release/ferrite server mod share --profile "Modded 1.21" zoomify    # also a client-only mod
+target/release/ferrite server mod add --profile "Modded 1.21" ledger      # for the server alone
+target/release/ferrite server mod remove --profile "Modded 1.21" ledger
+target/release/ferrite server delete --profile "Modded 1.21" --delete-world
+```
+
+A server runs in `<root>/servers/<profile id>`, apart from the profile's
+game directory, with the profile's Minecraft version and loader:
+Mojang's server jar for vanilla; Fabric's server libraries (into the
+launcher's libraries folder) and Mojang's server jar, started through
+Fabric's `KnotServer`; or the NeoForge installer run with
+`--installServer`, started from the argument file it writes. The install
+happens at the first start, and again when the profile's version or
+loader changed. The world, `server.properties`, `eula.txt` and the mods
+stay across installs. Java and memory are the server's own settings.
+
+The server only starts once you agree to the Minecraft EULA
+(<https://aka.ms/MinecraftEULA>). Ferrite never agrees for you: `server
+eula --agree` (or the button in the desktop app) records your agreement
+in the server's `eula.txt`; until then `server start` stops before
+downloading anything.
+
+The server's mods are the profile's mods that work on a server, plus
+mods it has alone. Whether a mod works on a server is what Modrinth says
+(`server_side`, kept in the profile's mods record, and asked for mods
+recorded before it was kept), else what a Fabric jar says
+(`environment`); NeoForge jars and CurseForge do not say, and such mods
+are shared. Client-only mods (Sodium, Mod Menu, ...) are left out. `mod
+leave-out` drops a shared mod from the server, `mod share` puts one back,
+or puts a client-only mod on the server anyway; both are kept in the
+profile (`server.left_out`, `server.kept`). The list names shared mods
+whose requirements only a left-out mod provides. Before each start the
+shared jars are copied into the server's `mods` folder and the ones no
+longer shared are taken out; files the server has of its own (mods added
+with `server mod add`, recorded in the server folder's
+`ferrite-mods.json`, and jars put there by hand) are never touched. The
+mods check runs on the server's folder as the server loads mods
+(relations declared for the client only are skipped), with the profile's
+mods check setting; `--force` starts anyway. Typed lines go to the
+server's console; stopping sends `stop` and ends the server if it has
+not exited a minute later. Deleting a profile with its files deletes its
+server too.
+
 Git history (keeps a profile's whole game directory in git):
 
 ```sh
@@ -813,7 +871,9 @@ in with Microsoft or add offline accounts, search and add mods, resource
 packs and shaders with a plan to confirm first, check for updates, run the
 mods check, set dependency and library overrides, import a Modrinth or
 CurseForge modpack (including the files CurseForge does not allow to
-download), choose the sandbox, and keep and push the git history. Both
+download), choose the sandbox, keep and push the git history, and run the
+profile's server (the Server tab: start and stop with a console, the
+EULA, settings, the profile mods it shares and its own mods). Both
 front ends use the same data directory, so profiles made in one show up in
 the other.
 
@@ -909,6 +969,7 @@ bash tests/e2e/skins.sh       # end-to-end skin and cape commands against fake M
 bash tests/e2e/kept_skin.sh   # a kept skin and cape put back before launches of the fake game
 bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft services
 bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
+bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -989,6 +1050,20 @@ support, makes a 1.20.1 profile (the older Fast Mod and its dependency;
 the rest named as left out), a 1.21.1 profile (everything, packs
 switched on) and a 1.21.4 profile (only the resource pack), and deletes
 the template.
+
+`tests/e2e/server.sh` builds a fake Minecraft server (it stops at the
+EULA like the real one, lists its `mods` folder and answers console
+commands), a fake Fabric `KnotServer` and a fake NeoForge installer from
+`tests/e2e/fake-server/` with the system JDK, and serves them through
+`fake_mod_api.py` (with version JSONs, Fabric's server profile, the
+NeoForge repository and a client-only and a server-only mod). It checks
+that a server refuses to start before the EULA is agreed to, starts and
+takes console commands after, writes `server.properties`, shares the
+profile's mods (client-only one left out, a left-out dependency named,
+mods put back and taken out of the server folder again), installs mods
+for the server alone with their dependencies, runs a NeoForge install,
+and deletes servers with their world. The test agrees to the EULA for
+its fake servers only.
 
 `tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
 of the Minecraft services profile calls with one player, a skin and two
@@ -2046,6 +2121,41 @@ Functional limits:
   takes any project.
 - **No shader mod is added on its own.** When a template has shader
   packs but no Iris or Oculus, the plan says so.
+
+### Stage 1q: profile servers
+
+What was verified:
+
+- Unit tests of `ferrite-server` (record, start commands of all three
+  kinds, EULA, `server.properties`, which profile mods are shared and
+  why, copying in and out without touching other files), the side of
+  mods and relations in `ferrite-mod-metadata` and `ferrite-mod-check`,
+  Modrinth's `server_side`, the console of `ferrite_app::flows::server`
+  (commands, stop, end).
+- `tests/e2e/server.sh` against fake server jars (see Testing).
+- Against the real services, without agreeing to the EULA (`server start
+  --dry-run`, then the printed command run by hand): a vanilla 1.21.1
+  server, a Fabric 1.21.1 server with Lithium and Fabric API from Modrinth
+  (Sodium and Mod Menu left out as client-only; Fabric Loader 0.20.1
+  loaded both mods from the bundled server jar), and a NeoForge 21.1.268
+  server installed by its installer. Each stopped at "You need to agree to
+  the EULA".
+
+Functional limits:
+
+- **No full run of a real server here**, because that needs agreeing to
+  the Minecraft EULA, which is the user's to do; after the agreement the
+  same command runs, as the fake server shows.
+- **NeoForge and CurseForge mods are shared unless left out by hand**:
+  neither NeoForge jars nor CurseForge say whether a mod is for the
+  client only.
+- **The server's mods check does not check NeoForge's FancyModLoader
+  range** (its version is not recorded for servers).
+- **Mods added for the server alone are planned with the client's view of
+  their jars' requirements** (NeoForge dependencies marked for the client
+  only can be asked for).
+- **One server per profile**, on the port in its `server.properties`;
+  servers of two profiles on the same port cannot run at once.
 
 ### Stage 2: gpui UI
 
