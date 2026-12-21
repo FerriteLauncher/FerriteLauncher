@@ -19,8 +19,8 @@
 use ferrite_download::{CancelToken, Progress};
 use ferrite_launcher::{
     Channel, GameDir, InstallPlan, InstallRequest, InstalledPack, Launcher, LauncherError,
-    ModSource, ModVersion, PackAddRequest, PackKind, PackPlan, Profile, ProfileEdit, Template,
-    TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck,
+    ModSource, ModVersion, ModsError, PackAddRequest, PackKind, PackPlan, Profile, ProfileEdit,
+    Project, Template, TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck,
 };
 
 use super::profile::{SaveError, check_versions};
@@ -167,6 +167,50 @@ pub fn from_profile(
     })
 }
 
+/// A template item for `project`, as found at its source.
+pub fn item_of(project: &Project) -> TemplateItem {
+    item(
+        project.source,
+        &project.id,
+        project.slug.as_deref(),
+        &project.title,
+        Channel::Release,
+        project.icon_url.as_deref(),
+    )
+}
+
+/// Look up the project `id` (an id or slug) of `kind` at `source`, to add
+/// it to a template.
+pub fn look_up(
+    launcher: &Launcher,
+    kind: TemplateItemKind,
+    source: ModSource,
+    id: &str,
+) -> Result<Project, LauncherError> {
+    let found = match pack_kind(kind) {
+        None => launcher
+            .mod_providers()
+            .into_iter()
+            .find(|p| p.source() == source)
+            .map(|p| p.project(id)),
+        Some(pack) => launcher
+            .pack_providers()
+            .into_iter()
+            .find(|p| p.source() == source)
+            .map(|p| p.pack_project(pack, id)),
+    };
+    match found {
+        None => Err(ModsError::NoProvider(source).into()),
+        Some(result) => result.map_err(|error| {
+            ModsError::Provider {
+                source_name: source.name(),
+                error,
+            }
+            .into()
+        }),
+    }
+}
+
 // ---- making a profile from a template -----------------------------------
 
 /// How a template's mod or pack fits the chosen Minecraft version.
@@ -244,12 +288,15 @@ pub fn profile_edit(template: &Template, game_dir: GameDir) -> ProfileEdit {
 
 /// Plan making a profile named `name` for Minecraft `version` from
 /// `template`. Nothing is written; mods and packs are only looked up.
+/// When the versions cannot work, mods and packs are not looked up
+/// unless `force` (the profile is to be made anyway).
 pub fn plan(
     launcher: &Launcher,
     template: &Template,
     name: &str,
     version: &str,
     game_dir: GameDir,
+    force: bool,
     cancel: &CancelToken,
 ) -> Result<TemplatePlan, LauncherError> {
     let name = name.trim();
@@ -264,7 +311,7 @@ pub fn plan(
         .apply(&mut profile)
         .map_err(|e| LauncherError::Profiles(e.into()))?;
     let check = launcher.check_versions(&profile);
-    plan_for(launcher, template, profile, check, cancel)
+    plan_for(launcher, template, profile, check, force, cancel)
 }
 
 /// Plan the mods and packs of `template` for `profile`.
@@ -273,6 +320,7 @@ fn plan_for(
     template: &Template,
     profile: Profile,
     check: VersionCheck,
+    force: bool,
     cancel: &CancelToken,
 ) -> Result<TemplatePlan, LauncherError> {
     let mut out = TemplatePlan {
@@ -288,7 +336,7 @@ fn plan_for(
     let has_items = TemplateItemKind::ALL
         .iter()
         .any(|k| !template.items(*k).is_empty());
-    if !out.check.is_ok() {
+    if !out.check.is_ok() && !force {
         out.items_unchecked = has_items;
         return Ok(out);
     }
@@ -417,9 +465,10 @@ fn plans_shader_mod(plan: &InstallPlan) -> bool {
 }
 
 /// Save the planned profile. Fails with [`SaveError::VersionCheckFailed`]
-/// when the versions cannot work, unless `force`. When the saved profile
-/// got another game directory than the planned one (another profile took
-/// the id meanwhile), the mods and packs are planned again for it.
+/// when the versions cannot work, unless `force`. The mods and packs are
+/// planned again when the plan did not look them up (the versions failed
+/// the check) or the saved profile got another game directory than the
+/// planned one (another profile took the id meanwhile).
 pub fn create(
     launcher: &Launcher,
     template: &Template,
@@ -437,13 +486,13 @@ pub fn create(
         .create(&planned.name, &planned.version, &edit)
         .map_err(SaveError::from)?;
     let layout = launcher.layout();
-    if profile.game_dir_path(layout) == planned.game_dir_path(layout) {
+    if profile.game_dir_path(layout) == planned.game_dir_path(layout) && !plan.items_unchecked {
         let mut plan = plan;
         plan.profile = profile.clone();
         return Ok((profile, plan));
     }
     let check = check_versions(launcher, &profile, true)?;
-    let plan = plan_for(launcher, template, profile.clone(), check, cancel)?;
+    let plan = plan_for(launcher, template, profile.clone(), check, true, cancel)?;
     Ok((profile, plan))
 }
 
@@ -665,7 +714,15 @@ mod tests {
             TemplateItem::new(ModSource::Modrinth, "x", "X"),
         );
         let cancel = CancelToken::default();
-        let p = plan(&launcher, &t, "", "1.21.1", GameDir::Instance, &cancel);
+        let p = plan(
+            &launcher,
+            &t,
+            "",
+            "1.21.1",
+            GameDir::Instance,
+            false,
+            &cancel,
+        );
         // Nothing answers, so either the check could not confirm the
         // version (a warning; the mod lookup then fails too) or it failed.
         match p {
