@@ -21,6 +21,7 @@ ferrite-process.workspace = true
 ferrite-loaders.workspace = true
 ferrite-profile.workspace = true
 ferrite-profiles.workspace = true
+ferrite-templates.workspace = true
 ferrite-sandbox.workspace = true
 ferrite-confine.workspace = true
 ferrite-mod.workspace = true

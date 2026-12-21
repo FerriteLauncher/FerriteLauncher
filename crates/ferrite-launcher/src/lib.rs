@@ -101,6 +101,10 @@ pub use ferrite_packs::{
 };
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
+pub use ferrite_templates::{
+    Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
+    TemplateError, TemplateList, TemplateStore, TemplatesError,
+};
 pub use history::{HistoryEvent, HistoryStart, PROFILE_SNAPSHOT_FILE};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
 pub use mod_list::{
@@ -330,6 +334,8 @@ pub enum LauncherError {
     SignInAgain(String),
     #[error(transparent)]
     Profiles(#[from] ProfilesError),
+    #[error(transparent)]
+    Templates(#[from] TemplatesError),
     #[error(transparent)]
     Sandbox(#[from] SandboxError),
     #[error(transparent)]
@@ -846,6 +852,11 @@ impl Launcher {
     /// The profile store under this launcher's root.
     pub fn profiles(&self) -> ProfileStore {
         ProfileStore::new(self.layout.clone())
+    }
+
+    /// The store of profile templates under this launcher's root.
+    pub fn templates(&self) -> TemplateStore {
+        TemplateStore::new(self.layout.clone())
     }
 
     /// Install the profile's version (and mod loader) and pick Java.

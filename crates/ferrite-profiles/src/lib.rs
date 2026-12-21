@@ -325,7 +325,7 @@ impl ProfileStore {
 
     /// An id for `name` that no profile file and no leftover instance
     /// directory uses, so a new profile never adopts old game files.
-    fn free_id(&self, name: &str) -> String {
+    pub fn free_id(&self, name: &str) -> String {
         ferrite_profile::unique_id(name, |id| {
             self.layout.profile_file(id).exists()
                 || self.layout.instance_dir(id).exists()
