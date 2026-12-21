@@ -9,6 +9,7 @@ use ferrite_app::flows::appearance::{
     self, AccountLook, CapeChange, Change, Look, OfflineLook, SkinChange,
 };
 use ferrite_app::flows::kept_look::{self, KeptLook, KeptSkin};
+use ferrite_app::flows::skin_library::{self, LibrarySkin};
 use ferrite_launcher::{Launcher, LauncherConfig};
 use ferrite_skin::{CapeTexture, Scene, SkinModel};
 
@@ -29,6 +30,22 @@ pub enum SkinAction {
         model: Option<ModelArg>,
         #[command(flatten)]
         account: AccountArg,
+    },
+    /// Use a skin from the skin library, by name or id (see `ferrite skin
+    /// library`).
+    Use {
+        skin: String,
+        /// Arm width (default: the one the library has for it).
+        #[arg(long, value_enum)]
+        model: Option<ModelArg>,
+        #[command(flatten)]
+        account: AccountArg,
+    },
+    /// The skin library: skins added to choose from later, and the skins
+    /// Minecraft services showed on your accounts while Ferrite read them.
+    Library {
+        #[command(subcommand)]
+        action: Option<LibraryAction>,
     },
     /// Go back to the game's default skin.
     Reset {
@@ -74,6 +91,27 @@ pub enum SkinAction {
         #[command(flatten)]
         account: AccountArg,
     },
+}
+
+#[derive(Subcommand)]
+pub enum LibraryAction {
+    /// List the skins in the library (default).
+    List,
+    /// Add skin files (PNG, 64 x 64 or 64 x 32), named after the file.
+    Add {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Name to give the skin (one file only).
+        #[arg(long)]
+        name: Option<String>,
+        /// Arm width (default: guessed from the picture).
+        #[arg(long, value_enum)]
+        model: Option<ModelArg>,
+    },
+    /// Give a skin another name.
+    Rename { skin: String, name: String },
+    /// Take a skin out of the library. No account's skin changes.
+    Remove { skin: String },
 }
 
 #[derive(Subcommand)]
@@ -173,6 +211,31 @@ pub fn run_skin(cfg: LauncherConfig, action: SkinAction) -> Result<()> {
             print_kept_note(&launcher, &id);
             Ok(())
         }
+        SkinAction::Use {
+            skin,
+            model,
+            account,
+        } => {
+            let id = account_id(&launcher, &account)?;
+            let skins = skin_library::list(&launcher)?;
+            let chosen = skin_library::find(&skins, &skin)?;
+            let (png, _) = skin_library::picture(&launcher, &chosen.id)?;
+            let change = Change {
+                skin: Some(SkinChange::Upload {
+                    png,
+                    model: model.map(SkinModel::from).unwrap_or(chosen.model),
+                }),
+                cape: None,
+            };
+            let look = appearance::apply(&launcher, &id, &change)?;
+            println!("Skin changed to {}.", skin_label(chosen));
+            print_look(&AccountLook::Microsoft(look));
+            print_kept_note(&launcher, &id);
+            Ok(())
+        }
+        SkinAction::Library { action } => {
+            run_library(&launcher, action.unwrap_or(LibraryAction::List))
+        }
         SkinAction::Reset { account } => {
             let id = account_id(&launcher, &account)?;
             let change = Change {
@@ -257,6 +320,113 @@ pub fn run_skin(cfg: LauncherConfig, action: SkinAction) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn run_library(launcher: &Launcher, action: LibraryAction) -> Result<()> {
+    match action {
+        LibraryAction::List => {
+            let skins = skin_library::list(launcher)?;
+            if skins.is_empty() {
+                println!(
+                    "The skin library is empty. Add skins with `ferrite skin library add FILE`; \
+                     the skins Ferrite sees on your accounts are added too."
+                );
+                return Ok(());
+            }
+            let width = skins
+                .iter()
+                .map(|s| skin_label(s).chars().count())
+                .max()
+                .unwrap_or(0);
+            println!("Skin library ({}):", skins.len());
+            for s in &skins {
+                println!(
+                    "  {}  {:<width$}  {:<12}  {}",
+                    &s.id[..8],
+                    skin_label(s),
+                    arms(s.model),
+                    origin(s)
+                );
+            }
+            println!("Use one with `ferrite skin use NAME`.");
+            Ok(())
+        }
+        LibraryAction::Add { files, name, model } => {
+            if name.is_some() && files.len() > 1 {
+                bail!("--name names one skin; give one file with it");
+            }
+            for file in &files {
+                let skin = skin_library::add_file(
+                    launcher,
+                    file,
+                    name.as_deref(),
+                    model.map(SkinModel::from),
+                )?;
+                println!(
+                    "Added {} ({}) [{}]",
+                    skin_label(&skin),
+                    arms(skin.model),
+                    &skin.id[..8]
+                );
+            }
+            Ok(())
+        }
+        LibraryAction::Rename { skin, name } => {
+            let skins = skin_library::list(launcher)?;
+            let found = skin_library::find(&skins, &skin)?;
+            let renamed = skin_library::rename(launcher, &found.id, Some(&name))?;
+            println!("Renamed to {}.", skin_label(&renamed));
+            Ok(())
+        }
+        LibraryAction::Remove { skin } => {
+            let skins = skin_library::list(launcher)?;
+            let found = skin_library::find(&skins, &skin)?;
+            let removed = skin_library::remove(launcher, &found.id)?;
+            println!("Removed {} from the skin library.", skin_label(&removed));
+            Ok(())
+        }
+    }
+}
+
+/// The skin's name, or where it was seen.
+fn skin_label(s: &LibrarySkin) -> String {
+    match (&s.name, s.seen.first()) {
+        (Some(name), _) => name.clone(),
+        (None, Some(seen)) => format!("skin of {}", seen.account),
+        (None, None) => format!("skin {}", &s.id[..8]),
+    }
+}
+
+/// Added by the user, and the accounts it was seen on.
+fn origin(s: &LibrarySkin) -> String {
+    let mut parts = Vec::new();
+    if s.added {
+        parts.push(format!("added {}", date(s.added_at)));
+    }
+    if !s.seen.is_empty() {
+        let on: Vec<_> = s
+            .seen
+            .iter()
+            .map(|seen| format!("{} {}", seen.account, date(seen.at)))
+            .collect();
+        parts.push(format!("seen on {}", on.join(", ")));
+    }
+    parts.join("; ")
+}
+
+/// A Unix time as a UTC date, 2026-12-21.
+fn date(unix: u64) -> String {
+    // Days to a civil date (Howard Hinnant's algorithm).
+    let z = (unix / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 pub fn run_cape(cfg: LauncherConfig, action: CapeAction) -> Result<()> {
@@ -439,6 +609,13 @@ mod tests {
     struct T {
         #[command(subcommand)]
         a: super::SkinAction,
+    }
+
+    #[test]
+    fn dates_are_utc_days() {
+        assert_eq!(super::date(0), "1970-01-01");
+        assert_eq!(super::date(951_782_400), "2000-02-29");
+        assert_eq!(super::date(1_798_000_000), "2026-12-23");
     }
 
     #[test]
