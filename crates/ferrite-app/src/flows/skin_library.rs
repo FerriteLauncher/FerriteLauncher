@@ -347,6 +347,17 @@ pub fn add(
     name: Option<&str>,
     model: Option<SkinModel>,
 ) -> Result<LibrarySkin, LibraryError> {
+    add_with(launcher, png, name, None, model)
+}
+
+/// [`add`], with `fallback` as the name of a skin that has none.
+fn add_with(
+    launcher: &Launcher,
+    png: &[u8],
+    name: Option<&str>,
+    fallback: Option<&str>,
+    model: Option<SkinModel>,
+) -> Result<LibrarySkin, LibraryError> {
     let mut library = Library::open(launcher)?;
     let at = now();
     let guessed = model.unwrap_or_else(|| guess_model(png));
@@ -356,8 +367,15 @@ pub fn add(
         skin.added = true;
         skin.added_at = at;
     }
-    if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
-        skin.name = Some(name.to_owned());
+    let clean = |n: Option<&str>| {
+        n.map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(name) = clean(name) {
+        skin.name = Some(name);
+    } else if skin.name.is_none() {
+        skin.name = clean(fallback);
     }
     if let Some(model) = model {
         skin.model = model;
@@ -367,7 +385,8 @@ pub fn add(
     Ok(skin)
 }
 
-/// Add a skin file, named after the file unless `name` is given.
+/// Add a skin file, named after the file unless `name` is given or the
+/// skin already has a name.
 pub fn add_file(
     launcher: &Launcher,
     path: &Path,
@@ -383,7 +402,7 @@ pub fn add_file(
         source,
     })?;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-    add(launcher, &png, name.or(stem.as_deref()), model)
+    add_with(launcher, &png, name, stem.as_deref(), model)
 }
 
 /// Give library skin `id` another name; `None` takes the name away.
@@ -609,6 +628,11 @@ mod tests {
 
         let renamed = rename(&launcher, &blue.id, Some(" Ocean ")).unwrap();
         assert_eq!(renamed.name.as_deref(), Some("Ocean"));
+        // Added again from a file, it keeps the name given.
+        let file = dir.path().join("blue.png");
+        std::fs::write(&file, png([0, 0, 200, 255])).unwrap();
+        let again = add_file(&launcher, &file, None, None).unwrap();
+        assert_eq!(again.name.as_deref(), Some("Ocean"));
         let (png_back, _) = picture(&launcher, &blue.id).unwrap();
         assert_eq!(png_back, png([0, 0, 200, 255]));
 
