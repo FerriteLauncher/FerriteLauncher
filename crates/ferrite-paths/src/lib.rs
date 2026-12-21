@@ -203,6 +203,16 @@ impl Layout {
         self.profiles_dir().join("_state.json")
     }
 
+    /// Directory holding one JSON file per profile template.
+    pub fn templates_dir(&self) -> PathBuf {
+        self.root.join("templates")
+    }
+
+    /// File of the profile template `id`.
+    pub fn template_file(&self, id: &str) -> PathBuf {
+        self.templates_dir().join(format!("{id}.json"))
+    }
+
     /// Directory holding the game directories of profiles that have
     /// their own one.
     pub fn instances_dir(&self) -> PathBuf {
@@ -308,6 +318,10 @@ mod tests {
         );
         assert_eq!(l.instance_dir("pvp"), PathBuf::from("/r/instances/pvp"));
         assert_eq!(l.profile_repo("pvp"), PathBuf::from("/r/repos/pvp.git"));
+        assert_eq!(
+            l.template_file("fabric-qol"),
+            PathBuf::from("/r/templates/fabric-qol.json")
+        );
     }
 
     #[test]
