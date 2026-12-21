@@ -164,6 +164,7 @@ pub struct Repo {
     git: Git,
     git_dir: PathBuf,
     work_tree: PathBuf,
+    gitignore: &'static str,
 }
 
 impl Repo {
@@ -172,7 +173,15 @@ impl Repo {
             git,
             git_dir: git_dir.into(),
             work_tree: work_tree.into(),
+            gitignore: DEFAULT_GITIGNORE,
         }
+    }
+
+    /// Use `text` instead of [`DEFAULT_GITIGNORE`] as the `.gitignore`
+    /// [`Repo::init`] writes into a work tree that has none.
+    pub fn with_gitignore(mut self, text: &'static str) -> Self {
+        self.gitignore = text;
+        self
     }
 
     pub fn git_dir(&self) -> &Path {
@@ -189,7 +198,8 @@ impl Repo {
     }
 
     /// Create the repository if it does not exist yet, and write
-    /// [`DEFAULT_GITIGNORE`] into the work tree if it has no
+    /// [`DEFAULT_GITIGNORE`] (or the text given to
+    /// [`Repo::with_gitignore`]) into the work tree if it has no
     /// `.gitignore`. Returns whether the repository was created. The work
     /// tree is created when missing.
     pub fn init(&self) -> Result<bool> {
@@ -199,7 +209,7 @@ impl Repo {
         })?;
         let ignore = self.work_tree.join(".gitignore");
         if fs::symlink_metadata(&ignore).is_err() {
-            fs::write(&ignore, DEFAULT_GITIGNORE).map_err(|source| GitError::Io {
+            fs::write(&ignore, self.gitignore).map_err(|source| GitError::Io {
                 path: ignore.clone(),
                 source,
             })?;

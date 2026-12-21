@@ -60,6 +60,18 @@ fn init_keeps_the_git_directory_outside_the_game_directory() {
 }
 
 #[test]
+fn init_writes_the_gitignore_it_was_given() {
+    let Some(f) = fixture() else { return };
+    let repo = f.repo.clone().with_gitignore("/world/\n");
+    assert!(repo.init().unwrap());
+    assert_eq!(
+        fs::read_to_string(repo.work_tree().join(".gitignore")).unwrap(),
+        "/world/\n"
+    );
+    assert!(f.root.join("repos/p.git/HEAD").is_file());
+}
+
+#[test]
 fn commits_only_when_something_changed() {
     let Some(f) = fixture() else { return };
     f.repo.init().unwrap();
