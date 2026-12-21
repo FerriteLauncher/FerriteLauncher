@@ -10,3 +10,4 @@ pub mod packs;
 pub mod play;
 pub mod profile;
 pub mod session;
+pub mod skin_library;
