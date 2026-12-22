@@ -1,4 +1,4 @@
-//! The Advanced tab: sandbox level (with what this computer enforces),
+//! The Advanced tab: the tab the profile opens on, sandbox level (with what this computer enforces),
 //! mods check, game folder, JVM and game arguments, and library changes.
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::profile;
 use ferrite_launcher::{
     GameDir, LauncherError, LibraryKey, LibraryOverride, LibrarySource, ModCheck, Profile,
-    ProfileEdit, ProfileLibraries, SandboxLevel, SandboxSupport, sandbox_support,
+    ProfileEdit, ProfileLibraries, ProfileTab, SandboxLevel, SandboxSupport, sandbox_support,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
@@ -16,12 +16,14 @@ use gpui::{
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::notification::Notification;
+use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Disableable as _, IndexPath, Selectable as _, Sizable as _, StyledExt as _,
     WindowExt as _, h_flex, v_flex,
 };
 
 use super::problem::problem_panel;
+use super::profile::tab_label;
 use super::version_fields::label_row;
 use crate::background;
 use crate::state::AppState;
@@ -45,6 +47,8 @@ enum LibAction {
 
 pub struct AdvancedTab {
     id: String,
+    open_tab: Option<ProfileTab>,
+    open_tab_select: Entity<SelectState<Vec<SharedString>>>,
     sandbox: SandboxLevel,
     support: SandboxSupport,
     mod_check: ModCheck,
@@ -96,8 +100,31 @@ impl AdvancedTab {
                     .default_value(value)
             })
         };
+        // First the tab that was left, then the tabs in their order.
+        let mut tabs: Vec<SharedString> = vec![s::OPENS_ON_LAST.into()];
+        tabs.extend(ProfileTab::ALL.map(|t| SharedString::from(tab_label(t))));
+        let chosen = ProfileTab::ALL
+            .iter()
+            .position(|t| Some(*t) == profile.open_tab)
+            .map_or(0, |i| i + 1);
+        let open_tab_select =
+            cx.new(|cx| SelectState::new(tabs, Some(IndexPath::new(chosen)), window, cx));
+        cx.subscribe(
+            &open_tab_select,
+            |this, state, e: &SelectEvent<Vec<SharedString>>, cx| {
+                if let SelectEvent::Confirm(_) = e
+                    && let Some(i) = state.read(cx).selected_index(cx)
+                {
+                    this.open_tab = i.row.checked_sub(1).map(|i| ProfileTab::ALL[i]);
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         Self {
             id: profile.id.clone(),
+            open_tab: profile.open_tab,
+            open_tab_select,
             sandbox: profile.sandbox,
             support: sandbox_support(profile.sandbox),
             mod_check: profile.mod_check,
@@ -124,6 +151,9 @@ impl AdvancedTab {
 
     fn edit(&self, p: &Profile, cx: &App) -> Result<ProfileEdit, String> {
         let mut edit = ProfileEdit::default();
+        if self.open_tab != p.open_tab {
+            edit.open_tab = Some(self.open_tab);
+        }
         if self.sandbox != p.sandbox {
             edit.sandbox = Some(self.sandbox);
         }
@@ -341,6 +371,13 @@ impl AdvancedTab {
         let support = &self.support;
         v_flex()
             .gap_3()
+            .child(label_row(
+                s::OPENS_ON,
+                div()
+                    .w(px(220.))
+                    .child(Select::new(&self.open_tab_select).small()),
+            ))
+            .child(label_row("", help(s::OPENS_ON_HELP, cx)))
             .child(label_row(
                 s::SANDBOX,
                 ButtonGroup::new("sandbox-level")

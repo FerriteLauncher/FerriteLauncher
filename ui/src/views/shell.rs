@@ -75,7 +75,7 @@ impl Shell {
                 && profiles.read(cx).loaded
                 && !ids.contains(id)
             {
-                this.route = Route::Home;
+                this.show(Route::Home, cx);
             }
             cx.notify();
         })
@@ -121,8 +121,21 @@ impl Shell {
         {
             self.template_views.remove(id);
         }
-        self.route = route;
+        self.show(route, cx);
         cx.notify();
+    }
+
+    /// Set the route, and tell a profile's page when that opens it. (A
+    /// page that was not built yet starts opened.)
+    fn show(&mut self, route: Route, cx: &mut Context<Self>) {
+        let before = self.current_profile(cx).map(|p| p.id.clone());
+        self.route = route;
+        let now = self.current_profile(cx).map(|p| p.id.clone());
+        if now != before
+            && let Some(view) = now.and_then(|id| self.profile_views.get(&id))
+        {
+            view.update(cx, |v, cx| v.opened(cx));
+        }
     }
 
     /// The profile the main area shows, if any.

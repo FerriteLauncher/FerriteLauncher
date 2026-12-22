@@ -775,6 +775,9 @@ pub fn mismatched_file(path: &str, found: &str) -> String {
 }
 
 // Advanced tab
+pub const OPENS_ON: &str = "Opens on";
+pub const OPENS_ON_LAST: &str = "The tab I left";
+pub const OPENS_ON_HELP: &str = "The tab shown each time you open this profile.";
 pub const SANDBOX: &str = "Sandbox";
 pub const SANDBOX_HELP: &str = "Limits what the game and its mods can reach on this computer.";
 pub const SANDBOX_OFF: &str = "Off";

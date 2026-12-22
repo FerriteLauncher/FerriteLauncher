@@ -2,7 +2,7 @@
 
 use ferrite_app::LogStream;
 use ferrite_app::flows::history::HistoryKind;
-use ferrite_launcher::{ModCheck, PackKind, Profile, Severity};
+use ferrite_launcher::{ModCheck, PackKind, Profile, ProfileTab, Severity};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
@@ -33,47 +33,29 @@ use crate::models::jobs::{Destination, Job, JobKind, JobState};
 use crate::state::AppState;
 use crate::strings as s;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProfileTab {
-    Play,
-    Mods,
-    ResourcePacks,
-    Shaders,
-    Worlds,
-    Multiplayer,
-    Versions,
-    Advanced,
-    History,
-    Server,
+pub fn tab_label(tab: ProfileTab) -> &'static str {
+    match tab {
+        ProfileTab::Play => s::TAB_PLAY,
+        ProfileTab::Mods => s::TAB_MODS,
+        ProfileTab::ResourcePacks => s::TAB_RESOURCE_PACKS,
+        ProfileTab::Shaders => s::TAB_SHADERS,
+        ProfileTab::Worlds => s::TAB_WORLDS,
+        ProfileTab::Multiplayer => s::TAB_MULTIPLAYER,
+        ProfileTab::Versions => s::TAB_VERSIONS,
+        ProfileTab::Advanced => s::TAB_ADVANCED,
+        ProfileTab::History => s::TAB_HISTORY,
+        ProfileTab::Server => s::TAB_SERVER,
+    }
 }
 
-impl ProfileTab {
-    pub const ALL: [ProfileTab; 10] = [
-        ProfileTab::Play,
-        ProfileTab::Mods,
-        ProfileTab::ResourcePacks,
-        ProfileTab::Shaders,
-        ProfileTab::Worlds,
-        ProfileTab::Multiplayer,
-        ProfileTab::Versions,
-        ProfileTab::Advanced,
-        ProfileTab::History,
-        ProfileTab::Server,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ProfileTab::Play => s::TAB_PLAY,
-            ProfileTab::Mods => s::TAB_MODS,
-            ProfileTab::ResourcePacks => s::TAB_RESOURCE_PACKS,
-            ProfileTab::Shaders => s::TAB_SHADERS,
-            ProfileTab::Worlds => s::TAB_WORLDS,
-            ProfileTab::Multiplayer => s::TAB_MULTIPLAYER,
-            ProfileTab::Versions => s::TAB_VERSIONS,
-            ProfileTab::Advanced => s::TAB_ADVANCED,
-            ProfileTab::History => s::TAB_HISTORY,
-            ProfileTab::Server => s::TAB_SERVER,
-        }
+/// The tab a profile's page shows when it is opened: the one chosen for
+/// the profile, else `left`, the one it was left on. While a launch or
+/// its game runs, a page that shows it stays there.
+fn tab_on_open(chosen: Option<ProfileTab>, left: ProfileTab, playing: bool) -> ProfileTab {
+    match chosen {
+        Some(_) if playing && left == ProfileTab::Play => left,
+        Some(tab) => tab,
+        None => left,
     }
 }
 
@@ -98,11 +80,12 @@ impl ProfileView {
     pub fn new(id: String, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
         let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
+        let chosen = profiles.read(cx).get(&id).and_then(|p| p.open_tab);
         cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
         cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
         Self {
             id,
-            tab: ProfileTab::Play,
+            tab: chosen.unwrap_or(ProfileTab::Play),
             versions: None,
             mods: None,
             resource_packs: None,
@@ -114,6 +97,68 @@ impl ProfileView {
             server: None,
             console: UniformListScrollHandle::new(),
             console_len: 0,
+        }
+    }
+
+    /// The page is opened again after another one was shown.
+    pub fn opened(&mut self, cx: &mut Context<Self>) {
+        let chosen = AppState::get(cx)
+            .profiles
+            .read(cx)
+            .get(&self.id)
+            .and_then(|p| p.open_tab);
+        let playing = self.current_job(cx).is_some_and(|j| {
+            let j = j.read(cx);
+            j.kind == JobKind::Play && j.is_running()
+        });
+        let tab = tab_on_open(chosen, self.tab, playing);
+        if tab != self.tab {
+            self.show_tab(tab, cx);
+            cx.notify();
+        }
+    }
+
+    fn show_tab(&mut self, tab: ProfileTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        // The game folder may have changed while the tab was
+        // hidden (the game, another program, the file manager).
+        match self.tab {
+            ProfileTab::Mods => {
+                if let Some(t) = &self.mods {
+                    t.update(cx, |t, cx| t.reload(cx));
+                }
+            }
+            ProfileTab::ResourcePacks | ProfileTab::Shaders => {
+                let tab = if self.tab == ProfileTab::Shaders {
+                    &self.shaders
+                } else {
+                    &self.resource_packs
+                };
+                if let Some(t) = tab {
+                    t.update(cx, |t, cx| t.reload(cx));
+                }
+            }
+            ProfileTab::Worlds => {
+                if let Some(t) = &self.worlds {
+                    t.update(cx, |t, cx| t.refresh(cx));
+                }
+            }
+            ProfileTab::Multiplayer => {
+                if let Some(t) = &self.multiplayer {
+                    t.update(cx, |t, cx| t.refresh(cx));
+                }
+            }
+            ProfileTab::History => {
+                if let Some(t) = &self.history {
+                    t.update(cx, |t, cx| t.reload(cx));
+                }
+            }
+            ProfileTab::Server => {
+                if let Some(t) = &self.server {
+                    t.update(cx, |t, cx| t.reload(cx));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -637,49 +682,13 @@ impl Render for ProfileView {
             .underline()
             .px_4()
             .selected_index(selected)
-            .children(ProfileTab::ALL.iter().map(|t| Tab::new().label(t.label())))
+            .children(
+                ProfileTab::ALL
+                    .iter()
+                    .map(|t| Tab::new().label(tab_label(*t))),
+            )
             .on_click(cx.listener(|this, index: &usize, _, cx| {
-                this.tab = ProfileTab::ALL[*index];
-                // The game folder may have changed while the tab was
-                // hidden (the game, another program, the file manager).
-                match this.tab {
-                    ProfileTab::Mods => {
-                        if let Some(t) = &this.mods {
-                            t.update(cx, |t, cx| t.reload(cx));
-                        }
-                    }
-                    ProfileTab::ResourcePacks | ProfileTab::Shaders => {
-                        let tab = if this.tab == ProfileTab::Shaders {
-                            &this.shaders
-                        } else {
-                            &this.resource_packs
-                        };
-                        if let Some(t) = tab {
-                            t.update(cx, |t, cx| t.reload(cx));
-                        }
-                    }
-                    ProfileTab::Worlds => {
-                        if let Some(t) = &this.worlds {
-                            t.update(cx, |t, cx| t.refresh(cx));
-                        }
-                    }
-                    ProfileTab::Multiplayer => {
-                        if let Some(t) = &this.multiplayer {
-                            t.update(cx, |t, cx| t.refresh(cx));
-                        }
-                    }
-                    ProfileTab::History => {
-                        if let Some(t) = &this.history {
-                            t.update(cx, |t, cx| t.reload(cx));
-                        }
-                    }
-                    ProfileTab::Server => {
-                        if let Some(t) = &this.server {
-                            t.update(cx, |t, cx| t.reload(cx));
-                        }
-                    }
-                    _ => {}
-                }
+                this.show_tab(ProfileTab::ALL[*index], cx);
                 cx.notify();
             }));
 
@@ -689,5 +698,23 @@ impl Render for ProfileView {
             .child(tabs)
             .child(v_flex().flex_1().min_h_0().px_6().py_4().child(content))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_on_the_chosen_tab() {
+        use ProfileTab::{Mods, Play, Worlds};
+        assert_eq!(tab_on_open(None, Play, false), Play);
+        assert_eq!(tab_on_open(None, Mods, false), Mods);
+        assert_eq!(tab_on_open(None, Mods, true), Mods);
+        assert_eq!(tab_on_open(Some(Worlds), Play, false), Worlds);
+        assert_eq!(tab_on_open(Some(Worlds), Mods, false), Worlds);
+        // A running game's log is not taken away.
+        assert_eq!(tab_on_open(Some(Worlds), Play, true), Play);
+        assert_eq!(tab_on_open(Some(Worlds), Mods, true), Worlds);
     }
 }
