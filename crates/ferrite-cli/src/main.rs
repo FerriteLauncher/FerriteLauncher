@@ -182,7 +182,8 @@ enum Command {
 enum AccountsAction {
     /// List accounts (default).
     List,
-    /// Add an offline account.
+    /// Add an offline account. Needs a signed-in Microsoft account that
+    /// owns Minecraft.
     AddOffline { name: String },
     /// Make an account the default.
     Select { account: String },
@@ -244,7 +245,8 @@ struct LaunchArgs {
     version: String,
     #[command(flatten)]
     loader: LoaderArgs,
-    /// Play offline under this name (no sign-in).
+    /// Play offline under this name. Needs a signed-in Microsoft account
+    /// that owns Minecraft, but no network.
     #[arg(long, conflicts_with = "account")]
     offline: Option<String>,
     /// Stored account (name or id); defaults to the selected one.
@@ -315,6 +317,7 @@ fn main() {
 fn cli_hint(hint: &Hint) -> Option<&'static str> {
     Some(match hint {
         Hint::SignInAgain { .. } => "; run `ferrite login` again",
+        Hint::ConfirmOwnership => "; sign in with one using `ferrite login`",
         Hint::ChooseJava { .. } => " (install one, pass --java, or allow runtime downloads)",
         Hint::InstallFirst => "; install it with `ferrite profile install`",
         Hint::AddRemote { .. } => "; give one with --remote",
@@ -608,7 +611,7 @@ fn resolve_session(
             bail!("no account {account:?}; see `ferrite accounts`")
         }
         Err(SessionError::NoAccount) => bail!(
-            "no account; run `ferrite login`, `ferrite accounts add-offline <name>`, or pass --offline <name>"
+            "no account; run `ferrite login` with a Microsoft account that owns Minecraft: Java Edition"
         ),
         Err(SessionError::Launcher(e)) => Err(e.into()),
     }
@@ -743,11 +746,18 @@ fn accounts(launcher: &Launcher, action: AccountsAction) -> Result<()> {
                     a.id()
                 );
             }
+            let offline = |a: &Account| matches!(a, Account::Offline { .. });
+            if accounts.accounts.iter().any(offline)
+                && !accounts.accounts.iter().any(Account::owns_minecraft)
+            {
+                eprintln!(
+                    "Offline accounts cannot play until `ferrite login` confirms an account that owns Minecraft: Java Edition."
+                );
+            }
             return Ok(());
         }
         AccountsAction::AddOffline { name } => {
-            ferrite_auth::offline(&name)?;
-            accounts.upsert(Account::Offline { name });
+            launcher.add_offline_account(&mut accounts, &name)?;
         }
         AccountsAction::Select { account } => {
             let id = accounts

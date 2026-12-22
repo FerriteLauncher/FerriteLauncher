@@ -169,6 +169,7 @@ pub struct SettingArgs {
 pub struct ProfileLaunchArgs {
     profile: Option<String>,
     /// Play offline under this name instead of the profile's account.
+    /// Needs a signed-in Microsoft account that owns Minecraft.
     #[arg(long, conflicts_with = "account")]
     offline: Option<String>,
     /// Play as this stored account instead of the profile's account.

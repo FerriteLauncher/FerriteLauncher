@@ -167,6 +167,7 @@ pub fn lines_dropped(n: u64) -> String {
 
 // Problems and their fixes
 pub const HINT_SIGN_IN: &str = "Sign in again";
+pub const HINT_CONFIRM_OWNERSHIP: &str = "Go to Accounts";
 pub const HINT_ADD_ACCOUNT: &str = "Add an account";
 pub const HINT_INSTALL: &str = "Install";
 pub const HINT_SETTINGS: &str = "Open settings";

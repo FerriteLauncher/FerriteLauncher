@@ -106,6 +106,11 @@ pub struct MicrosoftLogin {
     pub session: Session,
     /// Store this to sign in again later without the device code step.
     pub refresh_token: Option<String>,
+    /// Address of the Minecraft services that returned the account's
+    /// profile, which they do only for accounts that own the game:
+    /// [`SERVICES_URL`], unless [`MicrosoftAuth::with_services_url`]
+    /// replaced it.
+    pub ownership_service: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +304,7 @@ impl MicrosoftAuth {
                 expires_at: Some(now_unix() + expires_in),
             },
             refresh_token: msa.refresh_token.clone(),
+            ownership_service: self.services_url.clone(),
         })
     }
 
@@ -465,6 +471,7 @@ mod tests {
         assert_eq!(login.session.user_type, UserType::Msa);
         assert_eq!(login.session.xuid.as_deref(), Some("2535"));
         assert_eq!(login.refresh_token.as_deref(), Some("rt"));
+        assert_eq!(login.ownership_service, SERVICES_URL);
 
         // The XBL request carries the Microsoft token as an RPS ticket.
         let xbl = t.requests().into_iter().find(|r| r.url == XBL_URL).unwrap();
@@ -529,7 +536,9 @@ mod tests {
             refresh_token: None,
             expires_in: 1,
         };
-        assert_eq!(a.login_minecraft(&msa).unwrap().session.name, "Local");
+        let login = a.login_minecraft(&msa).unwrap();
+        assert_eq!(login.session.name, "Local");
+        assert_eq!(login.ownership_service, "http://127.0.0.1:9");
         assert_eq!(t.request_count(MC_PROFILE_URL), 0);
     }
 

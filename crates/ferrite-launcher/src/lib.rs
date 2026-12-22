@@ -28,6 +28,11 @@
 //! through [`Launcher::open_modpack`], [`Launcher::plan_modpack`] and
 //! [`Launcher::import_modpack`] (see the `modpack` module).
 //!
+//! Playing is for owners of the game: [`Launcher::command`], which every
+//! start goes through, refuses an offline session until a signed-in
+//! Microsoft account is confirmed to own Minecraft
+//! ([`Launcher::require_owner`]).
+//!
 //! A profile with a git setting has its game directory committed by
 //! [`Launcher::launch`] right before the game starts and by
 //! [`Launcher::after_exit`] once it has exited (see the `history` module
@@ -40,7 +45,7 @@ use ferrite_accounts::{
     Account, Accounts, AccountsError, Keychain, MicrosoftProfile, TokenStore, TokenStoreError,
     Tokens,
 };
-use ferrite_auth::{AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Session};
+use ferrite_auth::{AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Session, UserType};
 use ferrite_curseforge::CurseForge;
 use ferrite_download::{CancelToken, Downloader, Progress};
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
@@ -331,6 +336,12 @@ pub enum LauncherError {
     Auth(#[from] AuthError),
     #[error(transparent)]
     Offline(#[from] OfflineError),
+    #[error(
+        "offline play needs a signed-in Microsoft account that is confirmed to own Minecraft: Java Edition"
+    )]
+    OfflineNeedsOwner,
+    #[error("the sign-in of {0} did not confirm that it owns Minecraft: Java Edition")]
+    OwnershipNotConfirmed(String),
     #[error(transparent)]
     Accounts(#[from] AccountsError),
     #[error(transparent)]
@@ -730,7 +741,8 @@ impl Launcher {
         Ok(java)
     }
 
-    /// Build the process description without starting it. With a
+    /// Build the process description without starting it. Fails when
+    /// `session` may not play ([`Launcher::require_owner`]). With a
     /// sandbox level set, this also prepares the sandbox and fails if the
     /// OS cannot enforce it.
     pub fn command(
@@ -738,6 +750,8 @@ impl Launcher {
         prepared: &Prepared,
         session: &Session,
     ) -> Result<GameCommand, LauncherError> {
+        // Every start and every printed command line comes through here.
+        self.require_owner(session)?;
         let installed = &prepared.installed;
         let mut extra_jvm = Vec::new();
         if let Some(mb) = self.config.max_memory_mb {
@@ -991,6 +1005,7 @@ impl Launcher {
         let account = Account::Microsoft {
             session: MicrosoftProfile::of(&login.session),
             client_id: client_id.to_owned(),
+            ownership_service: Some(login.ownership_service),
         };
         self.tokens.save(
             &account.id(),
@@ -1001,6 +1016,85 @@ impl Launcher {
         )?;
         accounts.upsert(account);
         Ok(())
+    }
+
+    /// Add (or select) the offline account `name` in `accounts`. Fails
+    /// unless an account in `accounts` is a [`Launcher::confirmed_owner`].
+    /// Save `accounts` afterwards.
+    pub fn add_offline_account(
+        &self,
+        accounts: &mut Accounts,
+        name: &str,
+    ) -> Result<(), LauncherError> {
+        ferrite_auth::offline(name)?;
+        if self.confirmed_owner(accounts)?.is_none() {
+            return Err(LauncherError::OfflineNeedsOwner);
+        }
+        accounts.upsert(Account::Offline {
+            name: name.to_owned(),
+        });
+        Ok(())
+    }
+
+    /// The account in `accounts` that lets its user play offline: one that
+    /// Minecraft services confirmed to own the game
+    /// ([`Account::owns_minecraft`]) and that is still signed in, meaning
+    /// its tokens are in the token store. Expired tokens count, and
+    /// nothing is sent, so an owner can play without a network.
+    pub fn confirmed_owner<'a>(
+        &self,
+        accounts: &'a Accounts,
+    ) -> Result<Option<&'a Account>, LauncherError> {
+        let mut unreadable = None;
+        for account in accounts.accounts.iter().filter(|a| a.owns_minecraft()) {
+            match self.tokens.load(&account.id()) {
+                Ok(Some(_)) => return Ok(Some(account)),
+                Ok(None) => {}
+                Err(e) => unreadable = Some(e),
+            }
+        }
+        match unreadable {
+            Some(e) => Err(e.into()),
+            None => Ok(None),
+        }
+    }
+
+    /// Fail unless `session` may start the game: an offline session needs
+    /// a [`Launcher::confirmed_owner`] among the stored accounts, a
+    /// Microsoft session must belong to a stored account that owns the
+    /// game (which a sign-in through a replaced services address does not
+    /// show).
+    pub fn require_owner(&self, session: &Session) -> Result<(), LauncherError> {
+        let accounts = self.load_accounts()?;
+        match session.user_type {
+            UserType::Legacy => match self.confirmed_owner(&accounts)? {
+                Some(_) => Ok(()),
+                None => Err(LauncherError::OfflineNeedsOwner),
+            },
+            UserType::Msa => {
+                let account = accounts.accounts.iter().find(|a| a.id() == session.uuid);
+                if account.is_some_and(Account::owns_minecraft) {
+                    Ok(())
+                } else {
+                    Err(LauncherError::OwnershipNotConfirmed(session.name.clone()))
+                }
+            }
+        }
+    }
+
+    /// Record that the stored account `id` does not own the game (any
+    /// more). A later sign-in or refresh can confirm it again.
+    fn withdraw_ownership(&self, id: &str) -> Result<(), LauncherError> {
+        let mut accounts = self.load_accounts()?;
+        for account in accounts.accounts.iter_mut().filter(|a| a.id() == id) {
+            if let Account::Microsoft {
+                ownership_service, ..
+            } = account
+            {
+                *ownership_service = None;
+            }
+        }
+        self.save_accounts(&accounts)
     }
 
     /// Delete the stored tokens of an account that was removed.
@@ -1019,7 +1113,9 @@ impl Launcher {
     ) -> Result<(Session, Option<Account>), LauncherError> {
         match account {
             Account::Offline { name } => Ok((ferrite_auth::offline(name)?, None)),
-            Account::Microsoft { session, client_id } => {
+            Account::Microsoft {
+                session, client_id, ..
+            } => {
                 let id = account.id();
                 let Some(tokens) = self.tokens.load(&id)? else {
                     return Err(LauncherError::SignInAgain(session.name.clone()));
@@ -1030,12 +1126,21 @@ impl Launcher {
                 let Some(refresh_token) = tokens.refresh_token else {
                     return Err(AuthError::Expired.into());
                 };
-                let login = self
+                let login = match self
                     .microsoft_auth(client_id)
-                    .login_with_refresh_token(&refresh_token)?;
+                    .login_with_refresh_token(&refresh_token)
+                {
+                    Ok(login) => login,
+                    Err(AuthError::NotOwned) => {
+                        self.withdraw_ownership(&id)?;
+                        return Err(AuthError::NotOwned.into());
+                    }
+                    Err(e) => return Err(e.into()),
+                };
                 let updated = Account::Microsoft {
                     session: MicrosoftProfile::of(&login.session),
                     client_id: client_id.clone(),
+                    ownership_service: Some(login.ownership_service),
                 };
                 self.tokens.save(
                     &updated.id(),
@@ -1069,6 +1174,9 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use ferrite_auth::microsoft::{
+        MC_LOGIN_URL, MC_PROFILE_URL, SERVICES_URL, TOKEN_URL, XBL_URL, XSTS_URL,
+    };
 
     /// A Mojang runtime in `root` whose `java` reports `version`.
     #[cfg(unix)]
@@ -1436,6 +1544,7 @@ mod tests {
                 expires_at: Some(expires_at),
             },
             refresh_token: Some("ms-refresh".into()),
+            ownership_service: SERVICES_URL.into(),
         }
     }
 
@@ -1473,51 +1582,57 @@ mod tests {
         ));
     }
 
+    /// Answers for a whole refresh of an account that owns the game.
+    fn route_refresh(net: &ferrite_net::memory::MemoryTransport) {
+        let routes = [
+            (
+                TOKEN_URL,
+                r#"{"access_token":"msa","refresh_token":"ms-refresh-2","expires_in":3600}"#,
+            ),
+            (
+                XBL_URL,
+                r#"{"Token":"xbl","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#,
+            ),
+            (
+                XSTS_URL,
+                r#"{"Token":"xsts","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#,
+            ),
+            (
+                MC_LOGIN_URL,
+                r#"{"access_token":"mc-access-2","expires_in":86400}"#,
+            ),
+            (
+                MC_PROFILE_URL,
+                r#"{"id":"069a79f444e94726a5befca90e38aaf5","name":"Notch"}"#,
+            ),
+        ];
+        for (url, body) in routes {
+            net.route(url, 200, body.as_bytes().to_vec());
+        }
+    }
+
     #[test]
     fn expired_tokens_are_refreshed_into_the_store() {
-        use ferrite_auth::microsoft::{MC_LOGIN_URL, MC_PROFILE_URL, TOKEN_URL, XBL_URL, XSTS_URL};
         let dir = tempfile::tempdir().unwrap();
         let (launcher, net, store) = account_launcher(dir.path());
         let mut accounts = Accounts::default();
         launcher
             .add_microsoft_account(&mut accounts, login(1), "client")
             .unwrap();
-        net.route(
-            TOKEN_URL,
-            200,
-            br#"{"access_token":"msa","refresh_token":"ms-refresh-2","expires_in":3600}"#.to_vec(),
-        );
-        net.route(
-            XBL_URL,
-            200,
-            br#"{"Token":"xbl","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec(),
-        );
-        net.route(
-            XSTS_URL,
-            200,
-            br#"{"Token":"xsts","DisplayClaims":{"xui":[{"uhs":"u1"}]}}"#.to_vec(),
-        );
-        net.route(
-            MC_LOGIN_URL,
-            200,
-            br#"{"access_token":"mc-access-2","expires_in":86400}"#.to_vec(),
-        );
-        net.route(
-            MC_PROFILE_URL,
-            200,
-            br#"{"id":"069a79f444e94726a5befca90e38aaf5","name":"Notch"}"#.to_vec(),
-        );
+        route_refresh(&net);
 
         let (session, updated) = launcher.session_for(accounts.find(None).unwrap()).unwrap();
         assert_eq!(session.access_token, "mc-access-2");
         let Some(Account::Microsoft {
             session: profile,
             client_id,
+            ownership_service,
         }) = updated
         else {
             panic!("expected an updated Microsoft account");
         };
         assert_eq!(client_id, "client");
+        assert_eq!(ownership_service.as_deref(), Some(SERVICES_URL));
         assert!(!profile.is_expired(ferrite_auth::now_unix()));
         let tokens = store
             .load("069a79f444e94726a5befca90e38aaf5")
@@ -1547,6 +1662,162 @@ mod tests {
             launcher.session_for(accounts.find(None).unwrap()),
             Err(LauncherError::SignInAgain(_))
         ));
+    }
+
+    /// A launcher with the owner of [`login`] signed in and saved.
+    fn owner_launcher(
+        dir: &Path,
+        login: MicrosoftLogin,
+    ) -> (
+        Launcher,
+        Arc<ferrite_net::memory::MemoryTransport>,
+        Arc<ferrite_accounts::MemoryStore>,
+    ) {
+        let (launcher, net, store) = account_launcher(dir);
+        let mut accounts = Accounts::default();
+        launcher
+            .add_microsoft_account(&mut accounts, login, "client")
+            .unwrap();
+        launcher.save_accounts(&accounts).unwrap();
+        (launcher, net, store)
+    }
+
+    fn may_play_offline(launcher: &Launcher) -> bool {
+        match launcher.require_owner(&ferrite_auth::offline("Steve").unwrap()) {
+            Ok(()) => true,
+            Err(LauncherError::OfflineNeedsOwner) => false,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[test]
+    fn offline_play_needs_a_signed_in_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, _net, _store) = account_launcher(dir.path());
+        let mut accounts = Accounts::default();
+        assert!(matches!(
+            launcher.add_offline_account(&mut accounts, "Steve"),
+            Err(LauncherError::OfflineNeedsOwner)
+        ));
+        // As an earlier version stored it.
+        accounts.upsert(Account::Offline {
+            name: "Steve".into(),
+        });
+        launcher.save_accounts(&accounts).unwrap();
+        assert!(!may_play_offline(&launcher));
+
+        launcher
+            .add_microsoft_account(&mut accounts, login(1), "client")
+            .unwrap();
+        launcher.save_accounts(&accounts).unwrap();
+        // The token expired long ago; that does not matter offline.
+        assert!(may_play_offline(&launcher));
+        launcher.add_offline_account(&mut accounts, "Alex").unwrap();
+        assert_eq!(accounts.find(None).unwrap().id(), "offline:Alex");
+        assert!(matches!(
+            launcher.add_offline_account(&mut accounts, "no spaces"),
+            Err(LauncherError::Offline(_))
+        ));
+
+        let removed = accounts.remove("Notch").unwrap();
+        launcher.save_accounts(&accounts).unwrap();
+        launcher.forget_tokens(&removed).unwrap();
+        assert!(!may_play_offline(&launcher));
+    }
+
+    #[test]
+    fn no_command_line_without_an_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, _net, _store) = owner_launcher(dir.path(), login(1));
+        let prepared = Prepared {
+            installed: InstalledVersion {
+                version: serde_json::from_str(
+                    r#"{"id":"1.21.1","type":"release","mainClass":"Main","minecraftArguments":""}"#,
+                )
+                .unwrap(),
+                chain: vec!["1.21.1".into()],
+                client_jar: dir.path().join("client.jar"),
+                libraries: Default::default(),
+                assets: ferrite_assets::AssetLocations {
+                    assets_root: dir.path().join("assets"),
+                    game_assets: dir.path().join("assets"),
+                },
+                logging_config: None,
+                natives_dir: dir.path().join("natives"),
+            },
+            java: JavaInstall {
+                executable: "java".into(),
+                version: "21".into(),
+                major: 21,
+                arch: None,
+                vendor: None,
+            },
+        };
+        let steve = ferrite_auth::offline("Steve").unwrap();
+        assert!(launcher.command(&prepared, &steve).is_ok());
+        launcher.save_accounts(&Accounts::default()).unwrap();
+        assert!(matches!(
+            launcher.command(&prepared, &steve),
+            Err(LauncherError::OfflineNeedsOwner)
+        ));
+    }
+
+    #[test]
+    fn an_owner_in_the_file_alone_is_not_enough() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, _net, store) = owner_launcher(dir.path(), login(1));
+        assert!(may_play_offline(&launcher));
+        store.delete("069a79f444e94726a5befca90e38aaf5").unwrap();
+        assert!(!may_play_offline(&launcher));
+    }
+
+    #[test]
+    fn a_replaced_services_address_confirms_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let far = ferrite_auth::now_unix() + 3600;
+        let login = MicrosoftLogin {
+            ownership_service: "http://127.0.0.1:9".into(),
+            ..login(far)
+        };
+        let (launcher, _net, _store) = owner_launcher(dir.path(), login);
+        assert!(!may_play_offline(&launcher));
+        // Nor does it let the account itself play.
+        let accounts = launcher.load_accounts().unwrap();
+        let (session, _) = launcher.session_for(accounts.find(None).unwrap()).unwrap();
+        assert!(matches!(
+            launcher.require_owner(&session),
+            Err(LauncherError::OwnershipNotConfirmed(name)) if name == "Notch"
+        ));
+    }
+
+    #[test]
+    fn a_refresh_that_finds_no_game_ends_offline_play() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, net, _store) = owner_launcher(dir.path(), login(1));
+        let refresh = || {
+            let accounts = launcher.load_accounts().unwrap();
+            launcher.session_for(accounts.find(None).unwrap())
+        };
+        // Services that cannot be reached or do not work change nothing.
+        route_refresh(&net);
+        net.route(MC_PROFILE_URL, 500, b"{}".to_vec());
+        assert!(refresh().is_err());
+        assert!(may_play_offline(&launcher));
+
+        net.route(MC_PROFILE_URL, 404, b"{}".to_vec());
+        assert!(matches!(
+            refresh(),
+            Err(LauncherError::Auth(AuthError::NotOwned))
+        ));
+        assert!(!may_play_offline(&launcher));
+
+        // Bought again: the next refresh confirms it.
+        route_refresh(&net);
+        let updated = refresh().unwrap().1.unwrap();
+        let mut accounts = launcher.load_accounts().unwrap();
+        accounts.upsert(updated);
+        launcher.save_accounts(&accounts).unwrap();
+        assert!(may_play_offline(&launcher));
     }
 
     #[test]

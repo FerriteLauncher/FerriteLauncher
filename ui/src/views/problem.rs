@@ -34,6 +34,9 @@ pub fn problem_panel(
         Some(Hint::SignInAgain { .. }) => {
             actions = actions.child(nav_button(&id, s::HINT_SIGN_IN, Route::Accounts));
         }
+        Some(Hint::ConfirmOwnership) => {
+            actions = actions.child(nav_button(&id, s::HINT_CONFIRM_OWNERSHIP, Route::Accounts));
+        }
         Some(Hint::AddAccount) => {
             actions = actions.child(nav_button(&id, s::HINT_ADD_ACCOUNT, Route::Accounts));
         }

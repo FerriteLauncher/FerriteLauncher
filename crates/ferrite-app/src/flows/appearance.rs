@@ -231,7 +231,7 @@ fn signed_in(
     launcher: &Launcher,
     account: &Account,
 ) -> Result<(ProfileApi, String), AppearanceError> {
-    let session = session::resolve(launcher, None, Some(&account.id()))?;
+    let session = session::of_account(launcher, Some(&account.id()))?;
     let api = ProfileApi::new(launcher.client().clone(), &launcher.config().services_url);
     Ok((api, session.access_token))
 }
@@ -452,6 +452,7 @@ mod tests {
                 expires_at: Some(u64::MAX / 2),
             },
             client_id: "c".into(),
+            ownership_service: None,
         };
         tokens
             .save(

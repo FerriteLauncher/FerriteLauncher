@@ -15,17 +15,27 @@ pub enum SessionError {
 }
 
 /// The session to play with: offline under `offline`, or the stored
-/// account `account` (the selected one when `None`). A Microsoft account
-/// whose tokens were refreshed is saved back, so the next launch does not
-/// refresh again.
+/// account `account` (the selected one when `None`). Fails when it may
+/// not play ([`Launcher::require_owner`]), so that a launch stops here,
+/// before any download; [`Launcher::command`] checks it again.
 pub fn resolve(
     launcher: &Launcher,
     offline: Option<&str>,
     account: Option<&str>,
 ) -> Result<Session, SessionError> {
-    if let Some(name) = offline {
-        return Ok(ferrite_auth::offline(name).map_err(LauncherError::from)?);
-    }
+    let session = match offline {
+        Some(name) => ferrite_auth::offline(name).map_err(LauncherError::from)?,
+        None => of_account(launcher, account)?,
+    };
+    launcher.require_owner(&session)?;
+    Ok(session)
+}
+
+/// The session of the stored account `account` (the selected one when
+/// `None`), for calls to Minecraft services. A Microsoft account whose
+/// tokens were refreshed is saved back, so the next use does not refresh
+/// again.
+pub fn of_account(launcher: &Launcher, account: Option<&str>) -> Result<Session, SessionError> {
     let mut accounts = launcher.load_accounts()?;
     let Some(found) = accounts.find(account).cloned() else {
         return Err(match account {
@@ -44,14 +54,44 @@ pub fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrite_accounts::{Account, Accounts};
+    use std::sync::Arc;
+
+    use ferrite_accounts::{Account, Accounts, MemoryStore};
+    use ferrite_auth::microsoft::SERVICES_URL;
+    use ferrite_auth::{MicrosoftLogin, UserType, now_unix};
     use ferrite_launcher::LauncherConfig;
+
+    use crate::Hint;
+
+    fn login() -> MicrosoftLogin {
+        MicrosoftLogin {
+            session: Session {
+                name: "Notch".into(),
+                uuid: "u1".into(),
+                access_token: "t".into(),
+                user_type: UserType::Msa,
+                xuid: None,
+                expires_at: Some(now_unix() + 3600),
+            },
+            refresh_token: None,
+            ownership_service: SERVICES_URL.into(),
+        }
+    }
 
     #[test]
     fn offline_and_stored_accounts() {
         let dir = tempfile::tempdir().unwrap();
-        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
-        assert_eq!(resolve(&launcher, Some("Alex"), None).unwrap().name, "Alex");
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()))
+            .with_token_store(Arc::new(MemoryStore::new()));
+        let needs_owner = |r: Result<Session, SessionError>| {
+            let e = r.unwrap_err();
+            assert!(matches!(
+                e,
+                SessionError::Launcher(LauncherError::OfflineNeedsOwner)
+            ));
+            assert_eq!(Hint::of(&e), Some(Hint::ConfirmOwnership));
+        };
+        needs_owner(resolve(&launcher, Some("Alex"), None));
         assert!(matches!(
             resolve(&launcher, None, None),
             Err(SessionError::NoAccount)
@@ -65,6 +105,17 @@ mod tests {
             name: "Steve".into(),
         });
         launcher.save_accounts(&accounts).unwrap();
-        assert_eq!(resolve(&launcher, None, None).unwrap().name, "Steve");
+        needs_owner(resolve(&launcher, None, None));
+
+        launcher
+            .add_microsoft_account(&mut accounts, login(), "client")
+            .unwrap();
+        launcher.save_accounts(&accounts).unwrap();
+        assert_eq!(resolve(&launcher, None, None).unwrap().name, "Notch");
+        assert_eq!(resolve(&launcher, Some("Alex"), None).unwrap().name, "Alex");
+        assert_eq!(
+            resolve(&launcher, None, Some("Steve")).unwrap().name,
+            "Steve"
+        );
     }
 }

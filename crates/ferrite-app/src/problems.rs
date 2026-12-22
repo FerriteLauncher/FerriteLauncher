@@ -32,6 +32,8 @@ pub enum Hint {
     OpenPage { url: String },
     /// There is no account to play with.
     AddAccount,
+    /// Playing needs a sign-in that shows the game is owned.
+    ConfirmOwnership,
     /// A server only starts once the user agreed to the Minecraft EULA.
     AgreeToEula,
 }
@@ -49,6 +51,9 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
             LauncherError::SignInAgain(name) => Some(Hint::SignInAgain {
                 account: Some(name.clone()),
             }),
+            LauncherError::OfflineNeedsOwner | LauncherError::OwnershipNotConfirmed(_) => {
+                Some(Hint::ConfirmOwnership)
+            }
             LauncherError::NoJava(major) => Some(Hint::ChooseJava { major: *major }),
             LauncherError::NotInstalled(_) => Some(Hint::InstallFirst),
             LauncherError::NoGitRemote(remote) => Some(Hint::AddRemote {

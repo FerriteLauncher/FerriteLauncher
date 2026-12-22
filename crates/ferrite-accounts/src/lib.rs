@@ -9,6 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ferrite_auth::microsoft::SERVICES_URL;
 use ferrite_auth::{Session, UserType};
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +45,12 @@ pub enum Account {
         session: MicrosoftProfile,
         /// Application id the refresh token belongs to.
         client_id: String,
+        /// Address of the Minecraft services that confirmed, at the last
+        /// sign-in or refresh, that the account owns the game. `None`
+        /// when they said it does not, or when an earlier version wrote
+        /// the entry.
+        #[serde(default)]
+        ownership_service: Option<String>,
     },
 }
 
@@ -101,6 +108,17 @@ impl Account {
         match self {
             Account::Offline { name } => format!("offline:{name}"),
             Account::Microsoft { session, .. } => session.uuid.clone(),
+        }
+    }
+
+    /// Whether Minecraft services confirmed that this account owns the
+    /// game. Only the real services count, not a replacement address.
+    pub fn owns_minecraft(&self) -> bool {
+        match self {
+            Account::Offline { .. } => false,
+            Account::Microsoft {
+                ownership_service, ..
+            } => ownership_service.as_deref() == Some(SERVICES_URL),
         }
     }
 }
@@ -235,7 +253,31 @@ mod tests {
                 expires_at: Some(1),
             },
             client_id: "c".into(),
+            ownership_service: Some(SERVICES_URL.into()),
         }
+    }
+
+    #[test]
+    fn only_the_real_services_confirm_ownership() {
+        let with = |service: Option<&str>| {
+            let mut a = ms("Alex", "u1");
+            if let Account::Microsoft {
+                ownership_service, ..
+            } = &mut a
+            {
+                *ownership_service = service.map(Into::into);
+            }
+            a.owns_minecraft()
+        };
+        assert!(with(Some(SERVICES_URL)));
+        assert!(!with(Some("http://127.0.0.1:9")));
+        assert!(!with(None));
+        assert!(
+            !Account::Offline {
+                name: "Steve".into()
+            }
+            .owns_minecraft()
+        );
     }
 
     #[test]
@@ -310,6 +352,7 @@ mod tests {
                     expires_at: Some(5),
                 },
                 client_id: "c".into(),
+                ownership_service: None,
             }
         );
         a.save(&path).unwrap();

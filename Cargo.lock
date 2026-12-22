@@ -920,6 +920,7 @@ name = "ferrite-launcher"
 version = "0.1.0"
 dependencies = [
  "ferrite-accounts",
+ "ferrite-assets",
  "ferrite-auth",
  "ferrite-confine",
  "ferrite-curseforge",
