@@ -131,19 +131,45 @@ all of them are tested without network access.
 cargo build --release
 target/release/ferrite versions                 # release versions (--all for snapshots)
 target/release/ferrite install 1.21.1           # download without starting
-target/release/ferrite launch latest-release --offline Steve
+target/release/ferrite launch latest-release    # as the selected account
 target/release/ferrite launch 1.21.1 --memory 4096 --width 1280 --height 720
 target/release/ferrite launch 1.21.1 --dry-run --offline Steve   # print the command line
 target/release/ferrite java                     # list Java runtimes found
 ```
 
-Microsoft accounts (needed for online servers and Realms):
+Starting the game needs a Microsoft account that owns Minecraft: Java
+Edition:
 
 ```sh
 target/release/ferrite login --client-id <azure-application-id>
 target/release/ferrite accounts                 # list, add-offline, select, remove
 target/release/ferrite launch 1.21.1            # uses the selected account
+target/release/ferrite launch 1.21.1 --offline Steve   # without a network, under any name
 ```
+
+**Offline play is for owners of the game.** `--offline`, stored offline
+accounts and the command line that `--dry-run` prints all need a
+Microsoft account that is signed in here and confirmed to own Minecraft:
+
+- *Confirmed* means that Minecraft services returned the account's
+  Minecraft profile at its last sign-in or token refresh. They answer
+  "not found" for an account without the game, and such a sign-in fails.
+- `accounts.json` remembers which services address confirmed it
+  (`ownership_service`), and the account's tokens must still be in the
+  keychain. Expired tokens are fine and nothing is sent, so an owner can
+  play without a network for as long as they stay signed in.
+- Removing the account ends offline play, unless another owner is signed
+  in. So does a token refresh that finds the account no longer has the
+  game; the next one that finds it again restores it. Services that do not
+  answer change nothing.
+- An address given with `--services-url` or in the settings confirms
+  nothing, and an account signed in only through one cannot start the game.
+- Offline accounts stored by earlier versions stay in the list and follow
+  the same rule.
+
+The check is in `ferrite-launcher` (`Launcher::require_owner`, called by
+`Launcher::command`, which every start goes through), so the command and
+the desktop app cannot differ. A profile's server is not affected.
 
 Skin and cape of a Microsoft account (the selected one, or `--account`):
 
@@ -215,7 +241,7 @@ KWallet) on Linux. They appear there under the service `ferrite` as
 `<uuid>/access-token` and `<uuid>/refresh-token`. `accounts.json` holds only
 the name, UUID, token expiry and client id. `login` checks that the
 keychain works before it shows the code, and `accounts remove` deletes the
-account's entries. Offline accounts have no tokens and need no keychain.
+account's entries. Offline accounts have no tokens of their own.
 
 Data goes to the platform data directory (`~/.local/share/ferrite`
 on Linux, `~/Library/Application Support/ferrite` on macOS,
@@ -894,7 +920,7 @@ versions (`enable_history_of`, ...) take a `HistoryKind`, `Game` or
 `ferrite-ui` is the desktop window. It does everything the command does:
 create, edit, copy and delete profiles (with the version check before
 saving), install and play with live progress and the game's console, sign
-in with Microsoft or add offline accounts, search and add mods, resource
+in with Microsoft, add offline accounts once an owner is signed in, search and add mods, resource
 packs and shaders with a plan to confirm first, check for updates, run the
 mods check, set dependency and library overrides, import a Modrinth or
 CurseForge modpack (including the files CurseForge does not allow to
@@ -988,6 +1014,7 @@ Linux, copy `linux/hicolor` into `~/.local/share/icons/` (or
 ```sh
 cargo test --workspace        # unit tests; no network needed
 bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
+bash tests/e2e/offline.sh     # offline play only with a signed-in owner of the game
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
 bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands against the same fake APIs
@@ -1005,7 +1032,19 @@ manifest, version JSON, libraries, natives, assets and Java runtime on
 `127.0.0.1`, runs `ferrite launch` and checks that the game got the right
 classpath, natives directory, asset directory, log configuration and
 arguments. It then stops the mirror and checks that relaunching works
-offline.
+offline. The game is launched offline, so `run.sh` first puts a signed-in
+owner in by hand (`owner.sh`), in a D-Bus session of its own with a
+throwaway GNOME Keyring; it needs `dbus-run-session`,
+`gnome-keyring-daemon` and `secret-tool`.
+
+`tests/e2e/offline.sh` uses the same fake game and keyring. It tries every
+command that starts the game offline or prints its command line with
+nobody signed in, with an owner in `accounts.json` but not in the
+keychain, with a sign-in that nothing confirmed, and with one confirmed by
+a replaced services address, and checks that each is refused before
+anything is downloaded. It then plays offline as a signed-in owner, also
+with the mirror stopped and the owner's token expired, and checks that
+removing the owner ends it.
 
 It does the same for mod loaders: a fake Fabric meta service and a fake
 NeoForge maven repository serve a Fabric profile and a NeoForge installer
@@ -1202,7 +1241,8 @@ For the skin and cape page, also run `python3 -I
 tests/e2e/fake_services.py 8769 [default-skin.png]` with
 `FERRITE_SERVICES_URL=http://127.0.0.1:8769`, a Microsoft account in
 `accounts.json` and the access token `test-token` in the keychain, as
-`skins.sh` sets them up.
+`skins.sh` sets them up. Play needs the same account; `owner.sh` has the
+functions that put it in.
 
 While `serve.sh` runs, give `run.sh` another port with
 `FERRITE_E2E_PORT`. The UI was tried this way in a headless sway session
@@ -1243,13 +1283,22 @@ Functional limits:
 
 - **Sign-in needs your own approved client id.** Mojang only lets
   applications it has approved call the Minecraft services API, so no client
-  id is bundled. Without one, use offline mode.
-- **Offline mode** works for singleplayer and offline-mode servers only.
+  id is bundled. Without one nobody can sign in, and so nobody can start
+  the game, offline or not; installing versions, mods and everything else
+  works.
+- **Offline mode** works for singleplayer and offline-mode servers only,
+  and only for owners (see "Usage").
+- **The ownership check runs on the player's own computer.** It has no
+  option that skips it, but someone who writes both a matching
+  `accounts.json` and a keychain entry by hand, as the end-to-end tests
+  do, or who changes the source, gets past it. Ownership is asked again
+  only when a Microsoft account's token is refreshed, not at offline
+  launches, so an owner who only plays offline stays confirmed.
 - **Microsoft accounts need a system keychain.** There is no fallback to
   a file: on Linux without a running Secret Service (a server or a
   minimal desktop without GNOME Keyring or KWallet, or no D-Bus session
-  bus) `ferrite login` stops with an error before the sign-in starts.
-  Offline accounts still work there.
+  bus) `ferrite login` stops with an error before the sign-in starts, so
+  the game cannot be started there.
 - **Tokens written by earlier versions are not moved.** Before the
   keychain was used, `accounts.json` held the tokens itself. Such a file
   is rewritten without them the first time it is read, and its Microsoft

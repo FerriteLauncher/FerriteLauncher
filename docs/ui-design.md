@@ -459,7 +459,12 @@ sheets sit on top.
   Copy button and "Open sign-in page" (`open_url`), waits with a spinner,
   Cancel at any time.
 - **Accounts:** list, select, add offline, remove (with the keychain
-  outcome), and "Skin and cape" on each account.
+  outcome), and "Skin and cape" on each account. Until an account in the
+  list is confirmed to own Minecraft (`Account::owns_minecraft`), the
+  offline section shows why instead of the name field, and offline
+  accounts read "Offline, cannot play yet". Adding and playing check again
+  in `ferrite-launcher`, which also looks for the sign-in in the keychain;
+  a refused play has a "Go to Accounts" button.
 - **Skin and cape** (a page, `Route::Appearance(account id)`, with a back
   button to Accounts): on the left the player drawn by
   `ferrite_skin::render` into a `RenderImage` at the window's pixel
