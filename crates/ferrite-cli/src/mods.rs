@@ -338,7 +338,7 @@ pub(crate) fn hint(e: anyhow::Error) -> anyhow::Error {
     if missing_key {
         e.context(
             "CurseForge needs an API key: set FERRITE_CURSEFORGE_API_KEY or pass \
-             --curseforge-api-key (see the README)",
+             --curseforge-api-key (see docs/usage.md)",
         )
     } else {
         e
