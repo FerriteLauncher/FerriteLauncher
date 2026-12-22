@@ -1398,8 +1398,11 @@ impl Render for ServerTab {
             .child(self.render_settings(cx))
             .child(div().h(px(1.)).bg(theme.border))
             .child(self.render_shared(&profile, cx))
-            .child(div().h(px(1.)).bg(theme.border))
-            .child(self.render_own(&profile, cx))
+            // A server without a loader has no mods of its own.
+            .when(profile.loader.is_some(), |d| {
+                d.child(div().h(px(1.)).bg(theme.border))
+                    .child(self.render_own(&profile, cx))
+            })
             .child(div().h(px(1.)).bg(theme.border))
             .child(
                 v_flex()
