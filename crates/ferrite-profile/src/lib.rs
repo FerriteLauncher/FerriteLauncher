@@ -1155,7 +1155,11 @@ mod tests {
         p.game_dir = GameDir::Shared;
         assert_eq!(p.validate(), Err(ProfileError::GitOnSharedDir));
         p.game_dir = GameDir::Custom {
-            path: PathBuf::from("/games/mine"),
+            path: PathBuf::from(if cfg!(windows) {
+                r"C:\games\mine"
+            } else {
+                "/games/mine"
+            }),
         };
         p.validate().unwrap();
 

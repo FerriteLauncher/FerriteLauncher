@@ -381,9 +381,12 @@ mod tests {
         );
         assert_eq!(r.classpath.len(), 1);
         assert_eq!(r.args[1], "/r/versions/1.21.1/1.21.1.jar");
+        // As paths: Windows writes the separators the other way round.
         assert_eq!(
-            r.args[5],
-            "/r/libraries/net/neoforged/neoforge/21.1.77/neoforge-21.1.77-client.jar"
+            PathBuf::from(&r.args[5]),
+            PathBuf::from(
+                "/r/libraries/net/neoforged/neoforge/21.1.77/neoforge-21.1.77-client.jar"
+            )
         );
         assert_eq!(
             r.outputs,

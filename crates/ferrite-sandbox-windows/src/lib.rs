@@ -287,16 +287,25 @@ mod tests {
 
     use super::*;
 
+    /// A path that is absolute on the system the test runs on.
+    fn abs(path: &str) -> PathBuf {
+        PathBuf::from(if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_owned()
+        })
+    }
+
     fn policy(level: SandboxLevel) -> Policy {
         let files = GameFiles {
-            java_executable: "/data/runtimes/java-21/bin/java".into(),
-            game_dir: "/data/instances/p".into(),
-            read_only: vec!["/data/versions".into(), "/data/libraries".into()],
-            writable: vec!["/data/assets/skins".into()],
+            java_executable: abs("/data/runtimes/java-21/bin/java"),
+            game_dir: abs("/data/instances/p"),
+            read_only: vec![abs("/data/versions"), abs("/data/libraries")],
+            writable: vec![abs("/data/assets/skins")],
         };
         let host = Host {
             os: HostOs::Windows,
-            home: Some("/users/u".into()),
+            home: Some(abs("/users/u")),
             env: vec![],
             dev_entries: vec![],
             xauthority: None,
@@ -308,11 +317,11 @@ mod tests {
     fn plan_for_a_profile() {
         let p = prepare(&policy(SandboxLevel::Filesystem)).unwrap();
         assert!(p.network);
-        assert_eq!(p.name, container_name(Path::new("/data/instances/p")));
+        assert_eq!(p.name, container_name(&abs("/data/instances/p")));
         let rights = |path: &str| {
             p.grants
                 .iter()
-                .find(|g| g.path == Path::new(path))
+                .find(|g| g.path == abs(path))
                 .map(|g| g.rights)
         };
         assert_eq!(rights("/data/instances/p"), Some(WRITE_RIGHTS));
@@ -328,15 +337,16 @@ mod tests {
     #[test]
     fn refuses_broad_grants() {
         let mut p = policy(SandboxLevel::Filesystem);
-        p.game_dir = "/users/u".into();
-        p.rules[0].path = "/users/u".into();
+        p.game_dir = abs("/users/u");
+        p.rules[0].path = abs("/users/u");
         assert!(matches!(prepare(&p), Err(WindowsSandboxError::TooBroad(_))));
-        let home = Some(Path::new("/Users/U"));
-        assert!(check_grant(Path::new("/users"), home).is_err());
-        assert!(check_grant(Path::new("/"), home).is_err());
-        assert!(check_grant(Path::new("/USERS/u"), home).is_err());
-        assert!(check_grant(Path::new("/users/u/AppData/ferrite"), home).is_ok());
-        assert!(check_grant(Path::new("/users/other"), home).is_ok());
+        let home = abs("/Users/U");
+        let home = Some(home.as_path());
+        assert!(check_grant(&abs("/users"), home).is_err());
+        assert!(check_grant(&abs("/"), home).is_err());
+        assert!(check_grant(&abs("/USERS/u"), home).is_err());
+        assert!(check_grant(&abs("/users/u/AppData/ferrite"), home).is_ok());
+        assert!(check_grant(&abs("/users/other"), home).is_ok());
         assert!(check_grant(Path::new("relative"), home).is_err());
     }
 

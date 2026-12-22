@@ -155,6 +155,9 @@ mod tests {
         ferrite_sandbox::policy(level, &files, &host).unwrap()
     }
 
+    // Paths of a UNIX system are not absolute on Windows, which never
+    // builds this profile.
+    #[cfg(unix)]
     #[test]
     fn filesystem_profile() {
         let p = profile(&policy(SandboxLevel::Filesystem));

@@ -647,6 +647,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn has(p: &Policy, path: &str, access: Access) -> bool {
         p.rules
             .iter()
@@ -673,6 +674,9 @@ mod tests {
         assert!(policy(SandboxLevel::Off, &files(), &host(HostOs::Linux)).is_none());
     }
 
+    // Paths of a UNIX system are not absolute on Windows, which never
+    // builds this policy.
+    #[cfg(unix)]
     #[test]
     fn linux_policy_covers_the_game_and_the_system() {
         let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
@@ -728,6 +732,7 @@ mod tests {
         assert!(!p.network);
     }
 
+    #[cfg(unix)]
     #[test]
     fn environment_is_filtered() {
         let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
@@ -747,6 +752,7 @@ mod tests {
         assert_eq!(p.env.iter().filter(|(k, _)| k == "HOME").count(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn scratch_files_move_into_the_game_dir() {
         let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
@@ -795,12 +801,12 @@ mod tests {
         assert_eq!(get("HOME"), None);
         assert_eq!(get("TMPDIR"), None);
         assert_eq!(
-            get("USERPROFILE"),
-            Some("/data/instances/p/.ferrite-sandbox/home")
+            get("USERPROFILE").map(Path::new),
+            Some(Path::new("/data/instances/p/.ferrite-sandbox/home"))
         );
         assert_eq!(
-            get("APPDATA"),
-            Some("/data/instances/p/.ferrite-sandbox/appdata")
+            get("APPDATA").map(Path::new),
+            Some(Path::new("/data/instances/p/.ferrite-sandbox/appdata"))
         );
         assert_eq!(get("TEMP"), get("TMP"));
         assert_eq!(p.env.iter().filter(|(k, _)| k == "USERPROFILE").count(), 1);
