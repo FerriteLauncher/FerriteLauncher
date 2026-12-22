@@ -24,6 +24,7 @@ both front ends share one data directory and behave the same.
 | 1k | Resource packs and shaders: search Modrinth and CurseForge, add (or copy a local `.zip`), switch on, update and remove per profile; Iris added for shaders | Done; Modrinth tried for real (pack and shader loaded in a started game), CurseForge only against a fake API |
 | 1p | Profile templates: a mod loader, mods, packs and settings saved apart from any Minecraft version; a new profile from a template gets the versions that fit its Minecraft version | Done; against a fake Modrinth only |
 | 1q | Profile servers: a dedicated server per profile (vanilla, Fabric, NeoForge) that shares the profile's mods that work on a server, with mods left out or added for the server alone; console, EULA, server.properties | Done; real servers installed and started up to their EULA stop, a full run only against a fake server |
+| 1r | Servers to join: the game's own server list edited from outside the game, and starting the game straight into a server | Done; the arguments and the file format checked against Mojang's data and client files, no real server joined |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); not built or run on Windows or macOS |
 
 ## Stage 1: core crates and CLI
@@ -111,8 +112,8 @@ Functional limits:
   Profiles (stage 1c) give each profile its own directory.
 - **Downloads are not resumed.** An interrupted file starts again from
   zero. Progress counts bytes of retried attempts twice.
-- **Quick Play:** `--world` and `--server` are supported; the Quick Play
-  log file (`quickPlayPath`) is not.
+- **Quick Play:** `--world` (from 1.20) and `--server` (from 1.6, see stage
+  1r) are supported; the Quick Play log file (`quickPlayPath`) is not.
 - **Very old versions** (before 1.6, which use `map_to_resources`) are
   handled by the code but untested, and they may try to reach skin and
   sound servers that no longer exist.
@@ -1016,6 +1017,47 @@ leaves out; commits around a start and a push), by `tests/e2e/server.sh`
 (commits and a push to a local bare repository around a fake server's
 run, the profile's history kept apart, deleting the profile taking it),
 and in the desktop app against the fake server.
+
+## Stage 1r: servers to join
+
+What was verified:
+
+- Which versions take which option, in the version data of every release
+  and of the snapshots around the change (December 2026): the Quick Play
+  options are there from 23w14a (1.20) on. The client files of 1.6.1,
+  1.6.4, 1.7.10, 1.12.2, 1.16.5, 1.19.4 and 23w13a read `--server` and
+  `--port`; those of 23w14a, 1.20.1, 1.21.1 and 26.4.1 no longer do.
+- The file format, in the client files of 1.2.5 to 26.4.1: how the list is
+  stored, which values an entry has, and that Quick Play takes the entry
+  whose address is written the same way.
+- Unit tests of `ferrite-server-address`, `ferrite-server-list` and
+  `ferrite-launch-args`, and `tests/e2e/multiplayer.sh` with the fake game
+  (see [Testing](testing.md)). The Multiplayer tab was tried by hand
+  against the same fake game.
+
+**No real server was joined and the real game did not read a list written
+by Ferrite**, because nobody can sign in until Mojang approves the
+application.
+
+Functional limits:
+
+- **1.6 to 1.16.5 skip the server's DNS entry (SRV) when joining at
+  start.** Their client uses the host and port it is given. A server
+  whose address only works through such an entry can still be joined from
+  the game's Multiplayer screen, or with its real host and port.
+- **Versions before 1.6 cannot join at start.** Ferrite says so instead
+  of starting the game. Editing their list works.
+- **The game writes the list too.** The desktop app does not change it
+  while a game it started runs. A game started by the command or another
+  launcher is not noticed: with its Multiplayer screen open, it can write
+  its own version over a change.
+- **Servers are not contacted.** The list shows no player counts and no
+  "online"; icons are those the game stored when it last asked.
+- **A list that is a symbolic link is not changed.** The game would
+  replace the link as well.
+- **Copies and templates bring no servers.** Copying a profile copies its
+  settings only, and a template has no server list. With git history on,
+  the list is committed like the other files of the game directory.
 
 ## Stage 2: gpui UI
 

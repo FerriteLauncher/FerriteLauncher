@@ -19,6 +19,8 @@ MOJANG OR MICROSOFT.**
 - **Modpacks:** import Modrinth and CurseForge modpacks.
 - **Skins and capes:** preview and change those of a signed-in account.
 - **Sandbox:** keep the game and its mods away from the rest of your files.
+- **Multiplayer:** edit the game's server list, and start the game straight
+  into one of its servers.
 - **History and servers:** keep a profile in git, and run a server for it.
 
 ## Status

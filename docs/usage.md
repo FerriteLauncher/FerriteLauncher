@@ -617,6 +617,36 @@ profile anyway). The packs the template has on are switched on in the new
 profile. Templates live in `<root>/templates/<id>.json`; deleting one
 leaves the profiles made from it as they are.
 
+Servers to join (the list of the game's Multiplayer screen):
+
+```sh
+target/release/ferrite multiplayer add play.example.org --name "Friends" --profile "Modded 1.21"
+target/release/ferrite multiplayer list --profile "Modded 1.21"        # --json for scripts
+target/release/ferrite multiplayer edit Friends --address play.example.org:25570 --profile "Modded 1.21"
+target/release/ferrite multiplayer move Friends 1 --profile "Modded 1.21"
+target/release/ferrite multiplayer remove Friends --profile "Modded 1.21"
+target/release/ferrite profile launch "Modded 1.21" --server Friends   # start the game and join
+```
+
+The list is the game's own file, `servers.dat` in the game directory, so
+it is the same list in the game and in Ferrite, a modpack can bring one,
+and profiles that share a game directory share it. A server is meant by
+its name, its address or its number in the list; `profile launch
+--server` also takes an address that is not in the list. Ferrite changes
+only what you ask for: icons, your answer about a server's resource pack
+and the addresses from Direct Connect stay (with a new address, the icon
+and the answer of the old server go). The version before a change is kept
+as `servers.dat_old`, as the game does. A file that cannot be read is
+never written over.
+
+Joining works from Minecraft 1.6 on: with Quick Play from 1.20
+(`--quickPlayMultiplayer`), before that with the game's `--server` and
+`--port`. A `strict` sandbox has no network, so it cannot join. Change the
+list while the game is closed: the game writes the file too.
+
+This is about servers to join. The server that Ferrite runs for a profile
+is `ferrite server`, next.
+
 A profile's server (a dedicated server with the profile's Minecraft
 version, loader and mods):
 

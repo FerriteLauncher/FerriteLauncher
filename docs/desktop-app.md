@@ -7,7 +7,8 @@ in with Microsoft, add offline accounts once an owner is signed in, search and a
 packs and shaders with a plan to confirm first, check for updates, run the
 mods check, set dependency and library overrides, import a Modrinth or
 CurseForge modpack (including the files CurseForge does not allow to
-download), choose the sandbox, keep and push the git history, and run the
+download), edit the game's server list and join one of its servers in one
+click (the Multiplayer tab), choose the sandbox, keep and push the git history, and run the
 profile's server (the Server tab: start and stop with a console, the
 EULA, settings, the profile mods it shares and its own mods). Both
 front ends use the same data directory, so profiles made in one show up in

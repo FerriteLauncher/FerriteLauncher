@@ -13,6 +13,7 @@ bash tests/e2e/kept_skin.sh   # a kept skin and cape put back before launches of
 bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft services
 bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
 bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs
+bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at start, with the fake game
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -119,6 +120,15 @@ mods put back and taken out of the server folder again), installs mods
 for the server alone with their dependencies, runs a NeoForge install,
 and deletes servers with their world. The test agrees to the EULA for
 its fake servers only.
+
+`tests/e2e/multiplayer.sh` uses the fake game and keyring of `run.sh`. It
+edits a `servers.dat` like the game's (an icon, answers about a server, a
+Direct Connect entry) and reads the result with NBT code of its own
+(`servers_dat.py`), then launches the fake game into servers by name,
+number and address and checks what it received: the Quick Play option,
+also with Fabric, and `--server` and `--port` for a version without it. It
+checks that a version from before 1.6 and the strict sandbox say that they
+cannot join, and that a damaged list is left as it is.
 
 `tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
 of the Minecraft services profile calls with one player, a skin and two
