@@ -911,6 +911,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-meta",
  "ferrite-rules",
+ "ferrite-server-address",
  "serde_json",
  "thiserror",
 ]
@@ -1380,6 +1381,13 @@ dependencies = [
  "tempfile",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "ferrite-server-address"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use ferrite_meta::{Argument, VersionJson};
 use ferrite_rules::{Environment, OsName, features};
+use ferrite_server_address::{Address, AddressError};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ArgsError {
@@ -18,12 +19,23 @@ pub enum ArgsError {
     NoMainClass(String),
     #[error("version {0} has neither `arguments` nor `minecraftArguments`")]
     NoGameArguments(String),
+    /// The version has no way to go straight into what was asked for.
+    #[error("Minecraft {version} cannot {}", .what)]
+    QuickPlayUnsupported { version: String, what: &'static str },
+    #[error(transparent)]
+    Address(#[from] AddressError),
 }
 
-/// Starts the game straight into a world, server or realm (1.20+).
+/// Starts the game straight into a world, server or realm.
+///
+/// Worlds and realms need the Quick Play options of 1.20 (snapshot
+/// 23w14a) and later. A server also works on 1.6 to 1.19.4, whose client
+/// takes `--server` and `--port`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuickPlay {
     Singleplayer(String),
+    /// A server address. Written as in the game's server list, the game
+    /// takes that entry (its icon, its answer about resource packs).
     Multiplayer(String),
     Realms(String),
 }
@@ -154,6 +166,9 @@ pub fn build(
             game.push("--demo".into());
         }
     }
+    if let Some(target) = &ctx.quick_play {
+        game.extend(quick_play_args(version, target)?);
+    }
     game.extend(ctx.extra_game_args.iter().cloned());
 
     Ok(LaunchArgs {
@@ -161,6 +176,51 @@ pub fn build(
         main_class,
         game,
     })
+}
+
+/// What `target` needs beyond the version's own arguments: nothing when
+/// those have the Quick Play option (its rule let it through already).
+fn quick_play_args(version: &VersionJson, target: &QuickPlay) -> Result<Vec<String>, ArgsError> {
+    let (placeholder, what) = match target {
+        QuickPlay::Singleplayer(_) => ("${quickPlaySingleplayer}", "open a world when it starts"),
+        QuickPlay::Multiplayer(_) => ("${quickPlayMultiplayer}", "join a server when it starts"),
+        QuickPlay::Realms(_) => ("${quickPlayRealms}", "join a realm when it starts"),
+    };
+    let address = match target {
+        QuickPlay::Multiplayer(a) => Some(a.parse::<Address>()?),
+        _ => None,
+    };
+    let structured = version.arguments.as_ref().filter(|a| !a.game.is_empty());
+    let has_option = structured.is_some_and(|a| {
+        a.game.iter().any(|arg| match arg {
+            Argument::Plain(s) => s.contains(placeholder),
+            Argument::Conditional { value, .. } => {
+                value.values().iter().any(|s| s.contains(placeholder))
+            }
+        })
+    });
+    if has_option {
+        return Ok(Vec::new());
+    }
+    // The client reads named options since 1.6; before, the player's name
+    // came first and there was no option for a server.
+    let named_options = structured.is_some()
+        || version
+            .minecraft_arguments
+            .as_ref()
+            .is_some_and(|a| a.split_whitespace().any(|w| w == "--username"));
+    match address {
+        Some(a) if named_options => Ok(vec![
+            "--server".into(),
+            a.host.clone(),
+            "--port".into(),
+            a.port_or_default().to_string(),
+        ]),
+        _ => Err(ArgsError::QuickPlayUnsupported {
+            version: version.id.clone(),
+            what,
+        }),
+    }
 }
 
 fn feature_environment(base: &Environment, ctx: &LaunchContext) -> Environment {
@@ -480,6 +540,66 @@ mod tests {
                 "600"
             ]
         );
+    }
+
+    fn join(version: &str, target: QuickPlay) -> Result<Vec<String>, ArgsError> {
+        let v: VersionJson = serde_json::from_str(version).unwrap();
+        let mut c = ctx();
+        c.quick_play = Some(target);
+        c.extra_game_args = vec!["--mine".into()];
+        build(&v, &c, &env(OsName::Linux)).map(|a| a.game)
+    }
+
+    // The argument shapes of Mojang's 1.19.4, 1.7.10 and 1.5.2.
+    const V1_19: &str = r#"{"id":"1.19.4","mainClass":"M","arguments":{"jvm":[],
+        "game":["--username","${auth_player_name}"]}}"#;
+    const V1_7: &str =
+        r#"{"id":"1.7.10","mainClass":"M","minecraftArguments":"--username ${auth_player_name}"}"#;
+    const V1_5: &str = r#"{"id":"1.5.2","mainClass":"M",
+        "minecraftArguments":"${auth_player_name} ${auth_session} --gameDir ${game_directory}"}"#;
+
+    #[test]
+    fn older_clients_get_host_and_port() {
+        for v in [V1_19, V1_7] {
+            let server = |a: &str| join(v, QuickPlay::Multiplayer(a.into())).unwrap();
+            assert_eq!(
+                server("example.org:25570")[2..],
+                ["--server", "example.org", "--port", "25570", "--mine"]
+            );
+            assert_eq!(
+                server("[::1]")[2..],
+                ["--server", "::1", "--port", "25565", "--mine"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_that_cannot_join_says_so() {
+        let server = || QuickPlay::Multiplayer("example.org".into());
+        assert_eq!(
+            join(V1_5, server()).unwrap_err().to_string(),
+            "Minecraft 1.5.2 cannot join a server when it starts"
+        );
+        assert!(matches!(
+            join(V1_19, QuickPlay::Singleplayer("World".into())),
+            Err(ArgsError::QuickPlayUnsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn an_address_cannot_become_an_option() {
+        for v in [V1_19, V1_7] {
+            assert!(matches!(
+                join(v, QuickPlay::Multiplayer("--accessToken".into())),
+                Err(ArgsError::Address(_))
+            ));
+        }
+        let mut c = ctx();
+        c.quick_play = Some(QuickPlay::Multiplayer("--demo".into()));
+        assert!(matches!(
+            build(&modern(), &c, &env(OsName::Linux)),
+            Err(ArgsError::Address(_))
+        ));
     }
 
     #[test]
