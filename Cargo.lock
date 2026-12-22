@@ -957,6 +957,7 @@ dependencies = [
  "ferrite-server",
  "ferrite-server-list",
  "ferrite-templates",
+ "ferrite-worlds",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -1446,6 +1447,16 @@ dependencies = [
  "ferrite-net",
  "ferrite-paths",
  "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ferrite-worlds"
+version = "0.1.0"
+dependencies = [
+ "ferrite-nbt",
+ "flate2",
  "tempfile",
  "thiserror",
 ]

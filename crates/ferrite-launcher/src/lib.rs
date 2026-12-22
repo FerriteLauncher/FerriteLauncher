@@ -113,6 +113,7 @@ pub use ferrite_templates::{
     Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
     TemplateError, TemplateList, TemplateStore, TemplatesError,
 };
+pub use ferrite_worlds::{World, WorldsError};
 pub use history::{
     HistoryEvent, HistoryKind, HistoryStart, PROFILE_SNAPSHOT_FILE, PendingPush, SERVER_GITIGNORE,
     SETTING_SNAPSHOT_FILE,
@@ -425,6 +426,9 @@ pub enum LauncherError {
     /// The game's list of multiplayer servers.
     #[error(transparent)]
     ServerList(#[from] ServerListError),
+    /// The singleplayer worlds of a game directory.
+    #[error(transparent)]
+    Worlds(#[from] WorldsError),
     #[error(
         "the strict sandbox blocks the network, so the game cannot join a server; the filesystem level allows it"
     )]
@@ -813,15 +817,19 @@ impl Launcher {
         Ok(GameCommand { spec, sandbox })
     }
 
-    /// Refuse to join a server from a sandbox without network. Also asked
-    /// before anything is installed ([`Launcher::prepare_with_loader`]).
+    /// Refuse to join a server from a sandbox without network, and to open
+    /// a world that is not there. Also asked before anything is installed
+    /// ([`Launcher::prepare_with_loader`]).
     fn check_quick_play(&self) -> Result<(), LauncherError> {
-        if matches!(self.config.quick_play, Some(QuickPlay::Multiplayer(_)))
-            && self.config.sandbox.blocks_network()
-        {
-            return Err(LauncherError::SandboxBlocksServer);
+        match &self.config.quick_play {
+            Some(QuickPlay::Multiplayer(_)) if self.config.sandbox.blocks_network() => {
+                Err(LauncherError::SandboxBlocksServer)
+            }
+            Some(QuickPlay::Singleplayer(folder)) => {
+                Ok(ferrite_worlds::check_folder(&self.game_dir(), folder)?)
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The files a launch of `prepared` reads and writes. The accounts
@@ -953,6 +961,31 @@ impl Launcher {
     /// directory. Profiles that share a game directory share the list.
     pub fn server_list(&self, profile: &Profile) -> Result<ServerList, LauncherError> {
         Ok(ServerList::load(&profile.game_dir_path(&self.layout))?)
+    }
+
+    // ---- worlds ------------------------------------------------------
+
+    /// The singleplayer worlds in the configured game directory, the last
+    /// played one first.
+    pub fn worlds(&self) -> Result<Vec<World>, LauncherError> {
+        Ok(ferrite_worlds::list(&self.game_dir())?)
+    }
+
+    /// The world that `text` means, by its folder or its name in the
+    /// game. [`QuickPlay::Singleplayer`] takes its folder.
+    pub fn find_world(&self, text: &str) -> Result<World, LauncherError> {
+        Ok(ferrite_worlds::find(&self.game_dir(), text)?)
+    }
+
+    /// Whether the game can open a world when it starts, as Minecraft does
+    /// from 1.20 on. `None` when only installing `version` will tell.
+    pub fn opens_worlds(&self, version: &str) -> Option<bool> {
+        if let Ok(installed) = self.installer().installed_version(version) {
+            return Some(ferrite_launch_args::opens_worlds(&installed));
+        }
+        // Not installed. The names of the releases before 1.20 are known.
+        let minor = version.strip_prefix("1.")?.split('.').next()?;
+        minor.parse().ok().map(|n: u32| n >= 20)
     }
 
     // ---- mods --------------------------------------------------------
@@ -1221,6 +1254,8 @@ mod tests {
             &|e| panic!("{e:?}"),
         );
         assert!(matches!(result, Err(LauncherError::SandboxBlocksServer)));
+        put_world(&dir.path().join("game"), "World");
+        config.game_dir = Some(dir.path().join("game"));
         for (level, target) in [
             (
                 SandboxLevel::Filesystem,
@@ -1235,6 +1270,54 @@ mod tests {
             config.quick_play = Some(target);
             assert!(Launcher::new(config.clone()).check_quick_play().is_ok());
         }
+    }
+
+    fn put_world(game_dir: &Path, folder: &str) {
+        let world = game_dir.join("saves").join(folder);
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "").unwrap();
+    }
+
+    #[test]
+    fn a_world_that_is_not_there_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = LauncherConfig::new(dir.path());
+        config.game_dir = Some(dir.path().join("game"));
+        put_world(&dir.path().join("game"), "New World");
+        assert_eq!(Launcher::new(config.clone()).worlds().unwrap().len(), 1);
+        for (folder, there) in [("New World", true), ("Gone", false), ("../saves", false)] {
+            config.quick_play = Some(QuickPlay::Singleplayer(folder.into()));
+            let result = Launcher::new(config.clone()).check_quick_play();
+            assert_eq!(result.is_ok(), there, "{folder}");
+        }
+        // Refused before anything is asked for or downloaded.
+        let result =
+            Launcher::new(config)
+                .prepare_with_loader("1.21.1", None, &CancelToken::new(), &|e| panic!("{e:?}"));
+        assert!(matches!(result, Err(LauncherError::Worlds(_))));
+    }
+
+    #[test]
+    fn which_versions_open_worlds() {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        for (version, opens) in [
+            ("1.7.10", Some(false)),
+            ("1.19.4", Some(false)),
+            ("1.20", Some(true)),
+            ("1.21.1", Some(true)),
+            ("1.20-pre1", None),
+            ("23w13a", None),
+            ("latest-release", None),
+            ("26.4.1", None),
+        ] {
+            assert_eq!(launcher.opens_worlds(version), opens, "{version}");
+        }
+        // The files of an installed version decide.
+        let json = launcher.layout().version_json("23w13a");
+        std::fs::create_dir_all(json.parent().unwrap()).unwrap();
+        std::fs::write(json, r#"{"id":"23w13a","mainClass":"M"}"#).unwrap();
+        assert_eq!(launcher.opens_worlds("23w13a"), Some(false));
     }
 
     #[test]

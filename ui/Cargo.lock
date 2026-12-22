@@ -1969,6 +1969,7 @@ dependencies = [
  "ferrite-server",
  "ferrite-server-list",
  "ferrite-templates",
+ "ferrite-worlds",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -2449,6 +2450,15 @@ dependencies = [
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ferrite-worlds"
+version = "0.1.0"
+dependencies = [
+ "ferrite-nbt",
+ "flate2",
  "thiserror 2.0.21",
 ]
 

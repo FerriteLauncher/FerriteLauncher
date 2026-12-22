@@ -1,0 +1,15 @@
+[package]
+name = "ferrite-worlds"
+description = "Read which singleplayer worlds a game directory has: folder, name, version, last played, icon."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-nbt.workspace = true
+flate2 = "1"
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

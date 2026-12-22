@@ -18,6 +18,7 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
              ferrite-mod-scan  ferrite-mod-check  ferrite-library-patch
              ferrite-mrpack  ferrite-cfpack  ferrite-skin  ferrite-server-list
+             ferrite-worlds
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
@@ -92,6 +93,7 @@ all of them are tested without network access.
 | `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |
 | `ferrite-server-address` | Addresses of multiplayer servers as the game reads them; refuses what could be taken for a command-line option | No |
 | `ferrite-server-list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |
+| `ferrite-worlds` | The singleplayer worlds of a game directory, read from `saves`: folder, name in the game, version, last played, icon; finds one by folder or name | Disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape) | All |
