@@ -45,6 +45,7 @@ ferrite-sandbox = { path = "crates/ferrite-sandbox" }
 ferrite-seccomp = { path = "crates/ferrite-seccomp" }
 ferrite-skin = { path = "crates/ferrite-skin" }
 ferrite-templates = { path = "crates/ferrite-templates" }
+ferrite-nbt = { path = "crates/ferrite-nbt" }
 ferrite-server = { path = "crates/ferrite-server" }
 ferrite-server-address = { path = "crates/ferrite-server-address" }
 ferrite-server-list = { path = "crates/ferrite-server-list" }

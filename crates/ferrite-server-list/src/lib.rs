@@ -17,8 +17,6 @@
 //! - The version before a change is kept as `servers.dat_old`, like the
 //!   game does.
 
-mod nbt;
-
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -26,10 +24,8 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use ferrite_nbt::{COMPOUND, Compound, Document, NbtError, Tag};
 use ferrite_server_address::{Address, AddressError};
-
-pub use nbt::NbtError;
-use nbt::{COMPOUND, Compound, Document, Tag};
 
 /// File name of the server list in the game directory.
 pub const SERVERS_FILE: &str = "servers.dat";
@@ -117,16 +113,7 @@ impl Server {
     /// The name without formatting codes (`§` and the character after
     /// it), which the game turns into colors.
     pub fn plain_name(&self) -> String {
-        let mut out = String::with_capacity(self.name.len());
-        let mut chars = self.name.chars();
-        while let Some(c) = chars.next() {
-            if c == '§' {
-                chars.next();
-            } else {
-                out.push(c);
-            }
-        }
-        out.trim().to_owned()
+        ferrite_nbt::plain_text(&self.name)
     }
 
     fn read(c: &Compound) -> Self {

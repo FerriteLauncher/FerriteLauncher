@@ -1,0 +1,10 @@
+[package]
+name = "ferrite-nbt"
+description = "NBT, the game's binary data format, read into a tree and written back byte for byte."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true

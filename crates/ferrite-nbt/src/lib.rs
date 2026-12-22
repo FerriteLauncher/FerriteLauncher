@@ -1,11 +1,11 @@
-//! The part of NBT, the game's binary data format, that `servers.dat`
-//! needs: an uncompressed file read into a tree and written back byte for
-//! byte. Names and texts stay the bytes they were, so nothing this crate
-//! does not know is changed by reading and writing it.
+//! NBT, the game's binary data format: a file's (uncompressed) bytes read
+//! into a tree and written back byte for byte. Names and texts stay the
+//! bytes they were, so nothing this crate does not know is changed by
+//! reading and writing it.
 
-/// Deepest nesting read. `servers.dat` needs three levels; the limit
-/// keeps a hostile file from exhausting the stack.
-const MAX_DEPTH: usize = 64;
+/// Deepest nesting read, the game's own limit. It keeps a hostile file
+/// from exhausting the stack.
+const MAX_DEPTH: usize = 512;
 
 const END: u8 = 0;
 const BYTE: u8 = 1;
@@ -35,12 +35,12 @@ pub enum NbtError {
     TrailingData,
 }
 
-/// One value. Numbers that are never looked at keep their bytes.
+/// One value. Numbers keep their bytes, see [`Compound::long`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tag {
     Byte(i8),
-    /// A number or an array of a type this crate has no use for: its type
-    /// and its bytes (with the length in front for arrays).
+    /// Any other number, or an array: its type and its bytes (with the
+    /// length in front for arrays).
     Raw(u8, Vec<u8>),
     /// Modified UTF-8, see [`decode_text`].
     Text(Vec<u8>),
@@ -102,12 +102,26 @@ impl Compound {
         }
     }
 
+    pub fn compound(&self, name: &str) -> Option<&Compound> {
+        match self.get(name) {
+            Some(Tag::Compound(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn long(&self, name: &str) -> Option<i64> {
+        match self.get(name) {
+            Some(Tag::Raw(LONG, bytes)) => Some(i64::from_be_bytes(bytes[..].try_into().ok()?)),
+            _ => None,
+        }
+    }
+
     pub fn set_text(&mut self, name: &str, value: &str) {
         self.set(name, Tag::Text(encode_text(value)));
     }
 }
 
-/// A whole file: the root group and its name (empty in `servers.dat`).
+/// A whole file: the root group and its name (empty in the game's files).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Document {
     name: Vec<u8>,
@@ -252,6 +266,22 @@ fn write_value(out: &mut Vec<u8>, value: &Tag) {
     }
 }
 
+/// `text` without the game's formatting codes (`§` and the character
+/// after it), which the game turns into colors, and without spaces around
+/// it.
+pub fn plain_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_owned()
+}
+
 /// Text as Java writes it: UTF-8, but characters beyond U+FFFF as two
 /// surrogates of three bytes each, and U+0000 as two bytes.
 pub fn encode_text(text: &str) -> Vec<u8> {
@@ -342,6 +372,10 @@ mod tests {
         let doc = Document::parse(&bytes).unwrap();
         assert_eq!(doc.root.get("byte"), Some(&Tag::Byte(-1)));
         assert_eq!(doc.root.text("text").as_deref(), Some("あ"));
+        assert_eq!(doc.root.long("long"), Some(0x0102_0304_0506_0708));
+        assert_eq!(doc.root.long("int"), None);
+        let group = doc.root.compound("group").unwrap();
+        assert_eq!(group.get("x"), Some(&Tag::Byte(1)));
         assert_eq!(doc.to_bytes(), bytes);
     }
 
@@ -374,6 +408,11 @@ mod tests {
             deep.extend([LIST, 0, 0, 0, 1]);
         }
         assert_eq!(Document::parse(&deep), Err(NbtError::TooDeep));
+    }
+
+    #[test]
+    fn formatting_codes_are_taken_out() {
+        assert_eq!(plain_text(" §aGreen§r and §lbold§"), "Green and bold");
     }
 
     #[test]

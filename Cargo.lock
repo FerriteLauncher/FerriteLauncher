@@ -1209,6 +1209,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-nbt"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-neoforge"
 version = "0.1.0"
 dependencies = [
@@ -1396,6 +1403,7 @@ name = "ferrite-server-list"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "ferrite-nbt",
  "ferrite-server-address",
  "tempfile",
  "thiserror",

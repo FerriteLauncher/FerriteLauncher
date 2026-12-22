@@ -24,7 +24,7 @@ data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-templates
              ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
              ferrite-mod-metadata  ferrite-dep-override  ferrite-library-override
-             ferrite-modpack  ferrite-server-address
+             ferrite-modpack  ferrite-server-address  ferrite-nbt
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -89,6 +89,7 @@ all of them are tested without network access.
 | `ferrite-mod-list` | Mod lists: write a game directory's mods as a Modrinth `.mrpack` or CurseForge zip that names where each mod comes from (no jar files), and plan adding such a list to a profile with version and dependency checks | Network, disk |
 | `ferrite-skin` | Skins and capes: read skin and cape pictures as the game does (old 64 x 32 skins, opaque base layer), the default skin the game picks for a UUID, a software renderer of the player model for previews, and the Minecraft services calls that read and change a Microsoft account's skin and cape | Network |
 | `ferrite-server` | The dedicated server of a profile: server files for vanilla (Mojang's server jar), Fabric (its server libraries) and NeoForge (its installer with `--installServer`), the record of the install, which profile mods the server shares (what Modrinth or a Fabric jar says about servers, then what the user left out or kept) and copying them into the server's `mods` folder, `eula.txt`, `server.properties`, the start command | Disk, process |
+| `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |
 | `ferrite-server-address` | Addresses of multiplayer servers as the game reads them; refuses what could be taken for a command-line option | No |
 | `ferrite-server-list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
