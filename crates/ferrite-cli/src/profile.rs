@@ -8,10 +8,9 @@ use ferrite_app::flows;
 use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_download::CancelToken;
-use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
     GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader, Profile,
-    ProfileEdit, Resolution, SandboxLevel, VersionCheck,
+    ProfileEdit, QuickPlay, Resolution, SandboxLevel, VersionCheck,
 };
 
 use crate::{prepare, progress, resolve_session, start};
@@ -175,7 +174,9 @@ pub struct ProfileLaunchArgs {
     /// Play as this stored account instead of the profile's account.
     #[arg(long)]
     account: Option<String>,
-    /// Join this server on start (1.20+).
+    /// Join this server when the game starts: its name, address or number
+    /// in the profile's list (see `ferrite multiplayer list`), or another
+    /// address. Works from Minecraft 1.6 on.
     #[arg(long, conflicts_with = "world")]
     server: Option<String>,
     /// Open this singleplayer world on start (1.20+).
@@ -520,7 +521,11 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             }
             cfg.demo = args.demo;
             cfg.quick_play = match (&args.server, &args.world) {
-                (Some(s), _) => Some(QuickPlay::Multiplayer(s.clone())),
+                (Some(s), _) => Some(QuickPlay::Multiplayer(crate::multiplayer::to_join(
+                    &Launcher::new(cfg.clone()),
+                    &profile,
+                    s,
+                )?)),
                 (_, Some(w)) => Some(QuickPlay::Singleplayer(w.clone())),
                 _ => None,
             };

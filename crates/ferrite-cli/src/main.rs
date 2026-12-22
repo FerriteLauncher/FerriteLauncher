@@ -6,6 +6,7 @@ mod history;
 mod libraries;
 mod modpacks;
 mod mods;
+mod multiplayer;
 mod overrides;
 mod packs;
 mod profile;
@@ -27,10 +28,9 @@ use ferrite_app::flows::session::{self, SessionError};
 use ferrite_auth::Session;
 use ferrite_download::CancelToken;
 use ferrite_install::{ManifestSource, VersionType};
-use ferrite_launch_args::QuickPlay;
 use ferrite_launcher::{
     JavaChoice, JavaSetting, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
-    Prepared, SandboxLevel,
+    Prepared, QuickPlay, SandboxLevel,
 };
 use ferrite_process::Stream;
 
@@ -147,6 +147,12 @@ enum Command {
     Server {
         #[command(subcommand)]
         action: server::ServerAction,
+    },
+    /// The game's Multiplayer list of a profile: servers to join. (The
+    /// server that Ferrite runs itself is `ferrite server`.)
+    Multiplayer {
+        #[command(subcommand)]
+        action: multiplayer::MultiplayerAction,
     },
     /// Search Modrinth and CurseForge, and manage the mods of a profile.
     Mod {
@@ -272,7 +278,8 @@ struct LaunchArgs {
     /// Start in demo mode.
     #[arg(long)]
     demo: bool,
-    /// Join this server on start (1.20+).
+    /// Join the server at this address when the game starts (from
+    /// Minecraft 1.6 on).
     #[arg(long, conflicts_with = "world")]
     server: Option<String>,
     /// Open this singleplayer world on start (1.20+).
@@ -423,6 +430,7 @@ fn run() -> Result<()> {
         ),
         Command::Mod { action } => mods::run(cfg, action),
         Command::Server { action } => server::run(cfg, action),
+        Command::Multiplayer { action } => multiplayer::run(cfg, action),
         Command::Resourcepack { action } => {
             packs::run(cfg, ferrite_launcher::PackKind::ResourcePack, action)
         }

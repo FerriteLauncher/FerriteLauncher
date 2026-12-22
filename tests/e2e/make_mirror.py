@@ -30,7 +30,8 @@ version = {
     "game": ["--username", "${auth_player_name}", "--version", "${version_name}", "--gameDir", "${game_directory}",
              "--assetsDir", "${assets_root}", "--assetIndex", "${assets_index_name}", "--uuid", "${auth_uuid}",
              "--accessToken", "${auth_access_token}", "--userType", "${user_type}", "--versionType", "${version_type}",
-             {"rules": [{"action": "allow", "features": {"has_custom_resolution": True}}], "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]}],
+             {"rules": [{"action": "allow", "features": {"has_custom_resolution": True}}], "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]},
+             {"rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": True}}], "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"]}],
     "jvm": [{"rules": [{"action": "allow", "os": {"name": "osx"}}], "value": ["-XstartOnFirstThread"]},
             "-Djava.library.path=${natives_directory}", "-Dminecraft.launcher.brand=${launcher_name}", "-cp", "${classpath}"]},
   "libraries": [
@@ -45,6 +46,14 @@ vbytes = json.dumps(version).encode()
 v = put("versions/e2e-1.0.json", vbytes)
 # A second game version (same files), for changing a profile's version.
 v2 = put("versions/e2e-2.0.json", json.dumps({**version, "id": "e2e-2.0"}).encode())
+# Versions without Quick Play, for joining a server: one that takes --server
+# (as 1.6 to 1.19.4) and one that takes the player's name first (before 1.6).
+before = [a for a in version["arguments"]["game"] if "quickPlay" not in json.dumps(a)]
+v_server = put("versions/e2e-server-option.json", json.dumps({**version, "id": "e2e-server-option",
+    "arguments": {**version["arguments"], "game": before}}).encode())
+unstructured = {k: x for k, x in version.items() if k != "arguments"}
+v_first = put("versions/e2e-name-first.json", json.dumps({**unstructured, "id": "e2e-name-first",
+    "minecraftArguments": "${auth_player_name} ${auth_session} --gameDir ${game_directory}"}).encode())
 # Another version of the game's library (with its checksum, as Maven
 # repositories publish it) and an extra library (without), for library
 # overrides.
@@ -54,7 +63,9 @@ put("maven/com/example/lib/2.0/lib-2.0.jar.sha1", hashlib.sha1(lib2).hexdigest()
 put("maven/com/example/extra/1.0/extra-1.0.jar", rd(os.path.join(jars, "lib.jar")))
 manifest = {"latest": {"release": "e2e-1.0", "snapshot": "e2e-1.0"},
             "versions": [{"id": "e2e-1.0", "type": "release", "url": v["url"], "sha1": v["sha1"], "time": "t", "releaseTime": "t"},
-                         {"id": "e2e-2.0", "type": "release", "url": v2["url"], "sha1": v2["sha1"], "time": "t", "releaseTime": "t"}]}
+                         {"id": "e2e-2.0", "type": "release", "url": v2["url"], "sha1": v2["sha1"], "time": "t", "releaseTime": "t"},
+                         {"id": "e2e-server-option", "type": "release", "url": v_server["url"], "sha1": v_server["sha1"], "time": "t", "releaseTime": "t"},
+                         {"id": "e2e-name-first", "type": "release", "url": v_first["url"], "sha1": v_first["sha1"], "time": "t", "releaseTime": "t"}]}
 put("manifest.json", json.dumps(manifest).encode())
 # Fake Mojang runtime: bin/java is a wrapper around the system JVM.
 wrapper = f"#!/bin/sh\nexec {real_java} \"$@\"\n".encode()
