@@ -253,6 +253,81 @@ fn is_strict(m: &ModCheck) -> bool {
     *m == ModCheck::Strict
 }
 
+/// The tabs of a profile's page in the desktop app, in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProfileTab {
+    /// Progress of a launch and the game's log.
+    Play,
+    Mods,
+    ResourcePacks,
+    Shaders,
+    Worlds,
+    Multiplayer,
+    Versions,
+    Advanced,
+    History,
+    Server,
+}
+
+impl ProfileTab {
+    pub const ALL: [ProfileTab; 10] = [
+        ProfileTab::Play,
+        ProfileTab::Mods,
+        ProfileTab::ResourcePacks,
+        ProfileTab::Shaders,
+        ProfileTab::Worlds,
+        ProfileTab::Multiplayer,
+        ProfileTab::Versions,
+        ProfileTab::Advanced,
+        ProfileTab::History,
+        ProfileTab::Server,
+    ];
+
+    /// The key used in files and on the command line.
+    pub fn key(self) -> &'static str {
+        match self {
+            ProfileTab::Play => "play",
+            ProfileTab::Mods => "mods",
+            ProfileTab::ResourcePacks => "resource-packs",
+            ProfileTab::Shaders => "shaders",
+            ProfileTab::Worlds => "worlds",
+            ProfileTab::Multiplayer => "multiplayer",
+            ProfileTab::Versions => "versions",
+            ProfileTab::Advanced => "advanced",
+            ProfileTab::History => "history",
+            ProfileTab::Server => "server",
+        }
+    }
+}
+
+impl fmt::Display for ProfileTab {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.key())
+    }
+}
+
+impl FromStr for ProfileTab {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        ProfileTab::ALL
+            .into_iter()
+            .find(|t| t.key().eq_ignore_ascii_case(s))
+            .ok_or_else(|| {
+                let keys = ProfileTab::ALL.map(ProfileTab::key).join(", ");
+                format!("unknown tab {s:?} (expected one of {keys})")
+            })
+    }
+}
+
+/// A tab this version does not know (one of a newer launcher) counts as
+/// none chosen, so that it does not make the whole profile unreadable.
+fn known_tab<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ProfileTab>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+}
+
 /// Game window size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resolution {
@@ -496,6 +571,14 @@ pub struct Profile {
     /// Whether the mods are checked before a launch.
     #[serde(default, skip_serializing_if = "is_strict")]
     pub mod_check: ModCheck,
+    /// The tab the profile's page in the desktop app shows each time it
+    /// is opened; the one that was left last when `None`.
+    #[serde(
+        default,
+        deserialize_with = "known_tab",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub open_tab: Option<ProfileTab>,
     /// Relations of mods that the loader is told to ignore, written to
     /// the loader's own override file before each launch. The jars in
     /// `mods` are left as they are.
@@ -543,6 +626,7 @@ impl Profile {
             account: None,
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
+            open_tab: None,
             dependency_overrides: Vec::new(),
             library_overrides: Vec::new(),
             git: None,
@@ -832,6 +916,8 @@ pub struct ProfileEdit {
     pub account: Option<Option<String>>,
     pub sandbox: Option<SandboxLevel>,
     pub mod_check: Option<ModCheck>,
+    /// `Some(None)` opens the tab that was left last.
+    pub open_tab: Option<Option<ProfileTab>>,
 }
 
 impl ProfileEdit {
@@ -909,6 +995,9 @@ impl ProfileEdit {
         if let Some(m) = self.mod_check {
             p.mod_check = m;
         }
+        if let Some(t) = self.open_tab {
+            p.open_tab = t;
+        }
         p.validate()?;
         *profile = p;
         Ok(())
@@ -969,6 +1058,39 @@ mod tests {
         p.validate().unwrap();
         let text = serde_json::to_string(&p).unwrap();
         assert!(!text.contains("download_java"), "{text}");
+    }
+
+    #[test]
+    fn open_tab_is_kept_and_unknown_ones_are_ignored() {
+        let mut p = sample();
+        assert_eq!(p.open_tab, None);
+        assert!(!serde_json::to_string(&p).unwrap().contains("open_tab"));
+        for tab in ProfileTab::ALL {
+            let edit = ProfileEdit {
+                open_tab: Some(Some(tab)),
+                ..Default::default()
+            };
+            edit.apply(&mut p).unwrap();
+            let json = serde_json::to_value(&p).unwrap();
+            assert_eq!(json["open_tab"], tab.key());
+            assert_eq!(serde_json::from_value::<Profile>(json).unwrap(), p);
+            assert_eq!(tab.key().parse(), Ok(tab));
+        }
+        assert_eq!(p.duplicate("b", "B").open_tab, Some(ProfileTab::Server));
+        ProfileEdit {
+            open_tab: Some(None),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        assert_eq!(p.open_tab, None);
+
+        for value in [r#""screenshots""#, "3", "null"] {
+            let json = format!(r#"{{"id":"b","name":"B","version":"1.8.9","open_tab":{value}}}"#);
+            let p: Profile = serde_json::from_str(&json).unwrap();
+            assert_eq!(p.open_tab, None, "{value}");
+        }
+        assert!("console".parse::<ProfileTab>().is_err());
     }
 
     #[test]

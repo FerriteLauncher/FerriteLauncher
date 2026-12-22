@@ -135,6 +135,7 @@ target/release/ferrite profile list                  # * marks the selected prof
 target/release/ferrite profile show "Modded 1.21"    # --json for scripts
 target/release/ferrite profile edit pvp --loader neoforge --loader-version 21.1.77 --memory default
 target/release/ferrite profile copy pvp "PvP test"   # settings only, not game files
+target/release/ferrite profile edit pvp --open-tab multiplayer      # in the desktop app; `last` for the tab left last
 target/release/ferrite profile select pvp
 target/release/ferrite profile launch --offline Steve          # the selected profile
 target/release/ferrite profile launch "Modded 1.21" --dry-run
@@ -147,7 +148,8 @@ the game directory (`instance`: its own `instances/<id>`, `shared`: the
 launcher-wide `game`, or a path), the Java (`auto`, a Java version such as
 `21`, or a path) and whether a runtime may be downloaded, changes to the
 version's libraries, maximum and initial memory, window size, extra
-JVM and game arguments, and the account to play as. On `edit`, only the
+JVM and game arguments, the account to play as, and the tab its page in
+the desktop app opens on. On `edit`, only the
 flags given change; `default` resets a value (`--memory default`,
 `--account default`), `--loader none` removes the loader and
 `--loader-version latest` unpins it. Profiles are found by id or by name

@@ -10,7 +10,7 @@ use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_download::CancelToken;
 use ferrite_launcher::{
     GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader, Profile,
-    ProfileEdit, QuickPlay, Resolution, SandboxLevel, VersionCheck,
+    ProfileEdit, ProfileTab, QuickPlay, Resolution, SandboxLevel, VersionCheck,
 };
 
 use crate::{prepare, progress, resolve_session, start};
@@ -162,6 +162,12 @@ pub struct SettingArgs {
     /// when there are errors), `warn` (only report) or `off`.
     #[arg(long)]
     mod_check: Option<ModCheck>,
+    /// Tab the desktop app shows each time the profile is opened: `play`,
+    /// `mods`, `resource-packs`, `shaders`, `worlds`, `multiplayer`,
+    /// `versions`, `advanced`, `history` or `server`; `last` (default) for
+    /// the one that was left last.
+    #[arg(long, value_parser = parse_open_tab)]
+    open_tab: Option<Reset<ProfileTab>>,
 }
 
 #[derive(Args)]
@@ -299,6 +305,15 @@ fn parse_resolution(s: &str) -> Result<Reset<Resolution>, String> {
     s.parse().map(Reset::Value)
 }
 
+fn parse_open_tab(s: &str) -> Result<Reset<ProfileTab>, String> {
+    if s.eq_ignore_ascii_case("last") {
+        return Ok(Reset::Default);
+    }
+    s.parse()
+        .map(Reset::Value)
+        .map_err(|e: String| format!("{e}, or last"))
+}
+
 impl SettingArgs {
     fn edit(&self) -> ProfileEdit {
         let list = |values: &Vec<String>, clear: bool| {
@@ -330,6 +345,7 @@ impl SettingArgs {
             account: self.account.clone().map(|a| (a != "default").then_some(a)),
             sandbox: self.sandbox,
             mod_check: self.mod_check,
+            open_tab: self.open_tab.clone().map(Reset::into_option),
             ..Default::default()
         }
     }
@@ -704,6 +720,13 @@ fn show(launcher: &Launcher, p: &Profile) {
         (
             "Mod check",
             format!("{} ({})", p.mod_check, p.mod_check.description()),
+        ),
+        (
+            "Opens on",
+            match p.open_tab {
+                None => "the tab left last (desktop app)".to_owned(),
+                Some(tab) => format!("{tab} (desktop app)"),
+            },
         ),
         (
             "Overrides",

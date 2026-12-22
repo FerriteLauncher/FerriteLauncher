@@ -87,7 +87,7 @@ pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, GameDir, GitSetting, JavaSetting, LibraryChange,
     LibraryKey, LibraryOverride, LibraryOverrideError, LibraryOverrides, LibrarySource,
     LoaderSetting, ModCheck, ModLoader, OverrideError, Overrides, Profile, ProfileEdit,
-    ProfileError, Resolution, ServerSetting, shared_mod_key,
+    ProfileError, ProfileTab, Resolution, ServerSetting, shared_mod_key,
 };
 
 mod history;
