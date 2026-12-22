@@ -1,0 +1,15 @@
+[package]
+name = "ferrite-server-list"
+description = "Read and change the game's list of multiplayer servers (servers.dat), keeping everything else in the file."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+base64 = "0.22"
+ferrite-server-address.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

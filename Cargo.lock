@@ -1391,6 +1391,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-server-list"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ferrite-server-address",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "ferrite-skin"
 version = "0.1.0"
 dependencies = [
