@@ -757,6 +757,9 @@ target/release/ferrite server mod share --profile "Modded 1.21" zoomify    # als
 target/release/ferrite server mod add --profile "Modded 1.21" ledger      # for the server alone
 target/release/ferrite server mod remove --profile "Modded 1.21" ledger
 target/release/ferrite server delete --profile "Modded 1.21" --delete-world
+target/release/ferrite server git enable "Modded 1.21" --push --remote git@github.com:me/modded-server.git
+target/release/ferrite server git status "Modded 1.21"
+target/release/ferrite server git run --profile "Modded 1.21" -- log --oneline
 ```
 
 A server runs in `<root>/servers/<profile id>`, apart from the profile's
@@ -795,6 +798,26 @@ mods check setting; `--force` starts anyway. Typed lines go to the
 server's console; stopping sends `stop` and ends the server if it has
 not exited a minute later. Deleting a profile with its files deletes its
 server too.
+
+The server has a git history of its own, apart from the profile's (see
+Git history below): `ferrite server git` takes the same commands as
+`ferrite profile git` (`enable`, `disable`, `status`, `commit`, `push`,
+`run`), with its own remote and push setting (`server.git` in the
+profile). Its repository is `repos/servers/<id>.git`, outside the server
+folder, and it keeps the server folder: the world, `server.properties`,
+`eula.txt`, the player lists, the mods, `ferrite-server.json` (what was
+installed) and a copy of the server's settings
+(`ferrite-server-setting.json`). The `.gitignore` written when it is
+turned on leaves out logs, crash reports and caches, and the server jar
+and libraries, which the install downloads again. `server start` commits
+right before the server starts (`Before starting the server of <name>
+(<version>, <loader>)`) and after it stops (`After the server of <name>
+stopped (exit code 0)`), each time only when something changed, and
+pushes as the game's history does. Launching the game never touches the
+server's history, nor starting the server the game's. `server delete`
+keeps the server's history (turning the server on again and committing
+records the deletion, and the world can be brought back from an earlier
+commit); deleting the profile with its files deletes it.
 
 Git history (keeps a profile's whole game directory in git):
 
@@ -860,7 +883,11 @@ it, both are kept.
 
 Front ends use `Launcher::enable_history`, `commit_history`,
 `push_history` and `profile_repo`; `Launcher::launch` makes the commit
-before the launch and `Launcher::after_exit` the one after it.
+before the launch and `Launcher::after_exit` the one after it. The `_of`
+versions (`enable_history_of`, ...) take a `HistoryKind`, `Game` or
+`Server`; `Launcher::server_history_before_start` and
+`server_history_after_exit` commit around a server's run
+(`ferrite_app::flows::server::run` calls them).
 
 ## Desktop app
 
@@ -2156,6 +2183,14 @@ Functional limits:
   only can be asked for).
 - **One server per profile**, on the port in its `server.properties`;
   servers of two profiles on the same port cannot run at once.
+
+The server's own git history (`ferrite server git`, the History part of
+the Server tab) was verified by unit tests of `ferrite-launcher` (its own
+repository and remote, apart from the profile's; what its `.gitignore`
+leaves out; commits around a start and a push), by `tests/e2e/server.sh`
+(commits and a push to a local bare repository around a fake server's
+run, the profile's history kept apart, deleting the profile taking it),
+and in the desktop app against the fake server.
 
 ### Stage 2: gpui UI
 
