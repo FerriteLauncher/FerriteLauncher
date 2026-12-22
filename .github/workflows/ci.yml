@@ -61,15 +61,11 @@ jobs:
           CARGO_TARGET_DIR: target/msrv
       - run: shellcheck --severity=warning packaging/*/*.sh tests/smoke/*.sh tests/e2e/all.sh
 
-  nix-tests:
-    name: Unit tests (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux, os: ubuntu-24.04 }
-          - { name: macOS, os: macos-26 }
-    runs-on: ${{ matrix.os }}
+  # On macOS these run in the job of the app: GitHub has few Macs, and gives
+  # a job up when none is free for a quarter of an hour.
+  linux-tests:
+    name: Unit tests (Linux)
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,13 +75,13 @@ jobs:
       - run: nix flake check --print-build-logs
 
   nix-app:
-    name: App (${{ matrix.name }})
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-24.04 }
-          - { name: macOS, os: macos-26 }
+          - { name: App (Linux), os: ubuntu-24.04 }
+          - { name: App and unit tests (macOS), os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -142,6 +138,9 @@ jobs:
           # The others need Linux: they start its game files and keyring.
           if [ "$RUNNER_OS" = macOS ]; then set -- mods modlist modpack packs templates server; fi
           tests/e2e/all.sh "$@"
+      - name: Unit tests (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: nix flake check --print-build-logs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && hashFiles('window-*.png') != '' }}
         with:
