@@ -68,7 +68,7 @@ jobs:
       matrix:
         include:
           - { name: Linux, os: ubuntu-24.04 }
-          - { name: macOS, os: macos-15 }
+          - { name: macOS, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -85,7 +85,7 @@ jobs:
       matrix:
         include:
           - { name: Linux, os: ubuntu-24.04 }
-          - { name: macOS, os: macos-15 }
+          - { name: macOS, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
