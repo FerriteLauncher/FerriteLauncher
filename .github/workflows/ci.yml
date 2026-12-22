@@ -120,7 +120,7 @@ jobs:
           echo "APP=$RUNNER_TEMP/ferrite" >>"$GITHUB_ENV"
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends \
-            sway grim mesa-vulkan-drivers dbus gnome-keyring libsecret-tools
+            sway grim tesseract-ocr mesa-vulkan-drivers dbus gnome-keyring libsecret-tools
       - name: Unpack (macOS)
         if: runner.os == 'macOS'
         run: |

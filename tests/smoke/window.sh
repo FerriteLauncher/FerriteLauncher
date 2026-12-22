@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Starts the desktop app with an empty data directory, waits for its window
-# and takes a picture of it. Fails when the app exits or shows no window
-# within a minute.
+# and takes a picture of it. Fails when the app exits, shows no window
+# within a minute, or shows one in which the words of the first page cannot
+# be read.
 #
 #   tests/smoke/window.sh path/to/ferrite-ui picture.png
 #
 # Linux: runs it in a sway session without a screen (needs sway, swaymsg,
-# grim and a Vulkan driver such as Mesa's lavapipe). macOS: needs a
+# grim, tesseract and a Vulkan driver such as Mesa's lavapipe). macOS: needs a
 # logged-in desktop and Xcode's swift. For Windows, see window.ps1.
 set -euo pipefail
 
@@ -32,9 +33,18 @@ let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as?
 let own = all.filter { $0[kCGWindowOwnerPID as String] as? Int == pid && $0[kCGWindowLayer as String] as? Int == 0 }
 print(own.count)
 SWIFT
+    cat >"$work/read.swift" <<'SWIFT'
+import Foundation
+import Vision
+let request = VNRecognizeTextRequest()
+try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[1])).perform([request])
+for line in request.results ?? [] { print(line.topCandidates(1).first?.string ?? "") }
+SWIFT
     swiftc -o "$work/windows" "$work/windows.swift"
+    swiftc -o "$work/read" "$work/read.swift"
     has_window() { [ "$("$work/windows" "$app_pid")" != 0 ]; }
     take_picture() { screencapture -x "$picture"; }
+    read_picture() { "$work/read" "$picture"; }
 else
     export XDG_RUNTIME_DIR="$work/run"
     mkdir -m 700 "$XDG_RUNTIME_DIR"
@@ -52,6 +62,7 @@ else
     export WAYLAND_DISPLAY
     has_window() { swaymsg -t get_tree | grep -q '"app_id": "ferrite"'; }
     take_picture() { grim "$picture"; }
+    read_picture() { tesseract "$picture" - 2>/dev/null; }
 fi
 
 export FERRITE_ROOT="$work/root"
@@ -88,4 +99,10 @@ sleep 5
 running
 cat "$work/app.log"
 take_picture
+words="$(read_picture)"
+echo "$words"
+if ! grep -q "New profile" <<<"$words"; then
+    echo "FAILED: the window shows no readable text; see $picture" >&2
+    exit 1
+fi
 echo "The window showed and is in $picture."

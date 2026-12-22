@@ -1,6 +1,7 @@
 # Starts the desktop app with an empty data directory, waits for its window
-# and takes a picture of the screen. Fails when the app exits or shows no
-# window within a minute. window.sh does the same on Linux and macOS.
+# and takes a picture of the screen. Fails when the app exits, shows no
+# window within a minute, or shows one in which the words of the first page
+# cannot be read. window.sh does the same on Linux and macOS.
 #
 #   pwsh tests\smoke\window.ps1 path\to\ferrite-ui.exe picture.png
 param(
@@ -44,6 +45,11 @@ try {
     if ($process.HasExited) { throw "$App exited with code $($process.ExitCode)" }
     Save-Screen
     if (-not $shown) { throw "no window after a minute" }
+    # Windows' own text recognition can only be reached from Windows PowerShell.
+    $words = powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "read-picture.ps1") (Resolve-Path $Picture).Path
+    if ($LASTEXITCODE -ne 0) { throw "the picture could not be read" }
+    $words | Write-Host
+    if (-not ($words -match "New profile")) { throw "the window shows no readable text; see $Picture" }
     Write-Host "The window showed and is in $Picture."
 } finally {
     if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
