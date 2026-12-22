@@ -46,8 +46,9 @@ anyhow = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland"] }
 
+# macOS shows no text at all without font-kit, and no error either.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-gpui_platform = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 
 # Debug builds optimize every dependency, leaving only ferrite-ui itself
 # unoptimized (the core crates count as dependencies here, as they are not
