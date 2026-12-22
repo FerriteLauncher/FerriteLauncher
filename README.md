@@ -37,8 +37,8 @@ Ferrite is at an early stage, and there are no ready-made downloads yet.
   starting them was tested with the real game on Linux, as far as the title
   screen. The desktop app was tested
   on Linux (Wayland) with a stand-in for the game.
-- On Windows, only the unit tests ran and the window opened, on GitHub's
-  runners. No game was started there. The macOS code has not been run.
+- On Windows and macOS, the unit tests pass and the window opens, on
+  GitHub's runners. No game was started there.
 
 [Limitations](docs/limitations.md) lists what was tested and what was not.
 
