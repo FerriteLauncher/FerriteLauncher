@@ -752,6 +752,13 @@ pub const NO_COMMITS: &str = "No commits yet.";
 pub const NO_CHANGES: &str = "No changes since the last commit.";
 pub const NO_REMOTE: &str = "No remote set.";
 pub const NOTHING_TO_COMMIT: &str = "Nothing changed since the last commit.";
+pub const HISTORY_HAS_SERVER: &str =
+    "The profile's server has a history of its own, in another repository; see the Server tab.";
+// The server's history, in the Server tab
+pub const SERVER_HISTORY: &str = "Git history";
+pub const SERVER_HISTORY_SWITCH: &str = "Keep a git history of the server folder";
+pub const SERVER_HISTORY_HELP: &str = "Ferrite commits the server folder (world, settings, player lists, mods) before the server starts and after it stops, in a repository of its own with its own remote, apart from the game folder's history. The server jar and libraries are left out; the install brings them back.";
+pub const SERVER_FOLDER: &str = "Server folder";
 
 pub fn commits_count(n: u64) -> String {
     match n {
@@ -781,6 +788,10 @@ pub fn pushed_to(remote: &str) -> String {
 
 pub fn commit_by_hand(profile: &str) -> String {
     format!("Commit of {profile} by hand")
+}
+
+pub fn server_commit_by_hand(profile: &str) -> String {
+    format!("Commit of the server of {profile} by hand")
 }
 
 // Mod lists (export and import)
@@ -1250,7 +1261,7 @@ pub fn needs_left_out(titles: &str) -> String {
 
 pub fn delete_server_text(path: &str) -> String {
     format!(
-        "This deletes the server's folder, with its world, settings and mods: {path}. The profile and its game folder stay."
+        "This deletes the server's folder, with its world, settings and mods: {path}. The profile and its game folder stay, and so does the server's git history, if it has one."
     )
 }
 

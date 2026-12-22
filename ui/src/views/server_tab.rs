@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use ferrite_app::flows::history::HistoryKind;
 use ferrite_app::flows::server::{
     self as flow, ServerControl, ServerExit, ServerProperties, ServerRunError, ServerRunEvent,
 };
@@ -32,6 +33,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding};
+use super::history_tab::HistoryTab;
 use super::play::report_lines;
 use super::problem::problem_panel;
 use super::version_fields::label_row;
@@ -328,6 +330,8 @@ pub struct ServerTab {
     settings_error: Option<String>,
     /// The inputs were filled from the loaded settings.
     filled: bool,
+    /// The server's own git history.
+    history: Entity<HistoryTab>,
 }
 
 impl ServerTab {
@@ -385,6 +389,7 @@ impl ServerTab {
             server_up: false,
             settings_error: None,
             filled: false,
+            history: cx.new(|cx| HistoryTab::new(profile, HistoryKind::Server, window, cx)),
         };
         this.reload(cx);
         this
@@ -1395,6 +1400,13 @@ impl Render for ServerTab {
             .child(self.render_shared(&profile, cx))
             .child(div().h(px(1.)).bg(theme.border))
             .child(self.render_own(&profile, cx))
+            .child(div().h(px(1.)).bg(theme.border))
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(div().text_base().font_semibold().child(s::SERVER_HISTORY))
+                    .child(self.history.clone()),
+            )
             .into_any_element()
     }
 }

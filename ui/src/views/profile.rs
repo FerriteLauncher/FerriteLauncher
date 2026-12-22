@@ -1,6 +1,7 @@
 //! The page of one profile: header with the Play button, and its tabs.
 
 use ferrite_app::LogStream;
+use ferrite_app::flows::history::HistoryKind;
 use ferrite_launcher::{ModCheck, PackKind, Profile, Severity};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
@@ -541,7 +542,9 @@ impl Render for ProfileView {
             ProfileTab::History => {
                 let tab = self
                     .history
-                    .get_or_insert_with(|| cx.new(|cx| HistoryTab::new(&profile, window, cx)))
+                    .get_or_insert_with(|| {
+                        cx.new(|cx| HistoryTab::new(&profile, HistoryKind::Game, window, cx))
+                    })
                     .clone();
                 div()
                     .id("history-scroll")

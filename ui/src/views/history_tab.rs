@@ -1,8 +1,9 @@
 //! The History tab: the git history of the profile's game folder,
-//! its remote, and committing or pushing by hand.
+//! its remote, and committing or pushing by hand. The Server tab shows the
+//! same view for the server's own history ([`HistoryKind::Server`]).
 
 use ferrite_app::Problem;
-use ferrite_app::flows::history::{self, HistoryStatus};
+use ferrite_app::flows::history::{self, HistoryKind, HistoryStatus};
 use ferrite_launcher::{GitSetting, LauncherError, Profile};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
@@ -27,24 +28,42 @@ use crate::widgets::help;
 
 pub struct HistoryTab {
     id: String,
+    kind: HistoryKind,
     status: Option<HistoryStatus>,
     remote_url: Entity<InputState>,
     message: Entity<InputState>,
     busy: bool,
     problem: Option<Problem>,
-    /// A game or install of this profile was running at the last look.
+    /// A game, server or install of this profile (or its server) was
+    /// running at the last look.
     job_running: bool,
+}
+
+/// What a running job of the profile (or its server) is filed under.
+fn busy_key(id: &str, kind: HistoryKind) -> String {
+    match kind {
+        HistoryKind::Game => id.to_owned(),
+        HistoryKind::Server => super::server_tab::server_key(id),
+    }
 }
 
 /// What a history action reports when it is done.
 type Outcome = Result<Option<String>, LauncherError>;
 
 impl HistoryTab {
-    pub fn new(profile: &Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        profile: &Profile,
+        kind: HistoryKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let jobs = AppState::get(cx).jobs.clone();
-        // A launch commits before and after the game; show the result.
+        // A launch (or a server's start) commits before and after the
+        // game; show the result.
         cx.observe(&jobs, |this, jobs, cx| {
-            let running = jobs.read(cx).profile_busy(&this.id, cx);
+            let running = jobs
+                .read(cx)
+                .profile_busy(&busy_key(&this.id, this.kind), cx);
             if this.job_running && !running {
                 this.reload(cx);
             }
@@ -56,6 +75,7 @@ impl HistoryTab {
         };
         let mut this = Self {
             id: profile.id.clone(),
+            kind,
             status: None,
             remote_url: input(s::REMOTE_URL_PLACEHOLDER, window, cx),
             message: input(s::COMMIT_MESSAGE_PLACEHOLDER, window, cx),
@@ -74,7 +94,9 @@ impl HistoryTab {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(p) = self.profile(cx) else { return };
         let services = AppState::services(cx);
-        let work = background::run(move || history::status(&services.launcher_for(&p), &p));
+        let kind = self.kind;
+        let work =
+            background::run(move || history::status_of(&services.launcher_for(&p), &p, kind));
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
@@ -129,14 +151,15 @@ impl HistoryTab {
     }
 
     fn set_enabled(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = self.kind;
         self.act(
             move |l, p| {
                 if on {
-                    let setting = p.git.clone().unwrap_or_default();
-                    let start = l.enable_history(&p.id, setting, None)?;
+                    let setting = kind.setting(p).cloned().unwrap_or_default();
+                    let start = l.enable_history_of(&p.id, kind, setting, None)?;
                     Ok(start.commit.map(|c| s::committed(c.short_hash())))
                 } else {
-                    l.disable_history(&p.id)?;
+                    l.disable_history_of(&p.id, kind)?;
                     Ok(None)
                 }
             },
@@ -150,10 +173,11 @@ impl HistoryTab {
         if url.is_empty() {
             return;
         }
+        let kind = self.kind;
         self.act(
             move |l, p| {
-                let setting = p.git.clone().unwrap_or_default();
-                l.enable_history(&p.id, setting, Some(&url))?;
+                let setting = kind.setting(p).cloned().unwrap_or_default();
+                l.enable_history_of(&p.id, kind, setting, Some(&url))?;
                 Ok(None)
             },
             window,
@@ -162,13 +186,14 @@ impl HistoryTab {
     }
 
     fn set_push(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = self.kind;
         self.act(
             move |l, p| {
                 let setting = GitSetting {
                     push,
-                    ..p.git.clone().unwrap_or_default()
+                    ..kind.setting(p).cloned().unwrap_or_default()
                 };
-                l.enable_history(&p.id, setting, None)?;
+                l.enable_history_of(&p.id, kind, setting, None)?;
                 Ok(None)
             },
             window,
@@ -179,14 +204,15 @@ impl HistoryTab {
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.message.read(cx).value().trim().to_owned();
         self.message.update(cx, |i, cx| i.set_value("", window, cx));
+        let kind = self.kind;
         self.act(
             move |l, p| {
-                let message = if typed.is_empty() {
-                    s::commit_by_hand(&p.name)
-                } else {
-                    typed
+                let message = match kind {
+                    _ if !typed.is_empty() => typed,
+                    HistoryKind::Game => s::commit_by_hand(&p.name),
+                    HistoryKind::Server => s::server_commit_by_hand(&p.name),
                 };
-                Ok(Some(match l.commit_history(p, &message)? {
+                Ok(Some(match l.commit_history_of(p, kind, &message)? {
                     Some(c) => s::committed(c.short_hash()),
                     None => s::NOTHING_TO_COMMIT.to_owned(),
                 }))
@@ -197,8 +223,9 @@ impl HistoryTab {
     }
 
     fn push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = self.kind;
         self.act(
-            |l, p| Ok(Some(s::pushed_to(&l.push_history(p)?))),
+            move |l, p| Ok(Some(s::pushed_to(&l.push_history_of(p, kind)?))),
             window,
             cx,
         );
@@ -211,25 +238,38 @@ impl Render for HistoryTab {
         let Some(profile) = self.profile(cx) else {
             return div().into_any_element();
         };
-        let on = profile.git.is_some();
-        let push = profile.git.as_ref().is_some_and(|g| g.push);
+        let kind = self.kind;
+        let setting = kind.setting(&profile);
+        let on = setting.is_some();
+        let push = setting.is_some_and(|g| g.push);
         let busy = self.busy || self.job_running;
+        let (switch, help_text, folder) = match kind {
+            HistoryKind::Game => (s::HISTORY_SWITCH, s::HISTORY_HELP, s::GAME_FOLDER),
+            HistoryKind::Server => (
+                s::SERVER_HISTORY_SWITCH,
+                s::SERVER_HISTORY_HELP,
+                s::SERVER_FOLDER,
+            ),
+        };
         let mut body =
             v_flex()
                 .gap_3()
                 .child(
                     Switch::new("history-on")
                         .checked(on)
-                        .label(s::HISTORY_SWITCH)
+                        .label(switch)
                         .disabled(busy)
                         .on_click(cx.listener(|this, on: &bool, window, cx| {
                             this.set_enabled(*on, window, cx)
                         })),
                 )
-                .child(help(s::HISTORY_HELP, cx));
+                .child(help(help_text, cx))
+                .when(kind == HistoryKind::Game && profile.server.is_some(), |d| {
+                    d.child(help(s::HISTORY_HAS_SERVER, cx))
+                });
         if let Some(st) = &self.status {
             body = body.child(label_row(
-                s::GAME_FOLDER,
+                folder,
                 div().text_sm().child(st.dir.display().to_string()),
             ));
             if !on && st.repository.is_some() {
