@@ -6,17 +6,34 @@
 # libraries / natives / assets / Java runtime over HTTP on 127.0.0.1, then
 # runs `ferrite launch` against it and checks the game's output.
 #
-# Requirements: Linux x86_64, a JDK (javac, jar, java), python3, cargo.
+# The game is played offline, which needs a signed-in owner of Minecraft
+# (see owner.sh), so the test runs in a D-Bus session of its own with a
+# throwaway keyring.
+#
+# Requirements: Linux x86_64, a JDK (javac, jar, java), python3, cargo,
+# dbus-run-session, gnome-keyring-daemon, secret-tool (libsecret-tools).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+
+if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
+    for tool in dbus-run-session gnome-keyring-daemon secret-tool; do
+        command -v "$tool" >/dev/null || { echo "run.sh needs $tool" >&2; exit 1; }
+    done
+    echo "== building ferrite"
+    cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
+    FERRITE_E2E_IN_DBUS=1 exec dbus-run-session -- bash "$0" "$@"
+fi
+
 work="$(mktemp -d)"
 port="${FERRITE_E2E_PORT:-8765}"
 base="http://127.0.0.1:$port"
 server_pid=""
+source "$here/owner.sh"
 cleanup() {
     if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; fi
+    if [ -n "$keyring_pid" ]; then kill "$keyring_pid" 2>/dev/null || true; fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -25,8 +42,6 @@ trap cleanup EXIT
 # (sets server_pid).
 source "$here/fake_mirror.sh"
 
-echo "== building ferrite"
-cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
 ferrite="${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite"
 
 export FERRITE_ROOT="$work/root"
@@ -35,6 +50,9 @@ export FERRITE_ASSETS_URL="$base/resources/"
 export FERRITE_RUNTIME_INDEX_URL="$base/runtime/all.json"
 export FERRITE_FABRIC_META_URL="$base/fabric/"
 export FERRITE_NEOFORGE_MAVEN_URL="$base/neo-maven/"
+
+start_keyring
+sign_in_owner
 
 echo "== launching"
 out="$("$ferrite" launch latest-release --offline Steve --width 1280 --height 720 2>&1)"

@@ -103,7 +103,7 @@ echo "== a Microsoft account (put in by hand)"
 mkdir -p "$FERRITE_ROOT"
 cat >"$FERRITE_ROOT/accounts.json" <<EOF
 {"accounts":[{"kind":"microsoft","session":{"name":"Alex","uuid":"$uuid","expires_at":4000000000},
-"client_id":"test"},{"kind":"offline","name":"Steve"}],"selected":"$uuid"}
+"client_id":"test","ownership_service":"https://api.minecraftservices.com"},{"kind":"offline","name":"Steve"}],"selected":"$uuid"}
 EOF
 token test-token
 

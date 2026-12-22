@@ -99,7 +99,7 @@ echo "== a Microsoft account (put in by hand)"
 mkdir -p "$FERRITE_ROOT"
 cat >"$FERRITE_ROOT/accounts.json" <<EOF
 {"accounts":[{"kind":"microsoft","session":{"name":"Alex","uuid":"$uuid","expires_at":4000000000},
-"client_id":"test"}],"selected":"$uuid"}
+"client_id":"test","ownership_service":"https://api.minecraftservices.com"}],"selected":"$uuid"}
 EOF
 printf 'test-token' | secret-tool store --label=e2e service ferrite username "$uuid/access-token" \
     target default application rust-keyring
