@@ -258,7 +258,7 @@ fn is_strict(m: &ModCheck) -> bool {
 #[serde(rename_all = "kebab-case")]
 pub enum ProfileTab {
     /// Progress of a launch and the game's log.
-    Play,
+    Log,
     Mods,
     ResourcePacks,
     Shaders,
@@ -272,7 +272,7 @@ pub enum ProfileTab {
 
 impl ProfileTab {
     pub const ALL: [ProfileTab; 10] = [
-        ProfileTab::Play,
+        ProfileTab::Log,
         ProfileTab::Mods,
         ProfileTab::ResourcePacks,
         ProfileTab::Shaders,
@@ -287,7 +287,7 @@ impl ProfileTab {
     /// The key used in files and on the command line.
     pub fn key(self) -> &'static str {
         match self {
-            ProfileTab::Play => "play",
+            ProfileTab::Log => "log",
             ProfileTab::Mods => "mods",
             ProfileTab::ResourcePacks => "resource-packs",
             ProfileTab::Shaders => "shaders",
@@ -579,8 +579,8 @@ pub struct Profile {
         skip_serializing_if = "Option::is_none"
     )]
     pub open_tab: Option<ProfileTab>,
-    /// Whether the desktop app goes to the Play tab, where the game's log
-    /// is, when the game is started from another tab.
+    /// Whether the desktop app goes to the Log tab when the game is started
+    /// from another tab.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub log_on_play: bool,
     /// Relations of mods that the loader is told to ignore, written to

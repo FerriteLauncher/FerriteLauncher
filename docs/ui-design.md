@@ -233,7 +233,7 @@ ui/                   its own workspace (see section 2), not under crates/
 
 Settings live in `AppState` rather than a model entity of their own, and
 there are no custom gpui actions or key bindings yet; the console is part
-of the Play tab.
+of the Log tab.
 
 Icons of mods and packs (Mods tab, Resource packs and Shaders tabs, the
 add dialog) come from the address the source gave (Modrinth's `icon_url`,
@@ -357,7 +357,7 @@ keeps the same assumption for anything that writes:
 │ [icon] Ferrite│  Profile header: name · 1.21.1 · Fabric 0.16  │
 │              │  [ ▶ Play ]  last played · sandbox · account   │
 │ Profiles     ├───────────────────────────────────────────────┤
-│  ● Vanilla   │  Tabs: Play | Mods | Resource packs | Shaders  │
+│  ● Vanilla   │  Tabs: Log | Mods | Resource packs | Shaders   │
 │  ● Create    │        | Versions & Java | Advanced | History  │
 │  ● FO 6.5    │                                               │
 │              │  (tab content)                                │
@@ -388,26 +388,26 @@ sheets sit on top.
 ### 6.2 Profile tabs
 
 A profile's page opens on the tab chosen for the profile ("Opens on" in
-its Advanced tab). Without one it starts on Play and is then left as it
+its Advanced tab). Without one it starts on Log and is then left as it
 was. The chosen tab shows each time the page is opened after another one;
 a page that shows the log of a running launch or game stays on it.
 
 Starting the game (Play, a world's Open, a server's Join) goes to the
-Play tab, unless "On play" in the Advanced tab is off. The page then stays
+Log tab, unless "On play" in the Advanced tab is off. The page then stays
 on its tab, and a launch that fails says why in a notification with a
-button to the Play tab. Installing always goes to the Play tab, the only
+button to the Log tab. Installing always goes to the Log tab, the only
 place that shows its progress in full.
 
 | Tab | Contents | Built on |
 | --- | --- | --- |
-| Play | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
+| Log | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
 | Mods | table of installed mods (icon, name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Import list and Export list (mod lists, section 6.3), Remove; dependency overrides in a section below | `flows::mods`, mods check, mod lists |
 | Resource packs | list with on/off switches and order, Add (search or local `.zip`, also by drag and drop), update, remove | `flows::packs` |
 | Shaders | shader mod state (Iris / Oculus / none for this version), pick the active shader pack, add, update, remove | `flows::packs`, `shader_support` |
 | Worlds | the worlds in the profile's game folder, last played first: icon, name in the game, folder when it is another one, version, when it was last played, with Open (starts the game and goes straight into it). Read again when the tab is opened and when the game ends. Before 1.20 Open is off and a note says why; a damaged world says so and can be opened, because the game may repair it. "Start anyway" after a failed mods check still opens the world | `Launcher::worlds`, `Services::launcher_into` |
 | Multiplayer | the game's server list (`servers.dat`): icon, name and address of each server, with Join (starts the game and goes straight to it), move up and down, edit, remove after a confirmation; Add. An edit is refused when the list is no longer the one shown. A strict sandbox has no network, so Join is off there and a note says why. "Start anyway" after a failed mods check still joins the server | `Launcher::server_list`, `Services::launcher_into` |
 | Versions & Java | Minecraft version picker, loader and loader version, Java (auto / version / path with file dialog), runtime download switch, memory, window size; "Install now" | `flows::profile::save_checked` |
-| Advanced | the tab the profile opens on, whether the page goes to the Play tab when the game starts, sandbox level with what this machine enforces and what stays unprotected, mods check mode, game directory, JVM and game arguments, libraries (list, set, add, remove, reset) | `sandbox_support`, library overrides |
+| Advanced | the tab the profile opens on, whether the page goes to the Log tab when the game starts, sandbox level with what this machine enforces and what stays unprotected, mods check mode, game directory, JVM and game arguments, libraries (list, set, add, remove, reset) | `sandbox_support`, library overrides |
 | History | git on/off, remote, last commit and changes, Commit now, Push now | history API |
 | Server | "Create server" when the profile has none; then what is installed (or that the profile changed since), whether the user agreed to the Minecraft EULA, the server folder, Install / Install again, Delete (with its world, after a confirmation), Start / Stop / End now; progress of an install; the server's console with a command field; memory and the `server.properties` port, message and player count; the profile mods with a switch each (on: the server gets it; what says whether it works on a server; left-out mods another one needs); the mods of the server alone with Add (the search dialog for the server) and Remove; the server's own git history, the History tab's view for the server folder (its own repository and remote; commits before a start and after the stop). Start before the EULA opens a dialog with "Read the EULA" and "I have read the EULA and agree"; only that button records the agreement | `flows::server`, `flows::history` |
 
@@ -532,7 +532,7 @@ Where things show:
 | Invalid input in a form (name, version, path) | inline under the field; Save disabled |
 | A job failed in the background | notification with the problem title and a "Details" button; the job row keeps the full cause chain with Copy |
 | A job failed in an open dialog | inline at the bottom of the dialog, the dialog stays open |
-| `LaunchEvent::Warning`, sandbox warnings, Java mismatch | collected on the job, a warning badge, and a banner on the Play tab |
+| `LaunchEvent::Warning`, sandbox warnings, Java mismatch | collected on the job, a warning badge, and a banner on the Log tab |
 | Problems with a fix | the hint becomes a button: "Sign in again", "Install", "Open page", "Set CurseForge key", "Choose Java" |
 
 The CLI's confirmation-style flags map to explicit steps:
@@ -639,7 +639,7 @@ The owner chose the recommended answer to each question below.
    once the project has its own approved Azure application.
 4. **CurseForge API key:** stored in the keychain from Settings
    (recommended), or kept like the CLI (environment variable only).
-5. **Where the console lives:** a Play tab in the profile (recommended
+5. **Where the console lives:** a Log tab in the profile (recommended
    first), or a separate window per running game (gpui supports several
    windows; can be added later).
 6. **Toolchain:** the UI crate on the latest stable Rust while the core

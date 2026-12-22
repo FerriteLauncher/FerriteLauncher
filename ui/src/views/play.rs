@@ -1,4 +1,4 @@
-//! Installing and playing a profile as jobs, and the Play tab: progress,
+//! Installing and playing a profile as jobs, and the Log tab: progress,
 //! the mods check, and the game's console.
 
 use std::sync::Arc;

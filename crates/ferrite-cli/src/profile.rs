@@ -162,7 +162,7 @@ pub struct SettingArgs {
     /// when there are errors), `warn` (only report) or `off`.
     #[arg(long)]
     mod_check: Option<ModCheck>,
-    /// Tab the desktop app shows each time the profile is opened: `play`,
+    /// Tab the desktop app shows each time the profile is opened: `log`,
     /// `mods`, `resource-packs`, `shaders`, `worlds`, `multiplayer`,
     /// `versions`, `advanced`, `history` or `server`; `last` (default) for
     /// the one that was left last.
@@ -171,8 +171,8 @@ pub struct SettingArgs {
     /// Stay on the tab in the desktop app when the game is started.
     #[arg(long, conflicts_with = "log_on_play")]
     no_log_on_play: bool,
-    /// Go to the Play tab, where the game's log is, when the game is
-    /// started in the desktop app (default).
+    /// Go to the Log tab when the game is started in the desktop app
+    /// (default).
     #[arg(long)]
     log_on_play: bool,
 }

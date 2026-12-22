@@ -37,7 +37,7 @@ use crate::strings as s;
 
 pub fn tab_label(tab: ProfileTab) -> &'static str {
     match tab {
-        ProfileTab::Play => s::TAB_PLAY,
+        ProfileTab::Log => s::TAB_LOG,
         ProfileTab::Mods => s::TAB_MODS,
         ProfileTab::ResourcePacks => s::TAB_RESOURCE_PACKS,
         ProfileTab::Shaders => s::TAB_SHADERS,
@@ -55,7 +55,7 @@ pub fn tab_label(tab: ProfileTab) -> &'static str {
 /// its game runs, a page that shows it stays there.
 fn tab_on_open(chosen: Option<ProfileTab>, left: ProfileTab, playing: bool) -> ProfileTab {
     match chosen {
-        Some(_) if playing && left == ProfileTab::Play => left,
+        Some(_) if playing && left == ProfileTab::Log => left,
         Some(tab) => tab,
         None => left,
     }
@@ -80,7 +80,7 @@ pub struct ProfileView {
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output.
     console_len: usize,
-    /// Watches a launch that did not go to the Play tab, to tell when it
+    /// Watches a launch that did not go to the Log tab, to tell when it
     /// failed.
     unseen_launch: Option<Subscription>,
 }
@@ -94,7 +94,7 @@ impl ProfileView {
         cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
         Self {
             id,
-            tab: chosen.unwrap_or(ProfileTab::Play),
+            tab: chosen.unwrap_or(ProfileTab::Log),
             versions: None,
             mods: None,
             resource_packs: None,
@@ -187,8 +187,7 @@ impl ProfileView {
     }
 
     /// Start the game, and go straight to `destination` in it if there is
-    /// one. The Play tab with the log shows, unless the profile says to
-    /// stay on the tab.
+    /// one. The Log tab shows, unless the profile says to stay on the tab.
     fn play(
         &mut self,
         destination: Option<Destination>,
@@ -203,7 +202,7 @@ impl ProfileView {
         window.remove_notification1::<UnseenFailure>(SharedString::from(self.id.clone()), cx);
         let job = start_play(&p, None, destination, cx);
         if p.log_on_play {
-            self.tab = ProfileTab::Play;
+            self.tab = ProfileTab::Log;
         } else {
             self.unseen_launch = Some(cx.observe_in(&job, window, Self::tell_failure));
         }
@@ -221,7 +220,7 @@ impl ProfileView {
         let JobState::Failed(problem) = &job.state else {
             return;
         };
-        if self.tab == ProfileTab::Play {
+        if self.tab == ProfileTab::Log {
             return;
         }
         let (view, id) = (cx.weak_entity(), self.id.clone());
@@ -230,14 +229,14 @@ impl ProfileView {
             .id1::<UnseenFailure>(SharedString::from(id.clone()))
             .action(move |_, _, cx| {
                 let (view, id) = (view.clone(), id.clone());
-                Button::new("show-play-tab")
+                Button::new("show-log-tab")
                     .small()
                     .outline()
-                    .label(s::SHOW_PLAY_TAB)
+                    .label(s::SHOW_LOG_TAB)
                     .on_click(cx.listener(move |note, _, window, cx| {
                         AppState::navigate(Route::Profile(id.clone()), cx);
                         view.update(cx, |v, cx| {
-                            v.tab = ProfileTab::Play;
+                            v.tab = ProfileTab::Log;
                             cx.notify();
                         })
                         .ok();
@@ -340,7 +339,7 @@ impl ProfileView {
                     .tooltip(s::INSTALL_TOOLTIP)
                     .disabled(running.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = ProfileTab::Play;
+                        this.tab = ProfileTab::Log;
                         start_install(&p, cx);
                     })),
             )
@@ -348,7 +347,7 @@ impl ProfileView {
             .into_any_element()
     }
 
-    fn render_play_tab(
+    fn render_log_tab(
         &mut self,
         profile: &Profile,
         job: Option<Entity<Job>>,
@@ -608,7 +607,7 @@ impl Render for ProfileView {
             .unwrap_or(0);
         let header = self.render_header(&profile, job.as_ref(), cx);
         let content = match self.tab {
-            ProfileTab::Play => self.render_play_tab(&profile, job, cx),
+            ProfileTab::Log => self.render_log_tab(&profile, job, cx),
             ProfileTab::Versions => {
                 let tab = self
                     .versions
@@ -760,14 +759,14 @@ mod tests {
 
     #[test]
     fn opens_on_the_chosen_tab() {
-        use ProfileTab::{Mods, Play, Worlds};
-        assert_eq!(tab_on_open(None, Play, false), Play);
+        use ProfileTab::{Log, Mods, Worlds};
+        assert_eq!(tab_on_open(None, Log, false), Log);
         assert_eq!(tab_on_open(None, Mods, false), Mods);
         assert_eq!(tab_on_open(None, Mods, true), Mods);
-        assert_eq!(tab_on_open(Some(Worlds), Play, false), Worlds);
+        assert_eq!(tab_on_open(Some(Worlds), Log, false), Worlds);
         assert_eq!(tab_on_open(Some(Worlds), Mods, false), Worlds);
         // A running game's log is not taken away.
-        assert_eq!(tab_on_open(Some(Worlds), Play, true), Play);
+        assert_eq!(tab_on_open(Some(Worlds), Log, true), Log);
         assert_eq!(tab_on_open(Some(Worlds), Mods, true), Worlds);
     }
 }
