@@ -33,8 +33,8 @@ FERRITE_E2E_SERVER_FILES="$files" python3 -I "$here/fake_mod_api.py" "$port" >"$
 server_pid=$!
 
 echo "== building ferrite"
-cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
-ferrite="${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite"
+[ -n "${FERRITE_E2E_BIN:-}" ] || cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
+ferrite="${FERRITE_E2E_BIN:-${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite}"
 sleep 0.5
 
 export FERRITE_ROOT="$work/root"

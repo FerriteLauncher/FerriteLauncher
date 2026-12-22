@@ -18,7 +18,7 @@ if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
         command -v "$tool" >/dev/null || { echo "skin_library.sh needs $tool" >&2; exit 1; }
     done
     echo "== building ferrite"
-    cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
+    [ -n "${FERRITE_E2E_BIN:-}" ] || cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
     FERRITE_E2E_IN_DBUS=1 exec dbus-run-session -- bash "$0" "$@"
 fi
 
@@ -42,7 +42,7 @@ sleep 0.5
 
 FAKE_SERVICES_LIST_EARLIER=1 python3 -I "$here/fake_services.py" "$port" 2>"$work/services.log" &
 server_pid=$!
-ferrite="${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite"
+ferrite="${FERRITE_E2E_BIN:-${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite}"
 sleep 0.5
 
 export FERRITE_ROOT="$work/root"

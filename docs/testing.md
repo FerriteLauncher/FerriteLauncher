@@ -15,7 +15,12 @@ bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
 bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs
 bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at start, with the fake game
 bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the fake game
+bash tests/e2e/all.sh         # all of the end-to-end tests, or the ones named after it
 ```
+
+The end-to-end scripts build a debug `ferrite` and test that. Set
+`FERRITE_E2E_BIN` to a program to test it instead, for example a release
+build.
 
 The end-to-end test compiles a stand-in for the game (a
 `net.minecraft.client.main.Main` that prints what it received), serves a fake

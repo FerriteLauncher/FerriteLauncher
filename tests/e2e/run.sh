@@ -22,7 +22,7 @@ if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
         command -v "$tool" >/dev/null || { echo "run.sh needs $tool" >&2; exit 1; }
     done
     echo "== building ferrite"
-    cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
+    [ -n "${FERRITE_E2E_BIN:-}" ] || cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
     FERRITE_E2E_IN_DBUS=1 exec dbus-run-session -- bash "$0" "$@"
 fi
 
@@ -42,7 +42,7 @@ trap cleanup EXIT
 # (sets server_pid).
 source "$here/fake_mirror.sh"
 
-ferrite="${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite"
+ferrite="${FERRITE_E2E_BIN:-${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite}"
 
 export FERRITE_ROOT="$work/root"
 export FERRITE_MANIFEST_URL="$base/manifest.json"
