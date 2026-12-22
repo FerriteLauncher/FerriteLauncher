@@ -31,6 +31,7 @@ version = {
              "--assetsDir", "${assets_root}", "--assetIndex", "${assets_index_name}", "--uuid", "${auth_uuid}",
              "--accessToken", "${auth_access_token}", "--userType", "${user_type}", "--versionType", "${version_type}",
              {"rules": [{"action": "allow", "features": {"has_custom_resolution": True}}], "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]},
+             {"rules": [{"action": "allow", "features": {"is_quick_play_singleplayer": True}}], "value": ["--quickPlaySingleplayer", "${quickPlaySingleplayer}"]},
              {"rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": True}}], "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"]}],
     "jvm": [{"rules": [{"action": "allow", "os": {"name": "osx"}}], "value": ["-XstartOnFirstThread"]},
             "-Djava.library.path=${natives_directory}", "-Dminecraft.launcher.brand=${launcher_name}", "-cp", "${classpath}"]},
@@ -51,6 +52,10 @@ v2 = put("versions/e2e-2.0.json", json.dumps({**version, "id": "e2e-2.0"}).encod
 before = [a for a in version["arguments"]["game"] if "quickPlay" not in json.dumps(a)]
 v_server = put("versions/e2e-server-option.json", json.dumps({**version, "id": "e2e-server-option",
     "arguments": {**version["arguments"], "game": before}}).encode())
+# A version that reads escapes in a world's folder, as 1.20.2 and later
+# (told by the number of the asset index).
+v_escapes = put("versions/e2e-escapes.json", json.dumps({**version, "id": "e2e-escapes",
+    "assetIndex": {**version["assetIndex"], "id": "17"}, "assets": "17"}).encode())
 unstructured = {k: x for k, x in version.items() if k != "arguments"}
 v_first = put("versions/e2e-name-first.json", json.dumps({**unstructured, "id": "e2e-name-first",
     "minecraftArguments": "${auth_player_name} ${auth_session} --gameDir ${game_directory}"}).encode())
@@ -65,6 +70,7 @@ manifest = {"latest": {"release": "e2e-1.0", "snapshot": "e2e-1.0"},
             "versions": [{"id": "e2e-1.0", "type": "release", "url": v["url"], "sha1": v["sha1"], "time": "t", "releaseTime": "t"},
                          {"id": "e2e-2.0", "type": "release", "url": v2["url"], "sha1": v2["sha1"], "time": "t", "releaseTime": "t"},
                          {"id": "e2e-server-option", "type": "release", "url": v_server["url"], "sha1": v_server["sha1"], "time": "t", "releaseTime": "t"},
+                         {"id": "e2e-escapes", "type": "release", "url": v_escapes["url"], "sha1": v_escapes["sha1"], "time": "t", "releaseTime": "t"},
                          {"id": "e2e-name-first", "type": "release", "url": v_first["url"], "sha1": v_first["sha1"], "time": "t", "releaseTime": "t"}]}
 put("manifest.json", json.dumps(manifest).encode())
 # Fake Mojang runtime: bin/java is a wrapper around the system JVM.

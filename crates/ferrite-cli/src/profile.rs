@@ -179,7 +179,9 @@ pub struct ProfileLaunchArgs {
     /// address. Works from Minecraft 1.6 on.
     #[arg(long, conflicts_with = "world")]
     server: Option<String>,
-    /// Open this singleplayer world on start (1.20+).
+    /// Open this singleplayer world when the game starts: the name of its
+    /// folder in `saves`, or its name in the game. Works from Minecraft
+    /// 1.20 on.
     #[arg(long)]
     world: Option<String>,
     /// Start in demo mode.
@@ -526,7 +528,10 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                     &profile,
                     s,
                 )?)),
-                (_, Some(w)) => Some(QuickPlay::Singleplayer(w.clone())),
+                (_, Some(w)) => Some(QuickPlay::Singleplayer(crate::worlds::to_open(
+                    &Launcher::new(cfg.clone()),
+                    w,
+                )?)),
                 _ => None,
             };
             let launcher = Launcher::new(cfg);

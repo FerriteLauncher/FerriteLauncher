@@ -14,6 +14,7 @@ mod progress;
 mod server;
 mod skins;
 mod templates;
+mod worlds;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -282,7 +283,9 @@ struct LaunchArgs {
     /// Minecraft 1.6 on).
     #[arg(long, conflicts_with = "world")]
     server: Option<String>,
-    /// Open this singleplayer world on start (1.20+).
+    /// Open this singleplayer world when the game starts: the name of its
+    /// folder in `saves`, or its name in the game. Works from Minecraft
+    /// 1.20 on.
     #[arg(long)]
     world: Option<String>,
     /// Extra JVM argument (repeatable).
@@ -405,7 +408,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         Command::Launch(args) => {
-            apply_launch_args(&mut cfg, &args);
+            apply_launch_args(&mut cfg, &args)?;
             launch(Launcher::new(cfg), *args)
         }
         Command::Loader { action } => loader(&Launcher::new(cfg), action),
@@ -552,7 +555,7 @@ fn loader(launcher: &Launcher, action: LoaderAction) -> Result<()> {
     }
 }
 
-fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
+fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) -> Result<()> {
     cfg.game_dir = a.game_dir.clone();
     if let Some(j) = &a.java {
         cfg.java = JavaChoice::from(j);
@@ -563,7 +566,10 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
     cfg.demo = a.demo;
     cfg.quick_play = match (&a.server, &a.world) {
         (Some(s), _) => Some(QuickPlay::Multiplayer(s.clone())),
-        (_, Some(w)) => Some(QuickPlay::Singleplayer(w.clone())),
+        (_, Some(w)) => Some(QuickPlay::Singleplayer(worlds::to_open(
+            &Launcher::new(cfg.clone()),
+            w,
+        )?)),
         _ => None,
     };
     cfg.extra_jvm_args = a.jvm_args.clone();
@@ -572,6 +578,7 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) {
     if a.skip_mod_check {
         cfg.mod_check = ModCheck::Off;
     }
+    Ok(())
 }
 
 fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
