@@ -25,6 +25,7 @@ both front ends share one data directory and behave the same.
 | 1p | Profile templates: a mod loader, mods, packs and settings saved apart from any Minecraft version; a new profile from a template gets the versions that fit its Minecraft version | Done; against a fake Modrinth only |
 | 1q | Profile servers: a dedicated server per profile (vanilla, Fabric, NeoForge) that shares the profile's mods that work on a server, with mods left out or added for the server alone; console, EULA, server.properties | Done; real servers installed and started up to their EULA stop, a full run only against a fake server |
 | 1r | Servers to join: the game's own server list edited from outside the game, and starting the game straight into a server | Done; the arguments and the file format checked against Mojang's data and client files, no real server joined |
+| 1s | Worlds to open: the worlds of a game directory listed, and starting the game straight into one of them (from 1.20) | Done; the argument and what the game makes of it checked against Mojang's data and client files, no world opened in the real game |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); not built or run on Windows or macOS |
 
 ## Stage 1: core crates and CLI
@@ -112,8 +113,8 @@ Functional limits:
   Profiles (stage 1c) give each profile its own directory.
 - **Downloads are not resumed.** An interrupted file starts again from
   zero. Progress counts bytes of retried attempts twice.
-- **Quick Play:** `--world` (from 1.20) and `--server` (from 1.6, see stage
-  1r) are supported; the Quick Play log file (`quickPlayPath`) is not.
+- **Quick Play:** `--world` (from 1.20, see stage 1s) and `--server` (from
+  1.6, see stage 1r) are supported; the Quick Play log file (`quickPlayPath`) is not.
 - **Very old versions** (before 1.6, which use `map_to_resources`) are
   handled by the code but untested, and they may try to reach skin and
   sound servers that no longer exist.
@@ -1058,6 +1059,43 @@ Functional limits:
 - **Copies and templates bring no servers.** Copying a profile copies its
   settings only, and a template has no server list. With git history on,
   the list is committed like the other files of the game directory.
+
+## Stage 1s: worlds to open
+
+What was verified:
+
+- Which versions can do it, in the version data of 23w13a, 23w14a, 1.20,
+  1.21.1 and 26.4.1 (December 2026): the option is there from 23w14a (1.20)
+  on.
+- What the game does with it, in the client files: it takes the name of
+  the folder in `saves` (1.20, 1.21.1, 26.4.1). It takes the name as it is
+  in 23w14a to 1.20.1 and with Java escapes from 1.20.2 on (1.20.2, 1.20.4,
+  1.20.6, 1.21.1, 1.21.4, 1.21.11 and 26.4.1 were looked at).
+- Where the name, the version and the time are in `level.dat`, in the
+  client files of 26.4.1.
+- Unit tests of `ferrite-worlds` and `ferrite-launch-args`, and
+  `tests/e2e/worlds.sh` with the fake game (see [Testing](testing.md)). The
+  Worlds tab was tried by hand against the same fake game.
+
+**No world was opened in the real game and no `level.dat` of a real world
+was read**, because nobody can sign in until Mojang approves the
+application.
+
+Functional limits:
+
+- **Versions before 1.20 cannot open a world at the start.** Their client
+  has no option for it. Ferrite says so instead of starting the game; the
+  worlds are listed all the same.
+- **The game may still ask something.** For a world last played in another
+  version, or a damaged one, it shows its own question before it opens the
+  world.
+- **Worlds are only listed and opened.** Ferrite does not back up, rename,
+  delete or import them, and makes no new ones.
+- **A folder name with a backslash or characters beyond ASCII** can fail
+  in 1.20.2-pre1, which reads escapes and cannot be told from the
+  snapshots before it. Ferrite gives it the name as it is.
+- **A folder whose name is not Unicode is not listed**, because it cannot
+  be passed on to the game.
 
 ## Stage 2: gpui UI
 

@@ -14,6 +14,7 @@ bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft servic
 bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
 bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs
 bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at start, with the fake game
+bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the fake game
 ```
 
 The end-to-end test compiles a stand-in for the game (a
@@ -129,6 +130,15 @@ number and address and checks what it received: the Quick Play option,
 also with Fabric, and `--server` and `--port` for a version without it. It
 checks that a version from before 1.6 and the strict sandbox say that they
 cannot join, and that a damaged list is left as it is.
+
+`tests/e2e/worlds.sh` uses the same fake game and keyring. It writes worlds
+like the game's (`level_dat.py`), two of them with the name of another
+one's folder or the same name, and launches the fake game into them by
+folder and by name, also with Fabric, in the strict sandbox and without a
+profile, checking that the game received the folder. It checks what is
+refused before the game starts: a world that is not there, a name that
+several worlds have, a version from before 1.20, and offline play without
+an owner of the game.
 
 `tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
 of the Minecraft services profile calls with one player, a skin and two

@@ -617,6 +617,22 @@ profile anyway). The packs the template has on are switched on in the new
 profile. Templates live in `<root>/templates/<id>.json`; deleting one
 leaves the profiles made from it as they are.
 
+Straight into a singleplayer world:
+
+```sh
+target/release/ferrite profile launch "Modded 1.21" --world "New World"
+```
+
+A world is meant by the name of its folder in `saves` or by its name in
+the game, which are often not the same: the second world called "New
+World" is in the folder `New World (1)`, and renaming a world in the game
+keeps its folder. When both fit different worlds, the folder wins; when
+several worlds have the name, Ferrite asks for the folder. A world that is
+not there is refused before the game starts, with the worlds there are.
+This works from Minecraft 1.20 on (`--quickPlaySingleplayer`); older
+versions have no way to open a world at the start, and Ferrite says so.
+In the desktop app, the Worlds tab lists the worlds with an Open button.
+
 Servers to join (the list of the game's Multiplayer screen):
 
 ```sh
