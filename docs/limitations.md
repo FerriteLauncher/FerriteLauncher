@@ -26,7 +26,7 @@ both front ends share one data directory and behave the same.
 | 1q | Profile servers: a dedicated server per profile (vanilla, Fabric, NeoForge) that shares the profile's mods that work on a server, with mods left out or added for the server alone; console, EULA, server.properties | Done; real servers installed and started up to their EULA stop, a full run only against a fake server |
 | 1r | Servers to join: the game's own server list edited from outside the game, and starting the game straight into a server | Done; the arguments and the file format checked against Mojang's data and client files, no real server joined |
 | 1s | Worlds to open: the worlds of a game directory listed, and starting the game straight into one of them (from 1.20) | Done; the argument and what the game makes of it checked against Mojang's data and client files, no world opened in the real game |
-| 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); not built or run on Windows or macOS |
+| 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows the window opened; not run on macOS |
 
 ## Stage 1: core crates and CLI
 
@@ -54,7 +54,8 @@ What was verified and what was not:
   responses only. It has not been run against the live Microsoft, Xbox Live
   and Minecraft services.
 - Windows and macOS code paths (path layout, `javaw.exe`,
-  `-XstartOnFirstThread`, classpath separator) are written but untested.
+  `-XstartOnFirstThread`, classpath separator) are written, but no game was
+  started on either. The unit tests pass on Windows.
 
 Functional limits:
 
@@ -83,8 +84,7 @@ Functional limits:
   accounts need `ferrite login` again.
 - **The keychain was tested on Linux only** (GNOME Keyring through
   `dbus-run-session`, with the real `keyring` backend). On macOS and
-  Windows the token store compiles and the Windows `ferrite.exe` links, but
-  neither was run.
+  Windows the token store compiles, but storing a token was not tried.
 - **Keychain entries are shared between data directories.** They are named
   by the account's UUID only, so two data directories (`--root`) signed in
   to the same account use the same tokens, and removing the account in one
@@ -237,10 +237,9 @@ What was verified and what was not:
   If something fails, a missing path in the policy is the likely cause.
 - **macOS is unverified.** The Seatbelt profile was only compile-checked
   (cross-compiled) and unit-tested as text; it was never run on a Mac.
-- **Windows is unverified.** The AppContainer backend was cross-compiled
-  and linked (`ferrite.exe` for `x86_64-pc-windows-gnu`), and its
-  argument quoting, environment block and grant plan are unit-tested on
-  Linux, but it was never run on Windows. Whether OpenGL drivers, sound
+- **Windows is unverified.** The AppContainer backend's argument quoting,
+  environment block and grant plan are unit-tested, on Windows too, but no
+  program was started in a container. Whether OpenGL drivers, sound
   and Java work inside an AppContainer was not tried.
 - The Landlock rules for UNIX sockets (ABI 9, Linux 7.1) and the rules for
   older kernels (ABI 1 to 6) were not run; only ABI 7 was available.
@@ -1134,11 +1133,14 @@ Not tried:
 - **GNOME and KDE.** Only sway was tried. Sway draws window borders
   itself, so the window's own title bar shows no close, minimize and
   maximize buttons there; on GNOME the window draws them.
-- **Windows and macOS.** The UI was neither built nor run on them. The
-  icon embedding (`ui/build.rs`), `packaging/windows/package.ps1`,
-  `packaging/windows/ferrite.iss` and `packaging/macos/bundle.sh` were
-  written but not run there (`bundle.sh` was only run on Linux with
-  stand-in programs and without `codesign`).
+- **Windows beyond opening the window.** On GitHub's Windows Server 2025
+  runner the UI's tests pass, `packaging/windows/package.ps1` makes the zip
+  and the installer, and the window opens (see
+  [Continuous integration](ci.md)). Nothing was clicked, and the installer
+  was not run.
+- **macOS.** The UI was linked for it on Linux but not run, and
+  `packaging/macos/bundle.sh` was only run on Linux with stand-in programs
+  and without `codesign`.
 - **Choosing files and dropping them.** The "Choose…" buttons use the
   desktop's file chooser through the XDG desktop portal; without one (as
   in the test session) they show an error, and a path can be typed
