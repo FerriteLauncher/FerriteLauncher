@@ -8,7 +8,7 @@ Where there is a choice, it gives a recommendation and the reason.
 The owner took every recommendation ([Decisions](#decisions)), and the UI
 has since been built in steps 2a to 2i. Where the code ended up differing
 from this plan, the section says so; what was and was not tried is listed
-under "Stage 2: gpui UI" in the README's Limitations.
+under [Stage 2: gpui UI](limitations.md#stage-2-gpui-ui).
 
 ## 1. What the UI has to expose
 

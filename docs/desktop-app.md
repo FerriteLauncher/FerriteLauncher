@@ -1,0 +1,61 @@
+# Desktop app
+
+`ferrite-ui` is the desktop window. It does everything the command does:
+create, edit, copy and delete profiles (with the version check before
+saving), install and play with live progress and the game's console, sign
+in with Microsoft, add offline accounts once an owner is signed in, search and add mods, resource
+packs and shaders with a plan to confirm first, check for updates, run the
+mods check, set dependency and library overrides, import a Modrinth or
+CurseForge modpack (including the files CurseForge does not allow to
+download), choose the sandbox, keep and push the git history, and run the
+profile's server (the Server tab: start and stop with a console, the
+EULA, settings, the profile mods it shares and its own mods). Both
+front ends use the same data directory, so profiles made in one show up in
+the other.
+
+```sh
+cargo run --release --manifest-path ui/Cargo.toml
+```
+
+The UI lives in `ui/`, a workspace of its own with its own `Cargo.lock`:
+gpui needs the newest stable Rust (1.100 or later) and newer versions of
+some shared dependencies, while the core crates keep Rust 1.85. Build it
+with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
+`cargo build` at the top builds the core crates and the command only.
+
+- **Linux needs a Wayland session.** There is no X11 backend; without
+  Wayland the program says so and exits. Building needs the development
+  files of libxkbcommon, Wayland, Vulkan and fontconfig (on Debian and
+  Ubuntu: `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev
+  pkg-config`); running needs a Vulkan driver (Mesa's, including the
+  software `lavapipe`, works).
+- **Settings** (at the bottom of the sidebar) hold the theme, the
+  Microsoft client ID used for sign-in (see
+  [Accounts and sign-in](accounts.md)), the CurseForge API key (kept in the OS keychain), the number of
+  parallel downloads and other download addresses. They are saved in
+  `settings.json` in the data directory.
+- `FERRITE_ROOT` and the variables for other servers
+  (`FERRITE_MANIFEST_URL`, `FERRITE_ASSETS_URL`,
+  `FERRITE_RUNTIME_INDEX_URL`, `FERRITE_FABRIC_META_URL`,
+  `FERRITE_NEOFORGE_MAVEN_URL`, `FERRITE_MODRINTH_URL`,
+  `FERRITE_CURSEFORGE_URL`, `FERRITE_CURSEFORGE_API_KEY`) work as for the
+  command, which is how the UI is tried against the fake servers.
+- Text is in English for now; every string is in `ui/src/strings.rs`, so a
+  translation can follow.
+
+## Installing
+
+Each script builds the window and the command in release mode, then
+packages them with the icon. Add `--no-build` (`-NoBuild` on Windows) to
+package builds you already made.
+
+| OS | Command | Result |
+| --- | --- | --- |
+| Linux | `packaging/linux/install.sh` | Installs `ferrite-ui`, `ferrite`, the `.desktop` entry and the icons into `~/.local` (`PREFIX`, `DESTDIR` and `--uninstall` are supported), so Ferrite appears in the desktop's app list |
+| macOS | `packaging/macos/bundle.sh` | `dist/macos/Ferrite.app` and a zip of it; set `SIGN_IDENTITY` (and `BUNDLE_ID`) to sign with your Developer ID, otherwise it is signed ad hoc |
+| Windows | `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` | A portable zip in `dist\windows`, and an installer when Inno Setup's `iscc` is on `PATH` (per user by default, Start menu entry, optional desktop icon) |
+
+On Windows the icon is embedded into the `.exe` by `ui/build.rs`, and
+release builds open no console window. See
+[Stage 2: gpui UI](limitations.md#stage-2-gpui-ui) for what has not been
+tried.

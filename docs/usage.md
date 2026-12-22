@@ -1,0 +1,767 @@
+# Using the ferrite command
+
+`target/release/ferrite` is where `cargo build --release` puts the command.
+`ferrite help <command>` lists every option.
+
+```sh
+cargo build --release
+target/release/ferrite versions                 # release versions (--all for snapshots)
+target/release/ferrite install 1.21.1           # download without starting
+target/release/ferrite launch latest-release    # as the selected account
+target/release/ferrite launch 1.21.1 --memory 4096 --width 1280 --height 720
+target/release/ferrite launch 1.21.1 --dry-run --offline Steve   # print the command line
+target/release/ferrite java                     # list Java runtimes found
+```
+
+Starting the game needs a Microsoft account that owns Minecraft: Java
+Edition:
+
+```sh
+target/release/ferrite login --client-id <azure-application-id>
+target/release/ferrite accounts                 # list, add-offline, select, remove
+target/release/ferrite launch 1.21.1            # uses the selected account
+target/release/ferrite launch 1.21.1 --offline Steve   # without a network, under any name
+```
+
+Offline play (`--offline`, stored offline accounts, and the command line
+that `--dry-run` prints) is for owners of the game: it needs a Microsoft
+account that is signed in here and confirmed to own Minecraft. See
+[Accounts and sign-in](accounts.md#offline-play).
+
+Skin and cape of a Microsoft account (the selected one, or `--account`):
+
+```sh
+target/release/ferrite skin show                        # skin, arm model, cape, owned capes
+target/release/ferrite skin set my-skin.png --model slim  # upload (64 x 64 or 64 x 32 PNG)
+target/release/ferrite skin set --model classic         # same picture, other arms
+target/release/ferrite skin reset                       # back to the default skin
+target/release/ferrite cape                             # list owned capes
+target/release/ferrite cape use Migrator                # by name or id
+target/release/ferrite cape hide
+target/release/ferrite skin preview my-skin.png --model slim --yaw 180 -o back.png
+target/release/ferrite skin preview -o me.png           # the account's skin and cape
+target/release/ferrite skin keep                        # put this skin and cape back at every launch
+target/release/ferrite skin keep --off
+target/release/ferrite skin library                     # skins to choose from later
+target/release/ferrite skin library add a.png b.png     # named after the files; --name, --model
+target/release/ferrite skin library rename a "Red Knight"
+target/release/ferrite skin library remove "Red Knight"
+target/release/ferrite skin use "Red Knight"            # upload a library skin with its arms
+```
+
+`skin preview` draws the player with the outer layer (and a cape) from
+any side and saves a PNG; it needs no account when given a file. An
+offline account always shows the default skin the game picks from its
+name (one of the nine characters since 1.19.3); `skin show` names it, and
+there is nothing to change. `--services-url` (`FERRITE_SERVICES_URL`)
+replaces `https://api.minecraftservices.com` for the sign-in's
+Minecraft steps and for these calls, for tests.
+
+`skin keep` is for a skin that other launchers, the Minecraft website or
+another device keep changing: Ferrite remembers the account's skin
+picture, arm model and cape as they are now (in `kept-looks/<uuid>.json`
+and `.png` under the data directory, out of a sandboxed game's reach),
+and before every launch with that account it reads the profile from
+Minecraft services and sends back only what differs. A launch with the
+look in place costs one request. Skins and capes changed later with
+Ferrite (the commands above or the desktop app) become the kept ones. A
+failure (no network, a refused sign-in, a cape the account no longer
+owns) is a warning, and the game starts anyway. It is kept per account,
+not per profile, because Minecraft services hold one skin per account
+for every game; removing the account forgets it. The desktop app has the
+same switch on the skin and cape page.
+
+The skin library keeps skins to choose from later, shared by all
+accounts, in `skin-library/` under the data directory (`library.json`
+and one PNG per skin). Skins come in two ways: added from files (`skin
+library add`, or the desktop page), and by themselves when Ferrite reads
+an account's skin (`skin show`, `skin set`, the desktop page, a kept look
+put back): the own skin in use and any other own skin the profile still
+lists. Minecraft services keep no history of earlier skins and the
+documented profile lists only the skin in use, so the skins listed are
+the ones Ferrite has seen since; skins used before Ferrite are not
+there. A skin is listed once however often it is added or seen: its id is
+a hash of its pixels as the game draws them, and a skin uploaded from the
+library stays one entry even when Minecraft services store the file
+changed. `skin use` uploads a library skin like `skin set` does, so with
+a kept look the chosen skin becomes the kept one. The game's default
+skins stay out (`skin reset` reaches them), and removing a skin from the
+library changes no account.
+
+`login` prints a URL and a code. You open the URL in a browser, enter the
+code and sign in there; the launcher never sees your password. The tokens
+go to the system keychain, and `accounts remove` deletes them. See
+[Accounts and sign-in](accounts.md).
+
+Data goes to the platform data directory (`~/.local/share/ferrite`
+on Linux, `~/Library/Application Support/ferrite` on macOS,
+`%APPDATA%\ferrite` on Windows). Use `--root` or `FERRITE_ROOT` to
+change it. `--manifest-url`, `--assets-url` and `--runtime-index-url` (or the
+`FERRITE_*` environment variables) point the launcher at a mirror.
+
+Mod loaders:
+
+```sh
+target/release/ferrite loader list fabric --game 1.21.1     # loader versions (--all for betas)
+target/release/ferrite loader list neoforge --game 1.21.1
+target/release/ferrite loader install fabric 1.21.1         # prints the id to launch
+target/release/ferrite loader install neoforge --loader-version 21.1.77
+target/release/ferrite launch 1.21.1 --loader neoforge --offline Steve   # install and launch in one step
+target/release/ferrite launch fabric-loader-0.16.9-1.21.1 --offline Steve
+```
+
+Without `--loader-version`, the newest stable loader for that Minecraft
+version is used. A loader install first installs the Minecraft version it
+is based on (and its Java runtime, which the NeoForge installer needs).
+`--fabric-meta-url` and `--neoforge-maven-url` (`FERRITE_FABRIC_META_URL`,
+`FERRITE_NEOFORGE_MAVEN_URL`) point at mirrors.
+
+How NeoForge is installed: the launcher downloads the NeoForge installer
+jar but never runs the installer's own program. It reads
+`install_profile.json` and `version.json` from the jar, copies the libraries
+bundled in it, downloads the rest, and runs each client-side processor
+listed in the profile with `java -cp <classpath> <Main-Class> <args>`. A
+processor whose outputs already exist with the expected SHA-1 is skipped.
+The version JSON is written last, so an interrupted install is not
+launchable and is redone on the next run. Fabric needs no installer: its
+profile JSON comes from the Fabric meta service.
+
+Profiles (saved launch settings, one game directory each by default):
+
+```sh
+target/release/ferrite profile create "Modded 1.21" 1.21.1 --loader fabric --memory 4096
+target/release/ferrite profile create PvP 1.8.9 --game-dir shared --resolution 1280x720
+target/release/ferrite profile list                  # * marks the selected profile
+target/release/ferrite profile show "Modded 1.21"    # --json for scripts
+target/release/ferrite profile edit pvp --loader neoforge --loader-version 21.1.77 --memory default
+target/release/ferrite profile copy pvp "PvP test"   # settings only, not game files
+target/release/ferrite profile select pvp
+target/release/ferrite profile launch --offline Steve          # the selected profile
+target/release/ferrite profile launch "Modded 1.21" --dry-run
+target/release/ferrite profile delete "PvP test" --delete-game-dir
+```
+
+A profile stores the Minecraft version (or `latest-release` /
+`latest-snapshot`), the mod loader and an optional pinned loader version,
+the game directory (`instance`: its own `instances/<id>`, `shared`: the
+launcher-wide `game`, or a path), the Java (`auto`, a Java version such as
+`21`, or a path) and whether a runtime may be downloaded, changes to the
+version's libraries, maximum and initial memory, window size, extra
+JVM and game arguments, and the account to play as. On `edit`, only the
+flags given change; `default` resets a value (`--memory default`,
+`--account default`), `--loader none` removes the loader and
+`--loader-version latest` unpins it. Profiles are found by id or by name
+(ignoring case).
+
+Each profile is a file `profiles/<id>.json` under the data directory, and
+the selected profile is kept in `profiles/_state.json`. The id comes from
+the name when the profile is created and never changes, so renaming a
+profile keeps its files. Front ends use the same data through
+`ferrite-launcher`: `Launcher::profiles()` returns the store,
+`LauncherConfig::apply_profile` takes over a profile's settings and
+`Launcher::prepare_profile` installs its version and loader.
+
+Changing what an existing profile runs:
+
+```sh
+target/release/ferrite profile edit "Modded 1.21" --version 1.21.4      # checked before it is saved
+target/release/ferrite profile edit "Modded 1.21" --loader-version 0.16.14
+target/release/ferrite profile edit "Modded 1.21" --java 21             # a Java version, `auto` or a path
+target/release/ferrite profile install "Modded 1.21"                    # download it now instead of at launch
+target/release/ferrite profile library list --profile "Modded 1.21"     # * marks what an override put there
+target/release/ferrite profile library set org.lwjgl:lwjgl 3.3.4 --repo https://repo1.maven.org/maven2/ --profile "Modded 1.21"
+target/release/ferrite profile library set org.ow2.asm:asm 9.11.1 --profile neo     # from the same repository
+target/release/ferrite profile library set com.example:lib --file ./lib-patched.jar --profile "Modded 1.21"
+target/release/ferrite profile library add org.example:extra:1.0 --repo https://maven.example.org/ --profile "Modded 1.21"
+target/release/ferrite profile library remove org.example:unwanted --profile "Modded 1.21"
+target/release/ferrite profile library reset org.lwjgl:lwjgl --profile "Modded 1.21"   # or --all
+```
+
+When `create` or `edit` changes the Minecraft version, the loader or its
+version, or Java, the launcher first checks the result against the version
+manifest and the loader's version list: an unknown Minecraft version, a
+loader that does not support it, or a pinned loader version that does not
+exist (or, for NeoForge, is for another Minecraft version) stops the edit
+and nothing is saved; `--force` saves anyway. A Java version or Java path
+that is not the one the Minecraft version asks for only warns. Without a
+network, the checks that need one are skipped with a warning.
+
+Changing the Minecraft version of a NeoForge profile unpins its NeoForge
+version (every NeoForge build is made for one Minecraft version) unless
+`--loader-version` is given in the same edit; the newest NeoForge for the
+new version is used. A pinned Fabric Loader stays, because it runs on
+many Minecraft versions. The new version and loader are installed at the
+next launch or with `ferrite profile install`; the old ones stay on disk
+for other profiles. After the change the CLI says how many of the
+profile's mods were added for the old version (`ferrite mod update` gets
+versions for the new one; the mods check before the launch catches the
+rest) and reminds you of library overrides, which may not fit the new
+version.
+
+`--java 21` (also `java21`, or `1.8` for Java 8) makes the profile run on
+exactly that Java version, whatever the Minecraft version asks for: an
+installed Mojang runtime of that version, then a Java found on the system,
+then Mojang's runtime of that version downloaded (unless downloads are
+off for the profile). Mojang publishes Java 8, 16, 17, 21 and 25 runtimes
+(not every one for every platform). `--java auto` goes back to what the
+version asks for, and a path still picks one executable. `ferrite launch
+--java 21` works the same for one launch.
+
+Library overrides change the libraries of the version a profile launches
+(the game's own and its mod loader's), and are applied every time it is
+installed or launched; the files in `libraries/` that other profiles use
+are not touched. `set` names a library as `group:artifact` (the jar and
+all its natives) or `group:artifact:classifier` (only that one). A new
+version is downloaded from the repository the library came from, or from
+`--repo`; its checksum is taken from the `.sha1` file the repository
+publishes next to the jar, and a jar with none is downloaded unchecked
+with a warning. `--file` copies a jar into
+`libraries/ferrite-local/<sha1>/` and checks that SHA-1 before each launch;
+it replaces only the jar without a classifier, or the one whose classifier
+is named. `remove` leaves a library out and `add` puts a new one at the
+end of the classpath (from Mojang's library server unless `--repo` is
+given). JVM arguments that name a replaced jar by path, like NeoForge's
+module path (`-p`), are changed to the new path. When the version is
+installed, `set`, `add` and `remove` say right away when an override
+matches no library, would leave out a module-path jar, or names a version
+the repository does not have. Overrides are kept in the profile
+(`library_overrides`), one per library.
+
+Front ends use the same pieces: `Launcher::check_versions` for the checks
+before saving, `JavaSetting::Version` for a Java version,
+`Profile::set_library_override` and `Launcher::profile_libraries` for the
+libraries, and `Launcher::prepare_profile` to install.
+
+Sandbox (keeps untrusted mods away from the rest of your files):
+
+```sh
+target/release/ferrite sandbox                                  # what this machine supports
+target/release/ferrite launch 1.21.1 --sandbox filesystem --offline Steve
+target/release/ferrite profile create "Untrusted pack" 1.21.1 --loader fabric --sandbox filesystem
+target/release/ferrite profile edit "Untrusted pack" --sandbox strict
+target/release/ferrite profile launch "Untrusted pack" --sandbox off   # override once
+```
+
+Levels:
+
+- `off` (default): the game runs like with any other launcher.
+- `filesystem`: the game can read and write only its game directory, read
+  (but not change) the shared `versions`, `libraries` and `assets`
+  directories and its Java runtime, and use the system files, devices and
+  display, audio and GPU connections a game needs. Your home directory,
+  other profiles, `accounts.json` and other programs' data are out of
+  reach. It gets a clean environment (no tokens or keys from your shell)
+  and private `HOME`, temp and native-library directories under
+  `<game dir>/.ferrite-sandbox/`.
+- `strict`: `filesystem`, and the game cannot open network connections
+  (IPv4, IPv6 and other non-local sockets). Singleplayer works; online
+  servers, LAN worlds, skins and Realms do not.
+
+The sandbox is applied by the launcher when it starts the game, with no
+extra program to install: Landlock and seccomp on Linux, the system
+`sandbox-exec` on macOS, an AppContainer on Windows. If the level asked
+for cannot be applied, the launch fails with a message; it never
+silently runs unconfined. See
+[the sandbox limits](limitations.md#stage-1d-game-sandbox) for what each
+level does not cover.
+
+Mods (for profiles with a mod loader):
+
+```sh
+target/release/ferrite mod search sodium                    # Modrinth, selected profile
+target/release/ferrite mod search jei --source curseforge --profile "Modded 1.21"
+target/release/ferrite mod versions sodium                  # fitting versions, newest first
+target/release/ferrite mod add sodium lithium               # newest release + required dependencies
+target/release/ferrite mod add curseforge:jei --channel beta
+target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
+target/release/ferrite mod list                             # --json for scripts
+target/release/ferrite mod update --check                   # then without --check to apply
+target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
+target/release/ferrite mod check                            # requirements of every jar in mods/
+target/release/ferrite mod check --profile "Modded 1.21" --json
+target/release/ferrite mod export                           # <profile>.mrpack, a Modrinth mod list
+target/release/ferrite mod export --format curseforge -o mods.zip
+target/release/ferrite mod import friends.mrpack --dry-run  # add a list's mods to the profile
+```
+
+Mods are looked up for the profile's Minecraft version and loader
+(`latest-release` is resolved through the version manifest first), so
+search results and the picked file always fit the profile. A project is
+named by its id or slug; `modrinth:` or `curseforge:` in front picks the
+source (default: `--source`, which defaults to Modrinth). Without
+`--version`, the newest version in the `--channel` (release by default)
+is used; required dependencies come along unless `--no-deps` is given,
+and optional ones are only listed. Every file is checked against the
+SHA-1 the service publishes before it is kept, and nothing is recorded
+unless all files of an install arrived.
+
+Before installing, the launcher also reads each new jar (its
+`fabric.mod.json` or `neoforge.mods.toml`, and the jars bundled inside
+it) and every jar already in `mods/`, including ones put there by hand.
+A mod the jar requires but no jar provides is looked up by its mod id,
+first on the mod's own source and then on the other one, and installed
+with the rest. A dependency that a jar in the folder already contains is
+not downloaded again, the same mod is not installed from two sources,
+and a mod id that cannot be found anywhere is printed as a `warning:`
+with the mods that need it. Files read during planning are kept in
+`<root>/cache/mods` until they are installed, so nothing is downloaded
+twice.
+
+A profile's mods can be shared as a **mod list**: `mod export` writes a
+Modrinth `.mrpack` (the default; the Modrinth App, Prism Launcher,
+ATLauncher and others read it) or a CurseForge modpack zip (the
+CurseForge app, Prism Launcher and others). The list holds only where
+each mod is downloaded from, never a jar: for Modrinth, every jar is
+looked up on Modrinth by its SHA-1 and listed with its CDN address,
+SHA-1 and SHA-512, also when it was installed from CurseForge or by hand;
+for CurseForge, mods from CurseForge are listed by their project and file
+ids and other jars are looked up by CurseForge's fingerprint (with an API
+key). A jar the source does not know is left out and named, with the
+reason. `mod import` adds a list (from Ferrite or another launcher) to
+an existing profile: mods already installed stay, a listed version that
+does not fit the profile's Minecraft version or loader is replaced by the
+newest fitting version of the same mod, required dependencies come along
+as with `mod add`, and mods with no fitting version or that CurseForge
+keeps to its own site are named. A list's overrides (configs and files
+it carries) are not copied; `modpack import` does that for a new profile.
+
+The launcher records what it installed in `<game dir>/ferrite-mods.json`
+(source, project, version, file, checksum, target, and whether it was
+asked for or pulled in as a dependency). `list` also shows jar files in
+`mods/` that it did not install; those are never changed or removed, and
+installing a mod whose file name is already taken by such a file fails.
+`list` names, for each mod, the installed mods that require it; it does
+not mark mods that came in as dependencies, since many of them (Sodium,
+pulled in by Iris) are ones you use on their own. `remove` refuses to
+remove a mod that another installed mod requires (unless `--force`). It
+keeps the mods that only the removed one still needed and names them;
+`--with-unused` removes those too. `update` moves every mod to the
+newest version in its own channel, also after the profile's Minecraft
+version changed.
+
+`mod check` reads every jar in the profile's `mods` folder, also ones
+added by hand, and checks what each mod (and each mod bundled inside it)
+declares against the other jars and the game:
+
+- **error**: a required mod is missing or no copy has a fitting version
+  (Minecraft, the loader, FancyModLoader and Java included); a mod
+  declared incompatible (Fabric `breaks`, NeoForge `incompatible`) is
+  installed; NeoForge's language loader range does not fit; two jars
+  contain the same mod; a jar is no valid zip file.
+- **warning**: a recommended mod is missing or at another version; a
+  discouraged mod (Fabric `conflicts`, NeoForge `discouraged`) is
+  installed; a jar is for another loader (Quilt, Forge, Fabric on
+  NeoForge, ...), so the loader skips it; a version could not be compared.
+- **note** (shown with `-v`): an optional mod is missing, or a jar holds
+  no mod at all.
+
+It prints one block per jar and a summary, and exits with status 1 when
+there are errors. `--json` prints the whole report (environment, every
+jar with its mods, every problem) for scripts and a future UI. It neither
+downloads nor installs anything: the loader version is the installed one
+(or the profile's pinned one), and Java and the FancyModLoader version are
+known only once the version has been installed or launched once.
+
+The same check runs before every launch with a mod loader (`ferrite
+launch --loader ...` and `ferrite profile launch`), after the install and
+before the game starts. Problems are printed. What happens next is the
+profile's `--mod-check` setting:
+
+```sh
+target/release/ferrite profile edit "Modded 1.21" --mod-check warn   # strict (default), warn or off
+target/release/ferrite profile launch "Modded 1.21" --skip-mod-check # this launch only
+```
+
+- `strict` (default): errors stop the launch, warnings and notes do not.
+- `warn`: everything is printed and the game starts anyway.
+- `off`: no check.
+
+`--skip-mod-check` turns the check off for one launch. Reading the jars
+takes well under a second for a typical folder (0.16 s with a debug
+build for four mods, including Fabric API's 50 bundled modules).
+
+Some mods declare stricter requirements than they need (a Minecraft range
+that leaves out a release they work on, a mod that is only needed for one
+feature), and the loader refuses to start. A dependency override tells the
+loader to ignore what one mod declares about another, without changing the
+mod's jar:
+
+```sh
+target/release/ferrite mod override add create:flywheel          # <mod>:<dependency>, several allowed
+target/release/ferrite mod override add sodium:minecraft --profile "Modded 1.21"
+target/release/ferrite mod override list
+target/release/ferrite mod override remove create:flywheel
+```
+
+An override drops every relation the mod declares on the other id:
+required, recommended, optional, incompatible and discouraged. Overrides
+are saved in the profile. Right before each launch the launcher writes
+them into the loader's own override file in the game directory, which
+both loaders support for exactly this purpose:
+
+- Fabric Loader (0.12.12 and later): `config/fabric_loader_dependencies.json`,
+  as `"-depends": {"<dependency>": "*"}` and the same for the other kinds.
+  Fabric Loader does not build a load order from dependencies (mods load
+  sorted by id, shuffled in development), so dropping a relation changes
+  nothing about the order.
+- NeoForge (FancyModLoader 4 and later, that is NeoForge for Minecraft
+  1.21.1 and later): `dependencyOverrides.<mod> = ["-<dependency>"]` in
+  `config/fml.toml`. Dropping a dependency there also drops the load
+  order it declared, so the launcher reads the jars in `mods/` at launch
+  and writes that order back: `AFTER` as `"+<dependency>"` in the mod's
+  list, `BEFORE` as `<dependency> = ["+<mod>"]`. The mod then loads in
+  the same order as before, but the other mod is no longer required.
+
+The jars in `mods/` stay as they were downloaded. Entries written by hand
+in those files are kept; what the launcher wrote is recorded in
+`<game dir>/ferrite-dependency-overrides.json` and taken out again at the
+next launch when the override is removed, when the profile switches loader,
+or when another profile (or a vanilla launch) uses the same game directory.
+The launch prints `Dependency overrides: ...`, and warns when the installed
+loader is too old to read the file. The mods check (on demand and before a
+launch) applies the same overrides and lists what each one dropped, and
+which ones do nothing.
+
+CurseForge needs an API key. CurseForge gives keys to applications
+through its developer console (<https://console.curseforge.com/>), and
+this project does not ship one. Pass yours with `--curseforge-api-key` or
+`FERRITE_CURSEFORGE_API_KEY`; without one, CurseForge commands fail with a
+message and nothing is sent to CurseForge. Modrinth needs no key.
+`--modrinth-url` and `--curseforge-url` (`FERRITE_MODRINTH_URL`,
+`FERRITE_CURSEFORGE_URL`) point at other servers. Requests carry the
+User-Agent `ferrite/<version>`, as Modrinth asks applications to identify
+themselves.
+
+Resource packs and shaders (any profile; shaders need a mod loader):
+
+```sh
+target/release/ferrite resourcepack search faithful                 # Modrinth, selected profile
+target/release/ferrite resourcepack add faithful-32x                # download and switch on
+target/release/ferrite resourcepack add ~/Downloads/MyPack.zip      # copy a local zip in
+target/release/ferrite resourcepack add old-pack --any-version      # made for another Minecraft version
+target/release/ferrite resourcepack list                            # what is there, what is on
+target/release/ferrite resourcepack enable faithful-32x             # on, at the highest priority
+target/release/ferrite resourcepack disable MyPack.zip
+target/release/ferrite resourcepack update
+target/release/ferrite resourcepack remove faithful-32x
+target/release/ferrite shader search complementary
+target/release/ferrite shader add complementary-reimagined          # adds Iris (and Sodium) when missing
+target/release/ferrite shader add bsl --source curseforge --no-shader-mod
+target/release/ferrite shader disable                               # shaders off, the pick is kept
+```
+
+`resourcepack` (also `rp`) and `shader` take the same subcommands and
+options as `mod`: `search`, `versions`, `add`, `list`, `update`, `remove`,
+plus `enable` and `disable`. Packs go into the profile's game directory,
+`resourcepacks/` or `shaderpacks/`; the ones Ferrite downloaded are
+recorded in `ferrite-packs.json` there, so `update` and `remove` know
+them. Defaults:
+
+- **Only versions for the profile's Minecraft version** are searched and
+  taken; `--any-version` takes the newest version for any. A pack added
+  that way stays "any version" on `update`. After the profile's
+  Minecraft version changes, `update` moves each pack to a version for the
+  new one, and leaves (and names) those that have none yet.
+- **Shader versions must be made for Iris or OptiFine** (Modrinth's
+  `iris` and `optifine` formats, which Iris and Oculus both load).
+  Versions made only for Canvas or as vanilla core shaders are not
+  offered. CurseForge says nothing about the format, so all its shader
+  files are offered.
+- **`add` switches the pack on**: a resource pack goes to the top of
+  the list in `options.txt` (with several packs, the first one named ends
+  on top), and the first shader pack named becomes the one Iris (or Oculus)
+  uses, with shaders on. `--no-enable` only puts the files in place.
+  `update` keeps packs that were on switched on under their new file
+  names, and `remove` takes them out of the settings.
+- **Shaders need a shader mod.** When the profile has a mod loader and no
+  Iris or Oculus in its `mods` folder, `shader add` adds Iris from Modrinth
+  (with Sodium, which it requires) through the profile's mods, or Oculus
+  where Iris has no version; it says so, and `ferrite mod remove iris`
+  takes it out again. `--no-shader-mod` skips that and only warns. A
+  profile without a mod loader gets the pack and a warning that shaders
+  will not load.
+- **Local files**: an argument that ends in `.zip` is a file to copy in
+  under its own name. It counts as added by hand: it is listed and can be
+  switched on, but never replaced or updated. Before copying, Ferrite
+  looks at the zip's list of files and warns when it does not look like
+  the kind of pack it is added as (no `pack.mcmeta` at the top of a
+  resource pack, no `shaders/` folder at the top of a shader pack, or the
+  pack one folder down, as happens when a folder is zipped from outside).
+- **Files added by hand are never touched** by `add` or `update`. `remove`
+  deletes one only when its exact file name is given, and never a folder.
+
+How a pack is switched on: Minecraft keeps the list of packs that are on
+in `options.txt` (`resourcePacks`, lowest priority first) and drops a pack
+whose format does not fit unless it is also listed in
+`incompatibleResourcePacks`; Ferrite lists it in both, and the game takes
+it out of the second list by itself when the pack fits. Iris keeps the
+chosen shader pack in `config/iris.properties` (`shaderPack`,
+`enableShaders`), Oculus in `config/oculus.properties`. Every other line
+of those files is kept. The game rewrites both when it saves its
+settings, so make changes while it is not running.
+
+Modpacks (each one becomes a new profile):
+
+```sh
+target/release/ferrite modpack import "Fabulously Optimized-6.5.0.mrpack"   # a file you downloaded
+target/release/ferrite modpack import modrinth:fabulously-optimized         # newest release from Modrinth
+target/release/ferrite modpack import modrinth:fabulously-optimized --version 6.5.0
+target/release/ferrite modpack import curseforge:all-the-mods-10 --select   # needs a CurseForge API key
+target/release/ferrite modpack import pack.zip --name "My pack" --no-optional --dry-run
+target/release/ferrite modpack status --profile "My pack"                   # what was imported, what is missing
+target/release/ferrite modpack fill --profile "My pack" --from ~/Downloads  # files downloaded by hand
+target/release/ferrite profile launch "My pack"
+```
+
+A pack is a Modrinth `.mrpack` or a CurseForge modpack zip; which one is
+read from the file itself, not its name. `modrinth:` or `curseforge:` in
+front of a slug (or project id) downloads the pack first: the newest
+release (or the newest version of any channel when there is none), or the
+version `--version` names (a Modrinth version id or version number, a
+CurseForge file id). The download is checked against the published
+SHA-1 and deleted after the import.
+
+The import creates a profile named after the pack (`"Name (2)"` when the
+name is taken, or `--name`) with the pack's Minecraft version and its mod
+loader **pinned to the pack's loader version**, its own game directory,
+and, for CurseForge packs that say so, the maximum memory the author
+recommends. Into that (empty) game directory it downloads every file the
+pack lists, each checked against its SHA-1, then copies the pack's
+overrides (`overrides/`, then `client-overrides/` on top for Modrinth;
+the folder the manifest names for CurseForge). The game, the loader and
+Java are installed at the first launch, as for any profile; the version
+check of `profile create` runs before anything is created (`--force`
+imports anyway).
+
+Defaults the import picks:
+
+- Files the pack marks optional are installed; `--no-optional` leaves
+  them out. Server-only files and files the CurseForge pack's author
+  switched off are never installed. All of them are listed.
+- CurseForge files go to the folder of their kind: mods to `mods/`,
+  resource packs to `resourcepacks/`, shaders to `shaderpacks/`. A file of
+  another kind (a world, a data pack) is not installed and is named in a
+  warning.
+- Mods that Modrinth or CurseForge knows are written to
+  `ferrite-mods.json`, so `ferrite mod list`, `update` and `remove` work
+  on them like on mods added with `ferrite mod add`. For Modrinth
+  packs they are found by their SHA-1; when Modrinth cannot be asked, the
+  pack is installed anyway and the mods count as added by hand.
+- Resource packs and shaders that Modrinth or CurseForge knows are
+  written to `ferrite-packs.json` the same way (for Modrinth packs found
+  by their SHA-1), so `ferrite resourcepack` and `ferrite shader` list
+  and update them. Which of them are on is left to the pack's own
+  `options.txt` and shader settings.
+- `ferrite-modpack.json` in the game directory records the pack (name,
+  version, source, loader, files) for `modpack status`.
+
+Packs that cannot be imported stop with a message before anything is
+created: a loader Ferrite does not run (Forge, Quilt, NeoForge for
+Minecraft 1.20.1), more than one loader, a Modrinth pack that downloads
+from a host the format does not allow (only `cdn.modrinth.com`,
+`github.com`, `raw.githubusercontent.com` and `gitlab.com`, plus the
+Modrinth mirror set with `FERRITE_MODRINTH_URL`), a file path that leaves
+the game directory or names the launcher's own files, a symbolic link in
+the zip, and a CurseForge pack without an API key. When a download fails,
+the new profile and its game directory are removed again.
+
+**Files that may only be downloaded from CurseForge itself.** Some mod
+authors forbid downloads through other launchers; CurseForge then gives no
+download URL. Those files are not skipped silently: the import says how
+many there are and ends with a list of each file, its mod and the page to
+download it from, plus the command to run afterwards. Download them with a
+browser, then `ferrite modpack fill` finds them in your Downloads folder
+(or the folders given with `--from`) by their SHA-1, so a browser that
+renamed `mod.jar` to `mod (1).jar` does not matter, and copies them into
+place. A file with the right name but other contents is not used and is
+named. `import` runs the same search right after installing, so files
+you downloaded before importing are picked up at once. Until every file
+is there, the game most likely does not start, and the mods check before
+the launch names what is missing.
+
+Profile templates (a starting point for new profiles):
+
+```sh
+target/release/ferrite template new "Fabric performance" --from "Modded 1.21"
+target/release/ferrite template new Empty --loader fabric --description "Just a start"
+target/release/ferrite template show "Fabric performance"
+target/release/ferrite template add "Fabric performance" sodium lithium
+target/release/ferrite template add "Fabric performance" --kind resource-pack faithful-32x --on
+target/release/ferrite template remove "Fabric performance" lithium
+target/release/ferrite template edit "Fabric performance" --memory 6144 --sandbox filesystem
+target/release/ferrite profile create "Old world" 1.20.1 --template "Fabric performance" --dry-run
+target/release/ferrite profile create "Old world" 1.20.1 --template "Fabric performance"
+target/release/ferrite template list                   # --json for scripts
+target/release/ferrite template delete "Fabric performance"
+```
+
+A template holds a mod loader (Fabric, NeoForge or none), mods, resource
+packs and shader packs, and the settings a new profile gets (memory, JVM
+and game arguments, sandbox level, mods check). It holds no Minecraft
+version and no files: each mod and pack is named by its project on
+Modrinth or CurseForge. `--from` takes them from a profile: its loader,
+the mods added on purpose (a mod only installed because another needs it
+is left out and named), the recorded resource and shader packs with
+which of them are on, and its settings. Jars and packs added by hand
+cannot be named by a project and are left out with a note.
+
+`profile create --template` picks, for the Minecraft version given, the
+newest version of each mod and pack that fits (in the channel the
+template allows) and plans the mods together with the mods they require,
+as `mod add` does. A mod or pack without a fitting version, or one whose
+author only allows downloads on CurseForge's site, is left out and
+named, so the profile can still be made; `--dry-run` shows the list
+first. The loader is the newest stable one for that version, and the
+versions are checked before anything is saved (`--force` makes the
+profile anyway). The packs the template has on are switched on in the new
+profile. Templates live in `<root>/templates/<id>.json`; deleting one
+leaves the profiles made from it as they are.
+
+A profile's server (a dedicated server with the profile's Minecraft
+version, loader and mods):
+
+```sh
+target/release/ferrite server create --profile "Modded 1.21" --memory 4096
+target/release/ferrite server eula --profile "Modded 1.21"           # where to read the Minecraft EULA
+target/release/ferrite server eula --profile "Modded 1.21" --agree   # only if you agree to it
+target/release/ferrite server start --profile "Modded 1.21"          # console in the terminal; type `stop`
+target/release/ferrite server start --profile "Modded 1.21" --dry-run  # install, copy mods, print the command
+target/release/ferrite server show --profile "Modded 1.21"
+target/release/ferrite server set --profile "Modded 1.21" --port 25570 --motd "Our world" --max-players 8
+target/release/ferrite server mod list --profile "Modded 1.21"       # --json for scripts
+target/release/ferrite server mod leave-out --profile "Modded 1.21" "Mod Menu"
+target/release/ferrite server mod share --profile "Modded 1.21" zoomify    # also a client-only mod
+target/release/ferrite server mod add --profile "Modded 1.21" ledger      # for the server alone
+target/release/ferrite server mod remove --profile "Modded 1.21" ledger
+target/release/ferrite server delete --profile "Modded 1.21" --delete-world
+target/release/ferrite server git enable "Modded 1.21" --push --remote git@github.com:me/modded-server.git
+target/release/ferrite server git status "Modded 1.21"
+target/release/ferrite server git run --profile "Modded 1.21" -- log --oneline
+```
+
+A server runs in `<root>/servers/<profile id>`, apart from the profile's
+game directory, with the profile's Minecraft version and loader:
+Mojang's server jar for vanilla; Fabric's server libraries (into the
+launcher's libraries folder) and Mojang's server jar, started through
+Fabric's `KnotServer`; or the NeoForge installer run with
+`--installServer`, started from the argument file it writes. The install
+happens at the first start, and again when the profile's version or
+loader changed. The world, `server.properties`, `eula.txt` and the mods
+stay across installs. Java and memory are the server's own settings.
+
+The server only starts once you agree to the Minecraft EULA
+(<https://aka.ms/MinecraftEULA>). Ferrite never agrees for you: `server
+eula --agree` (or the button in the desktop app) records your agreement
+in the server's `eula.txt`; until then `server start` stops before
+downloading anything.
+
+The server's mods are the profile's mods that work on a server, plus
+mods it has alone. Whether a mod works on a server is what Modrinth says
+(`server_side`, kept in the profile's mods record, and asked for mods
+recorded before it was kept), else what a Fabric jar says
+(`environment`); NeoForge jars and CurseForge do not say, and such mods
+are shared. Client-only mods (Sodium, Mod Menu, ...) are left out. `mod
+leave-out` drops a shared mod from the server, `mod share` puts one back,
+or puts a client-only mod on the server anyway; both are kept in the
+profile (`server.left_out`, `server.kept`). The list names shared mods
+whose requirements only a left-out mod provides. Before each start the
+shared jars are copied into the server's `mods` folder and the ones no
+longer shared are taken out; files the server has of its own (mods added
+with `server mod add`, recorded in the server folder's
+`ferrite-mods.json`, and jars put there by hand) are never touched. The
+mods check runs on the server's folder as the server loads mods
+(relations declared for the client only are skipped), with the profile's
+mods check setting; `--force` starts anyway. Typed lines go to the
+server's console; stopping sends `stop` and ends the server if it has
+not exited a minute later. Deleting a profile with its files deletes its
+server too.
+
+The server has a git history of its own, apart from the profile's (see
+Git history below): `ferrite server git` takes the same commands as
+`ferrite profile git` (`enable`, `disable`, `status`, `commit`, `push`,
+`run`), with its own remote and push setting (`server.git` in the
+profile). Its repository is `repos/servers/<id>.git`, outside the server
+folder, and it keeps the server folder: the world, `server.properties`,
+`eula.txt`, the player lists, the mods, `ferrite-server.json` (what was
+installed) and a copy of the server's settings
+(`ferrite-server-setting.json`). The `.gitignore` written when it is
+turned on leaves out logs, crash reports and caches, and the server jar
+and libraries, which the install downloads again. `server start` commits
+right before the server starts (`Before starting the server of <name>
+(<version>, <loader>)`) and after it stops (`After the server of <name>
+stopped (exit code 0)`), each time only when something changed, and
+pushes as the game's history does. Launching the game never touches the
+server's history, nor starting the server the game's. `server delete`
+keeps the server's history (turning the server on again and committing
+records the deletion, and the world can be brought back from an earlier
+commit); deleting the profile with its files deletes it.
+
+Git history (keeps a profile's whole game directory in git):
+
+```sh
+target/release/ferrite profile git enable "Modded 1.21"                  # commit before each launch and after exit
+target/release/ferrite profile git enable "Modded 1.21" --push --remote git@github.com:me/modded.git
+target/release/ferrite profile git status "Modded 1.21"
+target/release/ferrite profile git commit "Modded 1.21" -m "Before trying Iris"
+target/release/ferrite profile git push "Modded 1.21"
+target/release/ferrite profile git run --profile "Modded 1.21" -- log --oneline
+target/release/ferrite profile git disable "Modded 1.21"                 # history is kept
+```
+
+With git history on, `ferrite profile launch` commits the profile's game
+directory right before the game starts and again after it exits, each
+time only when something changed (`History: committed ...` or `History:
+nothing changed`). The first commit gives the changes made between two
+sessions (a mod added, an option edited by hand), the second what the
+game itself changed (saves, options, configs that mods wrote). Commit
+messages say which it is: `Before launching <name> (<version>, <loader>)`
+and `After <name> exited (exit code 0)`. `enable` makes the first commit
+right away; `commit` makes one by hand.
+
+What is kept is the whole game directory (`mods`, `config`, `saves`,
+`options.txt`, `resourcepacks`, `shaderpacks`, `screenshots`, ...) plus a
+copy of the profile's settings, written as `ferrite-profile.json` into the
+game directory before each commit (without the last-played time, which
+changes on every launch). `enable` writes a `.gitignore` when the
+directory has none, leaving out what changes on every start or what the
+game rebuilds: `logs/`, `crash-reports/`, `debug/`, Fabric's `.fabric/`
+cache, `.mixin.out/`, `.cache/`, `usercache.json`,
+`usernamecache.json`, worlds' `session.lock`, the sandbox's
+`.ferrite-sandbox/` and unfinished downloads. Edit that file to keep more
+or less (for example add `saves/` to keep worlds out of the history).
+
+The git directory is `repos/<id>.git` under the data directory, not
+`.git` in the game directory. The game may write to its game directory
+(and does inside the sandbox), while git runs hooks and reads settings
+from its git directory outside any sandbox; keeping it out of reach means
+a mod cannot plant a hook or setting that runs when the launcher commits.
+Use `ferrite profile git run -- <git arguments>` to run any git command on
+the history (`log`, `diff`, `restore`, `checkout`, ...).
+
+With `--push`, the launcher pushes the current branch (`main`) to the
+remote after each commit: the push after the commit before the launch
+runs in the background while the game plays, and the one after the exit
+waits until it is done. `--remote <url>` sets the remote's URL (in the
+repository's own settings, so a token in it never gets into a commit or
+the profile file, and `status` shows it as `***`); `--remote-name` picks
+another remote than `origin`; `--no-push` turns pushing off again. Pushes
+use your own git setup (SSH keys, credential helper). Git is told not to
+ask for a password on the terminal, so a remote that needs one fails
+instead of waiting.
+
+Git problems never stop a launch: when git is not installed, a commit
+fails or a push is refused, the launch prints `warning: git history: ...`
+and the game starts (or the launcher finishes) as usual. History needs a
+game directory of the profile's own or a custom one; the shared `game`
+directory holds other profiles' files and is refused. Copying a profile
+does not copy its history setting. `profile delete --delete-game-dir`
+deletes the history together with a profile's own game directory; without
+it, both are kept.
+
+Front ends use `Launcher::enable_history`, `commit_history`,
+`push_history` and `profile_repo`; `Launcher::launch` makes the commit
+before the launch and `Launcher::after_exit` the one after it. The `_of`
+versions (`enable_history_of`, ...) take a `HistoryKind`, `Game` or
+`Server`; `Launcher::server_history_before_start` and
+`server_history_after_exit` commit around a server's run
+(`ferrite_app::flows::server::run` calls them).
