@@ -1,4 +1,4 @@
-//! The Advanced tab: the tab the profile opens on, sandbox level (with what this computer enforces),
+//! The Advanced tab: the tab the profile opens on, the log on play, sandbox level (with what this computer enforces),
 //! mods check, game folder, JVM and game arguments, and library changes.
 
 use std::path::PathBuf;
@@ -17,6 +17,7 @@ use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::notification::Notification;
 use gpui_component::select::{Select, SelectEvent, SelectState};
+use gpui_component::switch::Switch;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IndexPath, Selectable as _, Sizable as _, StyledExt as _,
     WindowExt as _, h_flex, v_flex,
@@ -49,6 +50,7 @@ pub struct AdvancedTab {
     id: String,
     open_tab: Option<ProfileTab>,
     open_tab_select: Entity<SelectState<Vec<SharedString>>>,
+    log_on_play: bool,
     sandbox: SandboxLevel,
     support: SandboxSupport,
     mod_check: ModCheck,
@@ -125,6 +127,7 @@ impl AdvancedTab {
             id: profile.id.clone(),
             open_tab: profile.open_tab,
             open_tab_select,
+            log_on_play: profile.log_on_play,
             sandbox: profile.sandbox,
             support: sandbox_support(profile.sandbox),
             mod_check: profile.mod_check,
@@ -153,6 +156,9 @@ impl AdvancedTab {
         let mut edit = ProfileEdit::default();
         if self.open_tab != p.open_tab {
             edit.open_tab = Some(self.open_tab);
+        }
+        if self.log_on_play != p.log_on_play {
+            edit.log_on_play = Some(self.log_on_play);
         }
         if self.sandbox != p.sandbox {
             edit.sandbox = Some(self.sandbox);
@@ -378,6 +384,20 @@ impl AdvancedTab {
                     .child(Select::new(&self.open_tab_select).small()),
             ))
             .child(label_row("", help(s::OPENS_ON_HELP, cx)))
+            .child(label_row(
+                s::ON_PLAY,
+                Switch::new("log-on-play")
+                    .small()
+                    .checked(self.log_on_play)
+                    .label(s::LOG_ON_PLAY)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.log_on_play = *on;
+                        cx.notify();
+                    })),
+            ))
+            .when(!self.log_on_play, |d| {
+                d.child(label_row("", help(s::LOG_ON_PLAY_OFF_HELP, cx)))
+            })
             .child(label_row(
                 s::SANDBOX,
                 ButtonGroup::new("sandbox-level")

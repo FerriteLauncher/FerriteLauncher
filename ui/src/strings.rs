@@ -778,6 +778,11 @@ pub fn mismatched_file(path: &str, found: &str) -> String {
 pub const OPENS_ON: &str = "Opens on";
 pub const OPENS_ON_LAST: &str = "The tab I left";
 pub const OPENS_ON_HELP: &str = "The tab shown each time you open this profile.";
+pub const ON_PLAY: &str = "On play";
+pub const LOG_ON_PLAY: &str = "Go to the Play tab, where the game's log is";
+pub const LOG_ON_PLAY_OFF_HELP: &str =
+    "The page stays on its tab when the game starts. If that fails, a notification says why.";
+pub const SHOW_PLAY_TAB: &str = "Show";
 pub const SANDBOX: &str = "Sandbox";
 pub const SANDBOX_HELP: &str = "Limits what the game and its mods can reach on this computer.";
 pub const SANDBOX_OFF: &str = "Off";

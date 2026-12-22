@@ -6,14 +6,16 @@ use ferrite_launcher::{ModCheck, PackKind, Profile, ProfileTab, Severity};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
-    Styled as _, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
-    uniform_list,
+    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
+    px, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::notification::Notification;
 use gpui_component::progress::Progress;
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit_assets::IconName;
 
@@ -26,7 +28,7 @@ use super::play::{report_lines, start_install, start_play, stop_or_cancel};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
 use super::server_tab::ServerTab;
-use super::shell::profile_subtitle;
+use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
 use super::worlds_tab::{OpenWorld, WorldsTab};
 use crate::models::jobs::{Destination, Job, JobKind, JobState};
@@ -59,6 +61,10 @@ fn tab_on_open(chosen: Option<ProfileTab>, left: ProfileTab, playing: bool) -> P
     }
 }
 
+/// Marks the notification of a profile's failed launch, so that the next
+/// launch takes it away.
+struct UnseenFailure;
+
 pub struct ProfileView {
     id: String,
     tab: ProfileTab,
@@ -74,6 +80,9 @@ pub struct ProfileView {
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output.
     console_len: usize,
+    /// Watches a launch that did not go to the Play tab, to tell when it
+    /// failed.
+    unseen_launch: Option<Subscription>,
 }
 
 impl ProfileView {
@@ -97,6 +106,7 @@ impl ProfileView {
             server: None,
             console: UniformListScrollHandle::new(),
             console_len: 0,
+            unseen_launch: None,
         }
     }
 
@@ -176,15 +186,65 @@ impl ProfileView {
             .cloned()
     }
 
-    /// Start the game and go straight to `destination`. It is playing, so
-    /// the Play tab shows, as after the Play button.
-    fn play_into(&mut self, destination: Destination, cx: &mut Context<Self>) {
+    /// Start the game, and go straight to `destination` in it if there is
+    /// one. The Play tab with the log shows, unless the profile says to
+    /// stay on the tab.
+    fn play(
+        &mut self,
+        destination: Option<Destination>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(p) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
             return;
         };
-        self.tab = ProfileTab::Play;
         self.console_len = 0;
-        start_play(&p, None, Some(destination), cx);
+        self.unseen_launch = None;
+        window.remove_notification1::<UnseenFailure>(SharedString::from(self.id.clone()), cx);
+        let job = start_play(&p, None, destination, cx);
+        if p.log_on_play {
+            self.tab = ProfileTab::Play;
+        } else {
+            self.unseen_launch = Some(cx.observe_in(&job, window, Self::tell_failure));
+        }
+        cx.notify();
+    }
+
+    /// When a launch from another tab has failed, say why: only the Play
+    /// tab shows it otherwise.
+    fn tell_failure(&mut self, job: Entity<Job>, window: &mut Window, cx: &mut Context<Self>) {
+        let job = job.read(cx);
+        if job.is_running() {
+            return;
+        }
+        self.unseen_launch = None;
+        let JobState::Failed(problem) = &job.state else {
+            return;
+        };
+        if self.tab == ProfileTab::Play {
+            return;
+        }
+        let (view, id) = (cx.weak_entity(), self.id.clone());
+        let note = Notification::error(problem.full_text())
+            .title(job.title.clone())
+            .id1::<UnseenFailure>(SharedString::from(id.clone()))
+            .action(move |_, _, cx| {
+                let (view, id) = (view.clone(), id.clone());
+                Button::new("show-play-tab")
+                    .small()
+                    .outline()
+                    .label(s::SHOW_PLAY_TAB)
+                    .on_click(cx.listener(move |note, _, window, cx| {
+                        AppState::navigate(Route::Profile(id.clone()), cx);
+                        view.update(cx, |v, cx| {
+                            v.tab = ProfileTab::Play;
+                            cx.notify();
+                        })
+                        .ok();
+                        note.dismiss(window, cx);
+                    }))
+            });
+        window.push_notification(note, cx);
     }
 
     fn render_header(
@@ -211,20 +271,13 @@ impl ProfileView {
                     .label(if game { s::STOP } else { s::CANCEL })
                     .on_click(cx.listener(move |_, _, _, cx| stop_or_cancel(&job, cx)))
             }
-            None => {
-                let p = profile.clone();
-                Button::new("play")
-                    .primary()
-                    .large()
-                    .min_w(px(132.))
-                    .icon(Icon::new(IconName::Play))
-                    .label(s::PLAY)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = ProfileTab::Play;
-                        this.console_len = 0;
-                        start_play(&p, None, None, cx);
-                    }))
-            }
+            None => Button::new("play")
+                .primary()
+                .large()
+                .min_w(px(132.))
+                .icon(Icon::new(IconName::Play))
+                .label(s::PLAY)
+                .on_click(cx.listener(|this, _, window, cx| this.play(None, window, cx))),
         };
         let p = profile.clone();
         h_flex()
@@ -605,8 +658,8 @@ impl Render for ProfileView {
                     .worlds
                     .get_or_insert_with(|| {
                         let tab = cx.new(|cx| WorldsTab::new(&profile, cx));
-                        cx.subscribe(&tab, |this: &mut Self, _, OpenWorld(world), cx| {
-                            this.play_into(Destination::World(world.clone()), cx);
+                        cx.subscribe_in(&tab, window, |this, _, OpenWorld(world), window, cx| {
+                            this.play(Some(Destination::World(world.clone())), window, cx);
                         })
                         .detach();
                         tab
@@ -624,8 +677,8 @@ impl Render for ProfileView {
                     .multiplayer
                     .get_or_insert_with(|| {
                         let tab = cx.new(|cx| MultiplayerTab::new(&profile, cx));
-                        cx.subscribe(&tab, |this: &mut Self, _, Join(server), cx| {
-                            this.play_into(Destination::Server(server.clone()), cx);
+                        cx.subscribe_in(&tab, window, |this, _, Join(server), window, cx| {
+                            this.play(Some(Destination::Server(server.clone())), window, cx);
                         })
                         .detach();
                         tab
