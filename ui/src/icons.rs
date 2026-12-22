@@ -122,6 +122,20 @@ fn from_file(file: &Path, cache_dir: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(cached))
 }
 
+/// The cached picture made from `bytes`, a picture that came with
+/// something already read (a server's in the game's server list). `None`
+/// when it cannot be decoded.
+pub fn from_bytes(bytes: &[u8], cache_dir: &Path) -> Option<PathBuf> {
+    let cached = cache_dir.join(format!("b-{:016x}.png", fnv1a(bytes)));
+    if !cached.is_file()
+        && let Err(e) = shrink(bytes).and_then(|p| save(&p, &cached))
+    {
+        log(&format!("server icon: {e}"));
+        return None;
+    }
+    Some(cached)
+}
+
 /// Decode a picture and fit it into an [`ICON_PIXELS`] square, centred
 /// on transparency. Small pixel-art icons are enlarged by whole steps
 /// without smoothing, so they stay crisp; larger ones are scaled down.
@@ -237,6 +251,17 @@ mod tests {
         assert_eq!(tiny.get_pixel(0, 0)[3], 255, "16 px fills 64 px");
 
         assert!(shrink(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn keeps_a_picture_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("icons");
+        let first = from_bytes(&png(64, 64), &cache).unwrap();
+        assert_eq!(image::open(&first).unwrap().dimensions(), (64, 64));
+        assert_eq!(from_bytes(&png(64, 64), &cache), Some(first.clone()));
+        assert_ne!(from_bytes(&png(32, 32), &cache), Some(first));
+        assert_eq!(from_bytes(b"\x89PNG\r\n\x1a\nbroken", &cache), None);
     }
 
     #[test]

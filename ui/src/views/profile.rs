@@ -20,6 +20,7 @@ use gpui_kit_assets::IconName;
 use super::advanced_tab::AdvancedTab;
 use super::history_tab::HistoryTab;
 use super::mods_tab::ModsTab;
+use super::multiplayer_tab::{Join, MultiplayerTab};
 use super::packs_tab::PacksTab;
 use super::play::{report_lines, start_install, start_play, stop_or_cancel};
 use super::problem::problem_panel;
@@ -37,6 +38,7 @@ pub enum ProfileTab {
     Mods,
     ResourcePacks,
     Shaders,
+    Multiplayer,
     Versions,
     Advanced,
     History,
@@ -44,11 +46,12 @@ pub enum ProfileTab {
 }
 
 impl ProfileTab {
-    pub const ALL: [ProfileTab; 8] = [
+    pub const ALL: [ProfileTab; 9] = [
         ProfileTab::Play,
         ProfileTab::Mods,
         ProfileTab::ResourcePacks,
         ProfileTab::Shaders,
+        ProfileTab::Multiplayer,
         ProfileTab::Versions,
         ProfileTab::Advanced,
         ProfileTab::History,
@@ -61,6 +64,7 @@ impl ProfileTab {
             ProfileTab::Mods => s::TAB_MODS,
             ProfileTab::ResourcePacks => s::TAB_RESOURCE_PACKS,
             ProfileTab::Shaders => s::TAB_SHADERS,
+            ProfileTab::Multiplayer => s::TAB_MULTIPLAYER,
             ProfileTab::Versions => s::TAB_VERSIONS,
             ProfileTab::Advanced => s::TAB_ADVANCED,
             ProfileTab::History => s::TAB_HISTORY,
@@ -76,6 +80,7 @@ pub struct ProfileView {
     mods: Option<Entity<ModsTab>>,
     resource_packs: Option<Entity<PacksTab>>,
     shaders: Option<Entity<PacksTab>>,
+    multiplayer: Option<Entity<MultiplayerTab>>,
     advanced: Option<Entity<AdvancedTab>>,
     history: Option<Entity<HistoryTab>>,
     server: Option<Entity<ServerTab>>,
@@ -97,6 +102,7 @@ impl ProfileView {
             mods: None,
             resource_packs: None,
             shaders: None,
+            multiplayer: None,
             advanced: None,
             history: None,
             server: None,
@@ -154,7 +160,7 @@ impl ProfileView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = ProfileTab::Play;
                         this.console_len = 0;
-                        start_play(&p, None, cx);
+                        start_play(&p, None, None, cx);
                     }))
             }
         };
@@ -275,17 +281,19 @@ impl ProfileView {
                 cx,
             ));
             if let Some(report) = &job.mod_check {
-                let p = profile.clone();
-                body =
-                    body.child(
-                        v_flex()
-                            .gap_1()
-                            .p_3()
-                            .rounded(theme.radius)
-                            .border_1()
-                            .border_color(theme.border)
-                            .children(report_lines(report).into_iter().take(30).map(
-                                |(sev, line)| {
+                let (p, join) = (profile.clone(), job.join.clone());
+                body = body.child(
+                    v_flex()
+                        .gap_1()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .children(
+                            report_lines(report)
+                                .into_iter()
+                                .take(30)
+                                .map(|(sev, line)| {
                                     div()
                                         .text_xs()
                                         .text_color(if sev == Severity::Error {
@@ -294,34 +302,34 @@ impl ProfileView {
                                             theme.warning
                                         })
                                         .child(line)
-                                },
-                            ))
-                            .child(
-                                h_flex()
-                                    .pt_1()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("open-mods")
-                                            .small()
-                                            .primary()
-                                            .label(s::OPEN_MODS)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.tab = ProfileTab::Mods;
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("start-anyway")
-                                            .small()
-                                            .outline()
-                                            .label(s::START_ANYWAY)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.console_len = 0;
-                                                start_play(&p, Some(ModCheck::Off), cx);
-                                            })),
-                                    ),
-                            ),
-                    );
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .pt_1()
+                                .gap_2()
+                                .child(
+                                    Button::new("open-mods")
+                                        .small()
+                                        .primary()
+                                        .label(s::OPEN_MODS)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.tab = ProfileTab::Mods;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("start-anyway")
+                                        .small()
+                                        .outline()
+                                        .label(s::START_ANYWAY)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.console_len = 0;
+                                            start_play(&p, Some(ModCheck::Off), join.clone(), cx);
+                                        })),
+                                ),
+                        ),
+                );
             }
         }
         if !job.warnings.is_empty() {
@@ -527,6 +535,34 @@ impl Render for ProfileView {
                     .child(tab)
                     .into_any_element()
             }
+            ProfileTab::Multiplayer => {
+                let tab = self
+                    .multiplayer
+                    .get_or_insert_with(|| {
+                        let tab = cx.new(|cx| MultiplayerTab::new(&profile, cx));
+                        // Joining is playing: show the Play tab, like the
+                        // Play button.
+                        cx.subscribe(&tab, |this: &mut Self, _, Join(server), cx| {
+                            let Some(p) =
+                                AppState::get(cx).profiles.read(cx).get(&this.id).cloned()
+                            else {
+                                return;
+                            };
+                            this.tab = ProfileTab::Play;
+                            this.console_len = 0;
+                            start_play(&p, None, Some(server.clone()), cx);
+                        })
+                        .detach();
+                        tab
+                    })
+                    .clone();
+                div()
+                    .id("multiplayer-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
             ProfileTab::Advanced => {
                 let tab = self
                     .advanced
@@ -590,6 +626,11 @@ impl Render for ProfileView {
                         };
                         if let Some(t) = tab {
                             t.update(cx, |t, cx| t.reload(cx));
+                        }
+                    }
+                    ProfileTab::Multiplayer => {
+                        if let Some(t) = &this.multiplayer {
+                            t.update(cx, |t, cx| t.refresh(cx));
                         }
                     }
                     ProfileTab::History => {

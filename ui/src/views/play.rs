@@ -8,9 +8,10 @@ use ferrite_app::flows::session::{self, SessionError};
 use ferrite_app::jobs::CancelToken;
 use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
-use ferrite_launcher::{LauncherError, ModCheck, ModCheckReport, Profile, Severity};
+use ferrite_launcher::{LauncherError, ListedServer, ModCheck, ModCheckReport, Profile, Severity};
 use gpui::{App, Entity};
 
+use super::multiplayer_tab::shown_name;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -26,24 +27,37 @@ enum PlayFailure {
     Play(PlayError),
 }
 
-/// Install (if needed) and start `profile`, as a job. `mod_check`
-/// replaces the profile's mode for this launch (`Off` starts anyway).
-pub fn start_play(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App) -> Entity<Job> {
+/// Install (if needed) and start `profile`, as a job, and with `join` go
+/// straight to that server. `mod_check` replaces the profile's mode for
+/// this launch (`Off` starts anyway).
+pub fn start_play(
+    profile: &Profile,
+    mod_check: Option<ModCheck>,
+    join: Option<ListedServer>,
+    cx: &mut App,
+) -> Entity<Job> {
     let services = AppState::services(cx);
     let profile = profile.clone();
     let stop = CancelToken::new();
     let spec = JobSpec {
         kind: JobKind::Play,
-        title: s::job_play(&profile.name),
+        title: match &join {
+            Some(server) => s::job_join(&profile.name, &shown_name(server)),
+            None => s::job_play(&profile.name),
+        },
         profile: Some(profile.id.clone()),
         stop: Some(stop.clone()),
     };
+    let for_job = join.clone();
     let jobs = AppState::jobs(cx);
-    jobs.update(cx, |jobs: &mut JobsModel, cx| {
+    let job = jobs.update(cx, |jobs: &mut JobsModel, cx| {
         jobs.start(
             spec,
             move |r: &Reporter<PlayMsg>| -> Result<play::Exit, PlayFailure> {
-                let launcher = services.launcher_for(&profile);
+                let launcher = match &join {
+                    Some(server) => services.launcher_to_join(&profile, &server.address),
+                    None => services.launcher_for(&profile),
+                };
                 // The account first, so a bad one fails before downloads.
                 let session = session::resolve(&launcher, None, profile.account.as_deref())
                     .map_err(PlayFailure::Session)?;
@@ -97,7 +111,17 @@ pub fn start_play(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App) 
             },
             cx,
         )
-    })
+    });
+    job.update(cx, |job, _| {
+        if let Some(server) = &for_job {
+            job.log.push(
+                LogStream::Launcher,
+                s::joining(&shown_name(server), &server.address),
+            );
+        }
+        job.join = for_job;
+    });
+    job
 }
 
 /// Download and install what `profile` needs, as a job.

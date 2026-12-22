@@ -62,6 +62,8 @@ pub struct Job {
     pub detail: Option<String>,
     /// Play jobs: the game process is running.
     pub game_running: bool,
+    /// Play jobs: the server the game joins when it starts.
+    pub join: Option<ferrite_launcher::ListedServer>,
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
@@ -165,6 +167,7 @@ impl JobsModel {
                     stop: spec.stop,
                     detail: None,
                     game_running: false,
+                    join: None,
                     mod_check: None,
                     server: None,
                     _drain: None,
@@ -188,6 +191,7 @@ impl JobsModel {
             stop: spec.stop,
             detail: None,
             game_running: false,
+            join: None,
             mod_check: None,
             server: None,
             _drain: None,

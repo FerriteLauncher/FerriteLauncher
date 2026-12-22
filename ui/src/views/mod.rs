@@ -9,6 +9,7 @@ pub mod import_modpack;
 pub mod jobs;
 pub mod mod_list;
 pub mod mods_tab;
+pub mod multiplayer_tab;
 pub mod new_profile;
 pub mod packs_tab;
 pub mod play;

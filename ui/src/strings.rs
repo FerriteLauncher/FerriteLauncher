@@ -30,6 +30,7 @@ pub const TAB_PLAY: &str = "Play";
 pub const TAB_MODS: &str = "Mods";
 pub const TAB_RESOURCE_PACKS: &str = "Resource packs";
 pub const TAB_SHADERS: &str = "Shaders";
+pub const TAB_MULTIPLAYER: &str = "Multiplayer";
 pub const TAB_VERSIONS: &str = "Versions & Java";
 pub const TAB_ADVANCED: &str = "Advanced";
 pub const TAB_HISTORY: &str = "History";
@@ -123,6 +124,18 @@ pub const CLOSE_ANYWAY: &str = "Close anyway";
 
 pub fn job_play(profile: &str) -> String {
     format!("Play {profile}")
+}
+
+pub fn job_join(profile: &str, server: &str) -> String {
+    format!("Play {profile} on {server}")
+}
+
+pub fn joining(server: &str, address: &str) -> String {
+    if server == address {
+        format!("The game joins {address} when it starts")
+    } else {
+        format!("The game joins {server} ({address}) when it starts")
+    }
 }
 
 pub fn job_install(profile: &str) -> String {
@@ -606,6 +619,33 @@ pub fn pack_removed(title: &str) -> String {
 
 pub fn pack_copied(name: &str) -> String {
     format!("Added {name}.")
+}
+
+// Multiplayer tab
+pub const MULTIPLAYER_HELP: &str =
+    "The servers of the game's Multiplayer screen. Changes made in the game show up here too.";
+pub const JOIN: &str = "Join";
+pub const JOIN_TOOLTIP: &str = "Start the game and go straight to this server";
+pub const ADD_LISTED_SERVER: &str = "Add server";
+pub const EDIT_LISTED_SERVER: &str = "Edit name or address";
+pub const REMOVE_LISTED_SERVER: &str = "Remove from the list";
+pub const NO_LISTED_SERVERS: &str = "No servers yet. Add one to join it from here.";
+pub const LISTED_SERVERS_LOCKED: &str =
+    "The list can be changed once the game and the profile's other jobs have finished.";
+pub const STRICT_SANDBOX_NO_SERVER: &str = "This profile's strict sandbox blocks the network, so the game cannot join servers. The filesystem level (Advanced) allows it.";
+pub const LISTED_SERVER_NAME: &str = "Name";
+pub const LISTED_SERVER_NAME_PLACEHOLDER: &str = "The address, if left empty";
+pub const LISTED_SERVER_ADDRESS: &str = "Address";
+pub const LISTED_SERVER_ADDRESS_PLACEHOLDER: &str = "play.example.org";
+pub const LISTED_SERVER_ADDRESS_HELP: &str =
+    "A host name or IP address, with :port at the end when it is not 25565.";
+
+pub fn remove_listed_server_question(name: &str) -> String {
+    format!("Take {name} out of the game's server list?")
+}
+
+pub fn listed_server_removed(name: &str) -> String {
+    format!("{name} is no longer in the list.")
 }
 
 // Import modpack

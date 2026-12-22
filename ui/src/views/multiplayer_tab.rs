@@ -1,0 +1,591 @@
+//! The Multiplayer tab: the servers of the game's Multiplayer screen
+//! (`servers.dat`), changed here or in the game, each with a button that
+//! starts the game and joins it. The server that Ferrite runs itself is
+//! the Server tab's.
+
+use std::path::PathBuf;
+
+use ferrite_app::Problem;
+use ferrite_launcher::{LauncherError, ListedServer, Profile, ServerList};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputState};
+use gpui_component::notification::Notification;
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
+    v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use super::problem::problem_panel;
+use crate::models::jobs::JobKind;
+use crate::state::AppState;
+use crate::strings as s;
+use crate::widgets::{help, picture_tile};
+use crate::{background, icons};
+
+/// The player asked to start the game and join this server.
+pub struct Join(pub ListedServer);
+
+/// A server with its picture on disk, ready to draw.
+struct Row {
+    server: ListedServer,
+    picture: Option<PathBuf>,
+}
+
+pub struct MultiplayerTab {
+    id: String,
+    /// `None` until the list was read, and when it cannot be read.
+    rows: Option<Vec<Row>>,
+    loading: bool,
+    problem: Option<Problem>,
+    /// A change is being written.
+    changing: bool,
+    /// The game of this profile ran at the last look.
+    playing: bool,
+}
+
+impl EventEmitter<Join> for MultiplayerTab {}
+
+impl MultiplayerTab {
+    pub fn new(profile: &Profile, cx: &mut Context<Self>) -> Self {
+        let state = AppState::get(cx);
+        let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
+        cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
+        cx.observe(&jobs, |this, jobs, cx| {
+            let playing = jobs.read(cx).running(cx).any(|j| {
+                let j = j.read(cx);
+                j.kind == JobKind::Play && j.profile.as_deref() == Some(this.id.as_str())
+            });
+            // The game may have changed the list.
+            if this.playing && !playing {
+                this.reload(cx);
+            }
+            this.playing = playing;
+            cx.notify();
+        })
+        .detach();
+        let mut this = Self {
+            id: profile.id.clone(),
+            rows: None,
+            loading: false,
+            problem: None,
+            changing: false,
+            playing: false,
+        };
+        this.reload(cx);
+        this
+    }
+
+    fn profile(&self, cx: &App) -> Option<Profile> {
+        AppState::get(cx).profiles.read(cx).get(&self.id).cloned()
+    }
+
+    fn busy(&self, cx: &App) -> bool {
+        self.changing || AppState::get(cx).jobs.read(cx).profile_busy(&self.id, cx)
+    }
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(profile) = self.profile(cx) else {
+            return;
+        };
+        let services = AppState::services(cx);
+        let work = background::run(move || -> Result<Vec<Row>, LauncherError> {
+            let launcher = services.launcher();
+            let cache = launcher.layout().icon_cache_dir();
+            let servers = launcher.server_list(&profile)?.servers();
+            Ok(servers
+                .into_iter()
+                .map(|server| Row {
+                    picture: server
+                        .icon
+                        .as_deref()
+                        .and_then(|bytes| icons::from_bytes(bytes, &cache)),
+                    server,
+                })
+                .collect())
+        });
+        self.loading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.loading = false;
+                match result {
+                    Ok(Ok(rows)) => this.rows = Some(rows),
+                    Ok(Err(e)) => {
+                        this.rows = None;
+                        this.problem = Some(Problem::from_error(&e));
+                    }
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Look at the list again because the tab was opened: an old problem
+    /// may be gone.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.reload(cx);
+    }
+
+    /// Move the server at `from` one place up (`-1`) or down (`1`).
+    fn shift(&mut self, from: usize, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(to) = from.checked_add_signed(by) else {
+            return;
+        };
+        self.change(from, move |list, at| list.move_to(at, to), None, window, cx);
+    }
+
+    /// Change the list off the UI thread, then read it again. `work` gets
+    /// the place of the server shown at `index`, unless something else
+    /// changed the list meanwhile.
+    fn change(
+        &mut self,
+        index: usize,
+        work: impl FnOnce(&mut ServerList, usize) -> Result<(), ferrite_launcher::ServerListError>
+        + Send
+        + 'static,
+        done: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(profile), Some(row)) = (
+            self.profile(cx),
+            self.rows.as_ref().and_then(|r| r.get(index)),
+        ) else {
+            return;
+        };
+        let (services, shown) = (AppState::services(cx), row.server.clone());
+        let task = background::run(move || -> Result<(), LauncherError> {
+            let mut list = services.launcher().server_list(&profile)?;
+            let at = list.still_at(index, &shown)?;
+            work(&mut list, at)?;
+            Ok(list.save()?)
+        });
+        self.changing = true;
+        self.problem = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                this.changing = false;
+                match result {
+                    Ok(Ok(())) => {
+                        if let Some(text) = done {
+                            window.push_notification(Notification::success(text), cx);
+                        }
+                    }
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn render_row(
+        &self,
+        index: usize,
+        count: usize,
+        row: &Row,
+        can_join: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.theme().clone();
+        let busy = self.busy(cx);
+        let name = shown_name(&row.server);
+        let id = |what: &str| SharedString::from(format!("{what}-{index}"));
+        let tab = cx.entity().downgrade();
+        let (to_edit, to_remove, to_join) =
+            (row.server.clone(), row.server.clone(), row.server.clone());
+        let (edit_tab, remove_tab) = (tab.clone(), tab);
+        h_flex()
+            .gap_3()
+            .py_2()
+            .px_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(picture_tile(row.picture.clone(), &name, px(36.), cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().font_medium().truncate().child(name.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .truncate()
+                            .child(row.server.address.clone()),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_0p5()
+                    .child(
+                        Button::new(id("server-up"))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::ChevronUp))
+                            .tooltip(s::MOVE_UP)
+                            .disabled(busy || index == 0)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.shift(index, -1, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(id("server-down"))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::ChevronDown))
+                            .tooltip(s::MOVE_DOWN)
+                            .disabled(busy || index + 1 == count)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.shift(index, 1, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(id("server-edit"))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::Pencil))
+                            .tooltip(s::EDIT_LISTED_SERVER)
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                open_entry(
+                                    edit_tab.clone(),
+                                    Some((index, to_edit.clone())),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new(id("server-remove"))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(IconName::Trash))
+                            .tooltip(s::REMOVE_LISTED_SERVER)
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                open_remove(remove_tab.clone(), index, &to_remove, window, cx)
+                            }),
+                    ),
+            )
+            .child(
+                Button::new(id("server-join"))
+                    .small()
+                    .outline()
+                    .icon(Icon::new(IconName::Play))
+                    .label(s::JOIN)
+                    .tooltip(s::JOIN_TOOLTIP)
+                    .disabled(busy || !can_join)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Join(to_join.clone())))),
+            )
+            .into_any_element()
+    }
+}
+
+/// The name to show: without color codes, or the address when nothing is
+/// left.
+pub fn shown_name(server: &ListedServer) -> String {
+    let name = server.plain_name();
+    if name.is_empty() {
+        server.address.clone()
+    } else {
+        name
+    }
+}
+
+impl Render for MultiplayerTab {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let Some(profile) = self.profile(cx) else {
+            return div().into_any_element();
+        };
+        let can_join = !profile.sandbox.blocks_network();
+        let tab = cx.entity().downgrade();
+        let notice = |icon: IconName, text: &'static str| {
+            h_flex()
+                .gap_2()
+                .p_2()
+                .rounded(theme.radius)
+                .bg(theme.warning.opacity(0.1))
+                .text_xs()
+                .child(Icon::new(icon).xsmall().text_color(theme.warning))
+                .child(div().flex_1().min_w_0().child(text))
+        };
+        let mut body = v_flex().gap_4().child(
+            h_flex()
+                .gap_3()
+                .child(
+                    Button::new("add-listed-server")
+                        .primary()
+                        .icon(Icon::new(IconName::Plus))
+                        .label(s::ADD_LISTED_SERVER)
+                        .disabled(self.busy(cx) || self.rows.is_none())
+                        .on_click(move |_, window, cx| open_entry(tab.clone(), None, window, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(help(s::MULTIPLAYER_HELP, cx)),
+                ),
+        );
+        if self.busy(cx) && !self.changing {
+            body = body.child(notice(IconName::Lock, s::LISTED_SERVERS_LOCKED));
+        }
+        if !can_join {
+            body = body.child(notice(IconName::TriangleAlert, s::STRICT_SANDBOX_NO_SERVER));
+        }
+        if let Some(problem) = &self.problem {
+            body = body.child(problem_panel("multiplayer", problem, Some(&profile), cx));
+        }
+        match &self.rows {
+            Some(rows) if rows.is_empty() => {
+                body = body.child(
+                    v_flex()
+                        .p_6()
+                        .items_center()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_dashed()
+                        .border_color(theme.border)
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(Icon::new(IconName::Globe).large())
+                        .child(s::NO_LISTED_SERVERS),
+                );
+            }
+            Some(rows) => {
+                let n = rows.len();
+                let drawn: Vec<_> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| self.render_row(i, n, r, can_join, cx))
+                    .collect();
+                body = body.child(v_flex().children(drawn));
+            }
+            None if self.loading => {
+                body = body.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(s::LOADING),
+                )
+            }
+            None => {}
+        }
+        body.into_any_element()
+    }
+}
+
+/// Add a server, or with `entry` change the one shown at its place.
+fn open_entry(
+    tab: WeakEntity<MultiplayerTab>,
+    entry: Option<(usize, ListedServer)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = match entry {
+        Some(_) => s::EDIT_LISTED_SERVER,
+        None => s::ADD_LISTED_SERVER,
+    };
+    let view = cx.new(|cx| EntryView::new(tab, entry, window, cx));
+    window.open_dialog(cx, move |d, _, _| {
+        let on_enter = view.clone();
+        d.title(title)
+            .w(px(460.))
+            .child(view.clone())
+            // Enter saves. The dialog closes once that worked.
+            .on_ok(move |_, window, cx| {
+                on_enter.update(cx, |v, cx| v.save(window, cx));
+                false
+            })
+    });
+}
+
+struct EntryView {
+    tab: WeakEntity<MultiplayerTab>,
+    entry: Option<(usize, ListedServer)>,
+    name: Entity<InputState>,
+    address: Entity<InputState>,
+    error: Option<String>,
+    busy: bool,
+}
+
+impl EntryView {
+    fn new(
+        tab: WeakEntity<MultiplayerTab>,
+        entry: Option<(usize, ListedServer)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (name, address) = match &entry {
+            Some((_, s)) => (s.name.clone(), s.address.clone()),
+            None => Default::default(),
+        };
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(s::LISTED_SERVER_NAME_PLACEHOLDER)
+                .default_value(name)
+        });
+        let address = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(s::LISTED_SERVER_ADDRESS_PLACEHOLDER)
+                .default_value(address)
+        });
+        address.update(cx, |a, cx| a.focus(window, cx));
+        Self {
+            tab,
+            entry,
+            name,
+            address,
+            error: None,
+            busy: false,
+        }
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self
+            .tab
+            .upgrade()
+            .and_then(|t| t.read(cx).profile(cx))
+            .filter(|_| !self.busy)
+        else {
+            return;
+        };
+        let name = self.name.read(cx).value().to_string();
+        let address = self.address.read(cx).value().to_string();
+        let (services, entry) = (AppState::services(cx), self.entry.clone());
+        let work = background::run(move || -> Result<(), LauncherError> {
+            let mut list = services.launcher().server_list(&profile)?;
+            match entry {
+                Some((index, shown)) => {
+                    let at = list.still_at(index, &shown)?;
+                    list.edit(at, &name, &address)?;
+                }
+                None => {
+                    list.add(&name, &address)?;
+                }
+            }
+            Ok(list.save()?)
+        });
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(Ok(())) => {
+                        this.tab.update(cx, |t, cx| t.refresh(cx)).ok();
+                        window.close_dialog(cx);
+                    }
+                    Ok(Err(e)) => this.error = Some(Problem::from_error(&e).full_text()),
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl Render for EntryView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let field = |label: &'static str, input: &Entity<InputState>| {
+            v_flex()
+                .gap_1()
+                .child(div().text_sm().font_medium().child(label))
+                .child(Input::new(input))
+        };
+        v_flex()
+            .gap_3()
+            .child(
+                field(s::LISTED_SERVER_ADDRESS, &self.address)
+                    .child(help(s::LISTED_SERVER_ADDRESS_HELP, cx)),
+            )
+            .child(field(s::LISTED_SERVER_NAME, &self.name))
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().text_xs().text_color(theme.danger).child(e))
+            })
+            .child(
+                h_flex().justify_end().child(
+                    Button::new("save-listed-server")
+                        .primary()
+                        .label(match self.entry {
+                            Some(_) => s::SAVE,
+                            None => s::ADD,
+                        })
+                        .loading(self.busy)
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                ),
+            )
+    }
+}
+
+fn open_remove(
+    tab: WeakEntity<MultiplayerTab>,
+    index: usize,
+    server: &ListedServer,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = shown_name(server);
+    window.open_dialog(cx, move |d, _, _| {
+        let (tab, name) = (tab.clone(), name.clone());
+        d.title(s::REMOVE_LISTED_SERVER)
+            .w(px(460.))
+            .child(
+                div()
+                    .text_sm()
+                    .child(s::remove_listed_server_question(&name)),
+            )
+            .footer(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("remove-listed-server-cancel")
+                            .ghost()
+                            .label(s::CANCEL)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("remove-listed-server")
+                            .danger()
+                            .label(s::REMOVE)
+                            .on_click(move |_, window, cx| {
+                                let done = s::listed_server_removed(&name);
+                                tab.update(cx, |t, cx| {
+                                    t.change(
+                                        index,
+                                        |list, at| list.remove(at).map(|_| ()),
+                                        Some(done),
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .ok();
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
+}

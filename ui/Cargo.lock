@@ -1925,6 +1925,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-meta",
  "ferrite-rules",
+ "ferrite-server-address",
  "thiserror 2.0.21",
 ]
 
@@ -1966,6 +1967,7 @@ dependencies = [
  "ferrite-rules",
  "ferrite-sandbox",
  "ferrite-server",
+ "ferrite-server-list",
  "ferrite-templates",
  "serde_json",
  "thiserror 2.0.21",
@@ -2357,6 +2359,22 @@ dependencies = [
  "ferrite-rules",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ferrite-server-address"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ferrite-server-list"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ferrite-server-address",
  "thiserror 2.0.21",
 ]
 

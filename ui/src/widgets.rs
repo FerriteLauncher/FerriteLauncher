@@ -58,6 +58,17 @@ pub fn project_icon(
 ) -> gpui::AnyElement {
     let icons = crate::state::AppState::get(cx).icons.clone();
     let picture = request.and_then(|r| icons.update(cx, |icons, _| icons.get(r)));
+    picture_tile(picture, title, size, cx)
+}
+
+/// The picture file `picture` as a `size` square, or without one a tile
+/// with the first letter of `title`.
+pub fn picture_tile(
+    picture: Option<std::path::PathBuf>,
+    title: &str,
+    size: gpui::Pixels,
+    cx: &App,
+) -> gpui::AnyElement {
     let letter: gpui::SharedString = title
         .chars()
         .find(|c| c.is_alphanumeric())
