@@ -449,11 +449,12 @@ mod tests {
     fn installs_runtime_from_index() {
         let t = Arc::new(MemoryTransport::new());
         let java_bytes = b"#!/bin/sh\necho fake java\n".to_vec();
+        let exe_name = super::ferrite_java_exe();
         let manifest = format!(
             r#"{{"files":{{
                 "bin":{{"type":"directory"}},
-                "bin/java":{{"type":"file","executable":true,"downloads":{{"raw":{{"sha1":"{}","size":{},"url":"http://r/java"}}}}}},
-                "lib/link":{{"type":"link","target":"../bin/java"}}
+                "bin/{exe_name}":{{"type":"file","executable":true,"downloads":{{"raw":{{"sha1":"{}","size":{},"url":"http://r/java"}}}}}},
+                "lib/link":{{"type":"link","target":"../bin/{exe_name}"}}
             }}}}"#,
             bytes_sha1(&java_bytes),
             java_bytes.len()
@@ -481,7 +482,7 @@ mod tests {
                 &|_| {},
             )
             .unwrap();
-        assert!(exe.ends_with("bin/java"));
+        assert!(exe.ends_with(Path::new("bin").join(exe_name)));
         assert_eq!(p.installed("java-runtime-delta"), Some(exe.clone()));
         #[cfg(unix)]
         {
