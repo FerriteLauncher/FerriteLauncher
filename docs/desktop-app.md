@@ -61,3 +61,23 @@ On Windows the icon is embedded into the `.exe` by `ui/build.rs`, and
 release builds open no console window. See
 [Stage 2: gpui UI](limitations.md#stage-2-gpui-ui) for what has not been
 tried.
+
+### With Nix
+
+On Linux and on Macs with Apple silicon, the flake builds everything,
+Rust included (Nix needs the `nix-command` and `flakes` features):
+
+```sh
+nix run github:FerriteLauncher/FerriteLauncher   # start it without installing
+nix build                    # in a clone: the window, the command and the icons in ./result
+nix build .#cli              # only the command
+nix flake check              # the unit tests of both workspaces
+nix develop                  # a shell with Rust, clippy, rustfmt and the libraries
+```
+
+On NixOS the window finds the system's graphics driver. On other Linux
+systems with Nix it does not, and no window appears: use `.#portable`
+there, which has the same programs made to load the system's libraries
+(`nix run .#portable`; see [Continuous integration](ci.md#trying-a-build)
+for what it needs). Java downloaded by Ferrite does not start on NixOS
+without `nix-ld`; choose an installed Java there.
