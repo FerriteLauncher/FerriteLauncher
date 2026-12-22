@@ -27,6 +27,7 @@ import struct
 import sys
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 TOKEN = "test-token"
 PLAYER = {"id": "069a79f444e94726a5befca90e38aaf5", "name": "Alex"}
@@ -258,4 +259,12 @@ class Handler(BaseHTTPRequestHandler):
         print("REQUEST " + fmt % a, file=sys.stderr, flush=True)
 
 
-ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer looks its address up in DNS here, which takes macOS
+        # many seconds, and nothing can connect until it is done.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+Server(("127.0.0.1", port), Handler).serve_forever()

@@ -18,6 +18,7 @@ import sys
 import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 PORT = int(sys.argv[1])
@@ -537,4 +538,12 @@ class Handler(BaseHTTPRequestHandler):
 for _proj in MR_PROJECTS.values():
     _proj["icon_url"] = "" if _proj["id"] == "P3" else icon(f"mr-{_proj['slug']}")
 
-ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer looks its address up in DNS here, which takes macOS
+        # many seconds, and nothing can connect until it is done.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+Server(("127.0.0.1", PORT), Handler).serve_forever()
