@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use ferrite_app::jobs::{self, CancelToken, JobId};
 use ferrite_app::{JobProgress, LogBuffer, Problem};
+use ferrite_launcher::{ListedServer, World};
 use gpui::{App, AppContext as _, Context, Entity, Task};
 
 /// What kind of work a job does (for its row in the jobs panel).
@@ -42,6 +43,13 @@ impl JobState {
     }
 }
 
+/// Where a game goes straight to when it starts.
+#[derive(Debug, Clone)]
+pub enum Destination {
+    Server(ListedServer),
+    World(World),
+}
+
 pub struct Job {
     pub id: JobId,
     pub kind: JobKind,
@@ -62,8 +70,8 @@ pub struct Job {
     pub detail: Option<String>,
     /// Play jobs: the game process is running.
     pub game_running: bool,
-    /// Play jobs: the server the game joins when it starts.
-    pub join: Option<ferrite_launcher::ListedServer>,
+    /// Play jobs: where the game goes when it starts.
+    pub destination: Option<Destination>,
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
@@ -167,7 +175,7 @@ impl JobsModel {
                     stop: spec.stop,
                     detail: None,
                     game_running: false,
-                    join: None,
+                    destination: None,
                     mod_check: None,
                     server: None,
                     _drain: None,
@@ -191,7 +199,7 @@ impl JobsModel {
             stop: spec.stop,
             detail: None,
             game_running: false,
-            join: None,
+            destination: None,
             mod_check: None,
             server: None,
             _drain: None,

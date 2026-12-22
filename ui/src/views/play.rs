@@ -8,11 +8,11 @@ use ferrite_app::flows::session::{self, SessionError};
 use ferrite_app::jobs::CancelToken;
 use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
-use ferrite_launcher::{LauncherError, ListedServer, ModCheck, ModCheckReport, Profile, Severity};
+use ferrite_launcher::{LauncherError, ModCheck, ModCheckReport, Profile, QuickPlay, Severity};
 use gpui::{App, Entity};
 
 use super::multiplayer_tab::shown_name;
-use crate::models::jobs::{Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
+use crate::models::jobs::{Destination, Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
 
@@ -27,13 +27,13 @@ enum PlayFailure {
     Play(PlayError),
 }
 
-/// Install (if needed) and start `profile`, as a job, and with `join` go
-/// straight to that server. `mod_check` replaces the profile's mode for
+/// Install (if needed) and start `profile`, as a job, and go straight to
+/// `destination` if there is one. `mod_check` replaces the profile's mode for
 /// this launch (`Off` starts anyway).
 pub fn start_play(
     profile: &Profile,
     mod_check: Option<ModCheck>,
-    join: Option<ListedServer>,
+    destination: Option<Destination>,
     cx: &mut App,
 ) -> Entity<Job> {
     let services = AppState::services(cx);
@@ -41,23 +41,24 @@ pub fn start_play(
     let stop = CancelToken::new();
     let spec = JobSpec {
         kind: JobKind::Play,
-        title: match &join {
-            Some(server) => s::job_join(&profile.name, &shown_name(server)),
+        title: match &destination {
+            Some(Destination::Server(server)) => s::job_join(&profile.name, &shown_name(server)),
+            Some(Destination::World(world)) => s::job_open_world(&profile.name, &world.name),
             None => s::job_play(&profile.name),
         },
         profile: Some(profile.id.clone()),
         stop: Some(stop.clone()),
     };
-    let for_job = join.clone();
+    let quick_play = destination.as_ref().map(|d| match d {
+        Destination::Server(server) => QuickPlay::Multiplayer(server.address.clone()),
+        Destination::World(world) => QuickPlay::Singleplayer(world.folder.clone()),
+    });
     let jobs = AppState::jobs(cx);
     let job = jobs.update(cx, |jobs: &mut JobsModel, cx| {
         jobs.start(
             spec,
             move |r: &Reporter<PlayMsg>| -> Result<play::Exit, PlayFailure> {
-                let launcher = match &join {
-                    Some(server) => services.launcher_to_join(&profile, &server.address),
-                    None => services.launcher_for(&profile),
-                };
+                let launcher = services.launcher_into(&profile, quick_play);
                 // The account first, so a bad one fails before downloads.
                 let session = session::resolve(&launcher, None, profile.account.as_deref())
                     .map_err(PlayFailure::Session)?;
@@ -113,13 +114,14 @@ pub fn start_play(
         )
     });
     job.update(cx, |job, _| {
-        if let Some(server) = &for_job {
-            job.log.push(
-                LogStream::Launcher,
-                s::joining(&shown_name(server), &server.address),
-            );
+        let line = destination.as_ref().map(|d| match d {
+            Destination::Server(server) => s::joining(&shown_name(server), &server.address),
+            Destination::World(world) => s::opening_world(&world.name, &world.folder),
+        });
+        if let Some(line) = line {
+            job.log.push(LogStream::Launcher, line);
         }
-        job.join = for_job;
+        job.destination = destination;
     });
     job
 }

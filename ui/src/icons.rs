@@ -123,14 +123,14 @@ fn from_file(file: &Path, cache_dir: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 /// The cached picture made from `bytes`, a picture that came with
-/// something already read (a server's in the game's server list). `None`
+/// something already read (a server's or a world's). `None`
 /// when it cannot be decoded.
 pub fn from_bytes(bytes: &[u8], cache_dir: &Path) -> Option<PathBuf> {
     let cached = cache_dir.join(format!("b-{:016x}.png", fnv1a(bytes)));
     if !cached.is_file()
         && let Err(e) = shrink(bytes).and_then(|p| save(&p, &cached))
     {
-        log(&format!("server icon: {e}"));
+        log(&format!("icon: {e}"));
         return None;
     }
     Some(cached)

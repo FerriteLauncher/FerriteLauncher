@@ -30,6 +30,7 @@ pub const TAB_PLAY: &str = "Play";
 pub const TAB_MODS: &str = "Mods";
 pub const TAB_RESOURCE_PACKS: &str = "Resource packs";
 pub const TAB_SHADERS: &str = "Shaders";
+pub const TAB_WORLDS: &str = "Worlds";
 pub const TAB_MULTIPLAYER: &str = "Multiplayer";
 pub const TAB_VERSIONS: &str = "Versions & Java";
 pub const TAB_ADVANCED: &str = "Advanced";
@@ -135,6 +136,18 @@ pub fn joining(server: &str, address: &str) -> String {
         format!("The game joins {address} when it starts")
     } else {
         format!("The game joins {server} ({address}) when it starts")
+    }
+}
+
+pub fn job_open_world(profile: &str, world: &str) -> String {
+    format!("Play {profile} in {world}")
+}
+
+pub fn opening_world(world: &str, folder: &str) -> String {
+    if world == folder {
+        format!("The game opens the world {world} when it starts")
+    } else {
+        format!("The game opens the world {world} (folder {folder}) when it starts")
     }
 }
 
@@ -619,6 +632,27 @@ pub fn pack_removed(title: &str) -> String {
 
 pub fn pack_copied(name: &str) -> String {
     format!("Added {name}.")
+}
+
+// Worlds tab
+pub const WORLDS_HELP: &str = "The worlds of this profile's game folder, the last played one first. Open starts the game and goes straight into the world.";
+pub const OPEN_WORLD_TOOLTIP: &str = "Start the game and go straight into this world";
+pub const NO_WORLDS: &str = "No worlds yet. Worlds you create in the game show up here.";
+pub const WORLD_DAMAGED: &str =
+    "Its level.dat cannot be read. The game may offer to repair it when it opens the world.";
+
+pub fn world_folder(folder: &str) -> String {
+    format!("Folder {folder}")
+}
+
+pub fn world_played(when: &str) -> String {
+    format!("played {when}")
+}
+
+pub fn cannot_open_worlds(version: &str) -> String {
+    format!(
+        "Minecraft {version} cannot open a world when it starts; that works from 1.20 on. Press Play and choose the world in the game."
+    )
 }
 
 // Multiplayer tab

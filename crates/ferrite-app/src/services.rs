@@ -126,17 +126,15 @@ impl Services {
     /// A launcher with `profile`'s settings applied (game directory, Java,
     /// memory, arguments, sandbox, mods check, overrides, git history).
     pub fn launcher_for(&self, profile: &Profile) -> Launcher {
-        let mut config = self.inner.base.clone();
-        config.apply_profile(profile);
-        self.launcher_with(config)
+        self.launcher_into(profile, None)
     }
 
-    /// Like [`Services::launcher_for`], and the game joins the server at
-    /// `address` when it starts.
-    pub fn launcher_to_join(&self, profile: &Profile, address: &str) -> Launcher {
+    /// Like [`Services::launcher_for`], and the game goes straight to
+    /// `quick_play` when it starts.
+    pub fn launcher_into(&self, profile: &Profile, quick_play: Option<QuickPlay>) -> Launcher {
         let mut config = self.inner.base.clone();
         config.apply_profile(profile);
-        config.quick_play = Some(QuickPlay::Multiplayer(address.to_owned()));
+        config.quick_play = quick_play;
         self.launcher_with(config)
     }
 

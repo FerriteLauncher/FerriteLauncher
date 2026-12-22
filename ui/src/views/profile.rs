@@ -28,7 +28,8 @@ use super::profile_actions::{open_copy, open_delete};
 use super::server_tab::ServerTab;
 use super::shell::profile_subtitle;
 use super::versions_tab::VersionsTab;
-use crate::models::jobs::{Job, JobKind, JobState};
+use super::worlds_tab::{OpenWorld, WorldsTab};
+use crate::models::jobs::{Destination, Job, JobKind, JobState};
 use crate::state::AppState;
 use crate::strings as s;
 
@@ -38,6 +39,7 @@ pub enum ProfileTab {
     Mods,
     ResourcePacks,
     Shaders,
+    Worlds,
     Multiplayer,
     Versions,
     Advanced,
@@ -46,11 +48,12 @@ pub enum ProfileTab {
 }
 
 impl ProfileTab {
-    pub const ALL: [ProfileTab; 9] = [
+    pub const ALL: [ProfileTab; 10] = [
         ProfileTab::Play,
         ProfileTab::Mods,
         ProfileTab::ResourcePacks,
         ProfileTab::Shaders,
+        ProfileTab::Worlds,
         ProfileTab::Multiplayer,
         ProfileTab::Versions,
         ProfileTab::Advanced,
@@ -64,6 +67,7 @@ impl ProfileTab {
             ProfileTab::Mods => s::TAB_MODS,
             ProfileTab::ResourcePacks => s::TAB_RESOURCE_PACKS,
             ProfileTab::Shaders => s::TAB_SHADERS,
+            ProfileTab::Worlds => s::TAB_WORLDS,
             ProfileTab::Multiplayer => s::TAB_MULTIPLAYER,
             ProfileTab::Versions => s::TAB_VERSIONS,
             ProfileTab::Advanced => s::TAB_ADVANCED,
@@ -80,6 +84,7 @@ pub struct ProfileView {
     mods: Option<Entity<ModsTab>>,
     resource_packs: Option<Entity<PacksTab>>,
     shaders: Option<Entity<PacksTab>>,
+    worlds: Option<Entity<WorldsTab>>,
     multiplayer: Option<Entity<MultiplayerTab>>,
     advanced: Option<Entity<AdvancedTab>>,
     history: Option<Entity<HistoryTab>>,
@@ -102,6 +107,7 @@ impl ProfileView {
             mods: None,
             resource_packs: None,
             shaders: None,
+            worlds: None,
             multiplayer: None,
             advanced: None,
             history: None,
@@ -123,6 +129,17 @@ impl ProfileView {
                     && matches!(j.kind, JobKind::Play | JobKind::Install)
             })
             .cloned()
+    }
+
+    /// Start the game and go straight to `destination`. It is playing, so
+    /// the Play tab shows, as after the Play button.
+    fn play_into(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        let Some(p) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
+            return;
+        };
+        self.tab = ProfileTab::Play;
+        self.console_len = 0;
+        start_play(&p, None, Some(destination), cx);
     }
 
     fn render_header(
@@ -281,19 +298,17 @@ impl ProfileView {
                 cx,
             ));
             if let Some(report) = &job.mod_check {
-                let (p, join) = (profile.clone(), job.join.clone());
-                body = body.child(
-                    v_flex()
-                        .gap_1()
-                        .p_3()
-                        .rounded(theme.radius)
-                        .border_1()
-                        .border_color(theme.border)
-                        .children(
-                            report_lines(report)
-                                .into_iter()
-                                .take(30)
-                                .map(|(sev, line)| {
+                let (p, destination) = (profile.clone(), job.destination.clone());
+                body =
+                    body.child(
+                        v_flex()
+                            .gap_1()
+                            .p_3()
+                            .rounded(theme.radius)
+                            .border_1()
+                            .border_color(theme.border)
+                            .children(report_lines(report).into_iter().take(30).map(
+                                |(sev, line)| {
                                     div()
                                         .text_xs()
                                         .text_color(if sev == Severity::Error {
@@ -302,34 +317,39 @@ impl ProfileView {
                                             theme.warning
                                         })
                                         .child(line)
-                                }),
-                        )
-                        .child(
-                            h_flex()
-                                .pt_1()
-                                .gap_2()
-                                .child(
-                                    Button::new("open-mods")
-                                        .small()
-                                        .primary()
-                                        .label(s::OPEN_MODS)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.tab = ProfileTab::Mods;
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("start-anyway")
-                                        .small()
-                                        .outline()
-                                        .label(s::START_ANYWAY)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.console_len = 0;
-                                            start_play(&p, Some(ModCheck::Off), join.clone(), cx);
-                                        })),
-                                ),
-                        ),
-                );
+                                },
+                            ))
+                            .child(
+                                h_flex()
+                                    .pt_1()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("open-mods")
+                                            .small()
+                                            .primary()
+                                            .label(s::OPEN_MODS)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.tab = ProfileTab::Mods;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("start-anyway")
+                                            .small()
+                                            .outline()
+                                            .label(s::START_ANYWAY)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.console_len = 0;
+                                                start_play(
+                                                    &p,
+                                                    Some(ModCheck::Off),
+                                                    destination.clone(),
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                            ),
+                    );
             }
         }
         if !job.warnings.is_empty() {
@@ -535,22 +555,32 @@ impl Render for ProfileView {
                     .child(tab)
                     .into_any_element()
             }
+            ProfileTab::Worlds => {
+                let tab = self
+                    .worlds
+                    .get_or_insert_with(|| {
+                        let tab = cx.new(|cx| WorldsTab::new(&profile, cx));
+                        cx.subscribe(&tab, |this: &mut Self, _, OpenWorld(world), cx| {
+                            this.play_into(Destination::World(world.clone()), cx);
+                        })
+                        .detach();
+                        tab
+                    })
+                    .clone();
+                div()
+                    .id("worlds-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(tab)
+                    .into_any_element()
+            }
             ProfileTab::Multiplayer => {
                 let tab = self
                     .multiplayer
                     .get_or_insert_with(|| {
                         let tab = cx.new(|cx| MultiplayerTab::new(&profile, cx));
-                        // Joining is playing: show the Play tab, like the
-                        // Play button.
                         cx.subscribe(&tab, |this: &mut Self, _, Join(server), cx| {
-                            let Some(p) =
-                                AppState::get(cx).profiles.read(cx).get(&this.id).cloned()
-                            else {
-                                return;
-                            };
-                            this.tab = ProfileTab::Play;
-                            this.console_len = 0;
-                            start_play(&p, None, Some(server.clone()), cx);
+                            this.play_into(Destination::Server(server.clone()), cx);
                         })
                         .detach();
                         tab
@@ -626,6 +656,11 @@ impl Render for ProfileView {
                         };
                         if let Some(t) = tab {
                             t.update(cx, |t, cx| t.reload(cx));
+                        }
+                    }
+                    ProfileTab::Worlds => {
+                        if let Some(t) = &this.worlds {
+                            t.update(cx, |t, cx| t.refresh(cx));
                         }
                     }
                     ProfileTab::Multiplayer => {
