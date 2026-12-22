@@ -3,6 +3,7 @@
 
 pub const APP_NAME: &str = "Ferrite";
 
+#[cfg(target_os = "linux")]
 pub const NEEDS_WAYLAND: &str =
     "Ferrite's window needs a Wayland session; the `ferrite` command works without one.";
 
