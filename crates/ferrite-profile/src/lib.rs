@@ -579,6 +579,10 @@ pub struct Profile {
         skip_serializing_if = "Option::is_none"
     )]
     pub open_tab: Option<ProfileTab>,
+    /// Whether the desktop app goes to the Play tab, where the game's log
+    /// is, when the game is started from another tab.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub log_on_play: bool,
     /// Relations of mods that the loader is told to ignore, written to
     /// the loader's own override file before each launch. The jars in
     /// `mods` are left as they are.
@@ -627,6 +631,7 @@ impl Profile {
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
             open_tab: None,
+            log_on_play: true,
             dependency_overrides: Vec::new(),
             library_overrides: Vec::new(),
             git: None,
@@ -918,6 +923,7 @@ pub struct ProfileEdit {
     pub mod_check: Option<ModCheck>,
     /// `Some(None)` opens the tab that was left last.
     pub open_tab: Option<Option<ProfileTab>>,
+    pub log_on_play: Option<bool>,
 }
 
 impl ProfileEdit {
@@ -998,6 +1004,9 @@ impl ProfileEdit {
         if let Some(t) = self.open_tab {
             p.open_tab = t;
         }
+        if let Some(b) = self.log_on_play {
+            p.log_on_play = b;
+        }
         p.validate()?;
         *profile = p;
         Ok(())
@@ -1055,9 +1064,11 @@ mod tests {
         assert_eq!(p.game_dir, GameDir::Instance);
         assert_eq!(p.java, JavaSetting::Auto);
         assert!(p.download_java);
+        assert!(p.log_on_play);
         p.validate().unwrap();
         let text = serde_json::to_string(&p).unwrap();
         assert!(!text.contains("download_java"), "{text}");
+        assert!(!text.contains("log_on_play"), "{text}");
     }
 
     #[test]
@@ -1091,6 +1102,21 @@ mod tests {
             assert_eq!(p.open_tab, None, "{value}");
         }
         assert!("console".parse::<ProfileTab>().is_err());
+    }
+
+    #[test]
+    fn log_on_play_can_be_turned_off_and_on() {
+        let mut p = sample();
+        for on in [false, true] {
+            let edit = ProfileEdit {
+                log_on_play: Some(on),
+                ..Default::default()
+            };
+            assert!(!edit.is_empty());
+            edit.apply(&mut p).unwrap();
+            let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+            assert_eq!(back.log_on_play, on);
+        }
     }
 
     #[test]

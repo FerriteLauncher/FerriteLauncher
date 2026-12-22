@@ -168,6 +168,13 @@ pub struct SettingArgs {
     /// the one that was left last.
     #[arg(long, value_parser = parse_open_tab)]
     open_tab: Option<Reset<ProfileTab>>,
+    /// Stay on the tab in the desktop app when the game is started.
+    #[arg(long, conflicts_with = "log_on_play")]
+    no_log_on_play: bool,
+    /// Go to the Play tab, where the game's log is, when the game is
+    /// started in the desktop app (default).
+    #[arg(long)]
+    log_on_play: bool,
 }
 
 #[derive(Args)]
@@ -346,6 +353,13 @@ impl SettingArgs {
             sandbox: self.sandbox,
             mod_check: self.mod_check,
             open_tab: self.open_tab.clone().map(Reset::into_option),
+            log_on_play: if self.no_log_on_play {
+                Some(false)
+            } else if self.log_on_play {
+                Some(true)
+            } else {
+                None
+            },
             ..Default::default()
         }
     }
@@ -726,6 +740,14 @@ fn show(launcher: &Launcher, p: &Profile) {
             match p.open_tab {
                 None => "the tab left last (desktop app)".to_owned(),
                 Some(tab) => format!("{tab} (desktop app)"),
+            },
+        ),
+        (
+            "On play",
+            if p.log_on_play {
+                "goes to the log (desktop app)".to_owned()
+            } else {
+                "stays on the tab (desktop app)".to_owned()
             },
         ),
         (

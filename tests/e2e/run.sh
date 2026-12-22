@@ -118,7 +118,7 @@ check "Game exited with exit status: 0"
 out="$("$ferrite" profile show e2e-fabric 2>&1)"
 if grep -q "Last played  never" <<<"$out"; then echo "FAILED: launch was not recorded" >&2; exit 1; fi
 
-echo "== the tab the desktop app opens a profile on"
+echo "== the tab the desktop app opens a profile on, and the log at a start"
 check "Opens on     the tab left last"
 "$ferrite" profile edit e2e-fabric --open-tab mods >/dev/null 2>&1
 out="$("$ferrite" profile show e2e-fabric 2>&1)"
@@ -128,6 +128,12 @@ check "unknown tab \"console\""
 "$ferrite" profile edit e2e-fabric --open-tab last >/dev/null 2>&1
 out="$("$ferrite" profile show e2e-fabric --json 2>&1)"
 if grep -q "open_tab" <<<"$out"; then echo "$out"; echo "FAILED: the tab was not reset" >&2; exit 1; fi
+"$ferrite" profile edit e2e-fabric --no-log-on-play >/dev/null 2>&1
+out="$("$ferrite" profile show e2e-fabric 2>&1)"
+check "On play      stays on the tab"
+"$ferrite" profile edit e2e-fabric --log-on-play >/dev/null 2>&1
+out="$("$ferrite" profile show e2e-fabric 2>&1)"
+check "On play      goes to the log"
 
 echo "== the mods are checked before a profile launch"
 pmods="$work/root/instances/e2e-fabric/mods"
