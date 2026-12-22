@@ -387,16 +387,27 @@ sheets sit on top.
 
 ### 6.2 Profile tabs
 
+A profile's page opens on the tab chosen for the profile ("Opens on" in
+its Advanced tab). Without one it starts on Play and is then left as it
+was. The chosen tab shows each time the page is opened after another one;
+a page that shows the log of a running launch or game stays on it.
+
+Starting the game (Play, a world's Open, a server's Join) goes to the
+Play tab, unless "On play" in the Advanced tab is off. The page then stays
+on its tab, and a launch that fails says why in a notification with a
+button to the Play tab. Installing always goes to the Play tab, the only
+place that shows its progress in full.
+
 | Tab | Contents | Built on |
 | --- | --- | --- |
 | Play | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
 | Mods | table of installed mods (icon, name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Import list and Export list (mod lists, section 6.3), Remove; dependency overrides in a section below | `flows::mods`, mods check, mod lists |
 | Resource packs | list with on/off switches and order, Add (search or local `.zip`, also by drag and drop), update, remove | `flows::packs` |
 | Shaders | shader mod state (Iris / Oculus / none for this version), pick the active shader pack, add, update, remove | `flows::packs`, `shader_support` |
-| Worlds | the worlds in the profile's game folder, last played first: icon, name in the game, folder when it is another one, version, when it was last played, with Open (starts the game and goes straight into it, showing the Play tab). Read again when the tab is opened and when the game ends. Before 1.20 Open is off and a note says why; a damaged world says so and can be opened, because the game may repair it. "Start anyway" after a failed mods check still opens the world | `Launcher::worlds`, `Services::launcher_into` |
-| Multiplayer | the game's server list (`servers.dat`): icon, name and address of each server, with Join (starts the game and goes straight to it, showing the Play tab), move up and down, edit, remove after a confirmation; Add. An edit is refused when the list is no longer the one shown. A strict sandbox has no network, so Join is off there and a note says why. "Start anyway" after a failed mods check still joins the server | `Launcher::server_list`, `Services::launcher_into` |
+| Worlds | the worlds in the profile's game folder, last played first: icon, name in the game, folder when it is another one, version, when it was last played, with Open (starts the game and goes straight into it). Read again when the tab is opened and when the game ends. Before 1.20 Open is off and a note says why; a damaged world says so and can be opened, because the game may repair it. "Start anyway" after a failed mods check still opens the world | `Launcher::worlds`, `Services::launcher_into` |
+| Multiplayer | the game's server list (`servers.dat`): icon, name and address of each server, with Join (starts the game and goes straight to it), move up and down, edit, remove after a confirmation; Add. An edit is refused when the list is no longer the one shown. A strict sandbox has no network, so Join is off there and a note says why. "Start anyway" after a failed mods check still joins the server | `Launcher::server_list`, `Services::launcher_into` |
 | Versions & Java | Minecraft version picker, loader and loader version, Java (auto / version / path with file dialog), runtime download switch, memory, window size; "Install now" | `flows::profile::save_checked` |
-| Advanced | sandbox level with what this machine enforces and what stays unprotected, mods check mode, game directory, JVM and game arguments, libraries (list, set, add, remove, reset) | `sandbox_support`, library overrides |
+| Advanced | the tab the profile opens on, whether the page goes to the Play tab when the game starts, sandbox level with what this machine enforces and what stays unprotected, mods check mode, game directory, JVM and game arguments, libraries (list, set, add, remove, reset) | `sandbox_support`, library overrides |
 | History | git on/off, remote, last commit and changes, Commit now, Push now | history API |
 | Server | "Create server" when the profile has none; then what is installed (or that the profile changed since), whether the user agreed to the Minecraft EULA, the server folder, Install / Install again, Delete (with its world, after a confirmation), Start / Stop / End now; progress of an install; the server's console with a command field; memory and the `server.properties` port, message and player count; the profile mods with a switch each (on: the server gets it; what says whether it works on a server; left-out mods another one needs); the mods of the server alone with Add (the search dialog for the server) and Remove; the server's own git history, the History tab's view for the server folder (its own repository and remote; commits before a start and after the stop). Start before the EULA opens a dialog with "Read the EULA" and "I have read the EULA and agree"; only that button records the agreement | `flows::server`, `flows::history` |
 

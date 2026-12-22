@@ -9,7 +9,8 @@ mods check, set dependency and library overrides, import a Modrinth or
 CurseForge modpack (including the files CurseForge does not allow to
 download), start the game straight into one of the profile's worlds (the
 Worlds tab), edit the game's server list and join one of its servers in one
-click (the Multiplayer tab), choose the sandbox, keep and push the git history, and run the
+click (the Multiplayer tab), choose for each profile the tab it opens on and
+whether the page goes to the log when the game starts (the Advanced tab), choose the sandbox, keep and push the git history, and run the
 profile's server (the Server tab: start and stop with a console, the
 EULA, settings, the profile mods it shares and its own mods). Both
 front ends use the same data directory, so profiles made in one show up in
