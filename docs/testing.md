@@ -22,6 +22,9 @@ The end-to-end scripts build a debug `ferrite` and test that. Set
 `FERRITE_E2E_BIN` to a program to test it instead, for example a release
 build.
 
+GitHub runs these checks on Linux, macOS and Windows for every push; see
+[Continuous integration](ci.md).
+
 The end-to-end test compiles a stand-in for the game (a
 `net.minecraft.client.main.Main` that prints what it received), serves a fake
 manifest, version JSON, libraries, natives, assets and Java runtime on

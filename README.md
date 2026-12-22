@@ -104,6 +104,7 @@ target/release/ferrite launch latest-release
 - [Architecture](docs/architecture.md): the crates and what each one does
 - [UI design](docs/ui-design.md)
 - [Testing](docs/testing.md)
+- [Continuous integration](docs/ci.md): what GitHub builds and tests, and trying a build
 - [Limitations](docs/limitations.md)
 - [App icon](docs/app-icon.md)
 

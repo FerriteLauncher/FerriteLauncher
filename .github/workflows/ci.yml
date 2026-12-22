@@ -1,0 +1,221 @@
+# Builds and tests Ferrite on every push and pull request. Linux and macOS
+# are built with Nix (flake.nix), Windows with cargo. What runs where is
+# described in docs/ci.md.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# Reading the code is all it needs; there are no secrets.
+permissions:
+  contents: read
+
+# A newer push stops the run of the one before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # The same version as in flake.lock.
+  RUST_VERSION: "1.100.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Format and lints
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and the libraries the window needs
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+          rustup toolchain install 1.85 --profile minimal
+          rustup default "$RUST_VERSION"
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev pkg-config
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            ui
+      - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path ui/Cargo.toml --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --manifest-path ui/Cargo.toml --all-targets -- -D warnings
+      - name: The core crates still build with Rust 1.85
+        run: cargo +1.85 check --locked --workspace
+        env:
+          CARGO_TARGET_DIR: target/msrv
+      - run: shellcheck --severity=warning packaging/*/*.sh tests/smoke/*.sh tests/e2e/all.sh
+
+  nix-tests:
+    name: Unit tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check --print-build-logs
+
+  nix-app:
+    name: App (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build --print-build-logs --out-link build .#portable
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          tar -cJf dist/ferrite-linux-x86_64.tar.xz --owner=0 --group=0 --mode=755 \
+            --transform 's,^\.,ferrite,' -C build/bin .
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p target/release
+          install -m755 build/bin/* target/release/
+          packaging/macos/bundle.sh --no-build
+          mv dist/macos/Ferrite-*-macos.zip dist/ferrite-macos-arm64.zip
+      # Before the tests, so there is something to try when they fail.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/ferrite-*
+          archive: false
+          retention-days: 3
+          if-no-files-found: error
+
+      # From here on, what was packaged is what gets tested.
+      - name: Unpack (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          tar -xf dist/ferrite-linux-x86_64.tar.xz -C "$RUNNER_TEMP"
+          echo "APP=$RUNNER_TEMP/ferrite" >>"$GITHUB_ENV"
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            sway grim mesa-vulkan-drivers dbus gnome-keyring libsecret-tools
+      - name: Unpack (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k dist/ferrite-macos-arm64.zip "$RUNNER_TEMP"
+          codesign --verify --deep --strict --verbose "$RUNNER_TEMP/Ferrite.app"
+          echo "APP=$RUNNER_TEMP/Ferrite.app/Contents/MacOS" >>"$GITHUB_ENV"
+      - name: The window opens
+        run: tests/smoke/window.sh "$APP/ferrite-ui" "window-$RUNNER_OS.png"
+      - name: End-to-end tests of the command
+        if: ${{ !cancelled() && env.APP != '' }}
+        run: |
+          # The JDK builds the fake game and servers.
+          export PATH="${JAVA_HOME_21_X64:-$JAVA_HOME_21_arm64}/bin:$PATH"
+          export FERRITE_E2E_BIN="$APP/ferrite"
+          # The others need Linux: they start its game files and keyring.
+          if [ "$RUNNER_OS" = macOS ]; then set -- mods modlist modpack packs templates server; fi
+          tests/e2e/all.sh "$@"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('window-*.png') != '' }}
+        with:
+          path: window-*.png
+          archive: false
+          retention-days: 3
+
+  windows-tests:
+    name: Unit tests (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            ui
+      - run: cargo test --locked --workspace --no-fail-fast
+      # Building the dependencies optimized would take longer than the tests.
+      - run: cargo test --locked --manifest-path ui/Cargo.toml --config "profile.dev.package.'*'.opt-level=0"
+        if: ${{ !cancelled() }}
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
+
+  windows-app:
+    name: App (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            ui
+      - name: Package
+        shell: pwsh
+        run: |
+          # On the runner but not on its PATH; builds the installer too.
+          $env:PATH += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          packaging\windows\package.ps1
+          Move-Item dist\windows\Ferrite-*-windows-portable.zip dist\ferrite-windows-x86_64.zip
+      # Before the tests, so there is something to try when they fail.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/ferrite-windows-x86_64.zip
+          archive: false
+          retention-days: 3
+          if-no-files-found: error
+      # From here on, what was packaged is what gets tested.
+      - name: The command starts
+        shell: pwsh
+        run: |
+          Expand-Archive dist\ferrite-windows-x86_64.zip $env:RUNNER_TEMP
+          & "$env:RUNNER_TEMP\Ferrite\ferrite.exe" --version
+      - name: The window opens
+        shell: pwsh
+        run: tests\smoke\window.ps1 "$env:RUNNER_TEMP\Ferrite\ferrite-ui.exe" window-Windows.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('window-*.png') != '' }}
+        with:
+          path: window-*.png
+          archive: false
+          retention-days: 3
