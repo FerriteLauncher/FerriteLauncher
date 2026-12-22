@@ -50,10 +50,46 @@ impl AccountsView {
         self.error = None;
         self.offline_name
             .update(cx, |i, cx| i.set_value("", window, cx));
-        change(cx, move |_, accounts| {
-            accounts.upsert(Account::Offline { name });
+        change(cx, move |launcher, accounts| {
+            launcher.add_offline_account(accounts, &name)?;
             Ok(None)
         });
+    }
+
+    /// Adding an offline name, or why that is not possible yet.
+    fn offline_section(&self, has_owner: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let help = |text: &'static str| {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(text)
+        };
+        let section = v_flex()
+            .gap_2()
+            .child(div().text_sm().font_medium().child(s::ADD_OFFLINE));
+        if !has_owner {
+            return section.child(help(s::OFFLINE_NEEDS_OWNER));
+        }
+        section
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().w(px(260.)).child(Input::new(&self.offline_name)))
+                    .child(
+                        Button::new("add-offline")
+                            .outline()
+                            .icon(Icon::new(IconName::Plus))
+                            .label(s::ADD)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_offline(window, cx)),
+                            ),
+                    ),
+            )
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().text_xs().text_color(theme.danger).child(e))
+            })
+            .child(help(s::OFFLINE_HELP))
     }
 }
 
@@ -91,6 +127,9 @@ impl Render for AccountsView {
         let theme = cx.theme().clone();
         let model = AppState::get(cx).accounts.read(cx);
         let selected = model.accounts.selected.clone();
+        // What the accounts file says; starting and adding also look for
+        // the sign-in in the keychain.
+        let has_owner = model.accounts.accounts.iter().any(Account::owns_minecraft);
         let mut list = v_flex().gap_1();
         if model.accounts.accounts.is_empty() {
             list = list.child(
@@ -104,7 +143,8 @@ impl Render for AccountsView {
             let id = a.id();
             let is_selected = selected.as_deref() == Some(id.as_str());
             let kind = match a {
-                Account::Offline { .. } => s::OFFLINE,
+                Account::Offline { .. } if has_owner => s::OFFLINE,
+                Account::Offline { .. } => s::OFFLINE_NO_OWNER,
                 Account::Microsoft { .. } => s::MICROSOFT,
             };
             let (select_id, remove_id, look_id) = (id.clone(), id.clone(), id.clone());
@@ -227,34 +267,7 @@ impl Render for AccountsView {
                     .child(div().text_sm().font_medium().child(s::MICROSOFT_ACCOUNT))
                     .child(microsoft),
             )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(div().text_sm().font_medium().child(s::ADD_OFFLINE))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().w(px(260.)).child(Input::new(&self.offline_name)))
-                            .child(
-                                Button::new("add-offline")
-                                    .outline()
-                                    .icon(Icon::new(IconName::Plus))
-                                    .label(s::ADD)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.add_offline(window, cx)
-                                    })),
-                            ),
-                    )
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(div().text_xs().text_color(theme.danger).child(e))
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(s::OFFLINE_HELP),
-                    ),
-            )
+            .child(self.offline_section(has_owner, cx))
     }
 }
 

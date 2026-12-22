@@ -189,8 +189,9 @@ pub const INSTALL_TOOLTIP: &str = "Download everything the profile needs without
 
 // Accounts
 pub const NO_ACCOUNTS: &str =
-    "No accounts yet. Sign in with Microsoft, or add an offline name for singleplayer and LAN.";
+    "No accounts yet. Sign in with a Microsoft account that owns Minecraft: Java Edition.";
 pub const OFFLINE: &str = "Offline";
+pub const OFFLINE_NO_OWNER: &str = "Offline, cannot play yet";
 pub const MICROSOFT: &str = "Microsoft";
 pub const IN_USE: &str = "In use";
 pub const USE: &str = "Use";
@@ -199,6 +200,7 @@ pub const ADD: &str = "Add";
 pub const ADD_OFFLINE: &str = "Offline account";
 pub const OFFLINE_NAME_PLACEHOLDER: &str = "Player name";
 pub const OFFLINE_HELP: &str = "Offline accounts cannot join servers that check sign-ins.";
+pub const OFFLINE_NEEDS_OWNER: &str = "Offline play is for owners of Minecraft: Java Edition. Sign in once with a Microsoft account that owns it; after that it works without a network.";
 pub const MICROSOFT_ACCOUNT: &str = "Microsoft account";
 pub const SIGN_IN_MICROSOFT: &str = "Sign in with Microsoft";
 pub const NEEDS_CLIENT_ID: &str = "Microsoft sign-in needs a client ID in the settings.";
