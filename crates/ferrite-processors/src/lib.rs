@@ -224,7 +224,8 @@ fn run_one(
     Ok(())
 }
 
-#[cfg(test)]
+// `java` is a shell script in these.
+#[cfg(all(test, unix))]
 mod tests {
     use std::fs::{self, File};
     use std::io::Write;
@@ -248,7 +249,6 @@ mod tests {
     }
 
     /// A fake `java` that writes "out" to the path after `--out`.
-    #[cfg(unix)]
     fn fake_java(dir: &Path, exit: i32) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(format!("java-{exit}"));
@@ -263,7 +263,6 @@ mod tests {
         path
     }
 
-    #[cfg(unix)]
     #[test]
     fn runs_then_skips_when_outputs_are_valid() {
         let dir = tempfile::tempdir().unwrap();
@@ -302,7 +301,6 @@ mod tests {
         assert_eq!(ran, 0);
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_failures_and_bad_outputs() {
         let dir = tempfile::tempdir().unwrap();

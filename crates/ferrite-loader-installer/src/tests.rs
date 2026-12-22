@@ -1,8 +1,11 @@
 use std::fs::File;
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
 
 use ferrite_download::bytes_sha1;
+#[cfg(unix)]
 use ferrite_net::Client;
 use ferrite_net::memory::MemoryTransport;
 use serde_json::json;
@@ -45,6 +48,8 @@ fn fake_java(dir: &Path) -> PathBuf {
     path
 }
 
+// The tests that install need the shell script above.
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Fixture {
     _dir: tempfile::TempDir,
     installer: PathBuf,
