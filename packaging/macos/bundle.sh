@@ -40,6 +40,12 @@ find_binary() {
 ui_bin=$(find_binary ferrite-ui)
 cli_bin=$(find_binary ferrite)
 
+# The oldest macOS the window was built for.
+minimum=11.0
+if command -v otool >/dev/null; then
+    minimum=$(otool -l "$ui_bin" | awk '$1 == "minos" && !found { print $2; found = 1 }')
+fi
+
 app=$out/Ferrite.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -74,7 +80,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.games</string>
     <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
+    <string>$minimum</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
