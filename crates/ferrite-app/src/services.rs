@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use ferrite_accounts::{Keychain, TokenStore};
 use ferrite_launcher::{
-    LAUNCHER_NAME, LAUNCHER_VERSION, Launcher, LauncherConfig, Profile, ProfileStore, TemplateStore,
+    LAUNCHER_NAME, LAUNCHER_VERSION, Launcher, LauncherConfig, Profile, ProfileStore, QuickPlay,
+    TemplateStore,
 };
 use ferrite_net::Client;
 
@@ -127,6 +128,15 @@ impl Services {
     pub fn launcher_for(&self, profile: &Profile) -> Launcher {
         let mut config = self.inner.base.clone();
         config.apply_profile(profile);
+        self.launcher_with(config)
+    }
+
+    /// Like [`Services::launcher_for`], and the game joins the server at
+    /// `address` when it starts.
+    pub fn launcher_to_join(&self, profile: &Profile, address: &str) -> Launcher {
+        let mut config = self.inner.base.clone();
+        config.apply_profile(profile);
+        config.quick_play = Some(QuickPlay::Multiplayer(address.to_owned()));
         self.launcher_with(config)
     }
 

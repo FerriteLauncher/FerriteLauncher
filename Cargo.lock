@@ -766,7 +766,6 @@ dependencies = [
  "ferrite-download",
  "ferrite-install",
  "ferrite-java",
- "ferrite-launch-args",
  "ferrite-launcher",
  "ferrite-loader-installer",
  "ferrite-loaders",
@@ -774,6 +773,7 @@ dependencies = [
  "ferrite-process",
  "ferrite-processors",
  "ferrite-server",
+ "ferrite-server-address",
  "ferrite-skin",
  "serde_json",
 ]
@@ -955,6 +955,7 @@ dependencies = [
  "ferrite-rules",
  "ferrite-sandbox",
  "ferrite-server",
+ "ferrite-server-list",
  "ferrite-templates",
  "serde_json",
  "tempfile",

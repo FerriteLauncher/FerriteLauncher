@@ -51,7 +51,7 @@ use ferrite_download::{CancelToken, Downloader, Progress};
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
 use ferrite_java::JavaInstall;
 use ferrite_jre::{JreError, RuntimeProvisioner};
-use ferrite_launch_args::{ArgsError, LaunchContext, Player, QuickPlay};
+use ferrite_launch_args::{ArgsError, LaunchContext, Player};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
 use ferrite_mod::ModProvider;
 pub use ferrite_mod::Target;
@@ -67,6 +67,7 @@ pub use ferrite_confine::{
 };
 pub use ferrite_git::{CommitInfo, DEFAULT_GITIGNORE, Git, GitError, Repo, redact_url};
 pub use ferrite_install::Stage;
+pub use ferrite_launch_args::QuickPlay;
 pub use ferrite_loader_overrides::{
     STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
     file_for as overrides_file_for,
@@ -107,6 +108,7 @@ pub use ferrite_packs::{
 };
 pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
+pub use ferrite_server_list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_templates::{
     Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
     TemplateError, TemplateList, TemplateStore, TemplatesError,
@@ -205,6 +207,7 @@ pub struct LauncherConfig {
     pub max_memory_mb: Option<u32>,
     pub resolution: Option<(u32, u32)>,
     pub demo: bool,
+    /// Go straight into a world or server when the game starts.
     pub quick_play: Option<QuickPlay>,
     pub extra_jvm_args: Vec<String>,
     pub extra_game_args: Vec<String>,
@@ -419,6 +422,13 @@ pub enum LauncherError {
     Server(#[from] ferrite_server::ServerError),
     #[error("profile {0:?} has no server")]
     NoServer(String),
+    /// The game's list of multiplayer servers.
+    #[error(transparent)]
+    ServerList(#[from] ServerListError),
+    #[error(
+        "the strict sandbox blocks the network, so the game cannot join a server; the filesystem level allows it"
+    )]
+    SandboxBlocksServer,
     #[error("downloading the server files failed")]
     ServerDownload(#[source] ferrite_download::DownloadError),
     #[error("cancelled")]
@@ -575,6 +585,7 @@ impl Launcher {
         cancel: &CancelToken,
         on_event: &(dyn Fn(LaunchEvent) + Sync),
     ) -> Result<Prepared, LauncherError> {
+        self.check_quick_play()?;
         let Some((kind, loader_version)) = loader else {
             return self.prepare(version, cancel, on_event);
         };
@@ -752,6 +763,7 @@ impl Launcher {
     ) -> Result<GameCommand, LauncherError> {
         // Every start and every printed command line comes through here.
         self.require_owner(session)?;
+        self.check_quick_play()?;
         let installed = &prepared.installed;
         let mut extra_jvm = Vec::new();
         if let Some(mb) = self.config.max_memory_mb {
@@ -799,6 +811,17 @@ impl Launcher {
             sandbox.apply(&mut spec);
         }
         Ok(GameCommand { spec, sandbox })
+    }
+
+    /// Refuse to join a server from a sandbox without network. Also asked
+    /// before anything is installed ([`Launcher::prepare_with_loader`]).
+    fn check_quick_play(&self) -> Result<(), LauncherError> {
+        if matches!(self.config.quick_play, Some(QuickPlay::Multiplayer(_)))
+            && self.config.sandbox.blocks_network()
+        {
+            return Err(LauncherError::SandboxBlocksServer);
+        }
+        Ok(())
     }
 
     /// The files a launch of `prepared` reads and writes. The accounts
@@ -924,6 +947,12 @@ impl Launcher {
         Ok(self
             .profiles()
             .mark_played(id, ferrite_profiles::now_unix())?)
+    }
+
+    /// The game's list of multiplayer servers in `profile`'s game
+    /// directory. Profiles that share a game directory share the list.
+    pub fn server_list(&self, profile: &Profile) -> Result<ServerList, LauncherError> {
+        Ok(ServerList::load(&profile.game_dir_path(&self.layout))?)
     }
 
     // ---- mods --------------------------------------------------------
@@ -1177,6 +1206,52 @@ mod tests {
     use ferrite_auth::microsoft::{
         MC_LOGIN_URL, MC_PROFILE_URL, SERVICES_URL, TOKEN_URL, XBL_URL, XSTS_URL,
     };
+
+    #[test]
+    fn a_sandbox_without_network_cannot_join_a_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = LauncherConfig::new(dir.path());
+        config.quick_play = Some(QuickPlay::Multiplayer("a.example".into()));
+        config.sandbox = SandboxLevel::Strict;
+        // Refused before anything is asked for or downloaded.
+        let result = Launcher::new(config.clone()).prepare_with_loader(
+            "1.21.1",
+            None,
+            &CancelToken::new(),
+            &|e| panic!("{e:?}"),
+        );
+        assert!(matches!(result, Err(LauncherError::SandboxBlocksServer)));
+        for (level, target) in [
+            (
+                SandboxLevel::Filesystem,
+                QuickPlay::Multiplayer("a.example".into()),
+            ),
+            (
+                SandboxLevel::Strict,
+                QuickPlay::Singleplayer("World".into()),
+            ),
+        ] {
+            config.sandbox = level;
+            config.quick_play = Some(target);
+            assert!(Launcher::new(config.clone()).check_quick_play().is_ok());
+        }
+    }
+
+    #[test]
+    fn profiles_that_share_a_game_directory_share_the_server_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        let own = Profile::new("own", "Own", "1.21.1");
+        let mut a = Profile::new("a", "A", "1.21.1");
+        a.game_dir = GameDir::Shared;
+        let mut b = Profile::new("b", "B", "1.20.1");
+        b.game_dir = GameDir::Shared;
+        let mut list = launcher.server_list(&a).unwrap();
+        list.add("Home", "home.example").unwrap();
+        list.save().unwrap();
+        assert_eq!(launcher.server_list(&b).unwrap().servers().len(), 1);
+        assert_eq!(launcher.server_list(&own).unwrap().servers().len(), 0);
+    }
 
     /// A Mojang runtime in `root` whose `java` reports `version`.
     #[cfg(unix)]

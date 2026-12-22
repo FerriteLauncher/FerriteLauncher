@@ -42,6 +42,7 @@ ferrite-library-override.workspace = true
 ferrite-modpack-import.workspace = true
 ferrite-mod-list.workspace = true
 ferrite-server.workspace = true
+ferrite-server-list.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
