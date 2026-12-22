@@ -33,6 +33,8 @@ pub enum ArgsError {
 /// takes `--server` and `--port`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuickPlay {
+    /// The name of a world's folder in `saves`, which can differ from the
+    /// world's name in the game.
     Singleplayer(String),
     /// A server address. Written as in the game's server list, the game
     /// takes that entry (its icon, its answer about resource packs).
@@ -178,11 +180,58 @@ pub fn build(
     })
 }
 
+/// Whether the game can open a world when it starts.
+pub fn opens_worlds(version: &VersionJson) -> bool {
+    takes(version, SINGLEPLAYER_VALUE)
+}
+
+const SINGLEPLAYER_VALUE: &str = "${quickPlaySingleplayer}";
+
+/// Whether the version's game arguments have a place for `placeholder`.
+fn takes(version: &VersionJson, placeholder: &str) -> bool {
+    version.arguments.as_ref().is_some_and(|a| {
+        a.game.iter().any(|arg| match arg {
+            Argument::Plain(s) => s.contains(placeholder),
+            Argument::Conditional { value, .. } => {
+                value.values().iter().any(|s| s.contains(placeholder))
+            }
+        })
+    })
+}
+
+/// `folder` as the game reads it from its command line.
+///
+/// From 1.20.2 on the game takes Java escapes in it, so a backslash has to
+/// be written as one. Everything beyond ASCII is escaped as well: Java
+/// reads its command line in the system's encoding, which may not have
+/// those characters. A `-` in front would make it an option of its own,
+/// because newer versions do not need a value there.
+fn world_argument(version: &VersionJson, folder: &str) -> String {
+    // The asset index tells the versions apart: with a mod loader, the id
+    // and the release time are the loader's. 1.20 and 1.20.1 have number
+    // 5, 1.20.2 has 8 and it only goes up.
+    let reads_escapes = version
+        .asset_index_id()
+        .and_then(|id| id.parse::<u32>().ok())
+        .is_some_and(|n| n >= 8);
+    if !reads_escapes {
+        return folder.to_owned();
+    }
+    let mut out = String::with_capacity(folder.len());
+    for (i, unit) in folder.encode_utf16().enumerate() {
+        match u8::try_from(unit) {
+            Ok(c @ b' '..=b'~') if c != b'\\' && (c, i) != (b'-', 0) => out.push(c.into()),
+            _ => out.push_str(&format!("\\u{unit:04x}")),
+        }
+    }
+    out
+}
+
 /// What `target` needs beyond the version's own arguments: nothing when
 /// those have the Quick Play option (its rule let it through already).
 fn quick_play_args(version: &VersionJson, target: &QuickPlay) -> Result<Vec<String>, ArgsError> {
     let (placeholder, what) = match target {
-        QuickPlay::Singleplayer(_) => ("${quickPlaySingleplayer}", "open a world when it starts"),
+        QuickPlay::Singleplayer(_) => (SINGLEPLAYER_VALUE, "open a world when it starts"),
         QuickPlay::Multiplayer(_) => ("${quickPlayMultiplayer}", "join a server when it starts"),
         QuickPlay::Realms(_) => ("${quickPlayRealms}", "join a realm when it starts"),
     };
@@ -190,21 +239,15 @@ fn quick_play_args(version: &VersionJson, target: &QuickPlay) -> Result<Vec<Stri
         QuickPlay::Multiplayer(a) => Some(a.parse::<Address>()?),
         _ => None,
     };
-    let structured = version.arguments.as_ref().filter(|a| !a.game.is_empty());
-    let has_option = structured.is_some_and(|a| {
-        a.game.iter().any(|arg| match arg {
-            Argument::Plain(s) => s.contains(placeholder),
-            Argument::Conditional { value, .. } => {
-                value.values().iter().any(|s| s.contains(placeholder))
-            }
-        })
-    });
-    if has_option {
+    if takes(version, placeholder) {
         return Ok(Vec::new());
     }
     // The client reads named options since 1.6; before, the player's name
     // came first and there was no option for a server.
-    let named_options = structured.is_some()
+    let named_options = version
+        .arguments
+        .as_ref()
+        .is_some_and(|a| !a.game.is_empty())
         || version
             .minecraft_arguments
             .as_ref()
@@ -277,13 +320,8 @@ fn variables(
         .join(sep);
     let p = &ctx.player;
     let (w, h) = ctx.resolution.unwrap_or((854, 480));
-    let qp = |want: fn(&QuickPlay) -> Option<&String>| {
-        ctx.quick_play
-            .as_ref()
-            .and_then(want)
-            .cloned()
-            .unwrap_or_default()
-    };
+    let qp =
+        |want: fn(&QuickPlay) -> Option<&String>| ctx.quick_play.as_ref().and_then(want).cloned();
 
     let mut m = HashMap::new();
     m.insert("auth_player_name", p.name.clone());
@@ -326,7 +364,9 @@ fn variables(
             } else {
                 None
             }
-        }),
+        })
+        .map(|folder| world_argument(version, &folder))
+        .unwrap_or_default(),
     );
     m.insert(
         "quickPlayMultiplayer",
@@ -336,7 +376,8 @@ fn variables(
             } else {
                 None
             }
-        }),
+        })
+        .unwrap_or_default(),
     );
     m.insert(
         "quickPlayRealms",
@@ -346,7 +387,8 @@ fn variables(
             } else {
                 None
             }
-        }),
+        })
+        .unwrap_or_default(),
     );
     m
 }
@@ -450,6 +492,7 @@ mod tests {
             "arguments":{
               "game":["--username","${auth_player_name}","--assetIndex","${assets_index_name}","--accessToken","${auth_access_token}",
                 {"rules":[{"action":"allow","features":{"has_custom_resolution":true}}],"value":["--width","${resolution_width}","--height","${resolution_height}"]},
+                {"rules":[{"action":"allow","features":{"is_quick_play_singleplayer":true}}],"value":["--quickPlaySingleplayer","${quickPlaySingleplayer}"]},
                 {"rules":[{"action":"allow","features":{"is_quick_play_multiplayer":true}}],"value":["--quickPlayMultiplayer","${quickPlayMultiplayer}"]}],
               "jvm":[{"rules":[{"action":"allow","os":{"name":"osx"}}],"value":["-XstartOnFirstThread"]},
                 "-Djava.library.path=${natives_directory}","-cp","${classpath}"]}}"#,
@@ -584,6 +627,35 @@ mod tests {
             join(V1_19, QuickPlay::Singleplayer("World".into())),
             Err(ArgsError::QuickPlayUnsupported { .. })
         ));
+    }
+
+    #[test]
+    fn a_world_goes_in_as_its_folder() {
+        let mut v = modern();
+        assert!(opens_worlds(&v));
+        assert!(!opens_worlds(&serde_json::from_str(V1_19).unwrap()));
+        assert!(!opens_worlds(&serde_json::from_str(V1_7).unwrap()));
+        let mut open = |index: &str, folder: &str| {
+            v.asset_index.as_mut().unwrap().id = index.into();
+            let mut c = ctx();
+            c.quick_play = Some(QuickPlay::Singleplayer(folder.into()));
+            build(&v, &c, &env(OsName::Linux)).unwrap().game[6..].to_vec()
+        };
+        let mut check = |index: &str, folder: &str, argument: &str| {
+            assert_eq!(open(index, folder), ["--quickPlaySingleplayer", argument]);
+        };
+        // 1.20.1 takes it as it is, 1.20.2 and later read escapes.
+        for (index, escapes) in [("5", false), ("8", true), ("34", true)] {
+            check(index, "New World (1)", "New World (1)");
+            for (folder, escaped) in [
+                ("a-b\\new", "a-b\\u005cnew"),
+                ("新world", "\\u65b0world"),
+                ("🎮", "\\ud83c\\udfae"),
+                ("--demo", "\\u002d-demo"),
+            ] {
+                check(index, folder, if escapes { escaped } else { folder });
+            }
+        }
     }
 
     #[test]
