@@ -133,12 +133,12 @@ impl Git {
     }
 
     fn base(&self) -> Command {
-        let mut cmd = ferrite_command::command(&self.program);
+        let mut cmd = ferrite_process::command::command(&self.program);
         for var in REDIRECTING_ENV {
             cmd.env_remove(var);
         }
         cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
-        if ferrite_command::hides_console() {
+        if ferrite_process::command::hides_console() {
             // ssh asks for passphrases and about unknown hosts on the
             // console, where nobody could see or answer it. With this it
             // asks through SSH_ASKPASS, or fails when there is none.

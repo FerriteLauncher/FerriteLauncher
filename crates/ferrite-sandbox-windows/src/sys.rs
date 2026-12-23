@@ -210,7 +210,7 @@ pub fn spawn(
             EXTENDED_STARTUPINFO_PRESENT
                 | CREATE_UNICODE_ENVIRONMENT
                 | CREATE_SUSPENDED
-                | ferrite_command::creation_flags(),
+                | ferrite_process::command::creation_flags(),
             environment.as_ptr().cast(),
             directory.as_ptr(),
             &startup.StartupInfo,

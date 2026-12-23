@@ -1,7 +1,10 @@
 //! Starts the game JVM and forwards its output line by line. Log events
-//! that log4j writes as XML are forwarded as plain lines ([`ferrite_log4j`]).
+//! that log4j writes as XML are forwarded as plain lines. Starting any other
+//! program goes through [`command`].
 
+pub mod command;
 mod local_time;
+mod log4j;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -228,7 +231,7 @@ fn start(
             });
         }
     };
-    let mut cmd = ferrite_command::command(&spec.program);
+    let mut cmd = crate::command::command(&spec.program);
     cmd.args(&spec.args)
         .current_dir(&spec.working_dir)
         .stdin(if input { Stdio::piped() } else { Stdio::null() })
@@ -286,7 +289,7 @@ fn forward(
     std::thread::spawn(move || {
         let mut reader = BufReader::new(source);
         let mut buf = Vec::new();
-        let mut decoder = ferrite_log4j::Decoder::new(local_time::time_of_day);
+        let mut decoder = crate::log4j::Decoder::new(local_time::time_of_day);
         let mut out = |line: &str| on_line(stream, line);
         loop {
             buf.clear();

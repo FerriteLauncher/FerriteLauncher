@@ -19,12 +19,12 @@ fn decode(text: &str) -> Vec<String> {
 fn the_console_reads_as_the_games_own_log_file() {
     for (console, file) in [
         (
-            include_str!("../fixtures/console-1.7.10.txt"),
-            include_str!("../fixtures/latest-1.7.10.log"),
+            include_str!("../../fixtures/console-1.7.10.txt"),
+            include_str!("../../fixtures/latest-1.7.10.log"),
         ),
         (
-            include_str!("../fixtures/console-26.4.1.txt"),
-            include_str!("../fixtures/latest-26.4.1.log"),
+            include_str!("../../fixtures/console-26.4.1.txt"),
+            include_str!("../../fixtures/latest-26.4.1.log"),
         ),
     ] {
         let mut lines = decode(console);

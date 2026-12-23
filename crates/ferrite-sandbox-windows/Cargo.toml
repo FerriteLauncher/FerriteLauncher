@@ -11,5 +11,5 @@ ferrite-sandbox.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-ferrite-command.workspace = true
+ferrite-process.workspace = true
 windows-sys = { workspace = true }

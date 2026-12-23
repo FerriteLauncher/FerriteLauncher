@@ -22,14 +22,12 @@ ferrite-net = { path = "crates/ferrite-net" }
 ferrite-versions = { path = "crates/ferrite-versions" }
 ferrite-assets = { path = "crates/ferrite-assets" }
 ferrite-libraries = { path = "crates/ferrite-libraries" }
-ferrite-command = { path = "crates/ferrite-command" }
 ferrite-java = { path = "crates/ferrite-java" }
 ferrite-jre = { path = "crates/ferrite-jre" }
 ferrite-auth = { path = "crates/ferrite-auth" }
 ferrite-accounts = { path = "crates/ferrite-accounts" }
 ferrite-launch-args = { path = "crates/ferrite-launch-args" }
 ferrite-process = { path = "crates/ferrite-process" }
-ferrite-log4j = { path = "crates/ferrite-log4j" }
 ferrite-install = { path = "crates/ferrite-install" }
 ferrite-launcher = { path = "crates/ferrite-launcher" }
 ferrite-fabric = { path = "crates/ferrite-fabric" }

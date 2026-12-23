@@ -528,7 +528,7 @@ mod tests {
     }
 
     fn bare_remote(path: &Path) -> String {
-        let st = ferrite_command::command("git")
+        let st = ferrite_process::command::command("git")
             .args(["init", "--quiet", "--bare"])
             .arg(path)
             .status()
@@ -538,7 +538,7 @@ mod tests {
     }
 
     fn remote_head(url: &str) -> Option<String> {
-        let out = ferrite_command::command("git")
+        let out = ferrite_process::command::command("git")
             .arg(format!("--git-dir={url}"))
             .args(["rev-parse", "--verify", "--quiet", "refs/heads/main"])
             .output()

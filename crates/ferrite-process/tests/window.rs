@@ -1,4 +1,4 @@
-//! Which console programs started with [`ferrite_command`] get, from a
+//! Which console programs started with [`ferrite_process::command`] get, from a
 //! process without a console (the desktop app) and from one with a
 //! console (the command line).
 //!
@@ -34,7 +34,10 @@ fn main() {
             println!("sharing={sharing} window={window}");
         }
         Some("--through-ferrite") => {
-            println!("{}", run(ferrite_command::command(&me).arg("--child")));
+            println!(
+                "{}",
+                run(ferrite_process::command::command(&me).arg("--child"))
+            );
         }
         Some("--plainly") => println!("{}", run(Command::new(&me).arg("--child"))),
         // Other arguments are the test runner's.

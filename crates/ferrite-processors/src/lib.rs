@@ -147,7 +147,7 @@ fn run_one(
             let _ = std::fs::create_dir_all(parent);
         }
     }
-    let mut child = ferrite_command::command(java)
+    let mut child = ferrite_process::command::command(java)
         .arg("-cp")
         .arg(&classpath)
         .arg(&main_class)

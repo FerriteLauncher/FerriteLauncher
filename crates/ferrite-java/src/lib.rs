@@ -155,7 +155,7 @@ struct Probed {
 }
 
 fn run_probe(executable: &Path) -> Result<Probed, JavaError> {
-    let output = ferrite_command::command(executable)
+    let output = ferrite_process::command::command(executable)
         .args(["-XshowSettings:properties", "-version"])
         .env_remove("_JAVA_OPTIONS")
         .output()

@@ -13,22 +13,21 @@ pipelines    ferrite-install  ferrite-jre  ferrite-accounts  ferrite-loaders
              ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
              ferrite-mod-list  ferrite-server
 features     ferrite-versions  ferrite-libraries  ferrite-assets
-             ferrite-java  ferrite-auth  ferrite-launch-args  ferrite-process
-             ferrite-fabric  ferrite-neoforge  ferrite-processors
-             ferrite-jar  ferrite-sandbox-linux  ferrite-sandbox-macos
+             ferrite-java  ferrite-auth  ferrite-launch-args  ferrite-fabric
+             ferrite-neoforge  ferrite-processors  ferrite-jar
+             ferrite-sandbox-linux  ferrite-sandbox-macos
              ferrite-sandbox-windows  ferrite-seccomp  ferrite-modrinth
              ferrite-curseforge  ferrite-mod-scan  ferrite-mod-check
              ferrite-library-patch  ferrite-mrpack  ferrite-cfpack
              ferrite-skin  ferrite-server-list  ferrite-worlds
-             ferrite-server-status
+             ferrite-server-status  ferrite-process
 transport    ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
              ferrite-templates  ferrite-sandbox  ferrite-mod
              ferrite-mod-version  ferrite-mod-metadata  ferrite-dep-override
              ferrite-library-override  ferrite-modpack
-             ferrite-server-address  ferrite-nbt  ferrite-log4j
-system       ferrite-command
+             ferrite-server-address  ferrite-nbt
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -49,14 +48,14 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
 | `ferrite-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
 | `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
-| `ferrite-command` | Start other programs without a console window appearing on Windows; every program Ferrite starts goes through it (`clippy.toml` refuses `Command::new`) | Process |
 | `ferrite-java` | Find installed Java runtimes, read their version (and remember it until the Java changes), pick one | Disk, runs `java` |
 | `ferrite-jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
 | `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
 | `ferrite-accounts` | Store accounts in a JSON file and their tokens in the OS keychain | Disk, keychain |
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
-| `ferrite-log4j` | Turn the XML events of the game's log4j console into plain log lines | No |
 | `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output as plain lines | Process |
+| `ferrite_process::command` | Start other programs without a console window appearing on Windows; every program Ferrite starts goes through it (`clippy.toml` refuses `Command::new`) | Process |
+| `ferrite_process::log4j` | Turn the XML events of the game's log4j console into plain log lines | No |
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
 | `ferrite-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
 | `ferrite-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |

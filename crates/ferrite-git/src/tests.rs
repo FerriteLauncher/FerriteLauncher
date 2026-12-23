@@ -167,7 +167,7 @@ fn pushes_to_a_remote() {
     let Some(f) = fixture() else { return };
     f.repo.init().unwrap();
     let bare = f.root.join("remote.git");
-    let st = ferrite_command::command("git")
+    let st = ferrite_process::command::command("git")
         .args(["init", "--quiet", "--bare"])
         .arg(&bare)
         .status()
@@ -188,7 +188,7 @@ fn pushes_to_a_remote() {
     fs::write(f.repo.work_tree().join("options.txt"), "x").unwrap();
     let c = f.repo.commit_all("c").unwrap().unwrap();
     f.repo.push("origin").unwrap();
-    let out = ferrite_command::command("git")
+    let out = ferrite_process::command::command("git")
         .arg(format!("--git-dir={url}"))
         .args(["rev-parse", "refs/heads/main"])
         .output()
