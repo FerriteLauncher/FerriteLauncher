@@ -1,7 +1,7 @@
 //! Percent-encoding and query strings for the URLs the launcher builds.
 //!
 //! Web APIs take search text, ids and JSON-encoded filters in the query
-//! string and in path segments. This crate encodes them so that user input
+//! string and in path segments. This module encodes them so that user input
 //! can never change the shape of a URL (add a parameter, leave the path,
 //! point at another host). It does no I/O.
 

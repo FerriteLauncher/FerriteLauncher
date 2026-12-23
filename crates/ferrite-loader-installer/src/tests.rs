@@ -4,9 +4,9 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::Mutex;
 
-use ferrite_download::bytes_sha1;
 #[cfg(unix)]
 use ferrite_net::Client;
+use ferrite_net::download::bytes_sha1;
 use ferrite_net::memory::MemoryTransport;
 use serde_json::json;
 

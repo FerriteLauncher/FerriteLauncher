@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     LaunchEvent, Launcher, LauncherError, ModCheck, ModCheckReport, Profile, ServerEvent,
     ServerSetting, ServerState, Severity,
 };
+use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
 pub use ferrite_server::eula::EULA_URL;
 use ferrite_server::mods::{SharedMod, SyncReport};

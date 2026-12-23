@@ -9,7 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ferrite-mod.workspace = true
 ferrite-mod-scan.workspace = true
-ferrite-download.workspace = true
+ferrite-net.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

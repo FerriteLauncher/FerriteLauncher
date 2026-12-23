@@ -15,7 +15,7 @@ ferrite-mod.workspace = true
 ferrite-mods.workspace = true
 ferrite-modrinth.workspace = true
 ferrite-curseforge.workspace = true
-ferrite-download.workspace = true
+ferrite-net.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 sha1_smol = "1"
@@ -24,5 +24,4 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 ferrite-net.workspace = true
-ferrite-url.workspace = true
 tempfile = "3"

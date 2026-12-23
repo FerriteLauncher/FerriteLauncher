@@ -6,11 +6,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use ferrite_app::flows::server::{self as flow, ServerProperties, ServerRunError, ServerRunEvent};
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     HistoryKind, InstallRequest, JavaSetting, Launcher, LauncherConfig, ModCheck, ModSource,
     Profile, ServerEvent, ServerSetting, ServerStep,
 };
+use ferrite_net::download::CancelToken;
 use ferrite_process::Stream;
 use ferrite_server::mods::{Basis, SharedMod};
 

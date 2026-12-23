@@ -26,11 +26,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress, file_sha1};
 use ferrite_install_profile::{DataValue, InstallProfile, ProfileError};
 use ferrite_jar::{Jar, JarError};
 use ferrite_maven::Coordinate;
 use ferrite_meta::{Library, MetaError, VersionJson};
+use ferrite_net::download::{
+    CancelToken, DownloadError, DownloadTask, Downloader, Progress, file_sha1,
+};
 use ferrite_paths::Layout;
 use ferrite_processors::{ProcessorError, ProcessorEvent};
 

@@ -19,7 +19,6 @@ ferrite-rules = { path = "crates/ferrite-rules" }
 ferrite-maven = { path = "crates/ferrite-maven" }
 ferrite-meta = { path = "crates/ferrite-meta" }
 ferrite-net = { path = "crates/ferrite-net" }
-ferrite-download = { path = "crates/ferrite-download" }
 ferrite-versions = { path = "crates/ferrite-versions" }
 ferrite-assets = { path = "crates/ferrite-assets" }
 ferrite-libraries = { path = "crates/ferrite-libraries" }
@@ -57,7 +56,6 @@ ferrite-sandbox-linux = { path = "crates/ferrite-sandbox-linux" }
 ferrite-sandbox-macos = { path = "crates/ferrite-sandbox-macos" }
 ferrite-sandbox-windows = { path = "crates/ferrite-sandbox-windows" }
 ferrite-confine = { path = "crates/ferrite-confine" }
-ferrite-url = { path = "crates/ferrite-url" }
 ferrite-mod = { path = "crates/ferrite-mod" }
 ferrite-pack = { path = "crates/ferrite-pack" }
 ferrite-packs = { path = "crates/ferrite-packs" }

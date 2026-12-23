@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-net"
-description = "Minimal blocking HTTP transport abstraction used by the launcher."
+description = "Minimal blocking HTTP transport abstraction used by the launcher, and its downloads."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,3 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 ureq = { version = "3.6.0", features = ["json", "platform-verifier"] }
+sha1_smol = "1"
+
+[dev-dependencies]
+tempfile = "3"

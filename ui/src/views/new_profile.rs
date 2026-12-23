@@ -625,7 +625,7 @@ fn start_template_install(
     AppState::jobs(cx).update(cx, |jobs, cx| {
         jobs.start(
             spec,
-            move |r: &Reporter<ferrite_download::Progress>| {
+            move |r: &Reporter<ferrite_net::download::Progress>| {
                 let launcher = services.launcher_for(&profile);
                 template_flow::install(&launcher, &template, &profile, &plan, &r.cancel, &|p| {
                     r.emit(p.clone())
@@ -639,10 +639,10 @@ fn start_template_install(
                 }
                 Err(
                     LauncherError::Mods(ModsError::Download(
-                        ferrite_download::DownloadError::Cancelled,
+                        ferrite_net::download::DownloadError::Cancelled,
                     ))
                     | LauncherError::Packs(PacksError::Download(
-                        ferrite_download::DownloadError::Cancelled,
+                        ferrite_net::download::DownloadError::Cancelled,
                     )),
                 ) => JobState::Cancelled,
                 Err(e) => JobState::Failed(Problem::from_error(&e)),

@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ferrite_auth::Session;
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport, Prepared, Severity,
 };
+use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
 
 use crate::flows::kept_look::{self, PutBack};

@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 pub use async_channel::{Receiver, Sender, TryRecvError};
-pub use ferrite_download::CancelToken;
+pub use ferrite_net::download::CancelToken;
 
 /// Identifies a job for the lifetime of the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

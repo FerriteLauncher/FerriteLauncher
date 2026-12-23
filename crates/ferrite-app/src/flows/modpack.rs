@@ -5,11 +5,11 @@
 
 use std::path::PathBuf;
 
-use ferrite_download::{CancelToken, Progress};
 use ferrite_launcher::{
     FillReport, ImportEvent, ImportPlan, Launcher, LauncherError, OpenedPack, PackRecord,
     PackSource, Profile, VersionCheck,
 };
+use ferrite_net::download::{CancelToken, Progress};
 
 /// The user's Downloads folder, where browsers put the files downloaded
 /// by hand (none when there is no such folder).

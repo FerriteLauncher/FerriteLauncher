@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use ferrite_net::Client;
+use crate::Client;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadTask {
@@ -385,7 +385,7 @@ fn set_executable(_path: &Path) -> io::Result<()> {
 mod tests {
     use std::sync::Arc;
 
-    use ferrite_net::memory::MemoryTransport;
+    use crate::memory::MemoryTransport;
 
     use super::*;
 

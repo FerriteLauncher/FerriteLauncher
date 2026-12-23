@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::packs::{self, PackList, PackRow};
-use ferrite_download::Progress;
 use ferrite_launcher::{LauncherError, PackKind, PackPlan, PacksError, Profile, ShaderModPlan};
+use ferrite_net::download::Progress;
 use gpui::{
     App, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
     PathPromptOptions, Render, SharedString, Styled as _, WeakEntity, Window, div,
@@ -75,7 +75,7 @@ pub fn start_pack_apply(
                     JobState::Succeeded
                 }
                 Err(LauncherError::Packs(PacksError::Download(
-                    ferrite_download::DownloadError::Cancelled,
+                    ferrite_net::download::DownloadError::Cancelled,
                 ))) => JobState::Cancelled,
                 Err(e) => JobState::Failed(Problem::from_error(&e)),
             },

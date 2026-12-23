@@ -14,8 +14,8 @@ use ferrite_mod::{
 use ferrite_pack::{PackKind, PackProvider, PackQuery};
 use std::collections::BTreeMap;
 
+use ferrite_net::url::UrlBuilder;
 use ferrite_net::{Body, Client, Request};
-use ferrite_url::UrlBuilder;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -238,8 +238,8 @@ fn project_from(raw: RawProject, kind: &str) -> Project {
         source: ModSource::Modrinth,
         page_url: Some(format!(
             "{SITE_URL}/{}/{}",
-            ferrite_url::encode_component(kind),
-            ferrite_url::encode_component(&raw.slug)
+            ferrite_net::url::encode_component(kind),
+            ferrite_net::url::encode_component(&raw.slug)
         )),
         id: raw.id,
         slug: Some(raw.slug),
@@ -279,7 +279,10 @@ fn json_list(items: &[&str]) -> String {
 }
 
 fn page_url(slug: &str) -> String {
-    format!("{SITE_URL}/mod/{}", ferrite_url::encode_component(slug))
+    format!(
+        "{SITE_URL}/mod/{}",
+        ferrite_net::url::encode_component(slug)
+    )
 }
 
 impl ModProvider for Modrinth {
@@ -422,7 +425,7 @@ impl PackProvider for Modrinth {
                     source: ModSource::Modrinth,
                     page_url: Some(format!(
                         "{SITE_URL}/{kind}/{}",
-                        ferrite_url::encode_component(&h.slug)
+                        ferrite_net::url::encode_component(&h.slug)
                     )),
                     id: h.project_id,
                     slug: Some(h.slug),
@@ -628,7 +631,7 @@ mod tests {
         let (t, m) = provider();
         let url = format!(
             "{API}/search?query=sodium%20x&facets={}&index=relevance&limit=5&offset=10",
-            ferrite_url::encode_component(
+            ferrite_net::url::encode_component(
                 r#"[["project_type:mod"],["categories:fabric"],["versions:1.21.1"]]"#
             )
         );
@@ -666,8 +669,8 @@ mod tests {
         let (t, m) = provider();
         let url = format!(
             "{API}/project/P1/version?loaders={}&game_versions={}",
-            ferrite_url::encode_component(r#"["neoforge"]"#),
-            ferrite_url::encode_component(r#"["1.21.1"]"#)
+            ferrite_net::url::encode_component(r#"["neoforge"]"#),
+            ferrite_net::url::encode_component(r#"["1.21.1"]"#)
         );
         let mut v1 = version_json(
             "v1",
@@ -790,7 +793,7 @@ mod tests {
         let (t, m) = provider();
         let shader_url = format!(
             "{API}/search?query=compl&facets={}&index=relevance&limit=20&offset=0",
-            ferrite_url::encode_component(
+            ferrite_net::url::encode_component(
                 r#"[["project_type:shader"],["categories:iris","categories:optifine"],["versions:1.21.1"]]"#
             )
         );
@@ -810,7 +813,7 @@ mod tests {
 
         let rp_url = format!(
             "{API}/search?query=&facets={}&index=relevance&limit=20&offset=0",
-            ferrite_url::encode_component(r#"[["project_type:resourcepack"]]"#)
+            ferrite_net::url::encode_component(r#"[["project_type:resourcepack"]]"#)
         );
         t.route(&rp_url, 200, json!({"hits": []}).to_string());
         let q = PackQuery::new(PackKind::ResourcePack, "", None);
@@ -838,8 +841,8 @@ mod tests {
 
         let url = format!(
             "{API}/project/SH/version?loaders={}&game_versions={}",
-            ferrite_url::encode_component(r#"["iris","optifine"]"#),
-            ferrite_url::encode_component(r#"["1.21.1"]"#)
+            ferrite_net::url::encode_component(r#"["iris","optifine"]"#),
+            ferrite_net::url::encode_component(r#"["1.21.1"]"#)
         );
         let mut a = version_json("a", "SH", "release", "2024-01-01T00:00:00Z", json!([]));
         a["loaders"] = json!(["iris", "optifine"]);
@@ -918,7 +921,7 @@ mod tests {
 
         let url = format!(
             "{API}/projects?ids={}",
-            ferrite_url::encode_component(r#"["P1"]"#)
+            ferrite_net::url::encode_component(r#"["P1"]"#)
         );
         t.route(
             &url,

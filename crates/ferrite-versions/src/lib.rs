@@ -8,8 +8,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use ferrite_download::bytes_sha1;
 use ferrite_meta::{MetaError, VersionJson, VersionManifest};
+use ferrite_net::download::bytes_sha1;
 use ferrite_net::{Client, NetError};
 use ferrite_paths::Layout;
 

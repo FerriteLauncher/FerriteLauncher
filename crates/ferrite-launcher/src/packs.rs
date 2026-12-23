@@ -10,8 +10,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use ferrite_download::Downloader;
 use ferrite_mods::{InstallPlan, InstallRequest, ModSource, ModsError};
+use ferrite_net::download::Downloader;
 use ferrite_pack::{PackKind, PackProvider};
 use ferrite_pack_options::{GameOptions, ShaderMod, ShaderSelection};
 use ferrite_packs::{PackManager, PackPlan};

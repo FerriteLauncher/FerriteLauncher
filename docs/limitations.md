@@ -1303,7 +1303,7 @@ Limits that come from a dependency rather than from this code:
   file without a download URL, and the launcher stops with the mod's page
   so the user can download it on the website. It does not build CDN
   addresses itself, because that would bypass the author's choice.
-- **CurseForge publishes SHA-1 and MD5 only**, and `ferrite-download`
+- **CurseForge publishes SHA-1 and MD5 only**, and `ferrite_net::download`
   checks SHA-1. Modrinth also publishes SHA-512, which is not checked yet,
   so downloads are protected against corruption and simple tampering but
   rely on SHA-1 rather than a modern hash.

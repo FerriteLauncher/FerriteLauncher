@@ -4,6 +4,9 @@
 //! [`Transport`]. The default transport uses `ureq`; tests use
 //! [`memory::MemoryTransport`] so that no crate needs real network access
 //! to be tested.
+//!
+//! * [`download`] - many files at once, with checksums, onto the disk.
+//! * [`url`] - percent-encoding and query strings.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -11,7 +14,9 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
+pub mod download;
 pub mod memory;
+pub mod url;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetError {

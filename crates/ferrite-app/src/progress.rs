@@ -6,11 +6,11 @@
 //! newest of each, and [`note`] picks the events worth a line of their
 //! own (Java chosen, sandbox, warnings).
 
-use ferrite_download::Progress;
 use ferrite_install::{InstallEvent, Stage};
 use ferrite_launcher::{HistoryEvent, LaunchEvent};
 use ferrite_loader_installer::LoaderInstallEvent;
 use ferrite_loaders::LoaderEvent;
+use ferrite_net::download::Progress;
 use ferrite_processors::ProcessorEvent;
 
 /// Where a job stands.

@@ -47,7 +47,6 @@ use ferrite_accounts::{
 };
 use ferrite_auth::{AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Session, UserType};
 use ferrite_curseforge::CurseForge;
-use ferrite_download::{CancelToken, Downloader, Progress};
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
 use ferrite_java::{JavaInstall, JavaMemory};
 use ferrite_jre::{JreError, RuntimeProvisioner};
@@ -57,6 +56,7 @@ use ferrite_mod::ModProvider;
 pub use ferrite_mod::Target;
 use ferrite_modrinth::Modrinth;
 use ferrite_net::Client;
+use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_paths::Layout;
 use ferrite_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
 use ferrite_rules::Environment;
@@ -437,7 +437,7 @@ pub enum LauncherError {
     )]
     SandboxBlocksServer,
     #[error("downloading the server files failed")]
-    ServerDownload(#[source] ferrite_download::DownloadError),
+    ServerDownload(#[source] ferrite_net::download::DownloadError),
     #[error("cancelled")]
     Cancelled,
 }

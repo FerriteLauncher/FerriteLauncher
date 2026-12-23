@@ -6,11 +6,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     Channel, Launcher, LauncherConfig, LauncherError, ModSource, PackAddRequest, PackKind,
     PackManager, PackPlan, Profile, RemovedPack, ShaderSupport,
 };
+use ferrite_net::download::CancelToken;
 
 use crate::mods::{parse_channel, parse_source, split_source, truncate};
 use crate::progress;

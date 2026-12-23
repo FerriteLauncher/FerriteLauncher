@@ -4,11 +4,11 @@
 use anyhow::{Result, bail};
 use clap::Subcommand;
 use ferrite_app::flows::templates::{self as flow, Fit, TemplatePlan};
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     Channel, GameDir, Launcher, LauncherConfig, ModCheck, ModSource, SandboxLevel, Template,
     TemplateItemKind,
 };
+use ferrite_net::download::CancelToken;
 
 use crate::mods::{parse_channel, parse_source, split_source};
 use crate::progress;

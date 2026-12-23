@@ -13,7 +13,6 @@ tempfile = "3"
 ferrite-paths.workspace = true
 ferrite-meta.workspace = true
 ferrite-net.workspace = true
-ferrite-download.workspace = true
 ferrite-fabric.workspace = true
 ferrite-neoforge.workspace = true
 ferrite-loader-installer.workspace = true

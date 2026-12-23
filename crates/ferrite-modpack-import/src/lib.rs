@@ -32,7 +32,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use archive::{OverrideEntry, Pack, PackArchive};
 use ferrite_curseforge::{CurseForge, MODS_CLASS_ID, RESOURCE_PACKS_CLASS_ID, SHADERS_CLASS_ID};
-use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_mod::{
     InstalledMod, ModManifest, ModVersion, Project, ProviderError, Target, is_safe_jar_name,
 };
@@ -41,6 +40,7 @@ pub use ferrite_modpack::{
     PackPath, PackRecord, Side, is_allowed_download, url_origin,
 };
 use ferrite_modrinth::Modrinth;
+use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_pack::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
 
 /// File name of the pack record inside the game directory.
@@ -572,7 +572,8 @@ fn install(
     for entry in &plan.records {
         let path = game_dir.join("mods").join(&entry.file_name);
         let intact = entry.sha1.as_deref().is_some_and(|want| {
-            ferrite_download::file_sha1(&path).is_ok_and(|have| have.eq_ignore_ascii_case(want))
+            ferrite_net::download::file_sha1(&path)
+                .is_ok_and(|have| have.eq_ignore_ascii_case(want))
         });
         if intact && manifest.get(entry.source, &entry.project_id).is_none() {
             manifest.upsert(entry.clone());
@@ -589,7 +590,8 @@ fn install(
     for entry in &plan.pack_records {
         let path = game_dir.join(entry.kind.folder()).join(&entry.file_name);
         let intact = entry.sha1.as_deref().is_some_and(|want| {
-            ferrite_download::file_sha1(&path).is_ok_and(|have| have.eq_ignore_ascii_case(want))
+            ferrite_net::download::file_sha1(&path)
+                .is_ok_and(|have| have.eq_ignore_ascii_case(want))
         });
         if intact
             && packs
@@ -734,7 +736,7 @@ pub fn fill_blocked(game_dir: &Path, dirs: &[PathBuf]) -> Result<FillReport, Imp
     let mut sha1_of = |path: &Path| -> Option<String> {
         hashes
             .entry(path.to_owned())
-            .or_insert_with(|| ferrite_download::file_sha1(path).ok())
+            .or_insert_with(|| ferrite_net::download::file_sha1(path).ok())
             .clone()
     };
     let mut report = FillReport::default();

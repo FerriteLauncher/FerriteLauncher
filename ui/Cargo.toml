@@ -24,10 +24,9 @@ ferrite-app = { path = "../crates/ferrite-app" }
 ferrite-launcher = { path = "../crates/ferrite-launcher" }
 ferrite-accounts = { path = "../crates/ferrite-accounts" }
 ferrite-auth = { path = "../crates/ferrite-auth" }
-ferrite-download = { path = "../crates/ferrite-download" }
+ferrite-net = { path = "../crates/ferrite-net" }
 ferrite-paths = { path = "../crates/ferrite-paths" }
 ferrite-mod-scan = { path = "../crates/ferrite-mod-scan" }
-ferrite-net = { path = "../crates/ferrite-net" }
 ferrite-skin = { path = "../crates/ferrite-skin" }
 ferrite-process = { path = "../crates/ferrite-process" }
 ferrite-server = { path = "../crates/ferrite-server" }

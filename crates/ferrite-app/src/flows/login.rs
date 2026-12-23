@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use ferrite_auth::microsoft::{MsaToken, PollState};
 use ferrite_auth::{AuthError, DeviceCode, MicrosoftAuth};
-use ferrite_download::CancelToken;
 use ferrite_launcher::{Launcher, LauncherError};
+use ferrite_net::download::CancelToken;
 
 /// A started sign-in: show [`DeviceLogin::code`] to the player, then call
 /// [`DeviceLogin::finish`].

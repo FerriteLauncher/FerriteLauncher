@@ -16,13 +16,13 @@
 use std::path::{Path, PathBuf};
 
 use ferrite_assets::{AssetLocations, AssetsError};
-use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_libraries::{LibraryError, LibraryPlan};
 pub use ferrite_library_override::LibraryOverrides;
 use ferrite_library_patch::PatchError;
 pub use ferrite_library_patch::Patched;
 use ferrite_meta::{VersionJson, VersionManifest};
 use ferrite_net::Client;
+use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_paths::Layout;
 use ferrite_rules::Environment;
 use ferrite_versions::{VersionRepository, VersionsError};
@@ -401,7 +401,7 @@ impl Installer {
     ) -> Result<(), InstallError> {
         for (rel, sha1) in &patched.local_files {
             let path = self.layout.library(rel);
-            let problem = match ferrite_download::file_sha1(&path) {
+            let problem = match ferrite_net::download::file_sha1(&path) {
                 Ok(actual) if actual.eq_ignore_ascii_case(sha1) => continue,
                 Ok(_) => {
                     "has changed since it was added (its SHA-1 differs); add it again".to_owned()
@@ -482,7 +482,7 @@ fn copy_if_changed(from: &Path, to: &Path) -> Result<(), InstallError> {
     let same = || -> std::io::Result<bool> {
         Ok(
             std::fs::metadata(to)?.len() == std::fs::metadata(from)?.len()
-                && ferrite_download::file_sha1(to)? == ferrite_download::file_sha1(from)?,
+                && ferrite_net::download::file_sha1(to)? == ferrite_net::download::file_sha1(from)?,
         )
     };
     if same().unwrap_or(false) {

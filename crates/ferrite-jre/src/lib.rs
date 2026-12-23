@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_download::{
+use ferrite_net::download::{
     CancelToken, DownloadError, DownloadTask, Downloader, Progress, bytes_sha1,
 };
 use ferrite_net::{Client, NetError};

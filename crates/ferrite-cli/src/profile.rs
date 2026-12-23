@@ -7,11 +7,11 @@ use clap::{Args, Subcommand};
 use ferrite_app::flows;
 use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader, Profile,
     ProfileEdit, ProfileTab, QuickPlay, Resolution, SandboxLevel, VersionCheck,
 };
+use ferrite_net::download::CancelToken;
 
 use crate::{prepare, progress, resolve_session, start};
 

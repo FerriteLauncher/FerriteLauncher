@@ -1432,7 +1432,7 @@ pub fn start_server_apply(
     AppState::jobs(cx).update(cx, |jobs, cx| {
         jobs.start(
             spec,
-            move |r: &Reporter<ferrite_download::Progress>| -> Result<usize, LauncherError> {
+            move |r: &Reporter<ferrite_net::download::Progress>| -> Result<usize, LauncherError> {
                 let launcher = services.launcher_for(&profile);
                 let installed = launcher
                     .server_mods(&profile)?
@@ -1458,7 +1458,7 @@ pub fn mods_cancelled(e: &LauncherError) -> bool {
     matches!(
         e,
         LauncherError::Mods(ModsError::Download(
-            ferrite_download::DownloadError::Cancelled
+            ferrite_net::download::DownloadError::Cancelled
         ))
     )
 }

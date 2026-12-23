@@ -28,12 +28,12 @@ use ferrite_app::Hint;
 use ferrite_app::flows::play::{self, PlayEvent, PlayTarget};
 use ferrite_app::flows::session::{self, SessionError};
 use ferrite_auth::Session;
-use ferrite_download::CancelToken;
 use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launcher::{
     JavaChoice, JavaSetting, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
     Prepared, QuickPlay, SandboxLevel,
 };
+use ferrite_net::download::CancelToken;
 
 #[derive(Parser)]
 #[command(name = "ferrite", version, about = "Minecraft: Java Edition launcher")]

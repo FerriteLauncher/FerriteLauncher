@@ -3,12 +3,12 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModListError,
     ModListFormat, ModManager, ModSource, ModpackError, ModsError, PacksError, Profile,
     ProviderError,
 };
+use ferrite_net::download::CancelToken;
 
 use crate::progress;
 use ferrite_app::flows;

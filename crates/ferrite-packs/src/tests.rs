@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Mutex;
 
-use ferrite_download::bytes_sha1;
 use ferrite_net::Client;
+use ferrite_net::download::bytes_sha1;
 use ferrite_net::memory::MemoryTransport;
 use ferrite_pack::ModFile;
 

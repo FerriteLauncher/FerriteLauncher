@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferrite_download::{CancelToken, DownloadTask};
 use ferrite_meta::VersionJson;
+use ferrite_net::download::{CancelToken, DownloadTask};
 use ferrite_paths::Layout;
 use ferrite_process::{LaunchSpec, LineHandler};
 use ferrite_rules::Environment;

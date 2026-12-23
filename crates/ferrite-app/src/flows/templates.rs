@@ -16,12 +16,12 @@
 //! A mod or pack without a version for the Minecraft version is left out
 //! and named in the plan, so the profile can still be made.
 
-use ferrite_download::{CancelToken, Progress};
 use ferrite_launcher::{
     Channel, GameDir, InstallPlan, InstallRequest, InstalledPack, Launcher, LauncherError,
     ModSource, ModVersion, ModsError, PackAddRequest, PackKind, PackPlan, Profile, ProfileEdit,
     Project, Template, TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck,
 };
+use ferrite_net::download::{CancelToken, Progress};
 
 use super::profile::{SaveError, check_versions};
 

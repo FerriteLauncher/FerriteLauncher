@@ -701,7 +701,6 @@ dependencies = [
  "async-channel",
  "ferrite-accounts",
  "ferrite-auth",
- "ferrite-download",
  "ferrite-install",
  "ferrite-jar",
  "ferrite-launcher",
@@ -725,7 +724,6 @@ dependencies = [
 name = "ferrite-assets"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
@@ -763,12 +761,12 @@ dependencies = [
  "ferrite-accounts",
  "ferrite-app",
  "ferrite-auth",
- "ferrite-download",
  "ferrite-install",
  "ferrite-java",
  "ferrite-launcher",
  "ferrite-loader-installer",
  "ferrite-loaders",
+ "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
  "ferrite-processors",
@@ -806,7 +804,6 @@ dependencies = [
  "ferrite-mod",
  "ferrite-net",
  "ferrite-pack",
- "ferrite-url",
  "serde",
  "serde_json",
 ]
@@ -817,16 +814,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "ferrite-download"
-version = "0.1.0"
-dependencies = [
- "ferrite-net",
- "sha1_smol",
- "tempfile",
  "thiserror",
 ]
 
@@ -857,7 +844,6 @@ name = "ferrite-install"
 version = "0.1.0"
 dependencies = [
  "ferrite-assets",
- "ferrite-download",
  "ferrite-libraries",
  "ferrite-library-override",
  "ferrite-library-patch",
@@ -907,7 +893,6 @@ dependencies = [
 name = "ferrite-jre"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-java",
  "ferrite-net",
  "ferrite-paths",
@@ -938,7 +923,6 @@ dependencies = [
  "ferrite-command",
  "ferrite-confine",
  "ferrite-curseforge",
- "ferrite-download",
  "ferrite-fabric",
  "ferrite-git",
  "ferrite-install",
@@ -981,9 +965,9 @@ dependencies = [
 name = "ferrite-libraries"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-maven",
  "ferrite-meta",
+ "ferrite-net",
  "ferrite-paths",
  "ferrite-rules",
  "serde_json",
@@ -1016,7 +1000,6 @@ dependencies = [
 name = "ferrite-loader-installer"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-install-profile",
  "ferrite-jar",
  "ferrite-maven",
@@ -1049,7 +1032,6 @@ dependencies = [
 name = "ferrite-loaders"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-fabric",
  "ferrite-loader-installer",
  "ferrite-meta",
@@ -1116,7 +1098,6 @@ version = "0.1.0"
 dependencies = [
  "ferrite-cfpack",
  "ferrite-curseforge",
- "ferrite-download",
  "ferrite-mod",
  "ferrite-modpack",
  "ferrite-modpack-import",
@@ -1124,7 +1105,6 @@ dependencies = [
  "ferrite-mods",
  "ferrite-mrpack",
  "ferrite-net",
- "ferrite-url",
  "serde_json",
  "sha1_smol",
  "sha2",
@@ -1176,7 +1156,6 @@ version = "0.1.0"
 dependencies = [
  "ferrite-cfpack",
  "ferrite-curseforge",
- "ferrite-download",
  "ferrite-mod",
  "ferrite-modpack",
  "ferrite-modrinth",
@@ -1198,7 +1177,6 @@ dependencies = [
  "ferrite-mod",
  "ferrite-net",
  "ferrite-pack",
- "ferrite-url",
  "serde",
  "serde_json",
 ]
@@ -1207,7 +1185,6 @@ dependencies = [
 name = "ferrite-mods"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-mod",
  "ferrite-mod-scan",
  "ferrite-net",
@@ -1237,7 +1214,6 @@ dependencies = [
 name = "ferrite-neoforge"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-maven",
  "ferrite-maven-metadata",
  "ferrite-net",
@@ -1252,6 +1228,8 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha1_smol",
+ "tempfile",
  "thiserror",
  "ureq",
 ]
@@ -1279,7 +1257,6 @@ dependencies = [
 name = "ferrite-packs"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-net",
  "ferrite-pack",
  "serde_json",
@@ -1308,9 +1285,9 @@ name = "ferrite-processors"
 version = "0.1.0"
 dependencies = [
  "ferrite-command",
- "ferrite-download",
  "ferrite-install-profile",
  "ferrite-jar",
+ "ferrite-net",
  "tempfile",
  "thiserror",
  "zip",
@@ -1398,12 +1375,12 @@ dependencies = [
 name = "ferrite-server"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-libraries",
  "ferrite-maven",
  "ferrite-meta",
  "ferrite-mod",
  "ferrite-mod-scan",
+ "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
  "ferrite-profile",
@@ -1470,14 +1447,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-url"
-version = "0.1.0"
-
-[[package]]
 name = "ferrite-versions"
 version = "0.1.0"
 dependencies = [
- "ferrite-download",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",

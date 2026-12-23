@@ -5,9 +5,9 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use ferrite_cfpack::CfPack;
-use ferrite_download::CancelToken;
 use ferrite_modpack::{PackInfo, PackPath};
 use ferrite_mrpack::Mrpack;
+use ferrite_net::download::CancelToken;
 
 use crate::{ImportError, Limits, io_err};
 

@@ -1,32 +1,33 @@
 # Crate layout
 
 Each crate has one job. Lower crates know nothing about higher ones, and only
-the CLI and the UI are binaries.
+the CLI and the UI are binaries. A crate with several parts keeps each in a
+module of its own.
 
 ```text
-front ends   ferrite-cli   ferrite-ui (ui/, its own workspace)
+front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-install   ferrite-jre   ferrite-accounts  ferrite-loaders
+pipelines    ferrite-install  ferrite-jre  ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
              ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
              ferrite-mod-list  ferrite-server
-features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
-             ferrite-auth  ferrite-launch-args  ferrite-process
-             ferrite-fabric  ferrite-neoforge  ferrite-processors  ferrite-jar
-             ferrite-sandbox-linux  ferrite-sandbox-macos  ferrite-sandbox-windows
-             ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
-             ferrite-mod-scan  ferrite-mod-check  ferrite-library-patch
-             ferrite-mrpack  ferrite-cfpack  ferrite-skin  ferrite-server-list
-             ferrite-worlds  ferrite-server-status
-transport    ferrite-download  ferrite-net
+features     ferrite-versions  ferrite-libraries  ferrite-assets
+             ferrite-java  ferrite-auth  ferrite-launch-args  ferrite-process
+             ferrite-fabric  ferrite-neoforge  ferrite-processors
+             ferrite-jar  ferrite-sandbox-linux  ferrite-sandbox-macos
+             ferrite-sandbox-windows  ferrite-seccomp  ferrite-modrinth
+             ferrite-curseforge  ferrite-mod-scan  ferrite-mod-check
+             ferrite-library-patch  ferrite-mrpack  ferrite-cfpack
+             ferrite-skin  ferrite-server-list  ferrite-worlds
+             ferrite-server-status
+transport    ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
-             ferrite-templates
-             ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
-             ferrite-mod-metadata  ferrite-dep-override  ferrite-library-override
-             ferrite-modpack  ferrite-server-address  ferrite-nbt
-             ferrite-log4j
+             ferrite-templates  ferrite-sandbox  ferrite-mod
+             ferrite-mod-version  ferrite-mod-metadata  ferrite-dep-override
+             ferrite-library-override  ferrite-modpack
+             ferrite-server-address  ferrite-nbt  ferrite-log4j
 system       ferrite-command
 ```
 
@@ -36,14 +37,15 @@ all of them are tested without network access. The exception is
 `ferrite-server-status`: a Minecraft server does not speak HTTP, so it opens
 its own connections, and its tests ask servers on the same computer.
 
-| Crate | Responsibility | Does I/O |
+| Crate or module | Responsibility | Does I/O |
 | --- | --- | --- |
 | `ferrite-paths` | Directory layout (`versions/`, `libraries/`, `assets/`, `runtimes/`) | No |
 | `ferrite-rules` | OS / architecture / feature rule evaluation | No |
 | `ferrite-maven` | Maven coordinates and repository paths | No |
 | `ferrite-meta` | Serde models for the version manifest, version JSON and asset index; `inheritsFrom` merging | No |
 | `ferrite-net` | Blocking HTTP `Transport` trait, a `ureq` implementation and an in-memory one for tests | Network |
-| `ferrite-download` | Parallel downloads with SHA-1 / size checks, retries, progress, cancellation | Network, disk |
+| `ferrite_net::download` | Parallel downloads with SHA-1 / size checks, retries, progress, cancellation | Network, disk |
+| `ferrite_net::url` | Percent-encoding, path segments and query strings, so user input cannot change the shape of an API URL | No |
 | `ferrite-versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
 | `ferrite-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
 | `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
@@ -73,7 +75,6 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-sandbox-macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
 | `ferrite-sandbox-windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
 | `ferrite-confine` | Pick the mechanism for the current OS, create the game's private directories, apply the sandbox to a launch | Disk |
-| `ferrite-url` | Percent-encoding, path segments and query strings, so user input cannot change the shape of an API URL | No |
 | `ferrite-mod` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
 | `ferrite-mod-version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
 | `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |

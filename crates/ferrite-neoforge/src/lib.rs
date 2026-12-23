@@ -19,9 +19,9 @@
 
 use std::cmp::Ordering;
 
-use ferrite_download::DownloadTask;
 use ferrite_maven::Coordinate;
 use ferrite_maven_metadata::{MavenMetadata, MetadataError};
+use ferrite_net::download::DownloadTask;
 use ferrite_net::{Client, NetError};
 use ferrite_paths::Layout;
 

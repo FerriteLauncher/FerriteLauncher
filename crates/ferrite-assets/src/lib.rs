@@ -9,8 +9,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_download::{DownloadTask, bytes_sha1};
 use ferrite_meta::{AssetIndex, AssetIndexRef, MetaError};
+use ferrite_net::download::{DownloadTask, bytes_sha1};
 use ferrite_net::{Client, NetError};
 use ferrite_paths::{Layout, join_relative};
 

@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use ferrite_download::{CancelToken, Downloader, Progress};
 use ferrite_java::JavaInstall;
 use ferrite_mod_check::{Environment, Report};
 use ferrite_mod_scan::Side;
 use ferrite_modrinth::Modrinth;
 use ferrite_mods::{ModManager, ModSource, ServerSupport};
+use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_process::{LaunchSpec, Stream};
 use ferrite_profile::{ModLoader, Profile, ServerSetting};
 use ferrite_server::mods::{SharedMod, SyncReport};

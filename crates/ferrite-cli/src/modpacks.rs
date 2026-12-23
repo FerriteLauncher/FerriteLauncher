@@ -6,11 +6,11 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use ferrite_download::CancelToken;
 use ferrite_launcher::{
     BlockedFile, FillReport, ImportEvent, ImportPlan, Launcher, LauncherConfig, LeftOutReason,
     PackFormat, PackRecord, PackSource, Profile,
 };
+use ferrite_net::download::CancelToken;
 
 use crate::progress;
 use ferrite_app::flows;

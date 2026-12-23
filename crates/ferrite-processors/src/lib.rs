@@ -15,9 +15,9 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
-use ferrite_download::{CancelToken, file_sha1};
 use ferrite_install_profile::ResolvedProcessor;
 use ferrite_jar::{Jar, JarError};
+use ferrite_net::download::{CancelToken, file_sha1};
 
 /// Lines of output kept for error messages.
 const TAIL_LINES: usize = 20;
@@ -231,7 +231,7 @@ mod tests {
     use std::io::Write;
     use std::sync::Mutex;
 
-    use ferrite_download::bytes_sha1;
+    use ferrite_net::download::bytes_sha1;
 
     use super::*;
 

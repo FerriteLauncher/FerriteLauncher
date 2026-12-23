@@ -11,9 +11,9 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_download::DownloadTask;
 use ferrite_maven::Coordinate;
 use ferrite_meta::{Download, Library};
+use ferrite_net::download::DownloadTask;
 use ferrite_paths::Layout;
 use ferrite_rules::Environment;
 

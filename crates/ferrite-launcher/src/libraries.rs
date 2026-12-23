@@ -186,11 +186,11 @@ impl Launcher {
                 source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"),
             });
         }
-        let sha1 = ferrite_download::file_sha1(source).map_err(io_err(source))?;
+        let sha1 = ferrite_net::download::file_sha1(source).map_err(io_err(source))?;
         let name = local_file_name(source);
         let rel = format!("{LOCAL_DIR}/{sha1}/{name}");
         let dest = self.layout.library(&rel);
-        let ready = ferrite_download::file_sha1(&dest).is_ok_and(|h| h == sha1);
+        let ready = ferrite_net::download::file_sha1(&dest).is_ok_and(|h| h == sha1);
         if !ready {
             let dir = dest.parent().expect("inside the libraries folder");
             fs::create_dir_all(dir).map_err(io_err(dir))?;
@@ -243,7 +243,7 @@ mod tests {
         let LibrarySource::File { file, sha1 } = &source else {
             panic!("{source:?}");
         };
-        assert_eq!(*sha1, ferrite_download::bytes_sha1(b"jar bytes"));
+        assert_eq!(*sha1, ferrite_net::download::bytes_sha1(b"jar bytes"));
         assert_eq!(*file, format!("ferrite-local/{sha1}/My_Patched__1_.jar"));
         assert!(ferrite_library_override::is_valid_local_path(file));
         assert_eq!(

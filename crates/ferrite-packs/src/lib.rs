@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use contents::check_contents;
-use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
+use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 pub use ferrite_pack::{
     Channel, InstalledPack, ManifestError, ModSource, ModVersion, PackKind, PackManifest,
     PackProvider, PackQuery, Project, ProviderError, SearchPage, is_safe_pack_name,

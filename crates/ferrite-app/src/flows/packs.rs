@@ -2,11 +2,11 @@
 //! are on, plan-then-apply for adding and updating, the order of the
 //! resource packs, and removing.
 
-use ferrite_download::{CancelToken, Progress};
 use ferrite_launcher::{
     InstalledPack, Launcher, LauncherError, ModSource, PackKind, PackManager, PackPlan,
     PackUpdateCheck, PacksError, Profile, RemovedPack, ShaderSupport,
 };
+use ferrite_net::download::{CancelToken, Progress};
 
 /// One pack in a pack folder.
 #[derive(Debug, Clone, PartialEq, Eq)]

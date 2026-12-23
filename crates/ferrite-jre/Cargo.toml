@@ -9,7 +9,6 @@ rust-version.workspace = true
 [dependencies]
 ferrite-net.workspace = true
 ferrite-paths.workspace = true
-ferrite-download.workspace = true
 ferrite-java.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -10,7 +10,6 @@ rust-version.workspace = true
 ferrite-meta.workspace = true
 ferrite-net.workspace = true
 ferrite-paths.workspace = true
-ferrite-download.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

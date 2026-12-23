@@ -18,12 +18,12 @@ use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 
-use ferrite_download::{CancelToken, DownloadError, Downloader, Progress};
 use ferrite_fabric::{FabricError, FabricMeta};
 use ferrite_loader_installer::{LoaderInstallError, LoaderInstallEvent, LoaderInstaller};
 use ferrite_meta::VersionJson;
 use ferrite_neoforge::{NeoForgeError, NeoForgeRepo};
 use ferrite_net::Client;
+use ferrite_net::download::{CancelToken, DownloadError, Downloader, Progress};
 use ferrite_paths::Layout;
 
 mod installed;

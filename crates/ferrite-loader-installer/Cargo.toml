@@ -11,7 +11,6 @@ ferrite-paths.workspace = true
 ferrite-maven.workspace = true
 ferrite-meta.workspace = true
 ferrite-net.workspace = true
-ferrite-download.workspace = true
 ferrite-jar.workspace = true
 ferrite-install-profile.workspace = true
 ferrite-processors.workspace = true

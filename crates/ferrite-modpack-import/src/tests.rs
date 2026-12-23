@@ -86,7 +86,7 @@ impl Env {
 }
 
 fn sha1(b: &[u8]) -> String {
-    ferrite_download::bytes_sha1(b)
+    ferrite_net::download::bytes_sha1(b)
 }
 
 fn mr_file(path: &str, body: &[u8], env: Option<&str>, urls: &[&str]) -> serde_json::Value {

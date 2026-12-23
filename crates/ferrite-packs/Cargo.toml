@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-pack.workspace = true
-ferrite-download.workspace = true
+ferrite-net.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }

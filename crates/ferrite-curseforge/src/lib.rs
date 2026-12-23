@@ -17,9 +17,9 @@ use ferrite_mod::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, Target,
 };
+use ferrite_net::url::UrlBuilder;
 use ferrite_net::{Body, Client, Request};
 use ferrite_pack::{PackKind, PackProvider, PackQuery};
-use ferrite_url::UrlBuilder;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 

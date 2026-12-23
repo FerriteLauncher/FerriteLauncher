@@ -13,12 +13,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferrite_curseforge::CurseForge;
-use ferrite_download::{CancelToken, DownloadTask, Downloader};
 use ferrite_mod::{Channel, ModVersion, Project, ProviderError};
 use ferrite_modpack_import::{
     FillReport, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive, PackRecord, Sources,
 };
 use ferrite_modrinth::Modrinth;
+use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
 use ferrite_profile::{GameDir, Profile, ProfileEdit};
 
 use crate::{Launcher, LauncherError};
@@ -103,7 +103,7 @@ impl Launcher {
         &self,
         source: &PackSource,
         cancel: &CancelToken,
-        on_progress: &(dyn Fn(&ferrite_download::Progress) + Sync),
+        on_progress: &(dyn Fn(&ferrite_net::download::Progress) + Sync),
     ) -> Result<OpenedPack, LauncherError> {
         let (project, version) = match source {
             PackSource::File(path) => {
@@ -357,7 +357,7 @@ mod tests {
         let index = json!({
             "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "My Pack",
             "files": [{"path": "mods/a.jar",
-                "hashes": {"sha1": ferrite_download::bytes_sha1(b"mod a"), "sha512": "0".repeat(128)},
+                "hashes": {"sha1": ferrite_net::download::bytes_sha1(b"mod a"), "sha512": "0".repeat(128)},
                 "downloads": ["https://cdn.modrinth.com/a.jar"], "fileSize": 5}],
             "dependencies": {"minecraft": "1.21.1", "neoforge": "21.1.77"}
         });

@@ -12,11 +12,11 @@ use std::path::PathBuf;
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::default_downloads;
 use ferrite_app::jobs::CancelToken;
-use ferrite_download::Progress;
 use ferrite_launcher::{
     LauncherError, ModListApplied, ModListError, ModListExport, ModListFormat, ModListImport,
     ModsError, Profile,
 };
+use ferrite_net::download::Progress;
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
@@ -512,7 +512,7 @@ impl ImportView {
                         JobState::Succeeded
                     }
                     Err(LauncherError::ModList(ModListError::Mods(ModsError::Download(
-                        ferrite_download::DownloadError::Cancelled,
+                        ferrite_net::download::DownloadError::Cancelled,
                     )))) => JobState::Cancelled,
                     Err(e) => JobState::Failed(Problem::from_error(&e)),
                 },

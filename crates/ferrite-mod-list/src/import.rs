@@ -11,13 +11,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ferrite_download::{CancelToken, DownloadTask, Downloader, Progress};
 use ferrite_mod::{
     Channel, InstalledMod, ModSource, ModVersion, Project, is_safe_jar_name, pick_version,
 };
 use ferrite_modpack::{PackFile, PackInfo, Side, is_allowed_download};
 use ferrite_modpack_import::{Limits, Pack, PackArchive};
 use ferrite_mods::{InstallPlan, InstallRequest, ModManager};
+use ferrite_net::download::{CancelToken, DownloadTask, Downloader, Progress};
 
 use crate::{ListError, Sources, io_err};
 

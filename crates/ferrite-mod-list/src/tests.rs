@@ -47,7 +47,7 @@ impl Env {
     fn jar(&self, name: &str, body: &str) -> String {
         fs::create_dir_all(self.mods()).unwrap();
         fs::write(self.mods().join(name), body).unwrap();
-        ferrite_download::bytes_sha1(body.as_bytes())
+        ferrite_net::download::bytes_sha1(body.as_bytes())
     }
 
     fn request(&self, format: ListFormat, manifest: ModManifest) -> ExportRequest {
@@ -119,7 +119,7 @@ fn modrinth_list_names_every_mod_modrinth_knows() {
         .to_string(),
     );
     e.net.route(
-        &ferrite_url::UrlBuilder::new(MR, &["projects"])
+        &ferrite_net::url::UrlBuilder::new(MR, &["projects"])
             .query("ids", r#"["PB"]"#)
             .build(),
         200,
@@ -191,7 +191,7 @@ fn modrinth_lists_use_only_allowed_download_hosts() {
         json!({ &a: v }).to_string(),
     );
     e.net.route(
-        &ferrite_url::UrlBuilder::new(MR, &["projects"])
+        &ferrite_net::url::UrlBuilder::new(MR, &["projects"])
             .query("ids", r#"["PA"]"#)
             .build(),
         200,

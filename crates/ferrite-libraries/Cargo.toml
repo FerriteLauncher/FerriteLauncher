@@ -11,7 +11,7 @@ ferrite-meta.workspace = true
 ferrite-rules.workspace = true
 ferrite-maven.workspace = true
 ferrite-paths.workspace = true
-ferrite-download.workspace = true
+ferrite-net.workspace = true
 thiserror.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

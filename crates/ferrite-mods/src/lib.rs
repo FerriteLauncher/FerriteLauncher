@@ -36,13 +36,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ferrite_download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 pub use ferrite_mod::{
     Channel, Dependency, DependencyKind, InstalledMod, ManifestError, ModFile, ModLoader,
     ModManifest, ModProvider, ModRef, ModSource, ModVersion, Project, ProviderError, SearchPage,
     SearchQuery, ServerSupport, Target, is_safe_jar_name, pick_version,
 };
 use ferrite_mod_scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
+use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 
 /// File name of the installed-mods record inside the game directory.
 pub const MANIFEST_FILE: &str = "ferrite-mods.json";
@@ -672,8 +672,8 @@ impl ModManager {
                 .size(file.size)
         };
         let cached = self.cache_path(version);
-        if ferrite_download::is_up_to_date(&wanted(dest))
-            || !ferrite_download::is_up_to_date(&wanted(&cached))
+        if ferrite_net::download::is_up_to_date(&wanted(dest))
+            || !ferrite_net::download::is_up_to_date(&wanted(&cached))
         {
             return;
         }
@@ -869,7 +869,7 @@ impl<'a> Planner<'a> {
             .sha1(file.sha1.clone())
             .size(file.size);
         // Without a checksum a cached copy cannot be trusted.
-        if file.sha1.is_none() || !ferrite_download::is_up_to_date(&task) {
+        if file.sha1.is_none() || !ferrite_net::download::is_up_to_date(&task) {
             let _ = fs::remove_file(&path);
             if let Err(e) = fs::create_dir_all(&self.manager.cache_dir) {
                 self.note(format!(
@@ -1004,7 +1004,7 @@ impl<'a> Planner<'a> {
     fn file_is_intact(&self, m: &InstalledMod) -> bool {
         let task =
             DownloadTask::new("", self.manager.mods_dir().join(&m.file_name)).sha1(m.sha1.clone());
-        ferrite_download::is_up_to_date(&task)
+        ferrite_net::download::is_up_to_date(&task)
     }
 
     fn installed_or_planned(&self, source: ModSource, project_id: &str) -> bool {
@@ -1435,7 +1435,7 @@ impl<'a> Planner<'a> {
                 // A file the user placed there: keep it unless it is the
                 // very same file.
                 let same = file.sha1.is_some()
-                    && ferrite_download::is_up_to_date(
+                    && ferrite_net::download::is_up_to_date(
                         &DownloadTask::new("", dir.join(&file.file_name)).sha1(file.sha1.clone()),
                     );
                 if !same {

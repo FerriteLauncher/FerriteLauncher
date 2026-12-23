@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
-use ferrite_download::Progress;
 use ferrite_launcher::{
     DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModsError, Profile, Severity,
     overrides_file_for,
 };
+use ferrite_net::download::Progress;
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
@@ -60,7 +60,7 @@ pub fn start_apply(profile: &Profile, plan: InstallPlan, cx: &mut App) -> Entity
                     JobState::Succeeded
                 }
                 Err(LauncherError::Mods(ModsError::Download(
-                    ferrite_download::DownloadError::Cancelled,
+                    ferrite_net::download::DownloadError::Cancelled,
                 ))) => JobState::Cancelled,
                 Err(e) => JobState::Failed(Problem::from_error(&e)),
             },

@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-download.workspace = true
+ferrite-net.workspace = true
 ferrite-libraries.workspace = true
 ferrite-maven.workspace = true
 ferrite-meta.workspace = true
