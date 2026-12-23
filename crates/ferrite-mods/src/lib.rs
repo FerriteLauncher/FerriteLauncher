@@ -33,9 +33,11 @@
 //! * [`model`] - what a mod is, whichever source it comes from.
 //! * [`scan`] - what the jars in a `mods` folder say about themselves.
 //! * [`check`] - whether those mods fit the game and each other.
+//! * [`culprit`] - which of them causes a problem, by leaving some out.
 //! * [`overrides`] - telling the loader to ignore what a mod requires.
 
 pub mod check;
+pub mod culprit;
 mod metadata;
 pub mod model;
 pub mod overrides;
