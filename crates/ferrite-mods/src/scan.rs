@@ -424,7 +424,8 @@ pub fn scan_dir(dir: &Path, loader: ModLoader) -> io::Result<(ModIndex, Vec<(Str
 }
 
 /// Which jars directly inside `dir` hold which of `entries` (paths inside
-/// a jar, like `a/b/C.class`), by entry. An entry that no jar holds
+/// a jar: a file like `a/b/C.class`, or a folder like `a/b/`), by entry.
+/// An entry that no jar holds
 /// itself is looked for in the jars nested inside them, under the name of
 /// the outer one. Jars that cannot be read are passed over.
 pub fn jars_with(
@@ -445,7 +446,7 @@ pub fn jars_with(
     }
     jars.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, jar) in &jars {
-        for entry in entries.iter().filter(|e| jar.contains(e)) {
+        for entry in entries.iter().filter(|e| holds(jar, e)) {
             found.entry(entry.clone()).or_default().push(name.clone());
         }
     }
@@ -461,6 +462,13 @@ pub fn jars_with(
         }
     }
     found
+}
+
+fn holds<R: Read + Seek>(jar: &Jar<R>, entry: &str) -> bool {
+    match entry.ends_with('/') {
+        true => !jar.files_under(entry).is_empty(),
+        false => jar.contains(entry),
+    }
 }
 
 /// Add those of `wanted` that a jar nested inside `jar` holds to `found`.
@@ -487,7 +495,7 @@ fn entries_of_nested<R: Read + Seek>(
             found.extend(
                 wanted
                     .iter()
-                    .filter(|e| inner.contains(e))
+                    .filter(|e| holds(&inner, e))
                     .map(|e| (*e).clone()),
             );
             entries_of_nested(&mut inner, loader, depth + 1, budget, wanted, found);
@@ -649,13 +657,20 @@ mod tests {
         ]);
         write(dir.path(), "outer.jar", &outer);
         write(dir.path(), "broken.jar", b"no zip");
-        let wanted = ["outer/Main.class", "lib/Api.class", "gone/X.class"];
+        let wanted = [
+            "outer/Main.class",
+            "lib/Api.class",
+            "gone/X.class",
+            "lib/",
+            "li/",
+        ];
         let wanted: BTreeSet<String> = wanted.map(str::to_owned).into();
         let find = || jars_with(dir.path(), ModLoader::Fabric, &wanted);
         let found = find();
         assert_eq!(found["outer/Main.class"], ["outer.jar"]);
         assert_eq!(found["lib/Api.class"], ["outer.jar"]);
-        assert_eq!(found.len(), 2);
+        assert_eq!(found["lib/"], ["outer.jar"]);
+        assert_eq!(found.len(), 3);
         // The library's own jar goes before the one that brings it along.
         write(dir.path(), "zlib.jar", &lib);
         assert_eq!(find()["lib/Api.class"], ["zlib.jar"]);

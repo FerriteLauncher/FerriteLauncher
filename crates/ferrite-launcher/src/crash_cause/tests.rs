@@ -149,6 +149,17 @@ fn a_class_that_nothing_has() {
             "  - Remove Noclass Mod, or try the game without it.",
         ]
     );
+    // Another version of an installed mod has such classes.
+    let game = game.with("absent", "", &["ex/absent/deep/Other.class"]);
+    assert_eq!(
+        lines(&game.report(text))[..3],
+        [
+            "[!] Noclass Mod 1.2.3 uses the class ex.absent.Gone, which Absent Mod 1.2.3 does \
+             not have.",
+            "  - Update Noclass Mod.",
+            "  - Update Absent Mod.",
+        ]
+    );
     // The game's own class: made for another version of it.
     let text = text
         .replace("ex/absent/Gone", "net/minecraft/class_9999")
@@ -428,6 +439,16 @@ fn a_crash_of_java_itself_names_the_code_that_ran() {
         lines(&game.explain(record()))[..2],
         [java, "[?] The error came from Nativ Mod 1.2.3."]
     );
+}
+
+#[test]
+fn packages_are_looked_for_from_the_closest() {
+    assert_eq!(
+        packages_of("net.author.lib.a.C"),
+        ["net/author/lib/a/", "net/author/lib/"]
+    );
+    assert_eq!(packages_of("ex.lib.C"), ["ex/lib/"]);
+    assert_eq!(packages_of("lib.C"), [""; 0]);
 }
 
 #[test]

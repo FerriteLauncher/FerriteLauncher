@@ -176,10 +176,10 @@ pub enum Fix {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FixPlace {
     Mods,
-    /// The profile's Minecraft, loader and Java versions.
+    /// The profile's Java version and memory.
     Versions,
-    /// The profile's memory and Java options.
-    Java,
+    /// The profile's options for Java.
+    JavaOptions,
 }
 
 /// One thing that went wrong, or may have.
@@ -258,6 +258,7 @@ impl CrashCause {
                 game,
             } => {
                 let what = match member {
+                    Some(member) if member == "<init>()" => format!("a constructor of {class}"),
                     Some(member) => format!("{member} of {class}"),
                     None => format!("the class {class}"),
                 };
@@ -341,7 +342,9 @@ impl Fix {
             Fix::UseJava { major } => format!("Let the profile use Java {major}."),
             Fix::MoreMemory => "Give the game more memory.".to_owned(),
             Fix::LessMemory => "Give the game less memory.".to_owned(),
-            Fix::CheckJavaOptions => "Check the profile's memory and Java options.".to_owned(),
+            Fix::CheckJavaOptions => {
+                "Check the profile's options for Java, and its least and most memory.".to_owned()
+            }
             Fix::FreeSpace => "Free some space on the disk.".to_owned(),
             Fix::GraphicsDriver => "Update the graphics driver.".to_owned(),
             Fix::CloseOthers => "Close other programs.".to_owned(),
@@ -350,8 +353,8 @@ impl Fix {
 
     pub fn place(&self) -> Option<FixPlace> {
         match self {
-            Fix::UseJava { .. } => Some(FixPlace::Versions),
-            Fix::MoreMemory | Fix::LessMemory | Fix::CheckJavaOptions => Some(FixPlace::Java),
+            Fix::UseJava { .. } | Fix::MoreMemory | Fix::LessMemory => Some(FixPlace::Versions),
+            Fix::CheckJavaOptions => Some(FixPlace::JavaOptions),
             Fix::FreeSpace | Fix::GraphicsDriver | Fix::CloseOthers => None,
             _ => Some(FixPlace::Mods),
         }
@@ -451,6 +454,21 @@ fn entry_of(class: &str) -> String {
     format!("{}.class", class.replace('.', "/"))
 }
 
+/// The folders of a jar in which another version of the mod that has
+/// `class` would keep it, the closest first. The upper ones, like
+/// `com/author/`, tell nothing.
+fn packages_of(class: &str) -> Vec<String> {
+    let parts: Vec<&str> = class.split('.').collect();
+    let Some((_, folders)) = parts.split_last() else {
+        return Vec::new();
+    };
+    let least = folders.len().clamp(2, 3);
+    (least..=folders.len())
+        .rev()
+        .map(|n| format!("{}/", folders[..n].join("/")))
+        .collect()
+}
+
 /// Whether `class` belongs to the game, the loader or a library they
 /// bring along, so that no mod is looked for.
 fn is_of_game(class: &str) -> bool {
@@ -514,7 +532,7 @@ impl Mods {
                 entries.insert(entry_of(c));
             }
         };
-        let mut configs = Vec::new();
+        let mut others = Vec::new();
         for failure in failures {
             for frame in failure.frames.iter().filter(|f| f.mod_id.is_none()) {
                 class(&frame.class);
@@ -533,13 +551,16 @@ impl Mods {
                 FailureKind::Mixin { target: Some(c) } => class(c),
                 _ => {}
             }
+            if let FailureKind::MissingClass { class } = &failure.kind {
+                others.extend(packages_of(class));
+            }
             for named in &failure.named {
                 if let NamedMod::Mixin { config, .. } = named {
-                    configs.push(config.clone());
+                    others.push(config.clone());
                 }
             }
         }
-        entries.extend(configs);
+        entries.extend(others);
         Mods {
             holders: jars_with(&dir, env.loader, &entries),
             check: check_with(&index, unreadable, env, overrides),
@@ -958,13 +979,17 @@ fn exact(
                 FailureKind::MissingMember { member, .. } => Some(member.clone()),
                 _ => None,
             };
-            let (of, game) = owner(class);
+            let (mut of, game) = owner(class);
             // A class that is there and still not found says something
             // else, as does a mod that misses its own.
             if member.is_none() && of.is_some() {
                 return None;
             }
             let who = mods.user_of(class, member.as_deref(), caller)?;
+            if member.is_none() && !game {
+                // Another version of an installed mod can have it.
+                of = packages_of(class).iter().find_map(|p| mods.by_entry(p));
+            }
             if of.as_ref() == Some(&who) {
                 return None;
             }
