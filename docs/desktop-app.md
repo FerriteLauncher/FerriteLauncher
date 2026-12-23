@@ -32,6 +32,11 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   Ubuntu: `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev
   pkg-config`); running needs a Vulkan driver (Mesa's, including the
   software `lavapipe`, works).
+- **When the game crashed**, the log has a panel with what went wrong:
+  the mod and the reason, what to try, and buttons to the tabs where that
+  is done. "In the crash" marks what the crash itself says and "A guess"
+  what only looks likely. When it does not say which mod it was, "Find
+  problem mod" is the way on. See [Usage](usage.md) for what it can tell.
 - **Find problem mod** (in the Mods tab, and in the log after the game
   crashed) starts the game again and again with parts of the mods. It
   asks what goes wrong: for a crash while the game starts nobody has to

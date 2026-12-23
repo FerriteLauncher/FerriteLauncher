@@ -290,6 +290,7 @@ target/release/ferrite mod update --check                   # then without --che
 target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
 target/release/ferrite mod check                            # requirements of every jar in mods/
 target/release/ferrite mod check --profile "Modded 1.21" --json
+target/release/ferrite crash                                # why the last game crashed (see below)
 target/release/ferrite mod culprit find                     # which mod is behind a problem (see below)
 target/release/ferrite mod export                           # <profile>.mrpack, a Modrinth mod list
 target/release/ferrite mod export --format curseforge -o mods.zip
@@ -392,8 +393,31 @@ target/release/ferrite profile launch "Modded 1.21" --skip-mod-check # this laun
 takes well under a second for a typical folder (0.16 s with a debug
 build for four mods, including Fabric API's 50 bundled modules).
 
-When something is wrong and no message says which mod it is, `mod culprit`
-finds out by starting the game with parts of the mods:
+When the game crashes, the launch ends with what is known about why. The
+same can be asked for later:
+
+```sh
+target/release/ferrite crash                                       # the profile's last crash; --json for scripts
+target/release/ferrite crash --file crash-2026-12-23_18.32.44-client.txt
+```
+
+- **"What the crash says"** stands in the crash report, in the log or in
+  the mods' own files: a mod that failed to load, a mod that uses
+  something another mod or this version of the game does not have, a
+  change to the game that a mod could not make, mods the loader refused, a
+  mod for a newer Java, no memory left, a full disk, Java refusing its
+  options, no window, or Java itself crashing (with the graphics driver
+  named when it was in there).
+- **"What may be behind it"** is a guess: the mods whose code was running,
+  the mod that adds the block or entity the game was working on, and a
+  dependency override that lets mods run together that say they do not fit.
+  A mod whose code was running is often not the one at fault.
+- Under each cause stands what to try. Nothing is changed by itself.
+- `--file` reads a report or a log from anywhere as one of the profile;
+  names of mods come from the profile's `mods` folder.
+
+When the crash does not say which mod it is, or something else is wrong,
+`mod culprit` finds out by starting the game with parts of the mods:
 
 ```sh
 target/release/ferrite mod culprit find                            # a crash while the game starts

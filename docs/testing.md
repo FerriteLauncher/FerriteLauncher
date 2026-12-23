@@ -16,6 +16,7 @@ bash tests/e2e/server.sh      # profile servers against fake server jars and the
 bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at start, with the fake game
 bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the fake game
 bash tests/e2e/culprit.sh     # finding the mods behind a problem, with the fake game
+bash tests/e2e/crash.sh       # what Ferrite says about a crash, with the fake game
 bash tests/e2e/all.sh         # all of the end-to-end tests, or the ones named after it
 ```
 
@@ -162,6 +163,16 @@ declares, and checks after each search that not one file of the
 profile's game directory changed. It checks the messages for a problem
 that is not of the mods, for mods changed meanwhile and for mods that do
 not go together.
+
+`tests/e2e/crash.sh` uses the same fake game and keyring. The fake game
+ends as the real one did: it writes the crash reports and prints the logs
+in `crates/ferrite-process/fixtures/crash`, which Minecraft 1.21.1 wrote
+with Fabric and NeoForge when small mods made it crash. The test checks
+what is said after the launch and by `ferrite crash`, in text and as
+JSON: a mod that does not fit another one, a guess with the way to the
+search for the problem mod, a crash without a report, games that end with
+exit code 0 after an error, a crash that tells nothing, a file from
+elsewhere, and a game that ends well.
 
 `tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
 of the Minecraft services profile calls with one player, a skin and two

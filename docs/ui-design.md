@@ -468,6 +468,13 @@ place that shows its progress in full.
   that fit this profile, and warnings for mods with no fitting version,
   files to download by hand and files nobody knows. The list's overrides
   are not copied. Add mods runs it as one job.
+- **What went wrong** (Log tab, after a crash; a panel between the error
+  and the log): each cause with a tag, "In the crash" or "A guess", one or
+  two sentences, and what to try. Buttons lead to the tabs where the
+  fixes are made and to the crash report. The first of them is the
+  primary one when the crash itself tells the cause; otherwise "Find
+  problem mod" is. A launch from another tab has the first cause in its
+  notification when it is certain.
 - **Find problem mod** (Mods tab, and the Log tab after a crash): what goes
   wrong (a crash at start, or something the player sees), the world to
   open, and under "More options" the mods that stay in and requirements

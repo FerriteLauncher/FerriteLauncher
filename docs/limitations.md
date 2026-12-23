@@ -27,6 +27,7 @@ both front ends share one data directory and behave the same.
 | 1r | Servers to join: the game's own server list edited from outside the game, and starting the game straight into a server | Done; the arguments and the file format checked against Mojang's data and client files, no real server joined |
 | 1s | Worlds to open: the worlds of a game directory listed, and starting the game straight into one of them (from 1.20) | Done; the argument and what the game makes of it checked against Mojang's data and client files, no world opened in the real game |
 | 1t | Problem mods: starting the game with parts of the mods, in a copy of the game directory, until the ones behind a problem are found | Done; what a crash and a finished start look like checked against the real game, no whole search done with it |
+| 1u | Crashes explained: the mod behind a crash and what to try, from the crash report, the log and the installed jars | Done; checked with the real game and 19 crashes made on purpose, not with crashes in a world |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
 
 ## Stage 1: core crates and CLI
@@ -1167,6 +1168,52 @@ Functional limits:
 - **Closing Ferrite while the game runs** leaves the game open, as when
   playing. The search goes on with that start.
 - Datapacks, resource packs and shaders are not searched, only mods.
+
+## Stage 1u: crashes explained
+
+What was verified:
+
+- With the real 1.21.1 under Xvfb (December 2026), started by hand, on
+  Fabric 0.20.1 and NeoForge 21.1.268: small mods that use a method or a
+  class that is not there, need a newer Java, use up the memory, make a
+  change to the game that cannot be made, throw in the game's loop at the
+  title screen, crash Java itself, or miss another mod; a system without a
+  display and one without OpenGL. `ferrite crash` told each cause. Most of
+  these reports and logs are the samples of the unit tests and of
+  `tests/e2e/crash.sh`.
+- With real mods that an override kept together against what they say:
+  Iris 1.7.3 with Sodium 0.6.13, and Sophisticated Backpacks and Core with
+  either of them too old. The right mod was named in each, also where the
+  crash report names another one (Sodium, for what Iris did).
+- The panel in the Log tab, by hand with the fake game, in the light and
+  the dark theme, with the ways to the other tabs and to the search.
+
+Not tried:
+
+- **Crashes in a world.** What the report says about an entity or a block
+  that was being handled is read as Minecraft is known to write it; no
+  such report was made. Nor was a crash in a graphics driver.
+- **Windows and macOS.** The texts are the same, but no game was started
+  there.
+- **Minecraft versions other than 1.21.1.** The messages of older Javas
+  are covered by unit tests only.
+
+Functional limits:
+
+- **It cannot tell a mod's bug from its victim.** A mod that breaks
+  something which another mod trips over later is not in the crash. That
+  is why the mods whose code was running are only guesses.
+- **Mods that change the same place of the game** show up as one of them
+  failing; which other one is in its way is not told.
+- **A hang, a freeze or a black screen** leaves no crash, and nothing is
+  said about it.
+- **A crash without a report is read from the end of the log.** An
+  exception counts when at most 8 log lines follow it. The game can also
+  end for a reason that it does not write down.
+- **A game stopped by the system** (Linux: killed, as when the memory runs
+  out) is only told as a guess, and not at all on Windows.
+- `ferrite crash` for an older crash uses the mods that are installed now.
+- The texts are in English, except what Fabric says itself.
 
 ## Stage 2: gpui UI
 

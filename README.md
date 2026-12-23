@@ -16,6 +16,8 @@ MOJANG OR MICROSOFT.**
 - **Mods and packs:** find, install, update and remove mods, resource packs
   and shaders from Modrinth and CurseForge, with their dependencies, and
   check for missing or incompatible mods before the game starts.
+- **Crashes explained:** when the game crashes, see which mod it was, why,
+  and what to try, as far as the crash tells; what is only a guess says so.
 - **Problem mods:** when the game crashes or something is wrong, start it
   with parts of the mods until the ones behind it are found. This happens in
   a copy of the game folder.
