@@ -136,7 +136,8 @@ player() {
         now="$(count 'Is the problem there?')"
         if [ "$now" -gt "$asked" ] && [ "$(count 'FAKE-GAME mods')" -ge "$now" ]; then
             # The fake game shows the problem, if at all, before it has loaded.
-            shown="$(tac "$work/log" | sed '/FAKE-GAME mods/q')"
+            # (`tac` fails when `sed` has read enough and closes the pipe.)
+            shown="$({ tac "$work/log" || true; } | sed '/FAKE-GAME mods/q')"
             if grep -q "sky is green" <<<"$shown"; then
                 asked="$now"
                 echo y >&3
