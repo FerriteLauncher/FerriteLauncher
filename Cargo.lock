@@ -896,6 +896,8 @@ name = "ferrite-java"
 version = "0.1.0"
 dependencies = [
  "ferrite-command",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

@@ -2,10 +2,15 @@
 //!
 //! * [`candidates`] lists `java` executables in well-known places.
 //! * [`probe`] runs one to read its version and architecture.
+//! * [`JavaMemory`] keeps what was read, to run only changed Javas again.
 //! * [`select`] picks the best install for a required major version.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+
+mod memory;
+
+pub use memory::JavaMemory;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JavaError {
@@ -115,6 +120,16 @@ fn output_tail(text: &str) -> String {
 
 /// Run `java -XshowSettings:properties -version` and read the result.
 pub fn probe(executable: &Path) -> Result<JavaInstall, JavaError> {
+    run_probe(executable).map(|probed| probed.install)
+}
+
+struct Probed {
+    install: JavaInstall,
+    /// `java.home`, the directory of the Java that answered.
+    home: Option<PathBuf>,
+}
+
+fn run_probe(executable: &Path) -> Result<Probed, JavaError> {
     let output = ferrite_command::command(executable)
         .args(["-XshowSettings:properties", "-version"])
         .env_remove("_JAVA_OPTIONS")
@@ -140,12 +155,15 @@ pub fn probe(executable: &Path) -> Result<JavaInstall, JavaError> {
         .or_else(|| version_from_banner(&text))
         .ok_or_else(unknown)?;
     let major = parse_major(&version).ok_or_else(unknown)?;
-    Ok(JavaInstall {
-        executable: executable.to_path_buf(),
-        version,
-        major,
-        arch: props.get("os.arch").cloned(),
-        vendor: props.get("java.vendor").cloned(),
+    Ok(Probed {
+        install: JavaInstall {
+            executable: executable.to_path_buf(),
+            version,
+            major,
+            arch: props.get("os.arch").cloned(),
+            vendor: props.get("java.vendor").cloned(),
+        },
+        home: props.get("java.home").map(PathBuf::from),
     })
 }
 
