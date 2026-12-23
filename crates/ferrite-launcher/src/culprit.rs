@@ -116,14 +116,21 @@ impl CulpritSearch {
         self.jars.iter().find(|j| j.file == file)
     }
 
-    /// The crash the search is about: the one seen with all mods in.
-    pub fn crash(&self) -> Option<&Crash> {
-        let all = self.jars.len();
-        self.starts
+    /// What an earlier start showed that crashed like `crash`. The problem
+    /// is there when it was in any of them, as one start can crash for
+    /// several reasons.
+    pub fn known_crash(&self, crash: &Crash) -> Option<Outcome> {
+        let known = |s: &&CulpritStart| s.crash.as_ref().is_some_and(|c| c.same_as(crash));
+        let outcomes: Vec<Outcome> = self
+            .starts
             .iter()
-            .rev()
-            .find(|s| s.trial.mods.len() == all && s.trial.outcome == Outcome::Happens)
-            .and_then(|s| s.crash.as_ref())
+            .filter(known)
+            .map(|s| s.trial.outcome)
+            .collect();
+        if outcomes.contains(&Outcome::Happens) {
+            return Some(Outcome::Happens);
+        }
+        outcomes.last().copied()
     }
 
     /// What to do next.
@@ -490,7 +497,8 @@ impl Launcher {
     }
 
     /// Bring the copy of `profile`'s game directory back to what the
-    /// profile has, with only `mods` in its `mods` folder.
+    /// profile has, with only `mods` in its `mods` folder. Fails with
+    /// [`CulpritError::ModsChanged`] like [`Launcher::culprit_suspects`].
     pub fn set_up_culprit_start(
         &self,
         profile: &Profile,
@@ -499,9 +507,13 @@ impl Launcher {
         cancel: &CancelToken,
         on_copied: &dyn Fn(Copied),
     ) -> Result<(), LauncherError> {
+        let game_dir = profile.game_dir_path(self.layout());
+        if let Some(change) = change(&search.jars, &list_jars(&game_dir.join("mods"))?) {
+            return Err(CulpritError::ModsChanged(change).into());
+        }
         let jars: BTreeSet<&str> = search.jars.iter().map(|j| j.file.as_str()).collect();
         mirror::mirror(
-            &profile.game_dir_path(self.layout()),
+            &game_dir,
             &self.layout().culprit_game_dir(&profile.id),
             &|path| rule(path, &jars, mods, search.world.as_deref()),
             &|| cancel.is_cancelled(),

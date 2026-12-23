@@ -1854,6 +1854,7 @@ dependencies = [
  "ferrite-sources",
  "ferrite-templates",
  "ferrite-worlds",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -1965,6 +1966,7 @@ name = "ferrite-process"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "serde",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]

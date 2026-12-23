@@ -109,6 +109,11 @@ where
     })
 }
 
+/// A channel to steer running work with, such as the player's answers.
+pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
+    async_channel::unbounded()
+}
+
 /// Everything waiting in `events`, without blocking: the receiving side
 /// takes a whole batch, folds it, and redraws once.
 pub fn drain<E>(events: &Receiver<E>) -> Vec<E> {

@@ -55,7 +55,8 @@ pub struct Trial {
 }
 
 /// Why a set of mods is tried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Purpose {
     /// With every mod: does the problem show up at all?
     Reproduce,
@@ -70,14 +71,15 @@ pub enum Purpose {
 }
 
 /// What to do next.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum Next {
     Try(Attempt),
     Done(Verdict),
 }
 
 /// A set of mods to start the game with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Attempt {
     pub purpose: Purpose,
     pub mods: BTreeSet<String>,
@@ -89,7 +91,8 @@ pub struct Attempt {
 }
 
 /// How a search ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "verdict", rename_all = "snake_case")]
 pub enum Verdict {
     /// The problem was not seen with all mods in.
     NotReproduced,
@@ -110,14 +113,14 @@ pub enum Verdict {
 }
 
 /// Mods that cause the problem when they are all present.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Culprit {
     /// More than one when the problem needs several mods together.
     pub parts: Vec<Part>,
 }
 
 /// One mod of a [`Culprit`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Part {
     /// Usually one jar. Several when they could not be told apart: they
     /// require each other, or no start without some of them was clear.

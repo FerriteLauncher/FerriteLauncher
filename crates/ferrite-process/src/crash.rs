@@ -222,6 +222,15 @@ impl StartLog {
         }
     }
 
+    /// Whether nothing was logged for `time`, though loading has not
+    /// finished: the game may hang.
+    pub fn silent_for(&self, time: Duration, now: Instant) -> bool {
+        self.loaded.is_none()
+            && self
+                .last
+                .is_some_and(|last| now.saturating_duration_since(last) >= time)
+    }
+
     /// The mod loader refused the mods.
     pub fn refused(&self) -> bool {
         self.refused

@@ -216,6 +216,8 @@ fn the_title_screen_is_told_by_the_quiet_after_loading() {
     let mut l = StartLog::default();
     l.line("[18:33:52] [main/INFO]: Loading 5 mods", at(0));
     assert!(!l.settled(at(500)), "a game that hangs while loading");
+    let minute = Duration::from_secs(60);
+    assert!(l.silent_for(minute, at(60)) && !l.silent_for(minute, at(59)));
     l.line(
         "[18:33:52] [Render thread/INFO]: Sound engine started",
         at(10),
@@ -224,7 +226,7 @@ fn the_title_screen_is_told_by_the_quiet_after_loading() {
         "[18:33:53] [Render thread/INFO]: Created: 1024x512x0 minecraft:textures/atlas/gui.png-atlas",
         at(15),
     );
-    assert!(!l.settled(at(20)));
+    assert!(!l.settled(at(20)) && !l.silent_for(minute, at(500)));
     assert!(l.settled(at(25)));
     // A game that keeps logging counts after a while.
     for s in 16..80 {

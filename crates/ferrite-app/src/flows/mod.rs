@@ -1,6 +1,7 @@
 //! The multi-step operations both front ends run, without any printing.
 
 pub mod appearance;
+pub mod culprit;
 pub mod history;
 pub mod kept_look;
 pub mod login;
