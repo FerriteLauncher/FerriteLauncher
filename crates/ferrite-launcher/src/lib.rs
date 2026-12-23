@@ -101,6 +101,7 @@ pub use ferrite_profile::{
     ProfileError, ProfileTab, Resolution, ServerSetting, shared_mod_key,
 };
 
+mod crash_cause;
 mod culprit;
 mod history;
 mod libraries;
@@ -112,6 +113,10 @@ mod overrides;
 mod packs;
 mod server;
 mod versions;
+pub use crash_cause::{
+    Basis as CrashBasis, CauseKind, CrashCause, CrashExplanation, CrashMod, CrashRecord, Fix,
+    FixPlace,
+};
 pub use culprit::{
     AnsweredBy, CulpritError, CulpritOptions, CulpritProblem, CulpritSearch, CulpritStart,
     ModsChange, SearchedJar,
