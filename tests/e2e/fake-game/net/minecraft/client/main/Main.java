@@ -29,6 +29,8 @@ public class Main {
                 Files.write(p, "written by the fake game\n".getBytes());
             }
         }
+        logEvent("INFO", "Setting user: " + a.get("--username"), null);
+        logEvent("ERROR", "FAKE-GAME two\nlines", "java.lang.Exception: <fake>\r\n\tat a.B.c(B.java:1)\r\n");
         System.err.println("FAKE-GAME stderr line");
         if (System.getProperty("ferrite.e2e.stayMillis") != null) {
             // Keep running for a while, like a real game (for stopping it
@@ -39,6 +41,17 @@ public class Main {
                 System.out.println("FAKE-GAME tick " + tick);
             }
         }
+    }
+
+    // Logs as the game does with the logging configuration of its version:
+    // an XML event of log4j.
+    static void logEvent(String level, String message, String trace) {
+        String event = "  <log4j:Event logger=\"net.minecraft.client.Minecraft\" timestamp=\"" + System.currentTimeMillis()
+            + "\" level=\"" + level + "\" thread=\"Render thread\">\r\n"
+            + "    <log4j:Message><![CDATA[" + message + "]]></log4j:Message>\r\n";
+        if (trace != null) event += "    <log4j:Throwable><![CDATA[" + trace + "]]></log4j:Throwable>\r\n";
+        System.out.print(event + "  </log4j:Event>\r\n");
+        System.out.flush();
     }
 
     // Reports what the process may touch, for the sandbox end-to-end checks.

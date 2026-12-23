@@ -71,6 +71,13 @@ check "assetIndex.present=true"
 check "--username Steve"
 check "--width 1280 --height 720"
 check "log4j=$work/root/assets/log_configs/client-1.12.xml"
+# The game logs XML events; they are shown as plain lines.
+check "^\[[0-9:]\{8\}\] \[Render thread/INFO\]: Setting user: Steve$"
+check "^\[[0-9:]\{8\}\] \[Render thread/ERROR\]: FAKE-GAME two$"
+check "^lines$"
+check "^java.lang.Exception: <fake>$"
+check "^	at a.B.c(B.java:1)$"
+if grep -q "log4j:Event\|CDATA" <<<"$out"; then echo "FAILED: the log is shown as XML" >&2; exit 1; fi
 check "Game exited with exit status: 0"
 
 echo "== launching with Fabric"
