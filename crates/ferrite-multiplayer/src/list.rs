@@ -21,11 +21,11 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+use crate::address::{Address, AddressError};
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use ferrite_nbt::{COMPOUND, Compound, Document, NbtError, Tag};
-use ferrite_server_address::{Address, AddressError};
 
 /// File name of the server list in the game directory.
 pub const SERVERS_FILE: &str = "servers.dat";

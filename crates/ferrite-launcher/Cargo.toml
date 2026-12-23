@@ -27,7 +27,7 @@ ferrite-sources.workspace = true
 ferrite-git.workspace = true
 ferrite-modpack.workspace = true
 ferrite-server.workspace = true
-ferrite-server-list.workspace = true
+ferrite-multiplayer.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

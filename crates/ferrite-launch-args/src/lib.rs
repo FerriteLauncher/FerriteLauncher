@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use ferrite_meta::rules::{Environment, OsName, features};
 use ferrite_meta::{Argument, VersionJson};
-use ferrite_server_address::{Address, AddressError};
+use ferrite_multiplayer::address::{Address, AddressError};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ArgsError {

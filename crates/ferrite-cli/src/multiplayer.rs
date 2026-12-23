@@ -6,8 +6,8 @@ use clap::Subcommand;
 use ferrite_launcher::{
     Launcher, LauncherConfig, LauncherError, ListedServer, Profile, ServerList, ServerListError,
 };
-use ferrite_server_address::Address;
-use ferrite_server_status::Status;
+use ferrite_multiplayer::address::Address;
+use ferrite_multiplayer::status::Status;
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -232,7 +232,9 @@ fn status(profile: &Profile, list: &ServerList, server: Option<&str>, json: bool
 }
 
 fn ask(server: &ListedServer) -> Result<Status> {
-    Ok(ferrite_server_status::query(&server.address.parse()?)?)
+    Ok(ferrite_multiplayer::status::query(
+        &server.address.parse()?,
+    )?)
 }
 
 fn print_status(server: &ListedServer, answer: &Result<Status>) {

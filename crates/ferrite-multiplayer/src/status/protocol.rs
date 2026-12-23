@@ -10,8 +10,8 @@ use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use serde_json::Value;
 
-use crate::text;
-use crate::{Players, Status, StatusError};
+use crate::status::text;
+use crate::status::{Players, Status, StatusError};
 
 /// Longest packet, as in the game (three bytes of length).
 const MAX_PACKET: usize = (1 << 21) - 1;

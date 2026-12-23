@@ -20,7 +20,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::time::{Duration, Instant};
 
-use ferrite_server_address::{Address, DEFAULT_PORT};
+use crate::address::{Address, DEFAULT_PORT};
 
 pub use text::{Line, Span};
 

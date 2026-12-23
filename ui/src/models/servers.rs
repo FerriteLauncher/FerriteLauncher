@@ -6,8 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ferrite_server_address::Address;
-use ferrite_server_status::{Status, StatusError};
+use ferrite_multiplayer::address::Address;
+use ferrite_multiplayer::status::{Status, StatusError};
 use gpui::Context;
 
 use crate::strings as s;
@@ -148,7 +148,7 @@ fn ask_one(address: &str, cache_dir: &Path) -> Answer {
         Ok(parsed) => parsed,
         Err(e) => return offline(s::SERVER_NO_ADDRESS, &e),
     };
-    match ferrite_server_status::query(&parsed) {
+    match ferrite_multiplayer::status::query(&parsed) {
         Ok(status) => Answer::Online {
             picture: status
                 .icon

@@ -1825,7 +1825,7 @@ name = "ferrite-launch-args"
 version = "0.1.0"
 dependencies = [
  "ferrite-meta",
- "ferrite-server-address",
+ "ferrite-multiplayer",
  "thiserror 2.0.21",
 ]
 
@@ -1843,6 +1843,7 @@ dependencies = [
  "ferrite-meta",
  "ferrite-modpack",
  "ferrite-mods",
+ "ferrite-multiplayer",
  "ferrite-net",
  "ferrite-packs",
  "ferrite-paths",
@@ -1850,7 +1851,6 @@ dependencies = [
  "ferrite-profile",
  "ferrite-sandbox",
  "ferrite-server",
- "ferrite-server-list",
  "ferrite-sources",
  "ferrite-templates",
  "ferrite-worlds",
@@ -1912,6 +1912,18 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.23.10+spec-1.0.0",
+]
+
+[[package]]
+name = "ferrite-multiplayer"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ferrite-nbt",
+ "idna",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1992,35 +2004,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-server-address"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-server-list"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "ferrite-nbt",
- "ferrite-server-address",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-server-status"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "ferrite-server-address",
- "idna",
- "serde_json",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "ferrite-skin"
 version = "0.1.0"
 dependencies = [
@@ -2064,12 +2047,11 @@ dependencies = [
  "ferrite-app",
  "ferrite-launcher",
  "ferrite-mods",
+ "ferrite-multiplayer",
  "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
  "ferrite-server",
- "ferrite-server-address",
- "ferrite-server-status",
  "ferrite-skin",
  "gpui",
  "gpui-component",

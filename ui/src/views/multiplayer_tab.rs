@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use ferrite_app::Problem;
 use ferrite_launcher::{LauncherError, ListedServer, Profile, ServerList};
-use ferrite_server_status::{Line, Players, Status};
+use ferrite_multiplayer::status::{Line, Players, Status};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontStyle, FontWeight,
     HighlightStyle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,

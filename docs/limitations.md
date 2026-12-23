@@ -1042,12 +1042,12 @@ What was verified:
 - The file format, in the client files of 1.2.5 to 26.4.1: how the list is
   stored, which values an entry has, and that Quick Play takes the entry
   whose address is written the same way.
-- Unit tests of `ferrite-server-address`, `ferrite-server-list` and
+- Unit tests of `ferrite_multiplayer::address`, `ferrite_multiplayer::list` and
   `ferrite-launch-args`, and `tests/e2e/multiplayer.sh` with the fake game
   (see [Testing](testing.md)). The Multiplayer tab was tried by hand
   against the same fake game.
 
-What a server says about itself (`ferrite-server-status`) was verified
+What a server says about itself (`ferrite_multiplayer::status`) was verified
 with unit tests against servers in the tests themselves, with
 `tests/e2e/multiplayer.sh`, and by hand against servers made with another
 implementation of the protocol (the npm package `minecraft-protocol`): the

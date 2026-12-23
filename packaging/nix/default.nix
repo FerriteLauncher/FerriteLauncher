@@ -203,7 +203,7 @@ rec {
       pname = "ferrite-core-tests";
       cargoTestFlags = [ "--workspace" ];
       nativeCheckInputs = [ git ];
-      # Tests of ferrite-server-status ask servers of their own.
+      # Tests of ferrite_multiplayer::status ask servers of their own.
       __darwinAllowLocalNetworking = true;
     }
   );

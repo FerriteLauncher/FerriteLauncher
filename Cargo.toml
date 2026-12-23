@@ -32,9 +32,7 @@ ferrite-worlds = { path = "crates/ferrite-worlds" }
 ferrite-templates = { path = "crates/ferrite-templates" }
 ferrite-nbt = { path = "crates/ferrite-nbt" }
 ferrite-server = { path = "crates/ferrite-server" }
-ferrite-server-address = { path = "crates/ferrite-server-address" }
-ferrite-server-list = { path = "crates/ferrite-server-list" }
-ferrite-server-status = { path = "crates/ferrite-server-status" }
+ferrite-multiplayer = { path = "crates/ferrite-multiplayer" }
 ferrite-confine = { path = "crates/ferrite-confine" }
 ferrite-packs = { path = "crates/ferrite-packs" }
 ferrite-sources = { path = "crates/ferrite-sources" }

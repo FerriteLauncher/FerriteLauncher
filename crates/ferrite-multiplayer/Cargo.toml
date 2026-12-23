@@ -1,18 +1,20 @@
 [package]
-name = "ferrite-server-status"
-description = "Ask multiplayer servers what the game's server list shows about them: message, icon, players, version and ping."
+name = "ferrite-multiplayer"
+description = "Multiplayer servers: their addresses, the game's list of them, and asking one what the list shows."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ferrite-nbt.workspace = true
+thiserror.workspace = true
 base64 = "0.22"
-ferrite-server-address.workspace = true
-# Host names in other scripts, as the DNS knows them.
 idna = "1"
 serde_json.workspace = true
-thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_NetworkManagement_Dns"] }
+
+[dev-dependencies]
+tempfile = "3"

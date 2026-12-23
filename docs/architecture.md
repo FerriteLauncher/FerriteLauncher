@@ -8,21 +8,20 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-server  ferrite-accounts  ferrite-install
-             ferrite-loaders  ferrite-confine  ferrite-mods  ferrite-packs
-             ferrite-sources  ferrite-modpack
-features     ferrite-launch-args  ferrite-jar  ferrite-skin
-             ferrite-server-list  ferrite-worlds  ferrite-server-status
-             ferrite-process  ferrite-java  ferrite-profile
+pipelines    ferrite-install  ferrite-loaders  ferrite-accounts
+             ferrite-mods  ferrite-packs  ferrite-sources  ferrite-modpack
+             ferrite-templates  ferrite-server  ferrite-confine
+features     ferrite-profile  ferrite-java  ferrite-process
+             ferrite-launch-args  ferrite-multiplayer  ferrite-worlds
+             ferrite-skin  ferrite-git  ferrite-jar
 transport    ferrite-net
-data         ferrite-paths  ferrite-templates  ferrite-sandbox
-             ferrite-server-address  ferrite-nbt  ferrite-meta
+data         ferrite-meta  ferrite-paths  ferrite-sandbox  ferrite-nbt
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
 no I/O, and every networked crate talks through the `ferrite-net` `Transport` trait, so
 all of them are tested without network access. The exception is
-`ferrite-server-status`: a Minecraft server does not speak HTTP, so it opens
+`ferrite_multiplayer::status`: a Minecraft server does not speak HTTP, so it opens
 its own connections, and its tests ask servers on the same computer.
 
 | Crate or module | Responsibility | Does I/O |
@@ -84,13 +83,14 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-skin` | Skins and capes: read skin and cape pictures as the game does (old 64 x 32 skins, opaque base layer), the default skin the game picks for a UUID, a software renderer of the player model for previews, and the Minecraft services calls that read and change a Microsoft account's skin and cape | Network |
 | `ferrite-server` | The dedicated server of a profile: server files for vanilla (Mojang's server jar), Fabric (its server libraries) and NeoForge (its installer with `--installServer`), the record of the install, which profile mods the server shares (what Modrinth or a Fabric jar says about servers, then what the user left out or kept) and copying them into the server's `mods` folder, `eula.txt`, `server.properties`, the start command | Disk, process |
 | `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |
-| `ferrite-server-address` | Addresses of multiplayer servers as the game reads them; refuses what could be taken for a command-line option | No |
-| `ferrite-server-list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |
-| `ferrite-server-status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-worlds` | The singleplayer worlds of a game directory, read from `saves`: folder, name in the game, version, last played, icon; finds one by folder or name | Disk |
 | `ferrite-sources` | The services that offer mods, resource packs, shaders and modpacks, behind the `ModProvider` and `PackProvider` traits | Network |
 | `ferrite_sources::modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
 | `ferrite_sources::curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
+| `ferrite-multiplayer` | The multiplayer servers a player can join: address, list, status | Network, disk |
+| `ferrite_multiplayer::address` | Addresses of multiplayer servers as the game reads them; refuses what could be taken for a command-line option | No |
+| `ferrite_multiplayer::list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |
+| `ferrite_multiplayer::status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape) | All |

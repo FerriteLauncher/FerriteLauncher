@@ -102,6 +102,7 @@ mod packs;
 mod server;
 mod versions;
 pub use ferrite_modpack::import::{FillReport, ImportEvent, ImportPlan, PackRecord};
+pub use ferrite_multiplayer::list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_packs::model::{InstalledPack, PackKind, PackManifest};
 pub use ferrite_packs::options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};
 pub use ferrite_packs::{
@@ -110,7 +111,6 @@ pub use ferrite_packs::{
 };
 pub use ferrite_profile::store::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
-pub use ferrite_server_list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_templates::{
     Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
     TemplateError, TemplateList, TemplateStore, TemplatesError,
