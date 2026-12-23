@@ -17,7 +17,7 @@
 use std::path::PathBuf;
 
 use ferrite_accounts::Account;
-use ferrite_auth::{Session, UserType};
+use ferrite_accounts::auth::{Session, UserType};
 use ferrite_launcher::Launcher;
 use ferrite_paths::Layout;
 use ferrite_skin::{ApiError, Profile, ProfileApi, SkinModel, SkinTexture};

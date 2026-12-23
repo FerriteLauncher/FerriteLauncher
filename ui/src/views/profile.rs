@@ -254,7 +254,7 @@ impl ProfileView {
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let played = match profile.last_played {
-            Some(t) => s::last_played(&s::ago(t, ferrite_auth::now_unix())),
+            Some(t) => s::last_played(&s::ago(t, ferrite_accounts::auth::now_unix())),
             None => s::NEVER_PLAYED.to_owned(),
         };
         let running = job.filter(|j| j.read(cx).is_running()).cloned();

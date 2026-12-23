@@ -22,7 +22,7 @@ use ferrite_net::{Body, Client, JsonResponse, NetError, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Session, UserType, now_unix};
+use crate::auth::{Session, UserType, now_unix};
 
 pub const DEVICE_CODE_URL: &str =
     "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";

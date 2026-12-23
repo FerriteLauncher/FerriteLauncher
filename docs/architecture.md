@@ -8,19 +8,19 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-install  ferrite-accounts  ferrite-loaders
-             ferrite-loader-installer  ferrite-profiles  ferrite-confine
-             ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
-             ferrite-mod-list  ferrite-server
+pipelines    ferrite-install  ferrite-loaders  ferrite-loader-installer
+             ferrite-profiles  ferrite-confine  ferrite-mods
+             ferrite-loader-overrides  ferrite-modpack-import
+             ferrite-mod-list  ferrite-server  ferrite-accounts
 features     ferrite-versions  ferrite-libraries  ferrite-assets
-             ferrite-auth  ferrite-launch-args  ferrite-fabric
-             ferrite-neoforge  ferrite-processors  ferrite-jar
-             ferrite-sandbox-linux  ferrite-sandbox-macos
-             ferrite-sandbox-windows  ferrite-seccomp  ferrite-modrinth
-             ferrite-curseforge  ferrite-mod-scan  ferrite-mod-check
-             ferrite-library-patch  ferrite-mrpack  ferrite-cfpack
-             ferrite-skin  ferrite-server-list  ferrite-worlds
-             ferrite-server-status  ferrite-process  ferrite-java
+             ferrite-launch-args  ferrite-fabric  ferrite-neoforge
+             ferrite-processors  ferrite-jar  ferrite-sandbox-linux
+             ferrite-sandbox-macos  ferrite-sandbox-windows  ferrite-seccomp
+             ferrite-modrinth  ferrite-curseforge  ferrite-mod-scan
+             ferrite-mod-check  ferrite-library-patch  ferrite-mrpack
+             ferrite-cfpack  ferrite-skin  ferrite-server-list
+             ferrite-worlds  ferrite-server-status  ferrite-process
+             ferrite-java
 transport    ferrite-net
 data         ferrite-paths  ferrite-maven-metadata  ferrite-install-profile
              ferrite-profile  ferrite-templates  ferrite-sandbox  ferrite-mod
@@ -49,8 +49,8 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
 | `ferrite-java` | Find installed Java runtimes, read their version (and remember it until the Java changes), pick one | Disk, runs `java` |
 | `ferrite_java::jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
-| `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
 | `ferrite-accounts` | Store accounts in a JSON file and their tokens in the OS keychain | Disk, keychain |
+| `ferrite_accounts::auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
 | `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output as plain lines | Process |
 | `ferrite_process::command` | Start other programs without a console window appearing on Windows; every program Ferrite starts goes through it (`clippy.toml` refuses `Command::new`) | Process |

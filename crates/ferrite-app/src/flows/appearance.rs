@@ -369,8 +369,8 @@ fn title_case(alias: &str) -> String {
 /// The default skin of an offline player named `name`, with its picture
 /// from the newest installed client jar that has it.
 pub fn offline_look(launcher: &Launcher, name: &str) -> OfflineLook {
-    let (skin, texture) =
-        default_skin(launcher, &ferrite_auth::offline_uuid(name)).expect("offline UUIDs are UUIDs");
+    let (skin, texture) = default_skin(launcher, &ferrite_accounts::auth::offline_uuid(name))
+        .expect("offline UUIDs are UUIDs");
     OfflineLook {
         name: name.to_owned(),
         skin,
@@ -723,7 +723,8 @@ mod tests {
             panic!()
         };
         // floorMod(UUID "OfflinePlayer:Steve".hashCode(), 18).
-        let expected = DefaultSkin::for_uuid(&ferrite_auth::offline_uuid("Steve")).unwrap();
+        let expected =
+            DefaultSkin::for_uuid(&ferrite_accounts::auth::offline_uuid("Steve")).unwrap();
         assert_eq!(look.skin, expected);
         // Java: Math.floorMod(UUID.nameUUIDFromBytes("OfflinePlayer:Steve").hashCode(), 18) = 11.
         assert_eq!(

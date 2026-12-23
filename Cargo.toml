@@ -21,7 +21,6 @@ ferrite-versions = { path = "crates/ferrite-versions" }
 ferrite-assets = { path = "crates/ferrite-assets" }
 ferrite-libraries = { path = "crates/ferrite-libraries" }
 ferrite-java = { path = "crates/ferrite-java" }
-ferrite-auth = { path = "crates/ferrite-auth" }
 ferrite-accounts = { path = "crates/ferrite-accounts" }
 ferrite-launch-args = { path = "crates/ferrite-launch-args" }
 ferrite-process = { path = "crates/ferrite-process" }

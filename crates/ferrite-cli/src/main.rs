@@ -24,10 +24,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use ferrite_accounts::Account;
+use ferrite_accounts::auth::Session;
 use ferrite_app::Hint;
 use ferrite_app::flows::play::{self, PlayEvent, PlayTarget};
 use ferrite_app::flows::session::{self, SessionError};
-use ferrite_auth::Session;
 use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launcher::{
     JavaChoice, JavaSetting, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,

@@ -7,7 +7,7 @@
 
 use std::error::Error;
 
-use ferrite_auth::AuthError;
+use ferrite_accounts::auth::AuthError;
 use ferrite_launcher::{LauncherError, ModListError, ModsError, PacksError, ProviderError};
 
 /// What the user can do about a problem.

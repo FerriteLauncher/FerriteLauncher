@@ -9,7 +9,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferrite_auth::Session;
+use ferrite_accounts::auth::Session;
 use ferrite_launcher::{
     LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport, Prepared, Severity,
 };

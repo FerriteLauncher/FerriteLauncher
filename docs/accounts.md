@@ -24,7 +24,7 @@ OAuth 2.0 device code flow with the scopes `XboxLive.signin offline_access`:
    (`api.minecraftservices.com/minecraft/profile`). "Not found" means that
    the account does not own the game, and the sign-in fails.
 
-The code is in [`ferrite-auth`](../crates/ferrite-auth/src/microsoft.rs).
+The code is in [`ferrite_accounts::auth`](../crates/ferrite-accounts/src/auth/microsoft.rs).
 
 An application (client) ID is needed for step 2. Mojang only lets
 applications it has approved call Minecraft services. Ferrite has no

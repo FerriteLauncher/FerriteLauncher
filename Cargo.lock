@@ -686,8 +686,10 @@ dependencies = [
 name = "ferrite-accounts"
 version = "0.1.0"
 dependencies = [
- "ferrite-auth",
+ "base64 0.22.1",
+ "ferrite-net",
  "keyring",
+ "md5",
  "serde",
  "serde_json",
  "tempfile",
@@ -700,7 +702,6 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "ferrite-accounts",
- "ferrite-auth",
  "ferrite-install",
  "ferrite-jar",
  "ferrite-launcher",
@@ -732,18 +733,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-auth"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "ferrite-net",
- "md5",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "ferrite-cfpack"
 version = "0.1.0"
 dependencies = [
@@ -760,7 +749,6 @@ dependencies = [
  "clap",
  "ferrite-accounts",
  "ferrite-app",
- "ferrite-auth",
  "ferrite-install",
  "ferrite-java",
  "ferrite-launcher",
@@ -898,7 +886,6 @@ version = "0.1.0"
 dependencies = [
  "ferrite-accounts",
  "ferrite-assets",
- "ferrite-auth",
  "ferrite-confine",
  "ferrite-curseforge",
  "ferrite-fabric",

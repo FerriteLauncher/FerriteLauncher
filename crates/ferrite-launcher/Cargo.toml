@@ -12,7 +12,6 @@ ferrite-meta.workspace = true
 ferrite-net.workspace = true
 ferrite-install.workspace = true
 ferrite-java.workspace = true
-ferrite-auth.workspace = true
 ferrite-accounts.workspace = true
 ferrite-launch-args.workspace = true
 ferrite-process.workspace = true

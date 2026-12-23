@@ -152,7 +152,7 @@ impl WorldsTab {
         about.extend(
             world
                 .last_played
-                .map(|t| s::world_played(&s::ago(t, ferrite_auth::now_unix()))),
+                .map(|t| s::world_played(&s::ago(t, ferrite_accounts::auth::now_unix()))),
         );
         let to_open = world.clone();
         h_flex()

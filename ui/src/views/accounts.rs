@@ -42,7 +42,7 @@ impl AccountsView {
 
     fn add_offline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.offline_name.read(cx).value().trim().to_owned();
-        if let Err(e) = ferrite_auth::offline(&name) {
+        if let Err(e) = ferrite_accounts::auth::offline(&name) {
             self.error = Some(e.to_string().into());
             cx.notify();
             return;

@@ -1,4 +1,4 @@
-use crate::{Session, UserType};
+use crate::auth::{Session, UserType};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum OfflineError {

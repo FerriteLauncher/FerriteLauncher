@@ -41,11 +41,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use ferrite_accounts::auth::{
+    AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Session, UserType,
+};
 use ferrite_accounts::{
     Account, Accounts, AccountsError, Keychain, MicrosoftProfile, TokenStore, TokenStoreError,
     Tokens,
 };
-use ferrite_auth::{AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Session, UserType};
 use ferrite_curseforge::CurseForge;
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
 use ferrite_java::jre::{JreError, RuntimeProvisioner};
@@ -239,7 +241,7 @@ impl LauncherConfig {
             loader_endpoints: LoaderEndpoints::default(),
             mod_endpoints: ModEndpoints::default(),
             runtime_index_url: ferrite_java::jre::RUNTIME_INDEX_URL.to_owned(),
-            services_url: ferrite_auth::microsoft::SERVICES_URL.to_owned(),
+            services_url: ferrite_accounts::auth::microsoft::SERVICES_URL.to_owned(),
             java: JavaChoice::Auto,
             download_runtime: true,
             max_memory_mb: None,
@@ -1115,7 +1117,7 @@ impl Launcher {
         accounts: &mut Accounts,
         name: &str,
     ) -> Result<(), LauncherError> {
-        ferrite_auth::offline(name)?;
+        ferrite_accounts::auth::offline(name)?;
         if self.confirmed_owner(accounts)?.is_none() {
             return Err(LauncherError::OfflineNeedsOwner);
         }
@@ -1201,7 +1203,7 @@ impl Launcher {
         account: &Account,
     ) -> Result<(Session, Option<Account>), LauncherError> {
         match account {
-            Account::Offline { name } => Ok((ferrite_auth::offline(name)?, None)),
+            Account::Offline { name } => Ok((ferrite_accounts::auth::offline(name)?, None)),
             Account::Microsoft {
                 session, client_id, ..
             } => {
@@ -1209,7 +1211,7 @@ impl Launcher {
                 let Some(tokens) = self.tokens.load(&id)? else {
                     return Err(LauncherError::SignInAgain(session.name.clone()));
                 };
-                if !session.is_expired(ferrite_auth::now_unix()) {
+                if !session.is_expired(ferrite_accounts::auth::now_unix()) {
                     return Ok((session.session(tokens.access_token), None));
                 }
                 let Some(refresh_token) = tokens.refresh_token else {
@@ -1263,7 +1265,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use ferrite_auth::microsoft::{
+    use ferrite_accounts::auth::microsoft::{
         MC_LOGIN_URL, MC_PROFILE_URL, SERVICES_URL, TOKEN_URL, XBL_URL, XSTS_URL,
     };
 
@@ -1815,7 +1817,7 @@ mod tests {
                 name: "Notch".into(),
                 uuid: "069a79f444e94726a5befca90e38aaf5".into(),
                 access_token: "mc-access".into(),
-                user_type: ferrite_auth::UserType::Msa,
+                user_type: ferrite_accounts::auth::UserType::Msa,
                 xuid: Some("2535".into()),
                 expires_at: Some(expires_at),
             },
@@ -1829,7 +1831,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (launcher, _net, store) = account_launcher(dir.path());
         let mut accounts = launcher.load_accounts().unwrap();
-        let far = ferrite_auth::now_unix() + 3600;
+        let far = ferrite_accounts::auth::now_unix() + 3600;
         launcher
             .add_microsoft_account(&mut accounts, login(far), "client")
             .unwrap();
@@ -1846,7 +1848,7 @@ mod tests {
         let account = accounts.find(None).unwrap();
         let (session, updated) = launcher.session_for(account).unwrap();
         assert_eq!(session.access_token, "mc-access");
-        assert_eq!(session.user_type, ferrite_auth::UserType::Msa);
+        assert_eq!(session.user_type, ferrite_accounts::auth::UserType::Msa);
         assert_eq!(session.xuid.as_deref(), Some("2535"));
         assert!(updated.is_none());
 
@@ -1909,7 +1911,7 @@ mod tests {
         };
         assert_eq!(client_id, "client");
         assert_eq!(ownership_service.as_deref(), Some(SERVICES_URL));
-        assert!(!profile.is_expired(ferrite_auth::now_unix()));
+        assert!(!profile.is_expired(ferrite_accounts::auth::now_unix()));
         let tokens = store
             .load("069a79f444e94726a5befca90e38aaf5")
             .unwrap()
@@ -1959,7 +1961,7 @@ mod tests {
     }
 
     fn may_play_offline(launcher: &Launcher) -> bool {
-        match launcher.require_owner(&ferrite_auth::offline("Steve").unwrap()) {
+        match launcher.require_owner(&ferrite_accounts::auth::offline("Steve").unwrap()) {
             Ok(()) => true,
             Err(LauncherError::OfflineNeedsOwner) => false,
             Err(e) => panic!("{e}"),
@@ -2029,7 +2031,7 @@ mod tests {
                 vendor: None,
             },
         };
-        let steve = ferrite_auth::offline("Steve").unwrap();
+        let steve = ferrite_accounts::auth::offline("Steve").unwrap();
         assert!(launcher.command(&prepared, &steve).is_ok());
         launcher.save_accounts(&Accounts::default()).unwrap();
         assert!(matches!(
@@ -2050,7 +2052,7 @@ mod tests {
     #[test]
     fn a_replaced_services_address_confirms_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let far = ferrite_auth::now_unix() + 3600;
+        let far = ferrite_accounts::auth::now_unix() + 3600;
         let login = MicrosoftLogin {
             ownership_service: "http://127.0.0.1:9".into(),
             ..login(far)
@@ -2104,7 +2106,7 @@ mod tests {
             name: "Steve".into(),
         };
         let (session, _) = launcher.session_for(&account).unwrap();
-        assert_eq!(session.user_type, ferrite_auth::UserType::Legacy);
+        assert_eq!(session.user_type, ferrite_accounts::auth::UserType::Legacy);
         launcher.forget_tokens(&account).unwrap();
         assert!(store.ids().is_empty());
     }

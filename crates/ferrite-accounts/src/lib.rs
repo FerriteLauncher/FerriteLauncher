@@ -4,15 +4,18 @@
 //! and client ids. The tokens of Microsoft accounts are kept by a
 //! [`TokenStore`], normally the operating system's keychain. The file is
 //! still written with owner-only permissions on Unix.
+//!
+//! Signing in, and what a session holds, is in [`auth`].
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_auth::microsoft::SERVICES_URL;
-use ferrite_auth::{Session, UserType};
+use crate::auth::microsoft::SERVICES_URL;
+use crate::auth::{Session, UserType};
 use serde::{Deserialize, Serialize};
 
+pub mod auth;
 pub mod tokens;
 
 pub use tokens::{Keychain, MemoryStore, TokenStore, TokenStoreError, Tokens};

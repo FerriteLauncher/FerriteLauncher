@@ -1738,8 +1738,10 @@ dependencies = [
 name = "ferrite-accounts"
 version = "0.1.0"
 dependencies = [
- "ferrite-auth",
+ "base64 0.22.1",
+ "ferrite-net",
  "keyring",
+ "md5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1751,7 +1753,6 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "ferrite-accounts",
- "ferrite-auth",
  "ferrite-install",
  "ferrite-jar",
  "ferrite-launcher",
@@ -1776,18 +1777,6 @@ dependencies = [
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-auth"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "ferrite-net",
- "md5",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -1911,7 +1900,6 @@ name = "ferrite-launcher"
 version = "0.1.0"
 dependencies = [
  "ferrite-accounts",
- "ferrite-auth",
  "ferrite-confine",
  "ferrite-curseforge",
  "ferrite-fabric",
@@ -2384,7 +2372,6 @@ dependencies = [
  "async-channel",
  "ferrite-accounts",
  "ferrite-app",
- "ferrite-auth",
  "ferrite-launcher",
  "ferrite-mod-scan",
  "ferrite-net",

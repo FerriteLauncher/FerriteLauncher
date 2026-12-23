@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use ferrite_auth::microsoft::{MsaToken, PollState};
-use ferrite_auth::{AuthError, DeviceCode, MicrosoftAuth};
+use ferrite_accounts::auth::microsoft::{MsaToken, PollState};
+use ferrite_accounts::auth::{AuthError, DeviceCode, MicrosoftAuth};
 use ferrite_launcher::{Launcher, LauncherError};
 use ferrite_net::download::CancelToken;
 

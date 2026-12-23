@@ -1,6 +1,6 @@
 //! The player session for a launch.
 
-use ferrite_auth::Session;
+use ferrite_accounts::auth::Session;
 use ferrite_launcher::{Launcher, LauncherError};
 
 #[derive(Debug, thiserror::Error)]
@@ -24,7 +24,7 @@ pub fn resolve(
     account: Option<&str>,
 ) -> Result<Session, SessionError> {
     let session = match offline {
-        Some(name) => ferrite_auth::offline(name).map_err(LauncherError::from)?,
+        Some(name) => ferrite_accounts::auth::offline(name).map_err(LauncherError::from)?,
         None => of_account(launcher, account)?,
     };
     launcher.require_owner(&session)?;
@@ -56,9 +56,9 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    use ferrite_accounts::auth::microsoft::SERVICES_URL;
+    use ferrite_accounts::auth::{MicrosoftLogin, UserType, now_unix};
     use ferrite_accounts::{Account, Accounts, MemoryStore};
-    use ferrite_auth::microsoft::SERVICES_URL;
-    use ferrite_auth::{MicrosoftLogin, UserType, now_unix};
     use ferrite_launcher::LauncherConfig;
 
     use crate::Hint;

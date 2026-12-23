@@ -10,7 +10,6 @@ rust-version.workspace = true
 ferrite-launcher.workspace = true
 ferrite-server.workspace = true
 ferrite-accounts.workspace = true
-ferrite-auth.workspace = true
 ferrite-net.workspace = true
 ferrite-install.workspace = true
 ferrite-loaders.workspace = true

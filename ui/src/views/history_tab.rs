@@ -344,7 +344,7 @@ impl Render for HistoryTab {
                     );
             }
             if st.repository.is_some() {
-                let now = ferrite_auth::now_unix();
+                let now = ferrite_accounts::auth::now_unix();
                 body = body.child(
                     v_flex()
                         .gap_1()

@@ -1,26 +1,19 @@
 [package]
 name = "ferrite-accounts"
-description = "Persistence of signed-in accounts."
+description = "Signing in, and storing accounts with their tokens in the OS keychain."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-auth.workspace = true
+ferrite-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-# macOS Keychain, Windows Credential Manager, Secret Service (D-Bus) on
-# Linux and BSD. The blocking D-Bus client with a vendored libdbus keeps
-# async runtimes out and needs no system development package.
-keyring = { version = "3.6.3", default-features = false, features = [
-    "apple-native",
-    "windows-native",
-    "sync-secret-service",
-    "crypto-rust",
-    "vendored",
-] }
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+md5 = "0.7"
+base64 = "0.22"
 
 [dev-dependencies]
 tempfile = "3"
