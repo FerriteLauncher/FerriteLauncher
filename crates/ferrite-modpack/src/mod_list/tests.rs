@@ -9,8 +9,8 @@ use ferrite_sources::curseforge::CurseForge;
 use ferrite_sources::modrinth::Modrinth;
 use serde_json::json;
 
-use crate::export::{self, ExportRequest, LeftOutReason, Reference};
-use crate::{ListError, ListFormat, PackLoader, Sources};
+use crate::mod_list::export::{self, ExportRequest, LeftOutReason, Reference};
+use crate::mod_list::{ListError, ListFormat, PackLoader, Sources};
 
 const MR: &str = "https://mr.test/v2";
 const CF: &str = "https://cf.test";
@@ -140,7 +140,7 @@ fn modrinth_list_names_every_mod_modrinth_knows() {
     export::write(&plan, &dest).unwrap();
     let (names, index) = zip_contents(&dest, "modrinth.index.json");
     assert_eq!(names, ["modrinth.index.json"], "no jar and no overrides");
-    let pack = ferrite_mrpack::parse(index.as_bytes()).unwrap();
+    let pack = crate::mrpack::parse(index.as_bytes()).unwrap();
     assert_eq!(pack.info.name, "My Mods");
     assert_eq!(pack.info.minecraft, "1.21.1");
     assert_eq!(pack.info.loader, Some(PackLoader::Fabric("0.16.14".into())));
@@ -239,7 +239,7 @@ fn curseforge_list_without_a_key_keeps_curseforge_mods() {
     export::write(&plan, &dest).unwrap();
     let (names, manifest) = zip_contents(&dest, "manifest.json");
     assert_eq!(names, ["manifest.json"]);
-    let pack = ferrite_cfpack::parse(manifest.as_bytes()).unwrap();
+    let pack = crate::cfpack::parse(manifest.as_bytes()).unwrap();
     assert_eq!(pack.info.loader, Some(PackLoader::Fabric("0.16.14".into())));
     assert_eq!(pack.files.len(), 1);
     assert_eq!(

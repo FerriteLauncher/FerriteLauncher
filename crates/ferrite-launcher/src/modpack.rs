@@ -12,7 +12,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ferrite_modpack_import::{
+use ferrite_modpack::import::{
     FillReport, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive, PackRecord, Sources,
 };
 use ferrite_mods::model::{Channel, ModVersion, Project, ProviderError};
@@ -23,7 +23,7 @@ use ferrite_sources::modrinth::Modrinth;
 
 use crate::{Launcher, LauncherError};
 
-pub use ferrite_modpack_import::{
+pub use ferrite_modpack::import::{
     BlockedFile, ImportError as ModpackError, LeftOut, LeftOutReason, PackFile, PackFormat,
     PackInfo, PackLoader, RECORD_FILE as MODPACK_RECORD_FILE, Side as PackSide,
 };
@@ -217,14 +217,14 @@ impl Launcher {
         if e.modrinth_url != ferrite_sources::modrinth::API_URL {
             options
                 .extra_origins
-                .extend(ferrite_modpack_import::url_origin(&e.modrinth_url));
+                .extend(ferrite_modpack::import::url_origin(&e.modrinth_url));
         }
         let (modrinth, curseforge) = (self.modrinth(), self.curseforge());
         let sources = Sources {
             modrinth: &modrinth,
             curseforge: &curseforge,
         };
-        let mut plan = ferrite_modpack_import::plan(
+        let mut plan = ferrite_modpack::import::plan(
             &mut pack.archive,
             &sources,
             &options,
@@ -295,7 +295,7 @@ impl Launcher {
         let profile = store.create(&candidate.name, &candidate.version, &edit)?;
         let game_dir = profile.game_dir_path(&self.layout);
         let downloader = Downloader::new(self.client.clone()).concurrency(self.config.concurrency);
-        match ferrite_modpack_import::apply(
+        match ferrite_modpack::import::apply(
             &mut pack.archive,
             plan,
             &game_dir,
@@ -316,7 +316,7 @@ impl Launcher {
     /// The pack record of a profile's game directory, if a pack was
     /// imported there.
     pub fn modpack_record(&self, profile: &Profile) -> Result<Option<PackRecord>, LauncherError> {
-        Ok(ferrite_modpack_import::read_record(
+        Ok(ferrite_modpack::import::read_record(
             &profile.game_dir_path(&self.layout),
         )?)
     }
@@ -328,7 +328,7 @@ impl Launcher {
         profile: &Profile,
         dirs: &[PathBuf],
     ) -> Result<FillReport, LauncherError> {
-        Ok(ferrite_modpack_import::fill_blocked(
+        Ok(ferrite_modpack::import::fill_blocked(
             &profile.game_dir_path(&self.layout),
             dirs,
         )?)

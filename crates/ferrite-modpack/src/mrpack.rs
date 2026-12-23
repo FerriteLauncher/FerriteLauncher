@@ -9,11 +9,11 @@
 //! list with [`Side::Unsupported`], so the caller can say what it left
 //! out.
 //!
-//! This crate does no I/O.
+//! This module does no I/O.
 
 use std::collections::{BTreeMap, HashSet};
 
-use ferrite_modpack::{
+use crate::{
     FileOrigin, PackError, PackFile, PackFormat, PackInfo, PackLoader, PackPath, Side,
     check_minecraft,
 };
@@ -26,8 +26,6 @@ pub const OVERRIDES: &str = "overrides";
 /// Folder in the zip copied into the game directory after [`OVERRIDES`],
 /// replacing files of the same name.
 pub const CLIENT_OVERRIDES: &str = "client-overrides";
-/// File extension of Modrinth modpacks.
-pub const EXTENSION: &str = "mrpack";
 
 /// A parsed index.
 #[derive(Debug, Clone, PartialEq, Eq)]

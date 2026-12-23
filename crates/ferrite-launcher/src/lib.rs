@@ -101,7 +101,7 @@ mod overrides;
 mod packs;
 mod server;
 mod versions;
-pub use ferrite_modpack_import::{FillReport, ImportEvent, ImportPlan, PackRecord};
+pub use ferrite_modpack::import::{FillReport, ImportEvent, ImportPlan, PackRecord};
 pub use ferrite_packs::model::{InstalledPack, PackKind, PackManifest};
 pub use ferrite_packs::options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};
 pub use ferrite_packs::{

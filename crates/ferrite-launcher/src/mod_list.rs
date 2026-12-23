@@ -1,24 +1,24 @@
 //! Mod lists of a profile: its mods written as a Modrinth or CurseForge
 //! list that holds only where each mod comes from, and such a list added
-//! to the profile's mods (see `ferrite_mod_list`).
+//! to the profile's mods (see `ferrite_modpack::mod_list`).
 
 use std::path::Path;
 
-use ferrite_mod_list::{ListFormat, PackLoader, Sources, export, import};
-use ferrite_modpack_import::PackArchive;
+use ferrite_modpack::import::PackArchive;
+use ferrite_modpack::mod_list::{ListFormat, PackLoader, Sources, export, import};
 use ferrite_mods::model::ModLoader;
 use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_profile::Profile;
 
 use crate::{Launcher, LauncherError};
 
-pub use ferrite_mod_list::ListError as ModListError;
-pub use ferrite_mod_list::ListFormat as ModListFormat;
-pub use ferrite_mod_list::export::{
+pub use ferrite_modpack::mod_list::ListError as ModListError;
+pub use ferrite_modpack::mod_list::ListFormat as ModListFormat;
+pub use ferrite_modpack::mod_list::export::{
     ExportPlan as ModListExport, LeftOut as ExportLeftOut, LeftOutReason as ExportLeftOutReason,
     Listed as ExportListed, Reference as ExportReference,
 };
-pub use ferrite_mod_list::import::{
+pub use ferrite_modpack::mod_list::import::{
     Applied as ModListApplied, ImportPlan as ModListImport, Kept as ModListKept,
     Manual as ModListManual, OtherVersion as ModListOtherVersion,
 };
@@ -31,7 +31,7 @@ impl Launcher {
         if url == ferrite_sources::modrinth::API_URL {
             Vec::new()
         } else {
-            ferrite_modpack_import::url_origin(url)
+            ferrite_modpack::import::url_origin(url)
                 .into_iter()
                 .collect()
         }

@@ -34,12 +34,12 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_modpack_import::ImportError;
+use crate::import::ImportError;
 use ferrite_mods::ModsError;
 use ferrite_mods::model::ProviderError;
 
-pub use ferrite_modpack::{PackFormat, PackLoader};
-pub use ferrite_modpack_import::Sources;
+pub use crate::import::Sources;
+pub use crate::{PackFormat, PackLoader};
 
 /// The format of a mod list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

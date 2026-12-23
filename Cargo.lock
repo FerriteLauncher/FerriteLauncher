@@ -720,15 +720,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-cfpack"
-version = "0.1.0"
-dependencies = [
- "ferrite-modpack",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ferrite-cli"
 version = "0.1.0"
 dependencies = [
@@ -830,8 +821,7 @@ dependencies = [
  "ferrite-launch-args",
  "ferrite-loaders",
  "ferrite-meta",
- "ferrite-mod-list",
- "ferrite-modpack-import",
+ "ferrite-modpack",
  "ferrite-mods",
  "ferrite-net",
  "ferrite-packs",
@@ -878,46 +868,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-mod-list"
-version = "0.1.0"
-dependencies = [
- "ferrite-cfpack",
- "ferrite-modpack",
- "ferrite-modpack-import",
- "ferrite-mods",
- "ferrite-mrpack",
- "ferrite-net",
- "ferrite-sources",
- "serde_json",
- "sha1_smol",
- "sha2",
- "tempfile",
- "thiserror",
- "zip",
-]
-
-[[package]]
 name = "ferrite-modpack"
 version = "0.1.0"
 dependencies = [
- "ferrite-profile",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "ferrite-modpack-import"
-version = "0.1.0"
-dependencies = [
- "ferrite-cfpack",
- "ferrite-modpack",
  "ferrite-mods",
- "ferrite-mrpack",
  "ferrite-net",
  "ferrite-packs",
+ "ferrite-profile",
  "ferrite-sources",
+ "serde",
  "serde_json",
+ "sha1_smol",
+ "sha2",
  "tempfile",
  "thiserror",
  "zip",
@@ -937,15 +899,6 @@ dependencies = [
  "toml",
  "toml_edit 0.23.10+spec-1.0.0",
  "zip",
-]
-
-[[package]]
-name = "ferrite-mrpack"
-version = "0.1.0"
-dependencies = [
- "ferrite-modpack",
- "serde",
- "serde_json",
 ]
 
 [[package]]

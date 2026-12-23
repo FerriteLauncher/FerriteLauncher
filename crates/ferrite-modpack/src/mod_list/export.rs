@@ -9,12 +9,12 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use ferrite_modpack::{PackLoader, PackPath, is_allowed_download};
+use crate::{PackLoader, PackPath, is_allowed_download};
 use ferrite_mods::model::{ModManifest, ModSource, is_safe_jar_name};
 use ferrite_sources::curseforge::fingerprint;
 use sha2::Digest;
 
-use crate::{ListError, ListFormat, Sources, io_err};
+use crate::mod_list::{ListError, ListFormat, Sources, io_err};
 
 /// What to export.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -480,8 +480,8 @@ pub fn write(plan: &ExportPlan, dest: &Path) -> Result<(), ListError> {
         return Err(ListError::Empty);
     }
     let (name, json) = match plan.request.format {
-        ListFormat::Modrinth => (ferrite_mrpack::INDEX_FILE, modrinth_index(plan)),
-        ListFormat::CurseForge => (ferrite_cfpack::MANIFEST_FILE, curseforge_manifest(plan)),
+        ListFormat::Modrinth => (crate::mrpack::INDEX_FILE, modrinth_index(plan)),
+        ListFormat::CurseForge => (crate::cfpack::MANIFEST_FILE, curseforge_manifest(plan)),
     };
     let bytes = serde_json::to_vec_pretty(&json).expect("JSON serializes");
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {

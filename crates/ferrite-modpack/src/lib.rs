@@ -1,8 +1,8 @@
 //! Modpacks as the launcher sees them, independent of their format.
 //!
-//! The format crates (`ferrite-mrpack` for Modrinth `.mrpack` files,
-//! `ferrite-cfpack` for CurseForge modpack zips) turn a pack's index into
-//! these types; the import pipeline (`ferrite-modpack-import`) only works
+//! The format modules ([`mrpack`] for Modrinth `.mrpack` files,
+//! [`cfpack`] for CurseForge modpack zips) turn a pack's index into
+//! these types; the import pipeline ([`import`]) only works
 //! with them. The record of an imported pack ([`PackRecord`], kept in the
 //! game directory) is defined here too, so a UI can show it without
 //! knowing either format.
@@ -12,7 +12,13 @@
 //! accepts plain relative paths and [`is_allowed_download`] only accepts
 //! the hosts the Modrinth format allows.
 //!
-//! This crate does no I/O.
+//! [`mod_list`] writes and reads packs that only name mods. The types
+//! here do no I/O.
+
+mod cfpack;
+pub mod import;
+pub mod mod_list;
+mod mrpack;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -372,7 +378,7 @@ pub fn is_allowed_download(url: &str, extra_origins: &[String]) -> bool {
         .is_some_and(|host| MODRINTH_DOWNLOAD_HOSTS.contains(&host))
 }
 
-/// Version of the imported-pack record written by this crate.
+/// Version of the imported-pack record written by Ferrite.
 pub const RECORD_SCHEMA: u32 = 1;
 
 fn default_schema() -> u32 {

@@ -8,17 +8,15 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-modpack-import  ferrite-mod-list  ferrite-server
-             ferrite-accounts  ferrite-install  ferrite-loaders
-             ferrite-confine  ferrite-mods  ferrite-packs  ferrite-sources
-features     ferrite-launch-args  ferrite-jar  ferrite-mrpack  ferrite-cfpack
-             ferrite-skin  ferrite-server-list  ferrite-worlds
-             ferrite-server-status  ferrite-process  ferrite-java
-             ferrite-profile
+pipelines    ferrite-server  ferrite-accounts  ferrite-install
+             ferrite-loaders  ferrite-confine  ferrite-mods  ferrite-packs
+             ferrite-sources  ferrite-modpack
+features     ferrite-launch-args  ferrite-jar  ferrite-skin
+             ferrite-server-list  ferrite-worlds  ferrite-server-status
+             ferrite-process  ferrite-java  ferrite-profile
 transport    ferrite-net
 data         ferrite-paths  ferrite-templates  ferrite-sandbox
-             ferrite-modpack  ferrite-server-address  ferrite-nbt
-             ferrite-meta
+             ferrite-server-address  ferrite-nbt  ferrite-meta
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -79,10 +77,10 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite_packs::model` | Resource pack and shader pack model: the two kinds and their folders, which versions fit (Minecraft version, shader format), the `PackProvider` trait, safe `.zip` names and the installed-packs record | No |
 | `ferrite_packs::options` | Switch resource packs on and off in `options.txt` and pick the shader pack in Iris's or Oculus's settings file, keeping every other line | Disk |
 | `ferrite-modpack` | Format-independent modpack model: pack details and loader, the files a pack installs, safe paths inside the game directory, the hosts a pack may download from, the record of an imported pack | No |
-| `ferrite-mrpack` | Parse `modrinth.index.json` of a Modrinth `.mrpack` | No |
-| `ferrite-cfpack` | Parse `manifest.json` of a CurseForge modpack zip | No |
-| `ferrite-modpack-import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods, installed-packs and pack records, put hand-downloaded files in place | Network, disk |
-| `ferrite-mod-list` | Mod lists: write a game directory's mods as a Modrinth `.mrpack` or CurseForge zip that names where each mod comes from (no jar files), and plan adding such a list to a profile with version and dependency checks | Network, disk |
+| `ferrite_modpack::mrpack` | Parse `modrinth.index.json` of a Modrinth `.mrpack` | No |
+| `ferrite_modpack::cfpack` | Parse `manifest.json` of a CurseForge modpack zip | No |
+| `ferrite_modpack::import` | Import a pack into an empty game directory: open the zip, look up its files, download them with checksums, copy the overrides (with size limits), write the installed-mods, installed-packs and pack records, put hand-downloaded files in place | Network, disk |
+| `ferrite_modpack::mod_list` | Mod lists: write a game directory's mods as a Modrinth `.mrpack` or CurseForge zip that names where each mod comes from (no jar files), and plan adding such a list to a profile with version and dependency checks | Network, disk |
 | `ferrite-skin` | Skins and capes: read skin and cape pictures as the game does (old 64 x 32 skins, opaque base layer), the default skin the game picks for a UUID, a software renderer of the player model for previews, and the Minecraft services calls that read and change a Microsoft account's skin and cape | Network |
 | `ferrite-server` | The dedicated server of a profile: server files for vanilla (Mojang's server jar), Fabric (its server libraries) and NeoForge (its installer with `--installServer`), the record of the install, which profile mods the server shares (what Modrinth or a Fabric jar says about servers, then what the user left out or kept) and copying them into the server's `mods` folder, `eula.txt`, `server.properties`, the start command | Disk, process |
 | `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |

@@ -4,12 +4,12 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use ferrite_cfpack::CfPack;
-use ferrite_modpack::{PackInfo, PackPath};
-use ferrite_mrpack::Mrpack;
+use crate::cfpack::CfPack;
+use crate::mrpack::Mrpack;
+use crate::{PackInfo, PackPath};
 use ferrite_net::download::CancelToken;
 
-use crate::{ImportError, Limits, io_err};
+use crate::import::{ImportError, Limits, io_err};
 
 /// What the zip holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,8 +31,8 @@ impl Pack {
     pub fn override_dirs(&self) -> Vec<String> {
         match self {
             Pack::Modrinth(_) => vec![
-                ferrite_mrpack::OVERRIDES.to_owned(),
-                ferrite_mrpack::CLIENT_OVERRIDES.to_owned(),
+                crate::mrpack::OVERRIDES.to_owned(),
+                crate::mrpack::CLIENT_OVERRIDES.to_owned(),
             ],
             Pack::CurseForge(p) => vec![p.overrides.clone()],
         }
@@ -63,15 +63,15 @@ impl PackArchive {
         };
         let file = File::open(path).map_err(io_err(path))?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| not_a_pack(e.to_string()))?;
-        let pack = if let Some(bytes) = read_entry(&mut zip, ferrite_mrpack::INDEX_FILE, path)? {
-            Pack::Modrinth(ferrite_mrpack::parse(&bytes)?)
-        } else if let Some(bytes) = read_entry(&mut zip, ferrite_cfpack::MANIFEST_FILE, path)? {
-            Pack::CurseForge(ferrite_cfpack::parse(&bytes)?)
+        let pack = if let Some(bytes) = read_entry(&mut zip, crate::mrpack::INDEX_FILE, path)? {
+            Pack::Modrinth(crate::mrpack::parse(&bytes)?)
+        } else if let Some(bytes) = read_entry(&mut zip, crate::cfpack::MANIFEST_FILE, path)? {
+            Pack::CurseForge(crate::cfpack::parse(&bytes)?)
         } else {
             return Err(not_a_pack(format!(
                 "it has neither {} (Modrinth) nor {} (CurseForge)",
-                ferrite_mrpack::INDEX_FILE,
-                ferrite_cfpack::MANIFEST_FILE
+                crate::mrpack::INDEX_FILE,
+                crate::cfpack::MANIFEST_FILE
             )));
         };
         Ok(Self {
@@ -211,7 +211,7 @@ fn read_entry(
         Err(e) => return Err(zip_err(path, e)),
     };
     let mut buf = Vec::new();
-    match copy_limited(&mut entry, &mut buf, crate::MAX_INDEX_BYTES) {
+    match copy_limited(&mut entry, &mut buf, crate::import::MAX_INDEX_BYTES) {
         Ok(Some(_)) => Ok(Some(buf)),
         Ok(None) => Err(ImportError::TooLarge(name.to_owned())),
         Err(e) => Err(ImportError::NotAPack {

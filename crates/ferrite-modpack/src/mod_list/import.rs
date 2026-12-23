@@ -11,15 +11,15 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ferrite_modpack::{PackFile, PackInfo, Side, is_allowed_download};
-use ferrite_modpack_import::{Limits, Pack, PackArchive};
+use crate::import::{Limits, Pack, PackArchive};
+use crate::{PackFile, PackInfo, Side, is_allowed_download};
 use ferrite_mods::model::{
     Channel, InstalledMod, ModSource, ModVersion, Project, is_safe_jar_name, pick_version,
 };
 use ferrite_mods::{InstallPlan, InstallRequest, ModManager};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader, Progress};
 
-use crate::{ListError, Sources, io_err};
+use crate::mod_list::{ListError, Sources, io_err};
 
 /// Choices about a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -324,7 +324,7 @@ fn find_modrinth(
 
 fn find_curseforge(
     plan: &mut ImportPlan,
-    pack: &ferrite_cfpack::CfPack,
+    pack: &crate::cfpack::CfPack,
     sources: &Sources<'_>,
 ) -> Result<Vec<Found>, ListError> {
     let wanted: Vec<_> = pack.files.iter().filter(|r| r.required).collect();

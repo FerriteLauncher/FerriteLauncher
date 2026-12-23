@@ -30,11 +30,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use archive::{OverrideEntry, Pack, PackArchive};
-pub use ferrite_modpack::{
+pub use crate::{
     BlockedFile, FileOrigin, LoaderSetting, PackError, PackFile, PackFormat, PackInfo, PackLoader,
     PackPath, PackRecord, Side, is_allowed_download, url_origin,
 };
+pub use archive::{OverrideEntry, Pack, PackArchive};
 use ferrite_mods::model::{
     InstalledMod, ModManifest, ModVersion, Project, ProviderError, Target, is_safe_jar_name,
 };
@@ -79,7 +79,7 @@ pub enum ImportError {
     Provider(#[from] ProviderError),
     #[error(
         "the pack downloads from places a Modrinth pack may not use ({}): {}",
-        ferrite_modpack::MODRINTH_DOWNLOAD_HOSTS.join(", "),
+        crate::MODRINTH_DOWNLOAD_HOSTS.join(", "),
         .0.iter().map(|(p, u)| format!("{p} from {u}")).collect::<Vec<_>>().join("; ")
     )]
     DisallowedHost(Vec<(String, String)>),
@@ -393,7 +393,7 @@ fn pack_record(
 
 fn plan_curseforge(
     plan: &mut ImportPlan,
-    pack: &ferrite_cfpack::CfPack,
+    pack: &crate::cfpack::CfPack,
     curseforge: &CurseForge,
     target: Option<&Target>,
 ) -> Result<(), ImportError> {

@@ -7,11 +7,11 @@
 //! URLs. Then the zip's overrides folder ([`CfPack::overrides`], usually
 //! `overrides`) is copied into the game directory.
 //!
-//! This crate does no I/O.
+//! This module does no I/O.
 
 use std::collections::HashSet;
 
-use ferrite_modpack::{PackError, PackFormat, PackInfo, PackLoader, check_minecraft};
+use crate::{PackError, PackFormat, PackInfo, PackLoader, check_minecraft};
 use serde::Deserialize;
 
 /// Name of the manifest inside the zip.
