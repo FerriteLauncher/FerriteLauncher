@@ -102,6 +102,13 @@ pub enum ModAction {
         #[command(subcommand)]
         action: crate::overrides::OverrideAction,
     },
+    /// Find the mod behind a problem: the game is started again and again
+    /// with parts of the mods, in a copy of the game directory, until it is
+    /// clear which one causes it. The profile's own files stay as they are.
+    Culprit {
+        #[command(subcommand)]
+        action: crate::culprit::CulpritAction,
+    },
     /// Write the profile's mods as a mod list another launcher can read:
     /// a Modrinth .mrpack (default) or a CurseForge modpack zip. The list
     /// names where each mod comes from; it holds no jar files, so mods
@@ -251,6 +258,7 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             json,
         } => check(&launcher, profile.as_deref(), verbose, json),
         ModAction::Override { action } => crate::overrides::run(&launcher, action),
+        ModAction::Culprit { action } => crate::culprit::run(&launcher, action),
         ModAction::Export {
             profile,
             format,

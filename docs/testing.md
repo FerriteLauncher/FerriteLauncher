@@ -15,6 +15,7 @@ bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
 bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs
 bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at start, with the fake game
 bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the fake game
+bash tests/e2e/culprit.sh     # finding the mods behind a problem, with the fake game
 bash tests/e2e/all.sh         # all of the end-to-end tests, or the ones named after it
 ```
 
@@ -149,6 +150,18 @@ profile, checking that the game received the folder. It checks what is
 refused before the game starts: a world that is not there, a name that
 several worlds have, a version from before 1.20, and offline play without
 an owner of the game.
+
+`tests/e2e/culprit.sh` uses the same fake game and keyring. The fake game
+is told which mods it has a problem with, alone or together, and crashes
+with a report like the real one's or only prints a line; it also damages
+the configs, worlds and jars it finds, as a real one may. The test lets a
+crash at start be found without anyone answering, answers for a problem
+that two mods cause together in a world, stops and goes on after each
+answer, takes one back, keeps a mod in, adds a requirement no mod
+declares, and checks after each search that not one file of the
+profile's game directory changed. It checks the messages for a problem
+that is not of the mods, for mods changed meanwhile and for mods that do
+not go together.
 
 `tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
 of the Minecraft services profile calls with one player, a skin and two

@@ -11,7 +11,7 @@ set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 if [ $# -eq 0 ]; then
-    set -- mods modlist modpack packs templates server run offline multiplayer worlds skins kept_skin skin_library
+    set -- mods modlist modpack packs templates server run offline multiplayer worlds culprit skins kept_skin skin_library
 fi
 
 log="$(mktemp)"

@@ -53,6 +53,7 @@ have nothing else in common need it:
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
 | `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output as plain lines | Process |
 | `ferrite_process::command` | Start other programs without a console window appearing on Windows; every program Ferrite starts goes through it (`clippy.toml` refuses `Command::new`) | Process |
+| `ferrite_process::crash` | Read a crash report or the end of the log, tell whether two crashes have a cause in common, notice that a starting game has got to its title screen | No |
 | `ferrite_process::log4j` | Turn the XML events of the game's log4j console into plain log lines | No |
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
 | `ferrite_install::versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
@@ -84,6 +85,7 @@ have nothing else in common need it:
 | `ferrite_mods::metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |
 | `ferrite_mods::scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
 | `ferrite_mods::check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
+| `ferrite_mods::culprit` | Decide with which mods to start the game next to find the ones behind a problem: starts that hold what their mods require, mods that cause it together, starts that tell nothing | No |
 | `ferrite_mods::overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
 | `ferrite-packs` | Resource packs and shaders of one game directory: search, plan, checksum-verified download, record, update, remove; copy a local `.zip` in with a look at its contents; list files added by hand | Network, disk |
 | `ferrite_packs::model` | Resource pack and shader pack model: the two kinds and their folders, which versions fit (Minecraft version, shader format), the `PackProvider` trait, safe `.zip` names and the installed-packs record | No |
@@ -106,6 +108,6 @@ have nothing else in common need it:
 | `ferrite_multiplayer::status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
-| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape) | All |
+| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape, the search for the mods behind a problem) | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 | `ferrite-ui` | The desktop window, built with gpui and gpui-component; views and view state only | All |

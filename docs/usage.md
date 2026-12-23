@@ -290,6 +290,7 @@ target/release/ferrite mod update --check                   # then without --che
 target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
 target/release/ferrite mod check                            # requirements of every jar in mods/
 target/release/ferrite mod check --profile "Modded 1.21" --json
+target/release/ferrite mod culprit find                     # which mod is behind a problem (see below)
 target/release/ferrite mod export                           # <profile>.mrpack, a Modrinth mod list
 target/release/ferrite mod export --format curseforge -o mods.zip
 target/release/ferrite mod import friends.mrpack --dry-run  # add a list's mods to the profile
@@ -390,6 +391,49 @@ target/release/ferrite profile launch "Modded 1.21" --skip-mod-check # this laun
 `--skip-mod-check` turns the check off for one launch. Reading the jars
 takes well under a second for a typical folder (0.16 s with a debug
 build for four mods, including Fabric API's 50 bundled modules).
+
+When something is wrong and no message says which mod it is, `mod culprit`
+finds out by starting the game with parts of the mods:
+
+```sh
+target/release/ferrite mod culprit find                            # a crash while the game starts
+target/release/ferrite mod culprit find --problem other            # you say after each start whether it is there
+target/release/ferrite mod culprit find --problem other --world "New World" --keep create
+target/release/ferrite mod culprit status                          # --json for scripts
+target/release/ferrite mod culprit undo                            # take back the last answer
+target/release/ferrite mod culprit forget
+```
+
+- **Your files stay as they are.** The game runs in a copy of the game
+  directory (`<root>/culprit/<profile>/game`), which is brought back to
+  the profile's state before each start. The profile's own mods, configs
+  and worlds are only read. The copy has no world, unless `--world` names
+  one; then each start gets a fresh copy of it, and opens it when the
+  Minecraft version can. The copy is deleted when the search is done.
+- **How many starts:** first with all mods, then with none, then with
+  about half of the ones that may still be the cause, and last without
+  the ones found. That is about 10 starts for 60 mods and 12 for 200.
+- **Requirements are kept.** A mod is only tried together with what it
+  requires, as the mods check sees it, dependency overrides included. For
+  a requirement no mod declares, say `--needs mymod=cloth-config`. A start
+  that cannot be told (answer `?`) is worked around.
+- **Several mods.** When the problem needs two or more mods together, all
+  of them are named. When several mods each cause it, the search goes on
+  until it finds a set of mods that is free of it.
+- **`--problem start-crash`** (default) needs nobody: a crash counts as
+  the problem when its cause is the one seen with all mods in, and a game
+  that has got to its title screen is closed. A crash with another cause
+  is asked about, once.
+- **`--problem other`** asks after each start. Answer while the game runs
+  (this closes it) or after closing it yourself. A crash like one you
+  have answered about is answered the same way.
+- **`--keep`** names mods that stay in all the time, because the problem
+  cannot be seen without them.
+- **Stopping:** answer `p`, or press Ctrl-C. `mod culprit find` goes on
+  with the start it was at. When mods were added, removed or updated in
+  the meantime it says so, and `--start-over` begins anew.
+
+Nothing is removed from the profile in the end; that is up to you.
 
 Some mods declare stricter requirements than they need (a Minecraft range
 that leaves out a release they work on, a mod that is only needed for one

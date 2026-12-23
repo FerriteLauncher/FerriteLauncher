@@ -32,15 +32,64 @@ public class Main {
         logEvent("INFO", "Setting user: " + a.get("--username"), null);
         logEvent("ERROR", "FAKE-GAME two\nlines", "java.lang.Exception: <fake>\r\n\tat a.B.c(B.java:1)\r\n");
         System.err.println("FAKE-GAME stderr line");
+        if (System.getProperty("ferrite.e2e.culprits") != null) culprits(Paths.get(a.get("--gameDir")));
         if (System.getProperty("ferrite.e2e.stayMillis") != null) {
             // Keep running for a while, like a real game (for stopping it
             // from the launcher).
             long until = System.currentTimeMillis() + Long.parseLong(System.getProperty("ferrite.e2e.stayMillis"));
             for (int tick = 1; System.currentTimeMillis() < until; tick++) {
                 Thread.sleep(500);
-                System.out.println("FAKE-GAME tick " + tick);
+                // A game at its title screen logs nothing.
+                if (System.getProperty("ferrite.e2e.culprits") == null) System.out.println("FAKE-GAME tick " + tick);
             }
         }
+    }
+
+    // Has a problem with some mods: ferrite.e2e.culprits lists them, as
+    // "a+b,c" for "a and b together, or c". With them it crashes, or with
+    // ferrite.e2e.problem=line only prints a line. ferrite.e2e.undeclared
+    // "x:y" makes it crash in another way with x but without y. Like a real
+    // game it also changes its files, and logs when it has loaded.
+    static void culprits(Path game) throws Exception {
+        Set<String> mods = new TreeSet<>();
+        Path dir = game.resolve("mods");
+        if (Files.isDirectory(dir)) {
+            try (DirectoryStream<Path> jars = Files.newDirectoryStream(dir, "*.jar")) {
+                for (Path jar : jars) mods.add(jar.getFileName().toString().replace(".jar", ""));
+            }
+        }
+        System.out.println("FAKE-GAME mods " + String.join(" ", mods));
+        Files.createDirectories(game.resolve("config"));
+        Files.write(game.resolve("config/kept.txt"), "changed by the game\n".getBytes());
+        for (String mod : mods) Files.delete(dir.resolve(mod + ".jar"));
+        if (Files.isDirectory(game.resolve("saves"))) {
+            try (DirectoryStream<Path> worlds = Files.newDirectoryStream(game.resolve("saves"))) {
+                for (Path world : worlds) Files.write(world.resolve("level.dat"), "damaged".getBytes());
+            }
+        }
+        String[] undeclared = System.getProperty("ferrite.e2e.undeclared", ":").split(":", 2);
+        if (mods.contains(undeclared[0]) && !mods.contains(undeclared[1])) {
+            crash(game, "java.lang.NoClassDefFoundError: " + undeclared[1], "needs.Other.init(Other.java:7)");
+        }
+        for (String cause : System.getProperty("ferrite.e2e.culprits").split(",")) {
+            if (!mods.containsAll(Arrays.asList(cause.split("\\+")))) continue;
+            if ("line".equals(System.getProperty("ferrite.e2e.problem"))) {
+                System.out.println("FAKE-GAME the sky is green");
+            } else {
+                crash(game, "java.lang.IllegalStateException: at " + System.nanoTime(), "bad.Mod.init(Mod.java:3)");
+            }
+        }
+        logEvent("INFO", "Sound engine started", null);
+    }
+
+    static void crash(Path game, String error, String frame) throws Exception {
+        String report = "---- Minecraft Crash Report ----\n// Oops.\n\nDescription: Initializing game\n\n"
+            + "java.lang.RuntimeException: Could not execute entrypoint stage 'main'\n\tat loader.Hooks.start(Hooks.java:52)\n"
+            + "Caused by: " + error + "\n\tat knot//" + frame + "\n\t... 6 more\n\n\n"
+            + "A detailed walkthrough of the error, its code path and all known details is as follows:\n";
+        Files.createDirectories(game.resolve("crash-reports"));
+        Files.write(game.resolve("crash-reports/crash-" + System.currentTimeMillis() + "-client.txt"), report.getBytes());
+        System.exit(255);
     }
 
     // Logs as the game does with the logging configuration of its version:

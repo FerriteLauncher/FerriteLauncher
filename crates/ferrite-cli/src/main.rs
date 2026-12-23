@@ -2,6 +2,7 @@
 //! all launcher logic lives in `ferrite-launcher`.
 
 mod check;
+mod culprit;
 mod history;
 mod libraries;
 mod modpacks;
