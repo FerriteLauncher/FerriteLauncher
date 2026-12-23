@@ -224,7 +224,7 @@ fn start(
             });
         }
     };
-    let mut cmd = Command::new(&spec.program);
+    let mut cmd = ferrite_command::command(&spec.program);
     cmd.args(&spec.args)
         .current_dir(&spec.working_dir)
         .stdin(if input { Stdio::piped() } else { Stdio::null() })

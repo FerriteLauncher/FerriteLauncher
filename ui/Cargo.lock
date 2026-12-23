@@ -1803,6 +1803,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-command"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ferrite-confine"
 version = "0.1.0"
 dependencies = [
@@ -1859,6 +1866,7 @@ dependencies = [
 name = "ferrite-git"
 version = "0.1.0"
 dependencies = [
+ "ferrite-command",
  "thiserror 2.0.21",
 ]
 
@@ -1903,6 +1911,7 @@ dependencies = [
 name = "ferrite-java"
 version = "0.1.0"
 dependencies = [
+ "ferrite-command",
  "thiserror 2.0.21",
 ]
 
@@ -2265,6 +2274,7 @@ version = "0.1.0"
 name = "ferrite-process"
 version = "0.1.0"
 dependencies = [
+ "ferrite-command",
  "thiserror 2.0.21",
 ]
 
@@ -2272,6 +2282,7 @@ dependencies = [
 name = "ferrite-processors"
 version = "0.1.0"
 dependencies = [
+ "ferrite-command",
  "ferrite-download",
  "ferrite-install-profile",
  "ferrite-jar",
@@ -2339,6 +2350,7 @@ dependencies = [
 name = "ferrite-sandbox-windows"
 version = "0.1.0"
 dependencies = [
+ "ferrite-command",
  "ferrite-sandbox",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",

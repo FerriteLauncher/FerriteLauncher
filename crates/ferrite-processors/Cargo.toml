@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ferrite-command.workspace = true
 ferrite-install-profile.workspace = true
 ferrite-jar.workspace = true
 ferrite-download.workspace = true

@@ -501,7 +501,6 @@ fn chain(e: &dyn Error) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::process::Command;
     use std::sync::Mutex;
 
     use ferrite_git::Git;
@@ -529,7 +528,7 @@ mod tests {
     }
 
     fn bare_remote(path: &Path) -> String {
-        let st = Command::new("git")
+        let st = ferrite_command::command("git")
             .args(["init", "--quiet", "--bare"])
             .arg(path)
             .status()
@@ -539,7 +538,7 @@ mod tests {
     }
 
     fn remote_head(url: &str) -> Option<String> {
-        let out = Command::new("git")
+        let out = ferrite_command::command("git")
             .arg(format!("--git-dir={url}"))
             .args(["rev-parse", "--verify", "--quiet", "refs/heads/main"])
             .output()

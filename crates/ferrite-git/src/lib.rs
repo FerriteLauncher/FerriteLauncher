@@ -133,7 +133,7 @@ impl Git {
     }
 
     fn base(&self) -> Command {
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = ferrite_command::command(&self.program);
         for var in REDIRECTING_ENV {
             cmd.env_remove(var);
         }

@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JavaError {
@@ -116,7 +115,7 @@ fn output_tail(text: &str) -> String {
 
 /// Run `java -XshowSettings:properties -version` and read the result.
 pub fn probe(executable: &Path) -> Result<JavaInstall, JavaError> {
-    let output = Command::new(executable)
+    let output = ferrite_command::command(executable)
         .args(["-XshowSettings:properties", "-version"])
         .env_remove("_JAVA_OPTIONS")
         .output()

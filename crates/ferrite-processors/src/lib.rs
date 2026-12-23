@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
@@ -147,7 +147,7 @@ fn run_one(
             let _ = std::fs::create_dir_all(parent);
         }
     }
-    let mut child = Command::new(java)
+    let mut child = ferrite_command::command(java)
         .arg("-cp")
         .arg(&classpath)
         .arg(&main_class)

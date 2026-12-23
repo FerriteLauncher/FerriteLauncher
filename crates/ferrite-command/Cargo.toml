@@ -1,0 +1,15 @@
+[package]
+name = "ferrite-command"
+description = "Starting other programs without a console window appearing on Windows."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+# Starts itself as the programs it looks at.
+[[test]]
+name = "window"
+harness = false

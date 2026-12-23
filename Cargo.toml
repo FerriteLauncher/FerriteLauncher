@@ -23,6 +23,7 @@ ferrite-download = { path = "crates/ferrite-download" }
 ferrite-versions = { path = "crates/ferrite-versions" }
 ferrite-assets = { path = "crates/ferrite-assets" }
 ferrite-libraries = { path = "crates/ferrite-libraries" }
+ferrite-command = { path = "crates/ferrite-command" }
 ferrite-java = { path = "crates/ferrite-java" }
 ferrite-jre = { path = "crates/ferrite-jre" }
 ferrite-auth = { path = "crates/ferrite-auth" }
@@ -88,6 +89,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security_Authorization",
     "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_Pipes",
     "Win32_System_Threading",

@@ -1137,7 +1137,9 @@ Not tried:
   runner the UI's tests pass, `packaging/windows/package.ps1` makes the zip
   and the installer, and the window opens (see
   [Continuous integration](ci.md)). Nothing was clicked, and the installer
-  was not run.
+  was not run. That programs started by the app open no console window is
+  tested with small stand-ins on Windows, not with a real Java, git or
+  game.
 - **macOS beyond opening the window.** On GitHub's macOS 26 runner (Apple
   silicon) the UI's tests pass, `packaging/macos/bundle.sh` makes the app
   with an ad hoc signature, and the window opens. Nothing was clicked, and

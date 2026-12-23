@@ -26,6 +26,7 @@ data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
              ferrite-mod-metadata  ferrite-dep-override  ferrite-library-override
              ferrite-modpack  ferrite-server-address  ferrite-nbt
+system       ferrite-command
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -43,6 +44,7 @@ all of them are tested without network access.
 | `ferrite-versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
 | `ferrite-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
 | `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
+| `ferrite-command` | Start other programs without a console window appearing on Windows; every program Ferrite starts goes through it (`clippy.toml` refuses `Command::new`) | Process |
 | `ferrite-java` | Find installed Java runtimes, read their version, pick one | Runs `java` |
 | `ferrite-jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
 | `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
