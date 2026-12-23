@@ -9,9 +9,9 @@ front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
 pipelines    ferrite-install  ferrite-loaders  ferrite-loader-installer
-             ferrite-profiles  ferrite-confine  ferrite-mods
-             ferrite-loader-overrides  ferrite-modpack-import
-             ferrite-mod-list  ferrite-server  ferrite-accounts
+             ferrite-confine  ferrite-mods  ferrite-loader-overrides
+             ferrite-modpack-import  ferrite-mod-list  ferrite-server
+             ferrite-accounts
 features     ferrite-versions  ferrite-libraries  ferrite-assets
              ferrite-launch-args  ferrite-fabric  ferrite-neoforge
              ferrite-processors  ferrite-jar  ferrite-sandbox-linux
@@ -20,12 +20,11 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets
              ferrite-mod-check  ferrite-library-patch  ferrite-mrpack
              ferrite-cfpack  ferrite-skin  ferrite-server-list
              ferrite-worlds  ferrite-server-status  ferrite-process
-             ferrite-java
+             ferrite-java  ferrite-profile
 transport    ferrite-net
 data         ferrite-paths  ferrite-maven-metadata  ferrite-install-profile
-             ferrite-profile  ferrite-templates  ferrite-sandbox  ferrite-mod
-             ferrite-mod-version  ferrite-mod-metadata  ferrite-dep-override
-             ferrite-library-override  ferrite-modpack
+             ferrite-templates  ferrite-sandbox  ferrite-mod
+             ferrite-mod-version  ferrite-mod-metadata  ferrite-modpack
              ferrite-server-address  ferrite-nbt  ferrite-meta
 ```
 
@@ -65,7 +64,9 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-loader-installer` | Install from a Forge-format installer jar: bundled libraries, downloads, processors, version JSON | Network, disk |
 | `ferrite-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
 | `ferrite-profile` | Launch profile model: settings, validation, ids, partial edits | No |
-| `ferrite-profiles` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
+| `ferrite_profile::store` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
+| `ferrite_profile::dep_override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |
+| `ferrite_profile::library_override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
 | `ferrite-templates` | Profile templates: a loader, mods and packs named by project (not file), settings for new profiles; validation and a JSON file store | Disk |
 | `ferrite-sandbox` | Sandbox levels and the policy for a launch: which paths, devices and sockets the game may use, its environment and extra JVM arguments | No |
 | `ferrite-seccomp` | Build and install a seccomp BPF filter that refuses network sockets | Process (Linux) |
@@ -78,9 +79,7 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |
 | `ferrite-mod-scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
 | `ferrite-mod-check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
-| `ferrite-dep-override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |
 | `ferrite-loader-overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
-| `ferrite-library-override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
 | `ferrite-library-patch` | Apply library overrides to a version's libraries and to the JVM arguments that name library files (NeoForge's module path) | No |
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |

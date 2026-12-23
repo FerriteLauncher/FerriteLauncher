@@ -25,8 +25,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use ferrite_dep_override::DependencyOverride;
 use ferrite_profile::ModLoader;
+use ferrite_profile::dep_override::DependencyOverride;
 use serde::{Deserialize, Serialize};
 
 pub mod fabric;

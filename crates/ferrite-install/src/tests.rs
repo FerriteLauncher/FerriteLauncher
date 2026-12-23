@@ -173,7 +173,7 @@ fn inheriting_version_gets_its_own_jar_copy() {
 
 #[test]
 fn library_overrides_change_what_is_downloaded() {
-    use ferrite_library_override::{LibraryOverride, LibrarySource};
+    use ferrite_profile::library_override::{LibraryOverride, LibrarySource};
     let w = world();
     let new_lib = b"library 2".to_vec();
     w.transport

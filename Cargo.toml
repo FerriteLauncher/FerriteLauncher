@@ -35,7 +35,6 @@ ferrite-processors = { path = "crates/ferrite-processors" }
 ferrite-loader-installer = { path = "crates/ferrite-loader-installer" }
 ferrite-loaders = { path = "crates/ferrite-loaders" }
 ferrite-profile = { path = "crates/ferrite-profile" }
-ferrite-profiles = { path = "crates/ferrite-profiles" }
 ferrite-sandbox = { path = "crates/ferrite-sandbox" }
 ferrite-seccomp = { path = "crates/ferrite-seccomp" }
 ferrite-skin = { path = "crates/ferrite-skin" }
@@ -61,10 +60,8 @@ ferrite-mod-version = { path = "crates/ferrite-mod-version" }
 ferrite-mod-metadata = { path = "crates/ferrite-mod-metadata" }
 ferrite-mod-scan = { path = "crates/ferrite-mod-scan" }
 ferrite-mod-check = { path = "crates/ferrite-mod-check" }
-ferrite-dep-override = { path = "crates/ferrite-dep-override" }
 ferrite-loader-overrides = { path = "crates/ferrite-loader-overrides" }
 ferrite-git = { path = "crates/ferrite-git" }
-ferrite-library-override = { path = "crates/ferrite-library-override" }
 ferrite-library-patch = { path = "crates/ferrite-library-patch" }
 ferrite-modpack = { path = "crates/ferrite-modpack" }
 ferrite-mrpack = { path = "crates/ferrite-mrpack" }

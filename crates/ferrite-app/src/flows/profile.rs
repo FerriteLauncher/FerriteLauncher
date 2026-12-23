@@ -2,7 +2,7 @@
 //! means for the rest of the profile.
 
 use ferrite_launcher::{Launcher, ModLoader, Profile, ProfileEdit, ProfileError, VersionCheck};
-use ferrite_profiles::ProfilesError;
+use ferrite_profile::store::ProfilesError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {

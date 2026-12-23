@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use ferrite_dep_override::Overrides;
 use ferrite_mod_scan::{Ordering, Relation, RelationKind, VersionRange};
+use ferrite_profile::dep_override::Overrides;
 
 use super::*;
 

@@ -1,4 +1,4 @@
-//! Applies library overrides ([`ferrite_library_override`]) to a version:
+//! Applies library overrides ([`ferrite_profile::library_override`]) to a version:
 //! its `libraries` list, and the JVM arguments that name library files
 //! (NeoForge puts its boot libraries on the module path by file path).
 //!
@@ -9,11 +9,11 @@
 
 use std::collections::BTreeSet;
 
-use ferrite_library_override::{
-    LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
-};
 use ferrite_meta::maven::Coordinate;
 use ferrite_meta::{Argument, ArgumentValue, Arguments, Download, Library, LibraryDownloads};
+use ferrite_profile::library_override::{
+    LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PatchError {

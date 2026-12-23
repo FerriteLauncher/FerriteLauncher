@@ -1,16 +1,17 @@
 [package]
 name = "ferrite-profile"
-description = "Launch profile data model: settings, validation and edits."
+description = "Launch profiles: their settings, validation, edits and overrides, and their files."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-dep-override.workspace = true
-ferrite-library-override.workspace = true
 ferrite-paths.workspace = true
 ferrite-sandbox.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

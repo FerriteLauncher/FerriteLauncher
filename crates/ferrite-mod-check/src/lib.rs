@@ -22,7 +22,7 @@
 //! for several mods of one jar is reported once. When a version or range
 //! cannot be compared, the result says so instead of guessing.
 //!
-//! Dependency overrides (see `ferrite-dep-override`) are applied the way
+//! Dependency overrides (see `ferrite_profile::dep_override`) are applied the way
 //! the loaders apply them: a relation a mod declares on an overridden id
 //! is not checked, and the report says which overrides took effect (and
 //! where NeoForge keeps the declared load order).
@@ -32,12 +32,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ferrite_dep_override::{DependencyOverride, Overrides};
 use ferrite_mod_scan::{
     IndexedJar, ModIndex, ModLoader, Ordering, Relation, RelationKind, ScanError, Side,
     VersionRange, builtin_ids,
 };
 use ferrite_mod_version::{compare, fabric_minecraft_version};
+use ferrite_profile::dep_override::{DependencyOverride, Overrides};
 use serde::Serialize;
 
 /// The game the mods are checked against. `None` means unknown, and

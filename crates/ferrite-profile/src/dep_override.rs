@@ -6,7 +6,7 @@
 //! can be told to ignore such a declaration without changing the mod's
 //! jar: Fabric Loader reads `config/fabric_loader_dependencies.json` and
 //! NeoForge's FancyModLoader reads `dependencyOverrides` in
-//! `config/fml.toml`. This crate holds the launcher's side of that: the
+//! `config/fml.toml`. This module holds the launcher's side of that: the
 //! list of overrides.
 //!
 //! An override drops every relation the mod declares on the other id:
@@ -15,7 +15,7 @@
 //! the mod declared on it (see `ferrite-loader-overrides`); Fabric Loader
 //! does not order mods by their dependencies.
 //!
-//! This crate does no I/O.
+//! This module does no I/O.
 
 use std::collections::BTreeSet;
 use std::fmt;

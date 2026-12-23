@@ -14,9 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use ferrite_dep_override::Overrides;
 use ferrite_mod_scan::{ModIndex, Ordering, Relation};
 use ferrite_profile::ModLoader;
+use ferrite_profile::dep_override::Overrides;
 use serde::{Deserialize, Serialize};
 
 use crate::{fabric, neoforge};
@@ -109,8 +109,8 @@ pub fn plan(loader: ModLoader, overrides: &Overrides, declared: &Declared) -> Pl
 
 #[cfg(test)]
 mod tests {
-    use ferrite_dep_override::DependencyOverride;
     use ferrite_mod_scan::{RelationKind, VersionRange};
+    use ferrite_profile::dep_override::DependencyOverride;
 
     use super::*;
 

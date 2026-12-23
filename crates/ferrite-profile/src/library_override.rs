@@ -12,7 +12,7 @@
 //! * **remove** it from the classpath, or
 //! * **add** a library the version does not list.
 //!
-//! This crate only holds the data model, its validation and parsing. It
+//! This module only holds the data model, its validation and parsing. It
 //! does no I/O and does not know the version JSON format; applying the
 //! overrides to a version is `ferrite-library-patch`'s job.
 

@@ -6,8 +6,8 @@
 use std::fs;
 use std::path::Path;
 
-use ferrite_library_override::{LOCAL_DIR, LibrarySource};
 use ferrite_profile::Profile;
+use ferrite_profile::library_override::{LOCAL_DIR, LibrarySource};
 
 use crate::{Launcher, LauncherError, profile_loader};
 
@@ -245,7 +245,7 @@ mod tests {
         };
         assert_eq!(*sha1, ferrite_net::download::bytes_sha1(b"jar bytes"));
         assert_eq!(*file, format!("ferrite-local/{sha1}/My_Patched__1_.jar"));
-        assert!(ferrite_library_override::is_valid_local_path(file));
+        assert!(ferrite_profile::library_override::is_valid_local_path(file));
         assert_eq!(
             fs::read(launcher.layout().library(file)).unwrap(),
             b"jar bytes"

@@ -5,8 +5,8 @@
 //! sessions, argument building and process spawning, and reports what it
 //! is doing through [`LaunchEvent`]s so a UI can render progress.
 //!
-//! Launch profiles (`ferrite-profile`, stored by `ferrite-profiles`) plug in
-//! through [`LauncherConfig::apply_profile`], [`Launcher::profiles`] and
+//! Launch profiles (`ferrite-profile`) plug in through
+//! [`LauncherConfig::apply_profile`], [`Launcher::profiles`] and
 //! [`Launcher::prepare_profile`].
 //!
 //! Mods for profiles with a mod loader come from Modrinth and CurseForge
@@ -108,7 +108,7 @@ pub use ferrite_packs::{
     AddRequest as PackAddRequest, LocalAdd, LocalPack, PackManager, PackPlan, PackUpdate,
     PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck, pick_pack_version,
 };
-pub use ferrite_profiles::{Deleted, ProfileList, ProfileStore, ProfilesError};
+pub use ferrite_profile::store::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
 pub use ferrite_server_list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_templates::{
@@ -983,7 +983,7 @@ impl Launcher {
     pub fn record_played(&self, id: &str) -> Result<Profile, LauncherError> {
         Ok(self
             .profiles()
-            .mark_played(id, ferrite_profiles::now_unix())?)
+            .mark_played(id, ferrite_profile::store::now_unix())?)
     }
 
     /// The game's list of multiplayer servers in `profile`'s game

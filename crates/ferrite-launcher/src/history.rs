@@ -165,7 +165,7 @@ impl Launcher {
         set_setting(&mut profile, kind, Some(setting.clone()))?;
         profile
             .validate()
-            .map_err(ferrite_profiles::ProfilesError::from)?;
+            .map_err(ferrite_profile::store::ProfilesError::from)?;
         let repo = self.history_repo(&profile, kind);
         let has_remote =
             remote_url.is_some() || (repo.exists() && repo.remote_url(&setting.remote)?.is_some());

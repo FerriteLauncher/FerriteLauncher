@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-library-override.workspace = true
+ferrite-profile.workspace = true
 ferrite-meta.workspace = true
 thiserror.workspace = true
 

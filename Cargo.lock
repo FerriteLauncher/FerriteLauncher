@@ -711,7 +711,7 @@ dependencies = [
  "ferrite-paths",
  "ferrite-process",
  "ferrite-processors",
- "ferrite-profiles",
+ "ferrite-profile",
  "ferrite-server",
  "ferrite-skin",
  "serde",
@@ -790,15 +790,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-dep-override"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "ferrite-fabric"
 version = "0.1.0"
 dependencies = [
@@ -826,11 +817,11 @@ version = "0.1.0"
 dependencies = [
  "ferrite-assets",
  "ferrite-libraries",
- "ferrite-library-override",
  "ferrite-library-patch",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
+ "ferrite-profile",
  "ferrite-versions",
  "serde_json",
  "tempfile",
@@ -893,7 +884,6 @@ dependencies = [
  "ferrite-install",
  "ferrite-java",
  "ferrite-launch-args",
- "ferrite-library-override",
  "ferrite-loader-overrides",
  "ferrite-loaders",
  "ferrite-meta",
@@ -912,7 +902,6 @@ dependencies = [
  "ferrite-paths",
  "ferrite-process",
  "ferrite-profile",
- "ferrite-profiles",
  "ferrite-sandbox",
  "ferrite-server",
  "ferrite-server-list",
@@ -938,20 +927,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-library-override"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "ferrite-library-patch"
 version = "0.1.0"
 dependencies = [
- "ferrite-library-override",
  "ferrite-meta",
+ "ferrite-profile",
  "serde_json",
  "thiserror",
 ]
@@ -976,7 +956,6 @@ dependencies = [
 name = "ferrite-loader-overrides"
 version = "0.1.0"
 dependencies = [
- "ferrite-dep-override",
  "ferrite-mod-scan",
  "ferrite-mod-version",
  "ferrite-profile",
@@ -1033,9 +1012,9 @@ dependencies = [
 name = "ferrite-mod-check"
 version = "0.1.0"
 dependencies = [
- "ferrite-dep-override",
  "ferrite-mod-scan",
  "ferrite-mod-version",
+ "ferrite-profile",
  "serde",
  "serde_json",
 ]
@@ -1243,21 +1222,8 @@ dependencies = [
 name = "ferrite-profile"
 version = "0.1.0"
 dependencies = [
- "ferrite-dep-override",
- "ferrite-library-override",
  "ferrite-paths",
  "ferrite-sandbox",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "ferrite-profiles"
-version = "0.1.0"
-dependencies = [
- "ferrite-paths",
- "ferrite-profile",
  "serde",
  "serde_json",
  "tempfile",

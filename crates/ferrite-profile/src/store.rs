@@ -15,11 +15,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::{Profile, ProfileEdit, ProfileError};
 use ferrite_paths::Layout;
-use ferrite_profile::{Profile, ProfileEdit, ProfileError};
 use serde::{Deserialize, Serialize};
-
-pub use ferrite_profile;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfilesError {
@@ -143,7 +141,7 @@ impl ProfileStore {
 
     /// The profile with this exact id.
     pub fn get(&self, id: &str) -> Result<Profile> {
-        if !ferrite_profile::is_valid_profile_id(id) {
+        if !crate::is_valid_profile_id(id) {
             return Err(ProfilesError::NotFound(id.to_owned()));
         }
         let path = self.layout.profile_file(id);
@@ -182,7 +180,7 @@ impl ProfileStore {
     /// The first profile created is selected.
     pub fn create(&self, name: &str, version: &str, settings: &ProfileEdit) -> Result<Profile> {
         let name = name.trim();
-        ferrite_profile::validate_name(name)?;
+        crate::validate_name(name)?;
         let mut profile = Profile::new(self.free_id(name), name, version);
         settings.apply(&mut profile)?;
         self.insert(profile)
@@ -193,7 +191,7 @@ impl ProfileStore {
     pub fn duplicate(&self, key: &str, new_name: &str) -> Result<Profile> {
         let source = self.find(key)?;
         let new_name = new_name.trim();
-        ferrite_profile::validate_name(new_name)?;
+        crate::validate_name(new_name)?;
         self.insert(source.duplicate(self.free_id(new_name), new_name))
     }
 
@@ -343,7 +341,7 @@ impl ProfileStore {
         let state = self.read_state()?;
         Ok(state
             .selected
-            .filter(|id| ferrite_profile::is_valid_profile_id(id))
+            .filter(|id| crate::is_valid_profile_id(id))
             .filter(|id| self.layout.profile_file(id).exists()))
     }
 
@@ -374,7 +372,7 @@ impl ProfileStore {
     /// An id for `name` that no profile file and no leftover instance
     /// directory uses, so a new profile never adopts old game files.
     pub fn free_id(&self, name: &str) -> String {
-        ferrite_profile::unique_id(name, |id| {
+        crate::unique_id(name, |id| {
             self.layout.profile_file(id).exists()
                 || self.layout.instance_dir(id).exists()
                 || self.layout.profile_repo(id).exists()
@@ -399,7 +397,7 @@ fn profile_id_of(path: &Path) -> Option<String> {
         return None;
     }
     let stem = path.file_stem()?.to_str()?;
-    ferrite_profile::is_valid_profile_id(stem).then(|| stem.to_owned())
+    crate::is_valid_profile_id(stem).then(|| stem.to_owned())
 }
 
 fn read_profile(path: &Path, id: &str) -> Result<Profile> {
@@ -437,7 +435,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use ferrite_profile::{GameDir, ModLoader};
+    use crate::{GameDir, ModLoader};
 
     use super::*;
 

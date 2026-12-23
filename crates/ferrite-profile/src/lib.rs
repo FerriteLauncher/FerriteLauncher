@@ -3,10 +3,12 @@
 //! arguments, account, sandbox level, mods check before launch, changes
 //! to the version's libraries, git history of the game directory).
 //!
-//! This crate only holds the data model, its validation and the rules
-//! for editing it. It does no I/O: storing profiles is `ferrite-profiles`'
-//! job and turning one into a launch is `ferrite-launcher`'s. The types are
-//! plain data so a UI can bind form fields to them directly.
+//! The types here are the data model, its validation and the rules for
+//! editing it. They are plain data, so a UI can bind form fields to them
+//! directly, and do no I/O: [`store`] keeps profiles on disk, and turning
+//! one into a launch is `ferrite-launcher`'s job. The two kinds of
+//! overrides a profile can hold are in [`dep_override`] and
+//! [`library_override`].
 //!
 //! A profile is stored as JSON. Fields this version does not know are
 //! kept in [`Profile::extra`] and written back unchanged, so a profile
@@ -17,13 +19,17 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-pub use ferrite_dep_override::{DependencyOverride, OverrideError, Overrides};
-pub use ferrite_library_override::{
+pub mod dep_override;
+pub mod library_override;
+pub mod store;
+
+pub use dep_override::{DependencyOverride, OverrideError, Overrides};
+use ferrite_paths::Layout;
+pub use ferrite_sandbox::SandboxLevel;
+pub use library_override::{
     LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
     OverrideError as LibraryOverrideError,
 };
-use ferrite_paths::Layout;
-pub use ferrite_sandbox::SandboxLevel;
 use serde::{Deserialize, Serialize};
 
 /// Version of the profile file format written by this crate.
