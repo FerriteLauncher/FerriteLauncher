@@ -6,10 +6,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
+use crate::flight::{Flights, Turn};
 use crate::{JavaError, JavaInstall, Probed, candidates, parse_major, run_probe};
 
 /// Changed when the file's layout does; other files are ignored.
@@ -40,6 +42,9 @@ const TELLING_FILES: &[&str] = &[
 ///
 /// A file that is missing, damaged or cannot be written only means that
 /// Javas are run again.
+///
+/// Within one process, a Java that is being run already is not started a
+/// second time: whoever asks about it waits for the same answer.
 #[derive(Debug, Clone)]
 pub struct JavaMemory {
     file: PathBuf,
@@ -71,6 +76,19 @@ struct Look {
     release: Option<String>,
 }
 
+/// The outcome of running a Java that looked like this.
+#[derive(Clone)]
+struct Answer {
+    look: Option<Look>,
+    result: Result<JavaInstall, Arc<JavaError>>,
+}
+
+/// Shared by every [`JavaMemory`] of this process.
+static RUNNING: Flights<Answer> = Flights::new();
+
+/// Held while the file is read, changed and written.
+static SAVING: Mutex<()> = Mutex::new(());
+
 type Prober<'a> = &'a dyn Fn(&Path) -> Result<Probed, JavaError>;
 
 impl JavaMemory {
@@ -92,29 +110,80 @@ impl JavaMemory {
     }
 
     fn probe_with(&self, executable: &Path, prober: Prober) -> Result<JavaInstall, JavaError> {
-        let mut store = self.load();
-        let (install, learned) = store.probe(executable, prober)?;
-        if learned {
-            self.save(store);
+        loop {
+            let look = Look::of(executable);
+            if let Some(install) = self.known(executable, look.as_ref()) {
+                return Ok(install);
+            }
+            match RUNNING.join(executable) {
+                Turn::Mine(pilot) => {
+                    // Its last run may have ended since the look above.
+                    if let Some(install) = self.known(executable, look.as_ref()) {
+                        return Ok(install);
+                    }
+                    let result = prober(executable).map(|probed| {
+                        self.learn(executable, look.as_ref(), &probed);
+                        probed.install
+                    });
+                    pilot.land(Answer {
+                        look,
+                        result: result
+                            .as_ref()
+                            .map(Clone::clone)
+                            .map_err(|e| Arc::new(e.copy())),
+                    });
+                    return result;
+                }
+                // Good for this caller if it is about the same Java;
+                // otherwise that changed meanwhile.
+                Turn::Theirs(Some(answer)) if answer.look == look => {
+                    return answer.result.map_err(|e| e.copy());
+                }
+                Turn::Theirs(_) => {}
+            }
         }
-        Ok(install)
     }
 
     fn discover_with(&self, executables: &[PathBuf], prober: Prober) -> Vec<JavaInstall> {
-        let mut store = self.load();
-        let mut learned_any = false;
-        let found = executables
+        executables
             .iter()
-            .filter_map(|exe| {
-                let (install, learned) = store.probe(exe, prober).ok()?;
-                learned_any |= learned;
-                Some(install)
-            })
-            .collect();
-        if learned_any {
-            self.save(store);
+            .filter_map(|exe| self.probe_with(exe, prober).ok())
+            .collect()
+    }
+
+    /// What is remembered about a Java that still has this `look`.
+    fn known(&self, executable: &Path, look: Option<&Look>) -> Option<JavaInstall> {
+        let mut store = self.load();
+        // Paths that are not Unicode are never remembered.
+        let known = store.javas.remove(executable.to_str()?)?;
+        (Some(&known.look) == look)
+            .then(|| known.install(executable))
+            .flatten()
+    }
+
+    /// Remember what a Java said, if that can be relied on later. Saved
+    /// one by one, so that a launch can use what a scan found so far.
+    fn learn(&self, executable: &Path, look: Option<&Look>, probed: &Probed) {
+        let (Some(key), Some(look)) = (executable.to_str(), look) else {
+            return;
+        };
+        // Looked at again, in case it was being updated meanwhile.
+        let reliable = probed.home.as_deref().is_some_and(|home| look.is_in(home))
+            && Look::of(executable).as_ref() == Some(look);
+        let _saving = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut store = self.load();
+        if reliable {
+            let known = Known {
+                look: look.clone(),
+                version: probed.install.version.clone(),
+                arch: probed.install.arch.clone(),
+                vendor: probed.install.vendor.clone(),
+            };
+            store.javas.insert(key.to_owned(), known);
+        } else if store.javas.remove(key).is_none() {
+            return;
         }
-        found
+        self.save(store);
     }
 
     fn load(&self) -> Store {
@@ -148,44 +217,6 @@ impl JavaMemory {
             .inspect_err(|_| {
                 let _ = fs::remove_file(&tmp);
             })
-    }
-}
-
-impl Store {
-    /// The install at `executable`, and whether something was learned
-    /// about it that is worth saving.
-    fn probe(
-        &mut self,
-        executable: &Path,
-        prober: Prober,
-    ) -> Result<(JavaInstall, bool), JavaError> {
-        // Paths that are not Unicode are never remembered.
-        let key = executable.to_str();
-        let look = Look::of(executable);
-        if let (Some(key), Some(look)) = (key, &look) {
-            if let Some(known) = self.javas.get(key).filter(|known| known.look == *look) {
-                if let Some(install) = known.install(executable) {
-                    return Ok((install, false));
-                }
-            }
-        }
-        let Probed { install, home } = prober(executable)?;
-        let (Some(key), Some(look)) = (key, look) else {
-            return Ok((install, false));
-        };
-        // Looked at again, in case it was being updated meanwhile.
-        if !home.is_some_and(|home| look.is_in(&home)) || Look::of(executable) != Some(look.clone())
-        {
-            return Ok((install, self.javas.remove(key).is_some()));
-        }
-        let known = Known {
-            look,
-            version: install.version.clone(),
-            arch: install.arch.clone(),
-            vendor: install.vendor.clone(),
-        };
-        self.javas.insert(key.to_owned(), known);
-        Ok((install, true))
     }
 }
 
@@ -460,6 +491,118 @@ mod tests {
         fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(exe, &link).unwrap();
         assert_eq!(f.probe(&link), ran("25.0.1"));
+    }
+
+    /// Ask about one Java from two threads, the second while the first
+    /// runs it. Returns both answers and the number of runs.
+    fn ask_twice_at_once(
+        exe: &Path,
+        memory: &JavaMemory,
+        answer: impl Fn() -> Result<Probed, JavaError> + Sync,
+    ) -> ([Result<JavaInstall, JavaError>; 2], usize) {
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let (started, wait) = std::sync::mpsc::channel();
+        let started = Mutex::new(started);
+        let prober = |_: &Path| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            started.lock().unwrap().send(()).unwrap();
+            // Long enough for the other thread to ask.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            answer()
+        };
+        let answers = std::thread::scope(|s| {
+            let first = s.spawn(|| memory.probe_with(exe, &prober));
+            wait.recv().unwrap();
+            let second = memory.probe_with(exe, &prober);
+            [first.join().unwrap(), second]
+        });
+        (answers, runs.into_inner())
+    }
+
+    fn answer(exe: &Path, home: &Path) -> Probed {
+        Probed {
+            install: JavaInstall {
+                executable: exe.to_path_buf(),
+                version: "21.0.3".into(),
+                major: 21,
+                arch: None,
+                vendor: None,
+            },
+            home: Some(home.to_path_buf()),
+        }
+    }
+
+    #[test]
+    fn two_askers_at_once_run_a_java_once() {
+        let f = Fixture::new();
+        let (exe, home) = (f.exe(), f.home.borrow().clone());
+        let (answers, runs) = ask_twice_at_once(&exe, &f.memory, || Ok(answer(&exe, &home)));
+        assert_eq!(runs, 1);
+        assert_eq!(answers.map(|a| a.unwrap().version), ["21.0.3"; 2]);
+
+        // Also one that is not remembered.
+        let stub = f.java_at(&f.dir.path().join("javapath"));
+        let (answers, runs) = ask_twice_at_once(&stub, &f.memory, || Ok(answer(&stub, &home)));
+        assert_eq!(runs, 1);
+        assert!(answers.iter().all(Result::is_ok));
+
+        // And one that does not start.
+        let broken = f.java_at(&f.dir.path().join("broken"));
+        let (answers, runs) = ask_twice_at_once(&broken, &f.memory, || {
+            Err(JavaError::Spawn {
+                path: broken.clone(),
+                source: io::Error::from(io::ErrorKind::PermissionDenied),
+            })
+        });
+        assert_eq!(runs, 1);
+        let [first, second] = answers.map(|a| a.unwrap_err().to_string());
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn an_answer_about_the_java_before_an_update_is_not_used() {
+        let f = Fixture::new();
+        let (exe, home) = (f.exe(), f.home.borrow().clone());
+        let running = std::sync::Barrier::new(2);
+        let old = |_: &Path| {
+            running.wait();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            Ok(answer(&exe, &home))
+        };
+        let new = |_: &Path| {
+            let mut new = answer(&exe, &home);
+            new.install.version = "21.0.4".into();
+            Ok(new)
+        };
+        std::thread::scope(|s| {
+            let scan = s.spawn(|| f_probe(&f.memory.file, &exe, &old));
+            running.wait();
+            fs::write(home.join("release"), "JAVA_VERSION=\"21.0.4\"").unwrap();
+            assert_eq!(f_probe(&f.memory.file, &exe, &new), "21.0.4");
+            scan.join().unwrap();
+        });
+        assert_eq!(f_probe(&f.memory.file, &exe, &old_never), "21.0.4");
+
+        fn f_probe(file: &Path, exe: &Path, prober: Prober) -> String {
+            let memory = JavaMemory::new(file);
+            memory.probe_with(exe, prober).unwrap().version
+        }
+        fn old_never(_: &Path) -> Result<Probed, JavaError> {
+            panic!("the new version is remembered")
+        }
+    }
+
+    #[test]
+    fn a_run_that_panics_leaves_nobody_waiting() {
+        let f = Fixture::new();
+        let exe = f.exe();
+        let memory = f.memory.clone();
+        let path = exe.clone();
+        let panicked = std::thread::spawn(move || {
+            let _ = memory.probe_with(&path, &|_| panic!("on purpose"));
+        });
+        assert!(panicked.join().is_err());
+        assert_eq!(f.probe(&exe), ran("21.0.3"));
     }
 
     #[test]

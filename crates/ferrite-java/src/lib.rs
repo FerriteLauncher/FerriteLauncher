@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+mod flight;
 mod memory;
 
 pub use memory::JavaMemory;
@@ -27,6 +28,30 @@ pub enum JavaError {
         /// The end of what the program printed, to show why it failed.
         output: String,
     },
+}
+
+impl JavaError {
+    /// The same error again, for each of several callers.
+    fn copy(&self) -> Self {
+        match self {
+            Self::Spawn { path, source } => Self::Spawn {
+                path: path.clone(),
+                source: match source.raw_os_error() {
+                    Some(code) => std::io::Error::from_raw_os_error(code),
+                    None => std::io::Error::new(source.kind(), source.to_string()),
+                },
+            },
+            Self::UnknownVersion {
+                path,
+                status,
+                output,
+            } => Self::UnknownVersion {
+                path: path.clone(),
+                status: *status,
+                output: output.clone(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
