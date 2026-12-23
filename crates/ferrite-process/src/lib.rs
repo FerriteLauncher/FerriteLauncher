@@ -1,8 +1,10 @@
 //! Starts the game JVM and forwards its output line by line. Log events
-//! that log4j writes as XML are forwarded as plain lines. Starting any other
+//! that log4j writes as XML are forwarded as plain lines. What a start that
+//! went wrong leaves behind is read by [`crash`]. Starting any other
 //! program goes through [`command`].
 
 pub mod command;
+pub mod crash;
 mod local_time;
 mod log4j;
 

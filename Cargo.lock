@@ -954,6 +954,7 @@ name = "ferrite-process"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "serde",
  "thiserror",
  "windows-sys 0.61.2",
 ]
