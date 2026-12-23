@@ -189,6 +189,9 @@ pub struct CrashCause {
     /// The mod it is about, if any.
     #[serde(rename = "mod", skip_serializing_if = "Option::is_none")]
     pub who: Option<CrashMod>,
+    /// Names of other mods with the same problem.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(flatten)]
     pub what: CauseKind,
     /// Best first.
@@ -246,7 +249,17 @@ impl CrashCause {
             None => None,
         };
         match &self.what {
-            CauseKind::Mods { problem } => format!("{who} {}.", problem.message()),
+            CauseKind::Mods { problem } => {
+                let too = match self.also.as_slice() {
+                    [] => String::new(),
+                    [one] => format!(" {one} needs it too."),
+                    [one, two] => format!(" {one} and {two} need it too."),
+                    [one, more @ ..] => {
+                        format!(" {one} and {} other mods need it too.", more.len())
+                    }
+                };
+                format!("{who} {}.{too}", problem.message())
+            }
             CauseKind::Refused { message } => {
                 format!("The mod loader refused the mods: {message}")
             }
@@ -717,7 +730,7 @@ fn explain(record: &CrashRecord, mods: Option<&Mods>) -> Vec<CrashCause> {
                 .iter()
                 .any(|f| f.kind == FailureKind::Refused)
         {
-            out.extend(refused(mods));
+            out.extend(unfit(mods, Basis::Record));
         }
     }
     let known_refusal = !out.is_empty();
@@ -737,11 +750,16 @@ fn explain(record: &CrashRecord, mods: Option<&Mods>) -> Vec<CrashCause> {
         out.push(CrashCause {
             basis: Basis::Guess,
             who: None,
+            also: Vec::new(),
             what: CauseKind::Killed,
             fixes: vec![Fix::CloseOthers, Fix::LessMemory],
         });
     }
     if let Some(mods) = mods {
+        // The loader took them, but the error may still come from it.
+        if out.iter().all(|c| c.basis == Basis::Guess) {
+            out.extend(unfit(mods, Basis::Guess));
+        }
         let overridden = overridden(&out, mods);
         out.extend(overridden);
     }
@@ -749,26 +767,49 @@ fn explain(record: &CrashRecord, mods: Option<&Mods>) -> Vec<CrashCause> {
     out
 }
 
-/// What the mods check finds wrong with mods the loader refused.
-fn refused(mods: &Mods) -> Vec<CrashCause> {
-    let errors = mods
-        .check
-        .problems
-        .iter()
-        .filter(|p| p.severity == Severity::Error);
-    errors
-        .map(|problem| {
-            let who = mods.of_file(&problem.file, problem.mod_id.as_deref());
-            CrashCause {
-                basis: Basis::Record,
-                fixes: fixes_of(problem, &who.name, mods),
-                who: Some(who),
-                what: CauseKind::Mods {
-                    problem: problem.clone(),
+/// The errors of the mods check, as causes. A mod that several others miss
+/// is told once.
+fn unfit(mods: &Mods, basis: Basis) -> Vec<CrashCause> {
+    let mut out: Vec<CrashCause> = Vec::new();
+    let errors = mods.check.problems.iter();
+    for problem in errors.filter(|p| p.severity == Severity::Error) {
+        let who = mods.of_file(&problem.file, problem.mod_id.as_deref());
+        if let Issue::Missing { id, range } = &problem.issue {
+            let same = out.iter_mut().find_map(|c| match &c.what {
+                CauseKind::Mods { problem } => match &problem.issue {
+                    Issue::Missing { id: i, range: r } if i == id => Some((r == range, c)),
+                    _ => None,
                 },
+                _ => None,
+            });
+            if let Some((same_range, cause)) = same {
+                let first = cause.who.as_ref().map(|w| &w.name);
+                if first != Some(&who.name) && !cause.also.contains(&who.name) {
+                    cause.also.push(who.name);
+                }
+                cause.fixes.retain_mut(|fix| match fix {
+                    Fix::Install { range, .. } => {
+                        if !same_range {
+                            range.clear();
+                        }
+                        true
+                    }
+                    _ => cause.also.is_empty(),
+                });
+                continue;
             }
-        })
-        .collect()
+        }
+        out.push(CrashCause {
+            basis,
+            fixes: fixes_of(problem, &who.name, mods),
+            who: Some(who),
+            also: Vec::new(),
+            what: CauseKind::Mods {
+                problem: problem.clone(),
+            },
+        });
+    }
+    out
 }
 
 fn fixes_of(problem: &Problem, name: &str, mods: &Mods) -> Vec<Fix> {
@@ -845,6 +886,7 @@ fn of_failure(failure: &Failure, mods: Option<&Mods>) -> Vec<CrashCause> {
     let record = |who: Option<CrashMod>, what, fixes| CrashCause {
         basis: Basis::Record,
         who,
+        also: Vec::new(),
         what,
         fixes,
     };
@@ -949,6 +991,7 @@ fn of_failure(failure: &Failure, mods: Option<&Mods>) -> Vec<CrashCause> {
                 basis: Basis::Guess,
                 fixes: tries(&who),
                 who: Some(who),
+                also: Vec::new(),
                 what: CauseKind::Handling { what: what.clone() },
             });
         }
@@ -1102,6 +1145,7 @@ fn running(failure: &Failure, mods: &Mods, known: &[CrashMod]) -> Vec<CrashCause
         CrashCause {
             basis: Basis::Guess,
             who: Some(who),
+            also: Vec::new(),
             what,
             fixes,
         }
@@ -1132,6 +1176,7 @@ fn overridden(causes: &[CrashCause], mods: &Mods) -> Vec<CrashCause> {
             out.push(CrashCause {
                 basis: Basis::Guess,
                 who: Some(who.clone()),
+                also: Vec::new(),
                 what: CauseKind::Overridden {
                     rule: rule.clone(),
                     dependency: used.what.dependency.clone(),

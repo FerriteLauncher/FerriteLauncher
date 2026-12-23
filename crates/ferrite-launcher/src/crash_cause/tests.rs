@@ -366,6 +366,26 @@ fn refused_mods_are_explained_by_what_their_jars_say() {
             "  - Update Needy Mod.",
         ]
     );
+    // What several mods miss is told once.
+    let game = Game::new(Fabric)
+        .with("a1", r#","depends":{"lib":">=1"}"#, &[])
+        .with("b1", r#","depends":{"lib":">=1"}"#, &[]);
+    let told = |game: &Game| lines(&game.log(sample!("fabric-needs.log")));
+    let install = "[!] A1 Mod 1.2.3 requires lib >=1, which is not installed. B1 Mod needs it too.";
+    assert_eq!(told(&game), [install, "  - Install lib (>=1)."]);
+    let game = game.with("c1", r#","depends":{"lib":"*"}"#, &[]).with(
+        "d1",
+        r#","depends":{"lib":"*"}"#,
+        &[],
+    );
+    assert_eq!(
+        told(&game),
+        [
+            "[!] A1 Mod 1.2.3 requires lib >=1, which is not installed. B1 Mod and 2 other mods \
+             need it too.",
+            "  - Install lib.",
+        ]
+    );
     // Where the jars tell nothing, the loader's own words are left.
     let quiet = Game::new(Fabric).with("needy", "", &[]);
     let causes = quiet.log(sample!("fabric-needs.log"));
@@ -467,6 +487,12 @@ fn nothing_is_made_up() {
     // Only the game's own code.
     let report = "java.lang.IllegalStateException: x\n\tat knot//net.minecraft.class_1.a(X:1)\n";
     assert_eq!(game.report(report), []);
+    // The loader took a mod that the check would not have.
+    let unfit = Game::new(Fabric).with("a1", r#","depends":{"lib":">=1"}"#, &[]);
+    assert_eq!(
+        lines(&unfit.report(report))[0],
+        "[?] A1 Mod 1.2.3 requires lib >=1, which is not installed."
+    );
     let killed = CrashRecord {
         killed: true,
         ..CrashRecord::default()
