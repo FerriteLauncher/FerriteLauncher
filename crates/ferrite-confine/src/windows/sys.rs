@@ -51,7 +51,7 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
-use crate::{
+use crate::windows::{
     ALL_APPLICATION_PACKAGES, Grant, Prepared, capabilities, command_line, environment_block,
 };
 

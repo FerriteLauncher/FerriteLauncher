@@ -1273,21 +1273,21 @@ Limits that come from a dependency rather than from this code:
   for ABI 9 rights and takes what the kernel supports (best effort), so
   newer kernel features are not used until the crate is updated.
 - **No Rust seccomp library is used.** The filter is a small hand-written
-  BPF program in `ferrite-seccomp`, so it covers only the system calls
+  BPF program in `ferrite_confine::seccomp`, so it covers only the system calls
   listed there and the three architectures it knows.
 - **`sandbox-exec` is deprecated by Apple** and its profile language is
   not documented. There is no public replacement for confining another
   program on macOS, so this part may stop working in a future macOS.
 - **`std::process::Command` cannot start a process in an AppContainer.**
   The attribute list it needs (`spawn_with_attributes`) is unstable in
-  Rust, so `ferrite-sandbox-windows` calls `CreateProcessW` itself, with
+  Rust, so `ferrite_confine::windows` calls `CreateProcessW` itself, with
   its own command-line quoting and environment block, and streams output
   through its own pipes. Handles that other threads of the launcher make
   inheritable at the same moment could leak into unrelated child
   processes, as with any `CreateProcessW` caller.
 - **`windows-sys`** exposes the raw Windows API only; access lists,
   security descriptors and the AppContainer profile calls are written by
-  hand with `unsafe` code in `ferrite-sandbox-windows`.
+  hand with `unsafe` code in `ferrite_confine::windows`.
 - **The JVM ignores some of the private directory settings.** Libraries
   that pick their own cache location without reading `user.home` or
   `java.io.tmpdir` (for example some native-library loaders) fall back to

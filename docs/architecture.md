@@ -8,13 +8,12 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-confine  ferrite-mods  ferrite-loader-overrides
-             ferrite-modpack-import  ferrite-mod-list  ferrite-server
-             ferrite-accounts  ferrite-install  ferrite-loaders
-features     ferrite-launch-args  ferrite-jar  ferrite-sandbox-linux
-             ferrite-sandbox-macos  ferrite-sandbox-windows  ferrite-seccomp
-             ferrite-modrinth  ferrite-curseforge  ferrite-mod-scan
-             ferrite-mod-check  ferrite-mrpack  ferrite-cfpack  ferrite-skin
+pipelines    ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
+             ferrite-mod-list  ferrite-server  ferrite-accounts
+             ferrite-install  ferrite-loaders  ferrite-confine
+features     ferrite-launch-args  ferrite-jar  ferrite-modrinth
+             ferrite-curseforge  ferrite-mod-scan  ferrite-mod-check
+             ferrite-mrpack  ferrite-cfpack  ferrite-skin
              ferrite-server-list  ferrite-worlds  ferrite-server-status
              ferrite-process  ferrite-java  ferrite-profile
 transport    ferrite-net
@@ -65,11 +64,11 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite_profile::library_override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
 | `ferrite-templates` | Profile templates: a loader, mods and packs named by project (not file), settings for new profiles; validation and a JSON file store | Disk |
 | `ferrite-sandbox` | Sandbox levels and the policy for a launch: which paths, devices and sockets the game may use, its environment and extra JVM arguments | No |
-| `ferrite-seccomp` | Build and install a seccomp BPF filter that refuses network sockets | Process (Linux) |
-| `ferrite-sandbox-linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
-| `ferrite-sandbox-macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
-| `ferrite-sandbox-windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
 | `ferrite-confine` | Pick the mechanism for the current OS, create the game's private directories, apply the sandbox to a launch | Disk |
+| `ferrite_confine::seccomp` | Build and install a seccomp BPF filter that refuses network sockets | Process (Linux) |
+| `ferrite_confine::linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
+| `ferrite_confine::macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
+| `ferrite_confine::windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
 | `ferrite-mod` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
 | `ferrite-mod-version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
 | `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |

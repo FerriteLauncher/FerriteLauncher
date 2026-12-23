@@ -1783,10 +1783,10 @@ version = "0.1.0"
 dependencies = [
  "ferrite-process",
  "ferrite-sandbox",
- "ferrite-sandbox-linux",
- "ferrite-sandbox-macos",
- "ferrite-sandbox-windows",
+ "landlock",
+ "libc",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2125,41 +2125,6 @@ name = "ferrite-sandbox"
 version = "0.1.0"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "ferrite-sandbox-linux"
-version = "0.1.0"
-dependencies = [
- "ferrite-sandbox",
- "ferrite-seccomp",
- "landlock",
- "libc",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-sandbox-macos"
-version = "0.1.0"
-dependencies = [
- "ferrite-sandbox",
-]
-
-[[package]]
-name = "ferrite-sandbox-windows"
-version = "0.1.0"
-dependencies = [
- "ferrite-process",
- "ferrite-sandbox",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "ferrite-seccomp"
-version = "0.1.0"
-dependencies = [
- "libc",
 ]
 
 [[package]]

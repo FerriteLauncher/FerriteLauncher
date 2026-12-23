@@ -6,7 +6,7 @@
 //! * **Signals and abstract sockets:** Landlock scopes (Linux 6.12+) stop
 //!   the game from signalling processes outside the sandbox and from
 //!   connecting to abstract UNIX sockets they created.
-//! * **Network:** the `ferrite-seccomp` filter when the policy forbids
+//! * **Network:** the [`crate::seccomp`] filter when the policy forbids
 //!   networking, plus Landlock's TCP rules (Linux 6.7+) as a second layer.
 //!
 //! [`prepare`] does all the work that may fail or allocate (opening the
@@ -14,8 +14,6 @@
 //! [`Confinement::enter`] then only makes system calls, so it can run in
 //! the forked child right before `exec`, and the launcher itself is never
 //! restricted.
-
-#![cfg(target_os = "linux")]
 
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -27,7 +25,7 @@ use landlock::{
     Ruleset, RulesetAttr, RulesetCreatedAttr, Scope,
 };
 
-/// Newest Landlock ABI whose rights this crate requests. Rights from
+/// Newest Landlock ABI whose rights Ferrite requests. Rights from
 /// newer ABIs are left alone until they have been reviewed.
 const ABI_TARGET: ABI = ABI::V9;
 
@@ -78,7 +76,7 @@ pub fn landlock_abi() -> Option<u32> {
 pub fn support() -> Support {
     Support {
         landlock_abi: landlock_abi(),
-        seccomp: ferrite_seccomp::supported(),
+        seccomp: crate::seccomp::supported(),
     }
 }
 
@@ -133,7 +131,7 @@ pub fn missing_features(abi: u32, network: bool, abstract_sockets: bool) -> Vec<
 #[derive(Debug)]
 pub struct Confinement {
     ruleset: OwnedFd,
-    seccomp: Option<ferrite_seccomp::Program>,
+    seccomp: Option<crate::seccomp::Program>,
 }
 
 impl Confinement {
@@ -156,7 +154,7 @@ impl Confinement {
             }
         }
         if let Some(program) = &self.seccomp {
-            ferrite_seccomp::install(program)?;
+            crate::seccomp::install(program)?;
         }
         Ok(())
     }
@@ -170,7 +168,9 @@ pub struct Prepared {
     pub mechanism: String,
     /// Protections the kernel cannot provide.
     pub missing: Vec<String>,
-    /// Optional paths that were skipped because they do not exist.
+    /// Optional paths that were skipped because they do not exist. Only the
+    /// tests read them.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub skipped: Vec<PathBuf>,
 }
 
@@ -193,11 +193,11 @@ pub fn prepare(policy: &Policy) -> Result<Prepared, LinuxSandboxError> {
     let seccomp = if policy.network {
         None
     } else {
-        if !ferrite_seccomp::supported() {
+        if !crate::seccomp::supported() {
             return Err(LinuxSandboxError::SeccompUnavailable);
         }
-        let arch = ferrite_seccomp::Arch::native().ok_or(LinuxSandboxError::UnsupportedArch)?;
-        Some(ferrite_seccomp::network_filter(arch))
+        let arch = crate::seccomp::Arch::native().ok_or(LinuxSandboxError::UnsupportedArch)?;
+        Some(crate::seccomp::network_filter(arch))
     };
 
     let mut ruleset = Ruleset::default()
@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn strict_blocks_ip_sockets() {
-        if landlock_abi().is_none() || !ferrite_seccomp::supported() {
+        if landlock_abi().is_none() || !crate::seccomp::supported() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

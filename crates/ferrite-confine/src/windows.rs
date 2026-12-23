@@ -7,7 +7,7 @@
 //! its own system folders). The network is reachable only through the
 //! capabilities the process is given.
 //!
-//! For each launch this crate:
+//! For each launch this module:
 //!
 //! 1. derives one container per game directory, so two profiles cannot
 //!    reach each other's files ([`container_name`]);
@@ -35,7 +35,7 @@ use ferrite_sandbox::{Access, Policy};
 mod sys;
 
 #[cfg(windows)]
-pub use sys::{Child, Process, spawn};
+pub use sys::{Process, spawn};
 
 /// SID of the `internetClient` capability: outgoing connections to the
 /// internet.

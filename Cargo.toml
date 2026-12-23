@@ -27,7 +27,6 @@ ferrite-jar = { path = "crates/ferrite-jar" }
 ferrite-loaders = { path = "crates/ferrite-loaders" }
 ferrite-profile = { path = "crates/ferrite-profile" }
 ferrite-sandbox = { path = "crates/ferrite-sandbox" }
-ferrite-seccomp = { path = "crates/ferrite-seccomp" }
 ferrite-skin = { path = "crates/ferrite-skin" }
 ferrite-worlds = { path = "crates/ferrite-worlds" }
 ferrite-templates = { path = "crates/ferrite-templates" }
@@ -36,9 +35,6 @@ ferrite-server = { path = "crates/ferrite-server" }
 ferrite-server-address = { path = "crates/ferrite-server-address" }
 ferrite-server-list = { path = "crates/ferrite-server-list" }
 ferrite-server-status = { path = "crates/ferrite-server-status" }
-ferrite-sandbox-linux = { path = "crates/ferrite-sandbox-linux" }
-ferrite-sandbox-macos = { path = "crates/ferrite-sandbox-macos" }
-ferrite-sandbox-windows = { path = "crates/ferrite-sandbox-windows" }
 ferrite-confine = { path = "crates/ferrite-confine" }
 ferrite-mod = { path = "crates/ferrite-mod" }
 ferrite-pack = { path = "crates/ferrite-pack" }

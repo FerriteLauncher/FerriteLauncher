@@ -4,11 +4,8 @@
 //! may read, execute or write, which devices and UNIX sockets it needs,
 //! whether it may use the network, which environment variables it sees
 //! and which JVM arguments move its scratch files into its own
-//! directory. It does not enforce anything. The OS backends
-//! (`ferrite-sandbox-linux`, `ferrite-sandbox-macos`,
-//! `ferrite-sandbox-windows`) turn a [`Policy`]
-//! into kernel restrictions, and `ferrite-confine` picks the backend for
-//! the running OS.
+//! directory. It does not enforce anything: `ferrite-confine` turns a
+//! [`Policy`] into kernel restrictions with the backend of the running OS.
 //!
 //! Building a policy does no I/O. Everything it needs from the running
 //! system is captured in a [`Host`], so policies can be tested for any OS

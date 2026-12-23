@@ -33,7 +33,8 @@ pub struct Instruction {
 pub struct Program(Vec<Instruction>);
 
 impl Program {
-    pub fn instructions(&self) -> &[Instruction] {
+    #[cfg(test)]
+    fn instructions(&self) -> &[Instruction] {
         &self.0
     }
 }
@@ -183,7 +184,7 @@ fn assemble(steps: &[Step]) -> Program {
     Program(out)
 }
 
-/// The filter described in the crate documentation, for `arch`.
+/// The filter described at the top of this module, for `arch`.
 pub fn network_filter(arch: Arch) -> Program {
     use Step::*;
     use Target::{Label, Next};

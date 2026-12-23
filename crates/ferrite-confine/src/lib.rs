@@ -3,14 +3,28 @@
 //!
 //! | OS      | Files                          | Network                 |
 //! |---------|--------------------------------|-------------------------|
-//! | Linux   | Landlock (`ferrite-sandbox-linux`) | seccomp + Landlock TCP |
-//! | macOS   | Seatbelt via `sandbox-exec` (`ferrite-sandbox-macos`) | Seatbelt |
-//! | Windows | AppContainer (`ferrite-sandbox-windows`) | AppContainer capabilities |
+//! | Linux   | Landlock (`linux`) | seccomp + Landlock TCP |
+//! | macOS   | Seatbelt via `sandbox-exec` (`macos`) | Seatbelt |
+//! | Windows | AppContainer (`windows`) | AppContainer capabilities |
 //!
 //! [`prepare`] never falls back to an unsandboxed launch: when the OS
 //! cannot enforce a policy at all it returns an error, and the caller
 //! decides whether to launch without a sandbox. Protections that only
 //! newer kernels provide are reported in [`Sandbox::warnings`].
+
+// What a backend would do is plain data, so it is tested on every OS; only
+// the backend of the running OS is in the program.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod macos;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod seccomp;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod windows;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,10 +40,10 @@ pub enum SandboxError {
     UnsupportedOs(&'static str),
     #[cfg(target_os = "linux")]
     #[error(transparent)]
-    Linux(#[from] ferrite_sandbox_linux::LinuxSandboxError),
+    Linux(#[from] crate::linux::LinuxSandboxError),
     #[cfg(windows)]
     #[error(transparent)]
-    Windows(#[from] ferrite_sandbox_windows::WindowsSandboxError),
+    Windows(#[from] crate::windows::WindowsSandboxError),
     #[error("{0} is missing, so the game cannot be sandboxed")]
     MissingTool(PathBuf),
     #[error("sandbox directory {path} could not be created")]
@@ -139,8 +153,7 @@ impl Sandbox {
             Kind::Linux(_) => {}
             #[cfg(target_os = "macos")]
             Kind::Seatbelt(profile) => {
-                let (program, args) =
-                    ferrite_sandbox_macos::wrap(profile, &spec.program, &spec.args);
+                let (program, args) = crate::macos::wrap(profile, &spec.program, &spec.args);
                 spec.program = program;
                 spec.args = args;
             }
@@ -203,7 +216,7 @@ fn real_dir(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-struct LinuxConfine(ferrite_sandbox_linux::Confinement);
+struct LinuxConfine(crate::linux::Confinement);
 
 #[cfg(target_os = "linux")]
 impl ferrite_process::Confine for LinuxConfine {
@@ -215,7 +228,7 @@ impl ferrite_process::Confine for LinuxConfine {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
-    use ferrite_sandbox_linux as linux;
+    use crate::linux;
 
     pub fn support(level: SandboxLevel) -> Support {
         let s = linux::support();
@@ -264,7 +277,7 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
-    use ferrite_sandbox_macos as macos;
+    use crate::macos;
 
     const MISSING: &[&str] = &[
         "the sandbox starts from allowing everything and only hides your home directory and blocks writes; system services stay reachable",
@@ -304,7 +317,7 @@ mod imp {
 
 /// Starts the game inside its AppContainer.
 #[cfg(windows)]
-struct AppContainer(ferrite_sandbox_windows::Prepared);
+struct AppContainer(crate::windows::Prepared);
 
 #[cfg(windows)]
 impl ferrite_process::Spawner for AppContainer {
@@ -315,7 +328,7 @@ impl ferrite_process::Spawner for AppContainer {
                 "a sandboxed launch must not inherit the launcher's environment",
             ));
         }
-        let child = ferrite_sandbox_windows::spawn(
+        let child = crate::windows::spawn(
             &self.0,
             &spec.program,
             &spec.args,
@@ -331,7 +344,7 @@ impl ferrite_process::Spawner for AppContainer {
 }
 
 #[cfg(windows)]
-struct WindowsProcess(ferrite_sandbox_windows::Process);
+struct WindowsProcess(crate::windows::Process);
 
 #[cfg(windows)]
 impl ferrite_process::Process for WindowsProcess {
@@ -355,7 +368,7 @@ impl ferrite_process::Process for WindowsProcess {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use ferrite_sandbox_windows as windows;
+    use crate::windows;
 
     fn missing(level: SandboxLevel) -> Vec<String> {
         let mut m = vec![
@@ -452,6 +465,6 @@ mod tests {
     #[test]
     fn linux_support_matches_the_kernel() {
         let s = support(SandboxLevel::Filesystem);
-        assert_eq!(s.available, ferrite_sandbox_linux::landlock_abi().is_some());
+        assert_eq!(s.available, crate::linux::landlock_abi().is_some());
     }
 }
