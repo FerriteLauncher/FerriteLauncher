@@ -4,13 +4,15 @@ use std::time::Instant;
 
 use ferrite_app::LogStream;
 use ferrite_app::flows::history::HistoryKind;
-use ferrite_launcher::{CulpritProblem, ModCheck, PackKind, Profile, ProfileTab, Severity};
+use ferrite_launcher::{
+    CrashBasis, CulpritProblem, ModCheck, PackKind, Profile, ProfileTab, Severity,
+};
 use ferrite_process::crash::StartLog;
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    px, uniform_list,
+    App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::notification::Notification;
@@ -23,6 +25,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::advanced_tab::AdvancedTab;
+use super::crash::{OnClick, crash_panel};
 use super::culprit::{Begin, open_setup};
 use super::history_tab::HistoryTab;
 use super::mods_tab::ModsTab;
@@ -39,7 +42,6 @@ use crate::background;
 use crate::models::jobs::{Destination, Job, JobKind, JobState};
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::help;
 
 pub fn tab_label(tab: ProfileTab) -> &'static str {
     match tab {
@@ -96,8 +98,9 @@ pub struct ProfileView {
     history: Option<Entity<HistoryTab>>,
     server: Option<Entity<ServerTab>>,
     console: UniformListScrollHandle,
-    /// Lines shown at the last render, to follow new output.
-    console_len: usize,
+    /// Lines shown at the last render, to follow new output, and whether
+    /// what is known about a crash took some of their space.
+    console_shown: (usize, bool),
     /// Watches a launch that did not go to the Log tab, to tell when it
     /// failed.
     unseen_launch: Option<Subscription>,
@@ -123,7 +126,7 @@ impl ProfileView {
             history: None,
             server: None,
             console: UniformListScrollHandle::new(),
-            console_len: 0,
+            console_shown: (0, false),
             unseen_launch: None,
         }
     }
@@ -215,7 +218,7 @@ impl ProfileView {
         let Some(p) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
             return;
         };
-        self.console_len = 0;
+        self.console_shown = (0, false);
         self.unseen_launch = None;
         window.remove_notification1::<UnseenFailure>(SharedString::from(self.id.clone()), cx);
         let job = start_play(&p, None, destination, cx);
@@ -241,8 +244,14 @@ impl ProfileView {
         if self.tab == ProfileTab::Log {
             return;
         }
+        let mut text = problem.full_text();
+        let cause = job.crash.as_ref().and_then(|c| c.causes.first());
+        if let Some(cause) = cause.filter(|c| c.basis == CrashBasis::Record) {
+            text.push('\n');
+            text.push_str(&cause.message());
+        }
         let (view, id) = (cx.weak_entity(), self.id.clone());
-        let note = Notification::error(problem.full_text())
+        let note = Notification::error(text)
             .title(job.title.clone())
             .id1::<UnseenFailure>(SharedString::from(id.clone()))
             .action(move |_, _, cx| {
@@ -452,25 +461,27 @@ impl ProfileView {
                 Some(profile),
                 cx,
             ));
-            if job.crashed && profile.loader.is_some() {
-                body = body.child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("find-culprit")
-                                .small()
-                                .outline()
-                                .icon(Icon::new(IconName::Search))
-                                .label(s::FIND_CULPRIT)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.find_culprit(&crashed, window, cx)
-                                })),
-                        )
-                        .child(help(s::FIND_CULPRIT_HELP, cx)),
-                );
+            if let Some(crash) = &job.crash {
+                let view = cx.weak_entity();
+                let open = |tab| -> OnClick {
+                    let view = view.clone();
+                    Box::new(move |_, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.show_tab(tab, cx);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                };
+                let find = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.find_culprit(&crashed, window, cx)
+                });
+                body = body.child(crash_panel(crash, profile, open, Box::new(find), cx));
             }
-            // A search has its own way to go on, in the Mods tab.
+            // A search has its own way to go on, in the Mods tab. A game that
+            // started has what the check found among the causes.
             if job.kind == JobKind::Play
+                && job.crash.is_none()
                 && let Some(report) = &job.mod_check
             {
                 let (p, destination) = (profile.clone(), job.destination.clone());
@@ -514,7 +525,7 @@ impl ProfileView {
                                             .outline()
                                             .label(s::START_ANYWAY)
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.console_len = 0;
+                                                this.console_shown = (0, false);
                                                 start_play(
                                                     &p,
                                                     Some(ModCheck::Off),
@@ -551,9 +562,10 @@ impl ProfileView {
         let len = job.log.len();
         let dropped = job.log.dropped();
         let text = job.log.text();
+        let has_crash = job.crash.is_some();
         let game_dir =
             profile.game_dir_path(&ferrite_paths::Layout::new(AppState::get(cx).root.clone()));
-        body = body.child(self.render_console(len, dropped, text, game_dir, cx));
+        body = body.child(self.render_console(len, dropped, text, game_dir, has_crash, cx));
         body.into_any_element()
     }
 
@@ -563,12 +575,14 @@ impl ProfileView {
         dropped: u64,
         text: String,
         game_dir: std::path::PathBuf,
+        crashed: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme().clone();
-        if len != self.console_len && len > 0 {
+        let shown = (len, crashed);
+        if shown != self.console_shown && len > 0 {
             self.console.scroll_to_item(len - 1, ScrollStrategy::Bottom);
-            self.console_len = len;
+            self.console_shown = shown;
         }
         let id = self.id.clone();
         let list = uniform_list(

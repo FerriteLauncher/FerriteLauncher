@@ -91,8 +91,12 @@ pub fn start_play(
                 match result {
                     Ok(exit) if exit.stopped => JobState::Succeeded,
                     Ok(exit) if !exit.success() => {
-                        job.crashed = true;
                         JobState::Failed(Problem::new(s::game_exited_with(exit.code())))
+                    }
+                    // Some errors are shown in the game, which then ends
+                    // as if all was well.
+                    Ok(_) if job.crash.is_some() => {
+                        JobState::Failed(Problem::new(s::GAME_HAD_ERROR))
                     }
                     Ok(_) => JobState::Succeeded,
                     Err(PlayFailure::Session(SessionError::NoAccount)) => JobState::Failed(
@@ -219,6 +223,7 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
                 job.progress.stage(text.clone());
                 job.log.push(LogStream::Launcher, text);
             }
+            PlayEvent::Crashed(crash) => job.crash = Some(crash),
         },
     }
 }

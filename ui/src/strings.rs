@@ -445,6 +445,13 @@ pub fn mods_removed(titles: &[String]) -> String {
 }
 
 // Finding problem mods
+pub const CRASH_WHY: &str = "What went wrong";
+pub const CRASH_MAYBE: &str = "What may have gone wrong";
+pub const CRASH_UNKNOWN: &str = "The crash does not say what caused it";
+pub const CRASH_SAID: &str = "In the crash";
+pub const CRASH_GUESS: &str = "A guess";
+pub const OPEN_CRASH_REPORT: &str = "Crash report";
+pub const GAME_HAD_ERROR: &str = "The game closed after an error.";
 pub const FIND_CULPRIT: &str = "Find problem mod";
 pub const FIND_CULPRIT_HELP: &str = "If you do not know which mod it is, Ferrite can find out.";
 pub const PAUSE_SEARCH: &str = "Pause search";
@@ -502,6 +509,10 @@ pub const CULPRIT_ANOTHER: &str = "Another one causes it too:";
 pub const CULPRIT_UNCHANGED: &str = "The search itself changed nothing in this profile. You can remove a mod here, or see whether a newer version fixes it with Check for updates.";
 pub const CULPRIT_REMOVED: &str = "Not in the mods folder any more";
 pub const CULPRIT_MODS_CHANGED: &str = "The search cannot go on";
+
+pub fn more_causes(count: usize) -> String {
+    format!("And {count} more. Check mods in the Mods tab shows everything.")
+}
 
 /// "A, B and C".
 pub fn listed(names: &[String]) -> String {

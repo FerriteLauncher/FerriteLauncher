@@ -77,8 +77,8 @@ pub struct Job {
     pub game_running: bool,
     /// Play jobs: where the game goes when it starts.
     pub destination: Option<Destination>,
-    /// Play jobs: the game ran and closed with an error.
-    pub crashed: bool,
+    /// Play jobs: the game crashed, and what is known about why.
+    pub crash: Option<Box<ferrite_launcher::CrashExplanation>>,
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
@@ -106,7 +106,7 @@ impl Job {
             detail: None,
             game_running: false,
             destination: None,
-            crashed: false,
+            crash: None,
             mod_check: None,
             server: None,
             culprit: None,
