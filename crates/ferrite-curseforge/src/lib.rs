@@ -19,7 +19,7 @@ use ferrite_mods::model::{
 };
 use ferrite_net::url::UrlBuilder;
 use ferrite_net::{Body, Client, Request};
-use ferrite_pack::{PackKind, PackProvider, PackQuery};
+use ferrite_packs::model::{PackKind, PackProvider, PackQuery};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 

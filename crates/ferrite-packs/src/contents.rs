@@ -4,7 +4,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use ferrite_pack::PackKind;
+use crate::model::PackKind;
 
 /// Most entry names looked at.
 const MAX_ENTRIES: usize = 100_000;

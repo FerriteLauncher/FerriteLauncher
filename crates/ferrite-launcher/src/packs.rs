@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use ferrite_mods::{InstallPlan, InstallRequest, ModSource, ModsError};
 use ferrite_net::download::Downloader;
-use ferrite_pack::{PackKind, PackProvider};
-use ferrite_pack_options::{GameOptions, ShaderMod, ShaderSelection};
+use ferrite_packs::model::{PackKind, PackProvider};
+use ferrite_packs::options::{GameOptions, ShaderMod, ShaderSelection};
 use ferrite_packs::{PackManager, PackPlan};
 use ferrite_profile::{ModLoader, Profile};
 
@@ -142,7 +142,7 @@ impl Launcher {
                     o.rename_resource_pack(&old.file_name, new)?;
                 }
                 PackKind::Shader => {
-                    ferrite_pack_options::rename_shader(&game_dir, &old.file_name, new)?;
+                    ferrite_packs::options::rename_shader(&game_dir, &old.file_name, new)?;
                 }
             }
         }
@@ -173,7 +173,7 @@ impl Launcher {
             }
             PackKind::Shader => {
                 let shader_mod = self.shader_support(profile)?.settings_mod();
-                Ok(ferrite_pack_options::select_shader(
+                Ok(ferrite_packs::options::select_shader(
                     &game_dir,
                     shader_mod,
                     Some(file_name),
@@ -205,7 +205,7 @@ impl Launcher {
             }
             PackKind::Shader => {
                 let shader_mod = self.shader_support(profile)?.settings_mod();
-                Ok(ferrite_pack_options::select_shader(
+                Ok(ferrite_packs::options::select_shader(
                     &game_dir, shader_mod, None,
                 )?)
             }
@@ -229,7 +229,7 @@ impl Launcher {
                 }
             }
             PackKind::Shader => {
-                ferrite_pack_options::forget_shader(&game_dir, file_name)?;
+                ferrite_packs::options::forget_shader(&game_dir, file_name)?;
             }
         }
         Ok(())
@@ -246,7 +246,7 @@ impl Launcher {
     /// when it has none).
     pub fn shader_selection(&self, profile: &Profile) -> Result<ShaderSelection, LauncherError> {
         let shader_mod = self.shader_support(profile)?.settings_mod();
-        Ok(ferrite_pack_options::shader_selection(
+        Ok(ferrite_packs::options::shader_selection(
             &profile.game_dir_path(&self.layout),
             shader_mod,
         )?)

@@ -1795,7 +1795,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-mods",
  "ferrite-net",
- "ferrite-pack",
+ "ferrite-packs",
  "serde",
  "serde_json",
 ]
@@ -1867,8 +1867,6 @@ dependencies = [
  "ferrite-modrinth",
  "ferrite-mods",
  "ferrite-net",
- "ferrite-pack",
- "ferrite-pack-options",
  "ferrite-packs",
  "ferrite-paths",
  "ferrite-process",
@@ -1947,7 +1945,6 @@ dependencies = [
  "ferrite-mods",
  "ferrite-mrpack",
  "ferrite-net",
- "ferrite-pack",
  "ferrite-packs",
  "serde_json",
  "thiserror 2.0.21",
@@ -1960,7 +1957,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-mods",
  "ferrite-net",
- "ferrite-pack",
+ "ferrite-packs",
  "serde",
  "serde_json",
 ]
@@ -2007,29 +2004,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-pack"
-version = "0.1.0"
-dependencies = [
- "ferrite-mods",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-pack-options"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "ferrite-packs"
 version = "0.1.0"
 dependencies = [
+ "ferrite-mods",
  "ferrite-net",
- "ferrite-pack",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "zip",

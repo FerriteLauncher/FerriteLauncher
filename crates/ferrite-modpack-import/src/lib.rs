@@ -41,7 +41,7 @@ use ferrite_mods::model::{
     InstalledMod, ModManifest, ModVersion, Project, ProviderError, Target, is_safe_jar_name,
 };
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
-use ferrite_pack::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
+use ferrite_packs::model::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
 
 /// File name of the pack record inside the game directory.
 pub const RECORD_FILE: &str = "ferrite-modpack.json";

@@ -102,8 +102,8 @@ mod packs;
 mod server;
 mod versions;
 pub use ferrite_modpack_import::{FillReport, ImportEvent, ImportPlan, PackRecord};
-pub use ferrite_pack::{InstalledPack, PackKind, PackManifest};
-pub use ferrite_pack_options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};
+pub use ferrite_packs::model::{InstalledPack, PackKind, PackManifest};
+pub use ferrite_packs::options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};
 pub use ferrite_packs::{
     AddRequest as PackAddRequest, LocalAdd, LocalPack, PackManager, PackPlan, PackUpdate,
     PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck, pick_pack_version,

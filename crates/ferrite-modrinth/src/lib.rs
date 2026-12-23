@@ -11,7 +11,7 @@ use ferrite_mods::model::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, ServerSupport, Target,
 };
-use ferrite_pack::{PackKind, PackProvider, PackQuery};
+use ferrite_packs::model::{PackKind, PackProvider, PackQuery};
 use std::collections::BTreeMap;
 
 use ferrite_net::url::UrlBuilder;
@@ -591,7 +591,7 @@ mod tests {
 
     use ferrite_mods::model::{ModLoader, pick_version};
     use ferrite_net::memory::MemoryTransport;
-    use ferrite_pack::{PackKind, PackQuery};
+    use ferrite_packs::model::{PackKind, PackQuery};
     use serde_json::json;
 
     use super::*;

@@ -2,7 +2,7 @@
 //!
 //! Putting a pack into its folder only makes it show up in the game's
 //! menus. What is switched on is kept in two files of the game directory,
-//! and this crate edits them the way the game reads them:
+//! and this module edits them the way the game reads them:
 //!
 //! - `options.txt` (Minecraft): `resourcePacks` is a JSON list of pack
 //!   ids, lowest priority first, so the last entry wins. A pack from the

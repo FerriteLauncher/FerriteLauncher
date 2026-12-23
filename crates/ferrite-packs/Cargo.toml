@@ -1,18 +1,18 @@
 [package]
 name = "ferrite-packs"
-description = "Resource packs and shader packs of one game directory: search, add (from a source or a local zip), record, update and remove."
+description = "Resource packs and shader packs of one game directory: search, add (from a source or a local zip), record, update, remove, switch on and off."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-pack.workspace = true
 ferrite-net.workspace = true
+ferrite-mods.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
+serde.workspace = true
 
 [dev-dependencies]
-ferrite-net.workspace = true
 tempfile = "3"

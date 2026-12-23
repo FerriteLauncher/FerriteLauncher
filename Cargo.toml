@@ -36,9 +36,7 @@ ferrite-server-address = { path = "crates/ferrite-server-address" }
 ferrite-server-list = { path = "crates/ferrite-server-list" }
 ferrite-server-status = { path = "crates/ferrite-server-status" }
 ferrite-confine = { path = "crates/ferrite-confine" }
-ferrite-pack = { path = "crates/ferrite-pack" }
 ferrite-packs = { path = "crates/ferrite-packs" }
-ferrite-pack-options = { path = "crates/ferrite-pack-options" }
 ferrite-modrinth = { path = "crates/ferrite-modrinth" }
 ferrite-curseforge = { path = "crates/ferrite-curseforge" }
 ferrite-mods = { path = "crates/ferrite-mods" }

@@ -12,7 +12,7 @@
 //! `ferrite_mods::model`. The record of installed packs ([`PackManifest`]) is
 //! defined here so a UI can show it without knowing any API.
 //!
-//! This crate does no I/O.
+//! This module does no I/O.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -193,7 +193,7 @@ pub fn is_safe_pack_name(name: &str) -> bool {
     is_safe_file_name(name, "zip")
 }
 
-/// Version of the installed-packs file format written by this crate.
+/// Version of the installed-packs file format written by Ferrite.
 pub const MANIFEST_SCHEMA: u32 = 1;
 
 fn default_schema() -> u32 {

@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-mods.workspace = true
-ferrite-pack.workspace = true
+ferrite-packs.workspace = true
 ferrite-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true

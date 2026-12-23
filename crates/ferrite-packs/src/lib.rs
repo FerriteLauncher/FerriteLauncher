@@ -13,8 +13,13 @@
 //! pack folders are the user's own (added by hand, by
 //! [`PackManager::add_local`], or by a modpack): they are listed but never
 //! changed, and only removed when the user names one exactly.
+//!
+//! What a pack is, whichever source it comes from, is in [`model`];
+//! [`options`] switches packs on and off in the game's own settings.
 
 mod contents;
+pub mod model;
+pub mod options;
 
 use std::fs;
 use std::io;
@@ -24,7 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use contents::check_contents;
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
-pub use ferrite_pack::{
+pub use model::{
     Channel, InstalledPack, ManifestError, ModSource, ModVersion, PackKind, PackManifest,
     PackProvider, PackQuery, Project, ProviderError, SearchPage, is_safe_pack_name,
     pick_pack_version,
