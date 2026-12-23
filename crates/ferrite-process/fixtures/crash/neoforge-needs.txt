@@ -1,0 +1,25 @@
+---- Minecraft Crash Report ----
+// Why is it breaking :(
+
+Time: 2026-12-23 20:36:38
+Description: Mod loading failures have occurred; consult the issue messages for more details
+
+net.neoforged.neoforge.logging.CrashReportExtender$ModLoadingCrashException: Mod loading has failed
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Mod loading issue for: needy --
+Details:
+	Mod file: /games/n-needy/mods/needy-1.2.3.jar
+	Failure message: Mod needy requires libby 2 or above
+		Currently, libby is 1.2.3
+		
+	Mod version: 1.2.3
+	Mod issues URL: <No issues URL found>
+	Exception message: <No associated exception found>
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.1

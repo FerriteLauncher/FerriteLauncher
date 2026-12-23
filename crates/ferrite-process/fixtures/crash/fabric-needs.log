@@ -1,0 +1,17 @@
+[20:34:23] [main/WARN]: Mod resolution failed
+[20:34:23] [main/INFO]: Immediate reason: [HARD_DEP_NO_CANDIDATE needy 1.2.3 {depends libby @ [>=2.0.0]}, ROOT_FORCELOAD_SINGLE needy 1.2.3]
+[20:34:23] [main/INFO]: Reason: [HARD_DEP needy 1.2.3 {depends libby @ [>=2.0.0]}, HARD_DEP needy 1.2.3 {depends absentlib @ [>=1.0]}]
+[20:34:23] [main/INFO]: Fix: add [add:absentlib 1.0 ([[1.0,∞)])], remove [], replace [[libby 1.2.3] -> add:libby 2.0.0 ([[2.0.0,∞)])]
+[20:34:23] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Install absentlib, version 1.0 or later.
+	 - Replace mod 'Libby API' (libby) 1.2.3 with version 2.0.0 or later.
+More details:
+	 - Mod 'Needy Mod' (needy) 1.2.3 requires version 2.0.0 or later of mod 'Libby API' (libby), but only the wrong version is present: 1.2.3!
+	 - Mod 'Needy Mod' (needy) 1.2.3 requires version 1.0 or later of absentlib, which is missing!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23) [fabric-loader-0.20.1.jar:?]

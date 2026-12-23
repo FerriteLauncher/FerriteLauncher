@@ -1,0 +1,20 @@
+GLFW error 65542: GLX: GLX extension not found.
+
+Please make sure you have up-to-date drivers (see aka.ms/mcdriver for instructions).
+
+press enter to continue [20:38:09] [Render thread/WARN]: Failed to create window: 
+net.minecraft.class_1041$class_4716: GLFW error 65542: GLX: GLX extension not found
+	at knot/net.minecraft.class_1041.method_4501(class_1041.java:212) ~[client-intermediary.jar:?]
+	at knot/org.lwjgl.glfw.GLFWErrorCallbackI.callback(GLFWErrorCallbackI.java:43) ~[lwjgl-glfw-3.3.3.jar:?]
+	at knot/org.lwjgl.system.JNI.invokePPPP(Native Method) ~[lwjgl-3.3.3.jar:?]
+	at knot/org.lwjgl.glfw.GLFW.nglfwCreateWindow(GLFW.java:2058) ~[lwjgl-glfw-3.3.3.jar:?]
+	at knot/org.lwjgl.glfw.GLFW.glfwCreateWindow(GLFW.java:2229) ~[lwjgl-glfw-3.3.3.jar:?]
+	at knot/net.minecraft.class_1041.<init>(class_1041.java:96) ~[client-intermediary.jar:?]
+	at knot/net.minecraft.class_3682.method_16038(class_3682.java:21) ~[client-intermediary.jar:?]
+	at knot/net.minecraft.class_310.<init>(class_310.java:505) ~[client-intermediary.jar:?]
+	at knot/net.minecraft.client.main.Main.main(Main.java:239) [client-intermediary.jar:?]
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23) [fabric-loader-0.20.1.jar:?]
+
+

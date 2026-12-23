@@ -4,7 +4,8 @@
 //! [`Crash`] holds what tells one crash from another, so that two starts
 //! can be compared ([`Crash::same_as`]). [`StartLog`] follows the log of a
 //! game that is starting: whether it got through loading, and what the
-//! mod loader refused.
+//! mod loader refused. [`Failure`] is what the text says about the cause:
+//! the mods it names, the kind of error, and whose code was running.
 //!
 //! Reads text only; finding the report file is up to the caller.
 
@@ -12,6 +13,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+
+mod clues;
+pub use clues::{Failure, FailureKind, Frame, NamedMod, frames_of_java_crash};
 
 /// Lines of the log kept for reading a crash.
 const KEPT_LINES: usize = 3000;
@@ -160,16 +164,16 @@ fn frame(text: &str) -> Option<String> {
     let method = method.rsplit('/').next().unwrap_or(method);
     // Mixin numbers the methods it adds anew at each start:
     // `handler$zza000$mod$name`.
-    let generated = |part: &str| {
-        part.len() == 6
-            && part[..3].bytes().all(|b| b.is_ascii_lowercase())
-            && part[3..].bytes().all(|b| b.is_ascii_digit())
-    };
-    let method: Vec<&str> = method
-        .split('$')
-        .filter(|part| !(part.is_ascii() && generated(part)))
-        .collect();
+    let method: Vec<&str> = method.split('$').filter(|p| !is_generated(p)).collect();
     Some(format!("{}({place})", method.join("$")))
+}
+
+/// Whether a part of a method's name is a number from Mixin (`zza000`).
+fn is_generated(part: &str) -> bool {
+    let b = part.as_bytes();
+    b.len() == 6
+        && b[..3].iter().all(u8::is_ascii_lowercase)
+        && b[3..].iter().all(u8::is_ascii_digit)
 }
 
 fn is_jdk(frame: &str) -> bool {
@@ -250,6 +254,17 @@ impl StartLog {
         };
         crash.refused = self.refused;
         crash
+    }
+
+    /// What the game that stopped, having written `report`, says about why.
+    /// Empty when nothing in it is certain to be what ended the game.
+    pub fn failures(&self, report: Option<&str>) -> Vec<Failure> {
+        let of_report = report.map(clues::of_report).unwrap_or_default();
+        if !of_report.is_empty() {
+            return of_report;
+        }
+        let lines: Vec<&str> = self.lines.iter().map(String::as_str).collect();
+        clues::of_log(&lines, self.loaded()).into_iter().collect()
     }
 
     fn read_log(&self, code: Option<i32>) -> Crash {

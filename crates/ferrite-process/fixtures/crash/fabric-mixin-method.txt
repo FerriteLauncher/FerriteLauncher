@@ -1,0 +1,66 @@
+---- Minecraft Crash Report ----
+// Sorry :(
+
+Time: 2026-12-23 20:37:19
+Description: Rendering overlay
+
+java.lang.NullPointerException: Cannot invoke "Object.hashCode()" because "<local6>" is null
+	at knot//net.minecraft.class_442.handler$zza000$rendermixin$onThing(class_442.java:502)
+	at knot//net.minecraft.class_442.method_25394(class_442.java)
+	at knot//net.minecraft.class_425.method_25394(class_425.java:85)
+	at knot//net.minecraft.class_757.method_3192(class_757.java:902)
+	at knot//net.minecraft.class_310.method_1523(class_310.java:1285)
+	at knot//net.minecraft.class_310.method_1514(class_310.java:882)
+	at knot//net.minecraft.client.main.Main.main(Main.java:256)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at knot//net.minecraft.class_442.handler$zza000$rendermixin$onThing(class_442.java:502)
+	at knot//net.minecraft.class_442.method_25394(class_442.java)
+	at knot//net.minecraft.class_425.method_25394(class_425.java:85)
+
+-- Overlay render details --
+Details:
+	Overlay name: net.minecraft.class_425
+Stacktrace:
+	at knot//net.minecraft.class_757.method_3192(class_757.java:902)
+	at knot//net.minecraft.class_310.method_1523(class_310.java:1285)
+	at knot//net.minecraft.class_310.method_1514(class_310.java:882)
+	at knot//net.minecraft.client.main.Main.main(Main.java:256)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+
+-- Uptime --
+Details:
+	JVM uptime: 30.456s
+	Wall uptime: 7.524s
+	High-res time: 6.961s
+	Client ticks: 117 ticks / 5.850s
+Stacktrace:
+	at knot//net.minecraft.class_310.method_1587(class_310.java:2501)
+	at knot//net.minecraft.class_310.method_54580(class_310.java:949)
+	at knot//net.minecraft.class_310.method_1514(class_310.java:902)
+	at knot//net.minecraft.client.main.Main.main(Main.java:256)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+
+-- Last reload --
+Details:
+	Reload number: 1
+	Reload reason: initial
+	Finished: Yes
+	Packs: vanilla
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.1

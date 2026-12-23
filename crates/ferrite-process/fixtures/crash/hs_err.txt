@@ -1,0 +1,42 @@
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+V  [libjvm.so+0xfd8604]  Unsafe_PutInt+0xa4
+J 403  jdk.internal.misc.Unsafe.putInt(Ljava/lang/Object;JI)V java.base@21.0.13.1 (0 bytes) @ 0x00007f31582e9ffb [0x00007f31582e9f20+0x00000000000000db]
+j  jdk.internal.misc.Unsafe.putInt(JI)V+4 java.base@21.0.13.1
+j  sun.misc.Unsafe.putInt(JI)V+5 jdk.unsupported@21.0.13.1
+j  ex.nativ.Init.onInitialize()V+25
+j  net.fabricmc.loader.impl.game.minecraft.Hooks$$Lambda+0x00007f30f8257150.accept(Ljava/lang/Object;)V+4
+j  net.fabricmc.loader.impl.FabricLoaderImpl.invokeEntrypoints(Ljava/lang/String;Ljava/lang/Class;Ljava/util/function/Consumer;)V+93
+j  net.fabricmc.loader.impl.game.minecraft.Hooks.startClient(Ljava/io/File;Ljava/lang/Object;)V+37
+j  net.minecraft.class_310.<init>(Lnet/minecraft/class_542;)V+571
+j  net.minecraft.client.main.Main.main([Ljava/lang/String;)V+1504
+j  java.lang.invoke.LambdaForm$DMH+0x00007f30f8080400.invokeStaticInit(Ljava/lang/Object;Ljava/lang/Object;)V+10 java.base@21.0.13.1
+j  java.lang.invoke.LambdaForm$MH+0x00007f30f8258800.invokeExact_MT(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V+19 java.base@21.0.13.1
+j  net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(Ljava/lang/ClassLoader;)V+74
+j  net.fabricmc.loader.impl.launch.knot.Knot.launch([Ljava/lang/String;Lnet/fabricmc/api/EnvType;)V+40
+j  net.fabricmc.loader.impl.launch.knot.KnotClient.main([Ljava/lang/String;)V+4
+v  ~StubRoutines::call_stub 0x00007f3157d37cc6
+V  [libjvm.so+0x91a3fa]  JavaCalls::call_helper(JavaValue*, methodHandle const&, JavaCallArguments*, JavaThread*)+0x2da
+V  [libjvm.so+0x9bf3cd]  jni_invoke_static(JNIEnv_*, JavaValue*, _jobject*, JNICallType, _jmethodID*, JNI_ArgumentPusher*, JavaThread*) [clone .constprop.1]+0x35d
+V  [libjvm.so+0x9d2932]  jni_CallStaticVoidMethod+0x252
+C  [libjli.so+0x55ce]  JavaMain+0xfee
+C  [libjli.so+0x849d]  ThreadJavaMain+0xd
+C  [libc.so.6+0x9c874]
+Java frames: (J=compiled Java code, j=interpreted, Vv=VM code)
+J 403  jdk.internal.misc.Unsafe.putInt(Ljava/lang/Object;JI)V java.base@21.0.13.1 (0 bytes) @ 0x00007f31582e9f84 [0x00007f31582e9f20+0x0000000000000064]
+j  jdk.internal.misc.Unsafe.putInt(JI)V+4 java.base@21.0.13.1
+j  sun.misc.Unsafe.putInt(JI)V+5 jdk.unsupported@21.0.13.1
+j  ex.nativ.Init.onInitialize()V+25
+j  net.fabricmc.loader.impl.game.minecraft.Hooks$$Lambda+0x00007f30f8257150.accept(Ljava/lang/Object;)V+4
+j  net.fabricmc.loader.impl.FabricLoaderImpl.invokeEntrypoints(Ljava/lang/String;Ljava/lang/Class;Ljava/util/function/Consumer;)V+93
+j  net.fabricmc.loader.impl.game.minecraft.Hooks.startClient(Ljava/io/File;Ljava/lang/Object;)V+37
+j  net.minecraft.class_310.<init>(Lnet/minecraft/class_542;)V+571
+j  net.minecraft.client.main.Main.main([Ljava/lang/String;)V+1504
+j  java.lang.invoke.LambdaForm$DMH+0x00007f30f8080400.invokeStaticInit(Ljava/lang/Object;Ljava/lang/Object;)V+10 java.base@21.0.13.1
+j  java.lang.invoke.LambdaForm$MH+0x00007f30f8258800.invokeExact_MT(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V+19 java.base@21.0.13.1
+j  net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(Ljava/lang/ClassLoader;)V+74
+j  net.fabricmc.loader.impl.launch.knot.Knot.launch([Ljava/lang/String;Lnet/fabricmc/api/EnvType;)V+40
+j  net.fabricmc.loader.impl.launch.knot.KnotClient.main([Ljava/lang/String;)V+4
+v  ~StubRoutines::call_stub 0x00007f3157d37cc6
+
+siginfo: si_signo: 11 (SIGSEGV), si_code: 1 (SEGV_MAPERR), si_addr: 0x0000000000000008
+
