@@ -8,19 +8,19 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-install  ferrite-jre  ferrite-accounts  ferrite-loaders
+pipelines    ferrite-install  ferrite-accounts  ferrite-loaders
              ferrite-loader-installer  ferrite-profiles  ferrite-confine
              ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
              ferrite-mod-list  ferrite-server
 features     ferrite-versions  ferrite-libraries  ferrite-assets
-             ferrite-java  ferrite-auth  ferrite-launch-args  ferrite-fabric
+             ferrite-auth  ferrite-launch-args  ferrite-fabric
              ferrite-neoforge  ferrite-processors  ferrite-jar
              ferrite-sandbox-linux  ferrite-sandbox-macos
              ferrite-sandbox-windows  ferrite-seccomp  ferrite-modrinth
              ferrite-curseforge  ferrite-mod-scan  ferrite-mod-check
              ferrite-library-patch  ferrite-mrpack  ferrite-cfpack
              ferrite-skin  ferrite-server-list  ferrite-worlds
-             ferrite-server-status  ferrite-process
+             ferrite-server-status  ferrite-process  ferrite-java
 transport    ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
@@ -49,7 +49,7 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
 | `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
 | `ferrite-java` | Find installed Java runtimes, read their version (and remember it until the Java changes), pick one | Disk, runs `java` |
-| `ferrite-jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
+| `ferrite_java::jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
 | `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
 | `ferrite-accounts` | Store accounts in a JSON file and their tokens in the OS keychain | Disk, keychain |
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |

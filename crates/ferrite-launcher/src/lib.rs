@@ -48,8 +48,8 @@ use ferrite_accounts::{
 use ferrite_auth::{AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Session, UserType};
 use ferrite_curseforge::CurseForge;
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
+use ferrite_java::jre::{JreError, RuntimeProvisioner};
 use ferrite_java::{JavaInstall, JavaMemory};
-use ferrite_jre::{JreError, RuntimeProvisioner};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
 use ferrite_mod::ModProvider;
@@ -238,7 +238,7 @@ impl LauncherConfig {
             endpoints: Endpoints::default(),
             loader_endpoints: LoaderEndpoints::default(),
             mod_endpoints: ModEndpoints::default(),
-            runtime_index_url: ferrite_jre::RUNTIME_INDEX_URL.to_owned(),
+            runtime_index_url: ferrite_java::jre::RUNTIME_INDEX_URL.to_owned(),
             services_url: ferrite_auth::microsoft::SERVICES_URL.to_owned(),
             java: JavaChoice::Auto,
             download_runtime: true,
@@ -1367,7 +1367,7 @@ mod tests {
     #[cfg(unix)]
     fn fake_runtime(root: &Path, component: &str, version: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let platform = ferrite_jre::platform_key().unwrap();
+        let platform = ferrite_java::jre::platform_key().unwrap();
         let home = Layout::new(root).runtime_dir(component, platform);
         std::fs::create_dir_all(home.join("bin")).unwrap();
         let exe = home.join("bin/java");
@@ -1384,7 +1384,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_java_version_picks_an_installed_runtime_of_exactly_that_version() {
-        if ferrite_jre::platform_key().is_none() {
+        if ferrite_java::jre::platform_key().is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1427,7 +1427,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_java_check_is_announced_before_a_java_is_run() {
-        if ferrite_jre::platform_key().is_none() {
+        if ferrite_java::jre::platform_key().is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1470,7 +1470,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_java_is_run_again_only_when_it_changed() {
-        if ferrite_jre::platform_key().is_none() {
+        if ferrite_java::jre::platform_key().is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

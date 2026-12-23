@@ -152,7 +152,7 @@ fn published(index: &RuntimeIndex, platform: &str) -> Vec<PublishedRuntime> {
             Some(PublishedRuntime {
                 component: name.clone(),
                 version: entry.version.name.clone(),
-                major: ferrite_java::parse_major(&entry.version.name)?,
+                major: crate::parse_major(&entry.version.name)?,
             })
         })
         .collect()
@@ -259,7 +259,7 @@ impl RuntimeProvisioner {
                 if !dir.join(MARKER).is_file() {
                     return None;
                 }
-                Some((component, ferrite_java::executable_in_home(&dir)?))
+                Some((component, crate::executable_in_home(&dir)?))
             })
             .collect();
         out.sort();
@@ -272,7 +272,7 @@ impl RuntimeProvisioner {
         if !dir.join(MARKER).is_file() {
             return None;
         }
-        ferrite_java::executable_in_home(&dir)
+        crate::executable_in_home(&dir)
     }
 
     /// Install `component` if needed and return its java executable.
@@ -297,7 +297,7 @@ impl RuntimeProvisioner {
         let marker = dir.join(MARKER);
         let stamp = format!("{} {}", entry.version.name, entry.manifest.sha1);
         if fs::read_to_string(&marker).is_ok_and(|s| s.trim() == stamp) {
-            if let Some(exe) = ferrite_java::executable_in_home(&dir) {
+            if let Some(exe) = crate::executable_in_home(&dir) {
                 return Ok(exe);
             }
         }
@@ -342,7 +342,7 @@ impl RuntimeProvisioner {
             path: marker.clone(),
             source,
         })?;
-        ferrite_java::executable_in_home(&dir).ok_or(JreError::NoExecutable(dir))
+        crate::executable_in_home(&dir).ok_or(JreError::NoExecutable(dir))
     }
 }
 

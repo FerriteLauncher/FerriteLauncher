@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-java"
-description = "Discovery, probing and selection of installed Java runtimes."
+description = "Java runtimes: finding, probing and choosing installed ones, and downloading Mojang's."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-process.workspace = true
+ferrite-net.workspace = true
+ferrite-paths.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

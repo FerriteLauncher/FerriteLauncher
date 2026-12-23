@@ -4,11 +4,13 @@
 //! * [`probe`] runs one to read its version and architecture.
 //! * [`JavaMemory`] keeps what was read, to run only changed Javas again.
 //! * [`select`] picks the best install for a required major version.
+//! * [`jre`] downloads the runtime that Mojang publishes for a version.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod flight;
+pub mod jre;
 mod memory;
 
 pub use memory::JavaMemory;

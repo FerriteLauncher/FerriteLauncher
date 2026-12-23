@@ -1891,19 +1891,9 @@ dependencies = [
 name = "ferrite-java"
 version = "0.1.0"
 dependencies = [
- "ferrite-process",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-jre"
-version = "0.1.0"
-dependencies = [
- "ferrite-java",
  "ferrite-net",
  "ferrite-paths",
+ "ferrite-process",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1931,7 +1921,6 @@ dependencies = [
  "ferrite-git",
  "ferrite-install",
  "ferrite-java",
- "ferrite-jre",
  "ferrite-launch-args",
  "ferrite-library-override",
  "ferrite-loader-overrides",
