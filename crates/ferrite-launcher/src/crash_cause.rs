@@ -13,9 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferrite_mods::check::{Environment, Issue, Problem, Report, Severity, check_with};
-use ferrite_mods::scan::{ModIndex, ScanError, jars_with, scan_dir};
+use ferrite_mods::scan::{ModIndex, ScanError, jars_using, jars_with, scan_dir};
 use ferrite_process::crash::{Failure, FailureKind, Frame, NamedMod, frames_of_java_crash};
-use ferrite_profile::{ModLoader, Overrides, Profile};
+use ferrite_profile::{Overrides, Profile};
 use serde::Serialize;
 
 use crate::{Launcher, LauncherError, Prepared};
@@ -384,6 +384,7 @@ pub struct CrashRecord {
 
 /// The mods of the game that crashed.
 struct Mods {
+    dir: PathBuf,
     index: ModIndex,
     check: Report,
     /// Jars by the entries they hold.
@@ -435,14 +436,7 @@ fn explain_in(
     let mods = env.map(|env| {
         let dir = game_dir.join("mods");
         let (index, unreadable) = scan_dir(&dir, env.loader).unwrap_or_default();
-        Mods::new(
-            index,
-            &unreadable,
-            env,
-            overrides,
-            |loader, entries| jars_with(&dir, loader, entries),
-            &record.failures,
-        )
+        Mods::new(dir, index, &unreadable, env, overrides, &record.failures)
     });
     let causes = explain(&record, mods.as_ref());
     CrashExplanation {
@@ -507,11 +501,11 @@ fn is_builtin(id: &str) -> bool {
 
 impl Mods {
     fn new(
+        dir: PathBuf,
         index: ModIndex,
         unreadable: &[(String, ScanError)],
         env: &Environment,
         overrides: &Overrides,
-        find: impl Fn(ModLoader, &BTreeSet<String>) -> BTreeMap<String, Vec<String>>,
         failures: &[Failure],
     ) -> Mods {
         let mut entries = BTreeSet::new();
@@ -547,9 +541,10 @@ impl Mods {
         }
         entries.extend(configs);
         Mods {
-            holders: find(env.loader, &entries),
+            holders: jars_with(&dir, env.loader, &entries),
             check: check_with(&index, unreadable, env, overrides),
             index,
+            dir,
         }
     }
 
@@ -632,6 +627,38 @@ impl Mods {
             out.push(found);
         }
         (out, threw)
+    }
+
+    /// The mod whose code uses `class` (and `member` of it), which is not
+    /// there. `caller` is where the error came from, if that is a mod's
+    /// code. That can be another mod: the loader changes classes of the
+    /// game to what the mods want, and those of another mod can be loaded
+    /// first.
+    fn user_of(
+        &self,
+        class: &str,
+        member: Option<&str>,
+        caller: Option<&CrashMod>,
+    ) -> Option<CrashMod> {
+        if member.is_some() && caller.is_some() {
+            return caller.cloned();
+        }
+        let member = member.map(|m| m.trim_end_matches("()"));
+        let files = jars_using(&self.dir, self.check.environment.loader, class, member);
+        // The one that has the class mentions it too.
+        let has = self.holders.get(&entry_of(class));
+        let mut users = files
+            .iter()
+            .filter(|f| has.is_none_or(|has| !has.contains(f)))
+            .map(|f| self.of_file(f, None));
+        match caller {
+            Some(caller) if users.clone().any(|u| u == *caller) => Some(caller.clone()),
+            // Which of several it was is not known.
+            _ => match (users.next(), users.next()) {
+                (Some(user), None) => Some(user),
+                _ => caller.cloned(),
+            },
+        }
     }
 
     fn game(&self) -> String {
@@ -866,9 +893,8 @@ fn of_failure(failure: &Failure, mods: Option<&Mods>) -> Vec<CrashCause> {
             .collect();
     };
 
-    // The mod whose code failed: the one named, or where the error arose.
     let (in_frames, threw) = mods.in_frames(failure);
-    let caller = in_frames.first().filter(|_| threw).or(named.first());
+    let caller = in_frames.first().filter(|_| threw);
     let mut out = Vec::new();
     if let Some((who, what, fixes)) = exact(failure, caller, mods) {
         out.push(record(Some(who), what, fixes));
@@ -922,13 +948,12 @@ fn exact(
     let owner = |class: &str| (mods.by_class(class), is_of_game(class));
     match &failure.kind {
         FailureKind::NewerJava { class, needs, has } => {
-            let who = mods.by_class(class).or(caller.cloned())?;
+            let who = mods.by_class(class)?;
             let fixes = vec![Fix::UseJava { major: *needs }, version_for_game(&who)];
             let (needs, has) = (*needs, *has);
             Some((who, CauseKind::NewerJava { needs, has }, fixes))
         }
         FailureKind::MissingClass { class } | FailureKind::MissingMember { class, .. } => {
-            let who = caller?.clone();
             let member = match &failure.kind {
                 FailureKind::MissingMember { member, .. } => Some(member.clone()),
                 _ => None,
@@ -936,7 +961,11 @@ fn exact(
             let (of, game) = owner(class);
             // A class that is there and still not found says something
             // else, as does a mod that misses its own.
-            if of.as_ref() == Some(&who) || (member.is_none() && of.is_some()) {
+            if member.is_none() && of.is_some() {
+                return None;
+            }
+            let who = mods.user_of(class, member.as_deref(), caller)?;
+            if of.as_ref() == Some(&who) {
                 return None;
             }
             let mut fixes = match (&of, game) {

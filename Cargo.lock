@@ -892,6 +892,7 @@ dependencies = [
  "ferrite-jar",
  "ferrite-net",
  "ferrite-profile",
+ "memchr",
  "serde",
  "serde_json",
  "tempfile",

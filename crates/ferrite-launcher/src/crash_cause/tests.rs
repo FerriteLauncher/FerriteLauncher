@@ -2,6 +2,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use ferrite_process::crash::StartLog;
+use ferrite_profile::ModLoader;
 
 use super::*;
 
@@ -33,7 +34,8 @@ impl Game {
         }
     }
 
-    /// Put in the mod `id` with the given classes (or other files).
+    /// Put in the mod `id` with the given classes (or other files), each
+    /// with what follows a `=` in it.
     /// `more` goes into its metadata.
     fn with(self, id: &str, more: &str, entries: &[&str]) -> Self {
         let name = format!("{}{} Mod", id[..1].to_uppercase(), &id[1..]);
@@ -58,7 +60,9 @@ impl Game {
         zip.start_file(file, opts).unwrap();
         zip.write_all(text.as_bytes()).unwrap();
         for entry in entries {
-            zip.start_file(*entry, opts).unwrap();
+            let (name, content) = entry.split_once('=').unwrap_or((entry, ""));
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
         self
@@ -157,6 +161,42 @@ fn a_class_that_nothing_has() {
             "  - Get the version of Noclass Mod that is made for Minecraft 1.21.1.",
         ]
     );
+}
+
+#[test]
+fn a_missing_class_is_blamed_on_the_mod_that_uses_it() {
+    // As with Iris 1.7.3 and Sodium 0.6.13: Iris makes a class of the game
+    // use an old class of Sodium's, and the game loads it for Sodium.
+    let report = "java.lang.RuntimeException: Could not execute entrypoint stage 'client' due \
+to errors, provided by 'libby' at 'ex.libby.Init'!
+\tat net.fabricmc.loader.impl.FabricLoaderImpl.x(FabricLoaderImpl.java:418)
+Caused by: java.lang.NoClassDefFoundError: ex/old/Thing
+\tat java.base/java.lang.ClassLoader.defineClass1(Native Method)
+\tat net.fabricmc.loader.impl.launch.knot.KnotClassLoader.loadClass(KnotClassLoader.java:119)
+\tat knot//net.minecraft.class_1921.<clinit>(class_1921.java:719)
+\tat knot//ex.libby.Init.onInitializeClient(Init.java:26)
+";
+    let uses = ["ex/user/Main.class=\u{1}\0\u{c}ex/old/Thing"];
+    let game = Game::new(Fabric)
+        .with("libby", "", &["ex/libby/Init.class"])
+        .with("user", "", &uses);
+    assert_eq!(
+        lines(&game.report(report))[0],
+        "[!] User Mod 1.2.3 uses the class ex.old.Thing, which no installed mod has."
+    );
+    // With two that use it, or none, only the mod that failed is known.
+    let failed = "[!] Libby Mod 1.2.3 failed while the game was loading it: \
+                  java.lang.ClassNotFoundException";
+    let failed = failed.replace(
+        "ClassNotFoundException",
+        "NoClassDefFoundError: ex/old/Thing",
+    );
+    for game in [
+        game.with("other", "", &uses),
+        Game::new(Fabric).with("libby", "", &["ex/libby/Init.class"]),
+    ] {
+        assert_eq!(lines(&game.report(report))[0], failed);
+    }
 }
 
 #[test]

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{self, AtomicUsize};
 
 pub use crate::metadata::{
     FABRIC_MOD_JSON, FORGE_MODS_TOML, JarMetadata, LanguageLoader, MetadataError, ModEntry,
@@ -494,6 +495,110 @@ fn entries_of_nested<R: Read + Seek>(
     }
 }
 
+/// Largest class file read by [`jars_using`].
+const MAX_CLASS_BYTES: u64 = 8 << 20;
+
+/// The jars directly inside `dir` with a class that mentions `class`
+/// (`a.b.C`) and, in the same file, `member`: whose code uses it. Reads
+/// every class of every jar and of the jars nested inside them, so it can
+/// take a few seconds for a large `mods` folder.
+pub fn jars_using(dir: &Path, loader: ModLoader, class: &str, member: Option<&str>) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.file_name().to_string_lossy().into_owned())
+        .filter(|name| is_mod_file_name(name))
+        .collect();
+    names.sort();
+    let mention = Mention {
+        class: class.replace('.', "/").into_bytes(),
+        member: member.map(|m| m.as_bytes().to_vec()),
+    };
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
+    let mut found: Vec<usize> = std::thread::scope(|scope| {
+        let search = || {
+            let mut found = Vec::new();
+            loop {
+                let i = next.fetch_add(1, atomic::Ordering::Relaxed);
+                let Some(name) = names.get(i) else {
+                    return found;
+                };
+                if let Ok(mut jar) = Jar::open(&dir.join(name)) {
+                    if mention.is_in(&mut jar, loader, 0, &mut { MAX_NESTED }) {
+                        found.push(i);
+                    }
+                }
+            }
+        };
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(search)).collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    });
+    found.sort_unstable();
+    found.into_iter().map(|i| names[i].clone()).collect()
+}
+
+/// Names as they stand in the class files that use them.
+struct Mention {
+    class: Vec<u8>,
+    member: Option<Vec<u8>>,
+}
+
+impl Mention {
+    fn is_in<R: Read + Seek>(
+        &self,
+        jar: &mut Jar<R>,
+        loader: ModLoader,
+        depth: usize,
+        budget: &mut usize,
+    ) -> bool {
+        let classes = jar.files_under("");
+        for entry in classes.iter().filter(|e| e.ends_with(".class")) {
+            match jar.read_limited(entry, MAX_CLASS_BYTES) {
+                Ok(bytes) if self.is_in_class(&bytes) => return true,
+                _ => {}
+            }
+        }
+        if depth + 1 >= MAX_DEPTH {
+            return false;
+        }
+        let Ok(Some((meta, _))) = metadata(jar, loader) else {
+            return false;
+        };
+        for entry in meta.nested {
+            if *budget == 0 {
+                return false;
+            }
+            *budget -= 1;
+            let inner = jar
+                .read_limited(&entry, MAX_NESTED_BYTES)
+                .and_then(|bytes| Jar::from_bytes(entry, bytes));
+            if inner.is_ok_and(|mut inner| self.is_in(&mut inner, loader, depth + 1, budget)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_in_class(&self, bytes: &[u8]) -> bool {
+        has_name(bytes, &self.class) && self.member.as_ref().is_none_or(|m| has_name(bytes, m))
+    }
+}
+
+/// Whether `name` stands in `bytes`, and not as a part of a longer name.
+fn has_name(bytes: &[u8], name: &[u8]) -> bool {
+    let of_name = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'/');
+    memchr::memmem::find_iter(bytes, name).any(|i| {
+        // Before it can stand the `L` of a descriptor (`La/b/C;`), or its
+        // length, which can be any byte.
+        !bytes.get(i + name.len()).is_some_and(of_name)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -554,6 +659,37 @@ mod tests {
         // The library's own jar goes before the one that brings it along.
         write(dir.path(), "zlib.jar", &lib);
         assert_eq!(find()["lib/Api.class"], ["zlib.jar"]);
+    }
+
+    #[test]
+    fn finds_the_jars_whose_code_uses_a_class() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = |class: &[u8]| {
+            zip_bytes(&[
+                ("fabric.mod.json", &fabric("user", "1", "", &[])),
+                ("user/Main.class", class),
+                ("notes.txt", b"lib/Api go"),
+            ])
+        };
+        write(
+            dir.path(),
+            "a.jar",
+            &user(b"\x01\0\x08lib/Apis\x01\0\x02go"),
+        );
+        write(dir.path(), "b.jar", &user(b"\x01\0\x07lib/Api\x01\0\x02go"));
+        write(
+            dir.path(),
+            "c.jar",
+            &user(b"\x01\0\x0b(Llib/Api;)V\x01\0\x03god"),
+        );
+        let outer = zip_bytes(&[
+            ("fabric.mod.json", &fabric("outer", "1", "", &["in.jar"])),
+            ("in.jar", &user(b"\x01\0\x07lib/Api\x01\0\x02go")),
+        ]);
+        write(dir.path(), "d.jar", &outer);
+        let find = |member| jars_using(dir.path(), ModLoader::Fabric, "lib.Api", member);
+        assert_eq!(find(None), ["b.jar", "c.jar", "d.jar"]);
+        assert_eq!(find(Some("go")), ["b.jar", "d.jar"]);
     }
 
     #[test]

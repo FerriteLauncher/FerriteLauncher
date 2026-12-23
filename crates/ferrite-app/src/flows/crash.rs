@@ -208,9 +208,19 @@ fn last_record(game_dir: &Path) -> Option<CrashRecord> {
             ..CrashRecord::default()
         })
     };
-    let Some(report) = report else {
+    // A game that was closed says so.
+    let closed = log
+        .lines()
+        .rev()
+        .take(20)
+        .any(|l| l.ends_with(": Stopping!"));
+    let of_log = || {
         let record = of_log(&log);
-        return (record.refused || !record.failures.is_empty()).then_some(record);
+        let crashed = !closed && (record.refused || !record.failures.is_empty());
+        crashed.then_some(record)
+    };
+    let Some(report) = report else {
+        return of_log();
     };
     let together = match (written(&report), written(&log_file)) {
         (Some(a), Some(b)) => apart(a, b) <= TOGETHER,
@@ -221,8 +231,7 @@ fn last_record(game_dir: &Path) -> Option<CrashRecord> {
         .file_name()
         .is_some_and(|name| log.contains(&*name.to_string_lossy()));
     if !together && !named {
-        let record = of_log(&log);
-        if record.refused || !record.failures.is_empty() {
+        if let Some(record) = of_log() {
             return Some(record);
         }
     }
@@ -331,6 +340,9 @@ Exception in thread \"main\" java.lang.IllegalStateException: in the log
         assert!(last_record(dir).is_none());
         let log = write(dir, "logs/latest.log", LOG);
         assert_eq!(error(last_record(dir)), "in the log");
+        fs::write(&log, format!("{LOG}[2] [Render thread/INFO]: Stopping!\n")).unwrap();
+        assert!(last_record(dir).is_none());
+        fs::write(&log, LOG).unwrap();
         // Written together: the report says more.
         let report = write(dir, "crash-reports/crash-1.txt", REPORT);
         assert_eq!(error(last_record(dir)), "in the report");
