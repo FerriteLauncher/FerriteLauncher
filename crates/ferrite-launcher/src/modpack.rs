@@ -12,14 +12,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ferrite_curseforge::CurseForge;
 use ferrite_modpack_import::{
     FillReport, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive, PackRecord, Sources,
 };
-use ferrite_modrinth::Modrinth;
 use ferrite_mods::model::{Channel, ModVersion, Project, ProviderError};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
 use ferrite_profile::{GameDir, Profile, ProfileEdit};
+use ferrite_sources::curseforge::CurseForge;
+use ferrite_sources::modrinth::Modrinth;
 
 use crate::{Launcher, LauncherError};
 
@@ -214,7 +214,7 @@ impl Launcher {
             extra_origins: Vec::new(),
         };
         // A Modrinth mirror may serve the files of the packs it serves.
-        if e.modrinth_url != ferrite_modrinth::API_URL {
+        if e.modrinth_url != ferrite_sources::modrinth::API_URL {
             options
                 .extra_origins
                 .extend(ferrite_modpack_import::url_origin(&e.modrinth_url));

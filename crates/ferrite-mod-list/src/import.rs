@@ -345,7 +345,7 @@ fn find_curseforge(
     let mut project_ids: Vec<u64> = wanted.iter().map(|r| r.project_id).collect();
     project_ids.sort_unstable();
     project_ids.dedup();
-    let projects: HashMap<String, ferrite_curseforge::ClassifiedProject> = sources
+    let projects: HashMap<String, ferrite_sources::curseforge::ClassifiedProject> = sources
         .curseforge
         .projects(&project_ids)?
         .into_iter()
@@ -366,7 +366,7 @@ fn find_curseforge(
             continue;
         };
         let is_mod = match project.class_id {
-            Some(class) => class == ferrite_curseforge::MODS_CLASS_ID,
+            Some(class) => class == ferrite_sources::curseforge::MODS_CLASS_ID,
             None => version
                 .file
                 .file_name

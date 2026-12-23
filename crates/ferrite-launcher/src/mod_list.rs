@@ -28,7 +28,7 @@ impl Launcher {
     /// from: the configured Modrinth address when it is a mirror.
     fn list_origins(&self) -> Vec<String> {
         let url = &self.config.mod_endpoints.modrinth_url;
-        if url == ferrite_modrinth::API_URL {
+        if url == ferrite_sources::modrinth::API_URL {
             Vec::new()
         } else {
             ferrite_modpack_import::url_origin(url)

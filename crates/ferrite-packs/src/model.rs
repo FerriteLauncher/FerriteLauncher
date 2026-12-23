@@ -7,7 +7,7 @@
 //! the Minecraft version and, for shaders, the shader format (packs made
 //! for Iris or OptiFine both load in Iris and Oculus).
 //!
-//! Sources (`ferrite-modrinth`, `ferrite-curseforge`) implement
+//! Sources (`ferrite-sources`) implement
 //! [`PackProvider`] and reuse the project and version types of
 //! `ferrite_mods::model`. The record of installed packs ([`PackManifest`]) is
 //! defined here so a UI can show it without knowing any API.

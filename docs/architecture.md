@@ -10,11 +10,11 @@ app          ferrite-app
 facade       ferrite-launcher
 pipelines    ferrite-modpack-import  ferrite-mod-list  ferrite-server
              ferrite-accounts  ferrite-install  ferrite-loaders
-             ferrite-confine  ferrite-mods  ferrite-packs
-features     ferrite-launch-args  ferrite-jar  ferrite-modrinth
-             ferrite-curseforge  ferrite-mrpack  ferrite-cfpack  ferrite-skin
-             ferrite-server-list  ferrite-worlds  ferrite-server-status
-             ferrite-process  ferrite-java  ferrite-profile
+             ferrite-confine  ferrite-mods  ferrite-packs  ferrite-sources
+features     ferrite-launch-args  ferrite-jar  ferrite-mrpack  ferrite-cfpack
+             ferrite-skin  ferrite-server-list  ferrite-worlds
+             ferrite-server-status  ferrite-process  ferrite-java
+             ferrite-profile
 transport    ferrite-net
 data         ferrite-paths  ferrite-templates  ferrite-sandbox
              ferrite-modpack  ferrite-server-address  ferrite-nbt
@@ -68,8 +68,6 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite_confine::linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
 | `ferrite_confine::macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
 | `ferrite_confine::windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
-| `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
-| `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
 | `ferrite_mods::model` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
 | `ferrite_mods::version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
@@ -92,6 +90,9 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-server-list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |
 | `ferrite-server-status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-worlds` | The singleplayer worlds of a game directory, read from `saves`: folder, name in the game, version, last played, icon; finds one by folder or name | Disk |
+| `ferrite-sources` | The services that offer mods, resource packs, shaders and modpacks, behind the `ModProvider` and `PackProvider` traits | Network |
+| `ferrite_sources::modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
+| `ferrite_sources::curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape) | All |

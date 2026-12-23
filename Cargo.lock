@@ -764,17 +764,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-curseforge"
-version = "0.1.0"
-dependencies = [
- "ferrite-mods",
- "ferrite-net",
- "ferrite-packs",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ferrite-git"
 version = "0.1.0"
 dependencies = [
@@ -835,7 +824,6 @@ version = "0.1.0"
 dependencies = [
  "ferrite-accounts",
  "ferrite-confine",
- "ferrite-curseforge",
  "ferrite-git",
  "ferrite-install",
  "ferrite-java",
@@ -844,7 +832,6 @@ dependencies = [
  "ferrite-meta",
  "ferrite-mod-list",
  "ferrite-modpack-import",
- "ferrite-modrinth",
  "ferrite-mods",
  "ferrite-net",
  "ferrite-packs",
@@ -854,6 +841,7 @@ dependencies = [
  "ferrite-sandbox",
  "ferrite-server",
  "ferrite-server-list",
+ "ferrite-sources",
  "ferrite-templates",
  "ferrite-worlds",
  "serde_json",
@@ -894,13 +882,12 @@ name = "ferrite-mod-list"
 version = "0.1.0"
 dependencies = [
  "ferrite-cfpack",
- "ferrite-curseforge",
  "ferrite-modpack",
  "ferrite-modpack-import",
- "ferrite-modrinth",
  "ferrite-mods",
  "ferrite-mrpack",
  "ferrite-net",
+ "ferrite-sources",
  "serde_json",
  "sha1_smol",
  "sha2",
@@ -924,28 +911,16 @@ name = "ferrite-modpack-import"
 version = "0.1.0"
 dependencies = [
  "ferrite-cfpack",
- "ferrite-curseforge",
  "ferrite-modpack",
- "ferrite-modrinth",
  "ferrite-mods",
  "ferrite-mrpack",
  "ferrite-net",
  "ferrite-packs",
+ "ferrite-sources",
  "serde_json",
  "tempfile",
  "thiserror",
  "zip",
-]
-
-[[package]]
-name = "ferrite-modrinth"
-version = "0.1.0"
-dependencies = [
- "ferrite-mods",
- "ferrite-net",
- "ferrite-packs",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1095,6 +1070,17 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "ferrite-sources"
+version = "0.1.0"
+dependencies = [
+ "ferrite-mods",
+ "ferrite-net",
+ "ferrite-packs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

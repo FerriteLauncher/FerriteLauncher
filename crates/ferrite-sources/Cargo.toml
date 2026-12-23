@@ -1,6 +1,6 @@
 [package]
-name = "ferrite-modrinth"
-description = "Modrinth API v2 client: search mods, resource packs and shaders and list compatible versions."
+name = "ferrite-sources"
+description = "Clients for the services that offer mods, packs and modpacks: Modrinth and CurseForge."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

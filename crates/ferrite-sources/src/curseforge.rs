@@ -3,12 +3,12 @@
 //! (<https://docs.curseforge.com/rest-api/>).
 //!
 //! Every request needs an API key in the `x-api-key` header. Keys are
-//! issued to an application by CurseForge; this crate never ships one, it
+//! issued to an application by CurseForge; this module never ships one, it
 //! takes the key from its caller. Without a key every call fails with
 //! [`ProviderError::NotConfigured`].
 //!
 //! Mod authors can forbid downloads through third-party applications.
-//! The API then gives a file no download URL, and this crate reports the
+//! The API then gives a file no download URL, and this module reports the
 //! file with `url: None` rather than guessing a CDN address.
 
 use std::collections::HashMap;

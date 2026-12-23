@@ -57,11 +57,11 @@ impl Launcher {
     pub fn pack_providers(&self) -> Vec<Arc<dyn PackProvider>> {
         let e = &self.config.mod_endpoints;
         vec![
-            Arc::new(ferrite_modrinth::Modrinth::with_url(
+            Arc::new(ferrite_sources::modrinth::Modrinth::with_url(
                 self.client.clone(),
                 &e.modrinth_url,
             )),
-            Arc::new(ferrite_curseforge::CurseForge::with_url(
+            Arc::new(ferrite_sources::curseforge::CurseForge::with_url(
                 self.client.clone(),
                 &e.curseforge_url,
                 e.curseforge_api_key.clone(),

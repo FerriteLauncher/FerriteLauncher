@@ -9,9 +9,9 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use ferrite_curseforge::fingerprint;
 use ferrite_modpack::{PackLoader, PackPath, is_allowed_download};
 use ferrite_mods::model::{ModManifest, ModSource, is_safe_jar_name};
+use ferrite_sources::curseforge::fingerprint;
 use sha2::Digest;
 
 use crate::{ListError, ListFormat, Sources, io_err};

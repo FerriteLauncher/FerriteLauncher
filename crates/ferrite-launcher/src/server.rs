@@ -5,7 +5,6 @@
 use std::sync::Arc;
 
 use ferrite_java::JavaInstall;
-use ferrite_modrinth::Modrinth;
 use ferrite_mods::check::{Environment, Report};
 use ferrite_mods::scan::Side;
 use ferrite_mods::{ModManager, ModSource, ServerSupport};
@@ -15,6 +14,7 @@ use ferrite_profile::{ModLoader, Profile, ServerSetting};
 use ferrite_server::mods::{SharedMod, SyncReport};
 use ferrite_server::properties::Properties;
 use ferrite_server::{InstalledLoader, ServerDir, ServerRecord, StartOptions, eula, install};
+use ferrite_sources::modrinth::Modrinth;
 
 use crate::{JavaChoice, LaunchEvent, Launcher, LauncherError};
 

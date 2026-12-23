@@ -1,6 +1,6 @@
 //! Mods as the launcher sees them, independent of where they come from.
 //!
-//! Mod sources (`ferrite-modrinth`, `ferrite-curseforge`) turn their API
+//! Mod sources (`ferrite-sources`) turn their API
 //! responses into these types and implement [`ModProvider`]; the install
 //! pipeline (`ferrite-mods`) only works with these types. The
 //! record of what is installed in a game directory ([`ModManifest`]) is

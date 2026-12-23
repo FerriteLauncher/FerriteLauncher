@@ -31,17 +31,19 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use archive::{OverrideEntry, Pack, PackArchive};
-use ferrite_curseforge::{CurseForge, MODS_CLASS_ID, RESOURCE_PACKS_CLASS_ID, SHADERS_CLASS_ID};
 pub use ferrite_modpack::{
     BlockedFile, FileOrigin, LoaderSetting, PackError, PackFile, PackFormat, PackInfo, PackLoader,
     PackPath, PackRecord, Side, is_allowed_download, url_origin,
 };
-use ferrite_modrinth::Modrinth;
 use ferrite_mods::model::{
     InstalledMod, ModManifest, ModVersion, Project, ProviderError, Target, is_safe_jar_name,
 };
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_packs::model::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
+use ferrite_sources::curseforge::{
+    CurseForge, MODS_CLASS_ID, RESOURCE_PACKS_CLASS_ID, SHADERS_CLASS_ID,
+};
+use ferrite_sources::modrinth::Modrinth;
 
 /// File name of the pack record inside the game directory.
 pub const RECORD_FILE: &str = "ferrite-modpack.json";
@@ -419,7 +421,7 @@ fn plan_curseforge(
     let mut project_ids: Vec<u64> = wanted.iter().map(|r| r.project_id).collect();
     project_ids.sort_unstable();
     project_ids.dedup();
-    let projects: HashMap<String, ferrite_curseforge::ClassifiedProject> = curseforge
+    let projects: HashMap<String, ferrite_sources::curseforge::ClassifiedProject> = curseforge
         .projects(&project_ids)?
         .into_iter()
         .map(|p| (p.project.id.clone(), p))

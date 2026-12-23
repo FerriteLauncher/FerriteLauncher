@@ -2,11 +2,11 @@ use std::fs;
 use std::io::Read;
 use std::sync::Arc;
 
-use ferrite_curseforge::CurseForge;
-use ferrite_modrinth::Modrinth;
 use ferrite_mods::model::{ModManifest, ModSource};
 use ferrite_net::Client;
 use ferrite_net::memory::MemoryTransport;
+use ferrite_sources::curseforge::CurseForge;
+use ferrite_sources::modrinth::Modrinth;
 use serde_json::json;
 
 use crate::export::{self, ExportRequest, LeftOutReason, Reference};
@@ -253,7 +253,7 @@ fn curseforge_list_without_a_key_keeps_curseforge_mods() {
 fn curseforge_list_finds_other_jars_by_fingerprint() {
     let e = env(Some("key"));
     e.jar("b.jar", "jar b");
-    let fp = ferrite_curseforge::fingerprint(b"jar b");
+    let fp = ferrite_sources::curseforge::fingerprint(b"jar b");
     e.net.route(
         &format!("{CF}/v1/fingerprints/432"),
         200,

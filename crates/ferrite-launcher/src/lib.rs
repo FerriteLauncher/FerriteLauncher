@@ -48,14 +48,12 @@ use ferrite_accounts::{
     Account, Accounts, AccountsError, Keychain, MicrosoftProfile, TokenStore, TokenStoreError,
     Tokens,
 };
-use ferrite_curseforge::CurseForge;
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
 use ferrite_java::jre::{JreError, RuntimeProvisioner};
 use ferrite_java::{JavaInstall, JavaMemory};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
 use ferrite_meta::rules::Environment;
-use ferrite_modrinth::Modrinth;
 use ferrite_mods::model::ModProvider;
 pub use ferrite_mods::model::Target;
 use ferrite_net::Client;
@@ -63,6 +61,8 @@ use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_paths::Layout;
 use ferrite_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
 use ferrite_sandbox::{GameFiles, Host};
+use ferrite_sources::curseforge::CurseForge;
+use ferrite_sources::modrinth::Modrinth;
 
 pub use ferrite_confine::{
     Sandbox, SandboxError, Support as SandboxSupport, support as sandbox_support,
@@ -173,8 +173,8 @@ pub struct ModEndpoints {
 impl Default for ModEndpoints {
     fn default() -> Self {
         Self {
-            modrinth_url: ferrite_modrinth::API_URL.to_owned(),
-            curseforge_url: ferrite_curseforge::API_URL.to_owned(),
+            modrinth_url: ferrite_sources::modrinth::API_URL.to_owned(),
+            curseforge_url: ferrite_sources::curseforge::API_URL.to_owned(),
             curseforge_api_key: None,
         }
     }
