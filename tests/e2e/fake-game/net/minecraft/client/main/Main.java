@@ -33,6 +33,7 @@ public class Main {
         logEvent("ERROR", "FAKE-GAME two\nlines", "java.lang.Exception: <fake>\r\n\tat a.B.c(B.java:1)\r\n");
         System.err.println("FAKE-GAME stderr line");
         if (System.getProperty("ferrite.e2e.culprits") != null) culprits(Paths.get(a.get("--gameDir")));
+        if (System.getProperty("ferrite.e2e.end") != null) end(Paths.get(a.get("--gameDir")));
         if (System.getProperty("ferrite.e2e.stayMillis") != null) {
             // Keep running for a while, like a real game (for stopping it
             // from the launcher).
@@ -80,6 +81,19 @@ public class Main {
             }
         }
         logEvent("INFO", "Sound engine started", null);
+    }
+
+    // Ends as another game did: ferrite.e2e.end is the crash report it
+    // wrote (.txt), or what it printed; ferrite.e2e.code its exit code.
+    static void end(Path game) throws Exception {
+        Path file = Paths.get(System.getProperty("ferrite.e2e.end"));
+        if (file.toString().endsWith(".txt")) {
+            Files.createDirectories(game.resolve("crash-reports"));
+            Files.copy(file, game.resolve("crash-reports/crash-" + System.currentTimeMillis() + "-client.txt"));
+        } else {
+            System.out.println(new String(Files.readAllBytes(file), "UTF-8"));
+        }
+        System.exit(Integer.getInteger("ferrite.e2e.code", 255));
     }
 
     static void crash(Path game, String error, String frame) throws Exception {

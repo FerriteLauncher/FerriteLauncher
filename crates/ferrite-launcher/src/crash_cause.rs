@@ -211,6 +211,16 @@ impl CrashExplanation {
     pub fn is_certain(&self) -> bool {
         self.causes.iter().any(|c| c.basis == Basis::Record)
     }
+
+    /// The error with where it is from: a log can end with one that has
+    /// nothing to do with the crash.
+    pub fn error_line(&self) -> Option<String> {
+        let from = match self.report {
+            Some(_) => "Error",
+            None => "Last error in the log",
+        };
+        self.error.as_ref().map(|error| format!("{from}: {error}"))
+    }
 }
 
 impl std::fmt::Display for CrashMod {
@@ -918,7 +928,7 @@ fn of_failure(failure: &Failure, mods: Option<&Mods>) -> Vec<CrashCause> {
     let caller = in_frames.first().filter(|_| threw);
     let mut out = Vec::new();
     if let Some((who, what, fixes)) = exact(failure, caller, mods) {
-        out.push(record(Some(who), what, fixes));
+        out.push(record(who, what, fixes));
     } else {
         for who in &named {
             let (what, fixes) = load_failure(failure, who, mods);
@@ -957,7 +967,7 @@ fn exact(
     failure: &Failure,
     caller: Option<&CrashMod>,
     mods: &Mods,
-) -> Option<(CrashMod, CauseKind, Vec<Fix>)> {
+) -> Option<(Option<CrashMod>, CauseKind, Vec<Fix>)> {
     let update = |m: &CrashMod| Fix::Update {
         name: m.name.clone(),
     };
@@ -969,8 +979,9 @@ fn exact(
     let owner = |class: &str| (mods.by_class(class), is_of_game(class));
     match &failure.kind {
         FailureKind::NewerJava { class, needs, has } => {
-            let who = mods.by_class(class)?;
-            let fixes = vec![Fix::UseJava { major: *needs }, version_for_game(&who)];
+            let who = mods.by_class(class);
+            let mut fixes = vec![Fix::UseJava { major: *needs }];
+            fixes.extend(who.as_ref().map(version_for_game));
             let (needs, has) = (*needs, *has);
             Some((who, CauseKind::NewerJava { needs, has }, fixes))
         }
@@ -1013,7 +1024,7 @@ fn exact(
                 of,
                 game,
             };
-            Some((who, what, fixes))
+            Some((Some(who), what, fixes))
         }
         FailureKind::MissingOverride { class, interface } => {
             let who = mods.by_class(class)?;
@@ -1030,7 +1041,7 @@ fn exact(
             });
             let interface = interface.clone();
             Some((
-                who,
+                Some(who),
                 CauseKind::Outdated {
                     interface,
                     of,

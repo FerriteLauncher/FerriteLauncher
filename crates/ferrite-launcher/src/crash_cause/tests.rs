@@ -223,6 +223,15 @@ fn a_mod_that_needs_a_newer_java() {
         ]
     );
     assert_eq!(causes[0].fixes[0].place(), Some(FixPlace::Versions));
+    // The mod is not there any more.
+    let causes = Game::new(Fabric).report(sample!("fabric-newer-java.txt"));
+    assert_eq!(
+        lines(&causes),
+        [
+            "[!] A mod needs Java 25, and the game ran with Java 21.",
+            "  - Let the profile use Java 25.",
+        ]
+    );
 }
 
 #[test]

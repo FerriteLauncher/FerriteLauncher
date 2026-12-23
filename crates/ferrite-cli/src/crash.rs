@@ -81,9 +81,7 @@ fn lines(crash: &CrashExplanation) -> Vec<String> {
         out.push("The crash does not say what caused it.".to_owned());
     }
     // Causes in the record tell the error themselves.
-    if let (Some(error), false) = (&crash.error, crash.is_certain()) {
-        out.push(format!("Error: {error}"));
-    }
+    out.extend(crash.error_line().filter(|_| !crash.is_certain()));
     if let Some(report) = &crash.report {
         out.push(format!("Crash report: {}", report.display()));
     }
