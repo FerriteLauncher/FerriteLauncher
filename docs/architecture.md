@@ -18,7 +18,7 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets  ferrite-java
              ferrite-seccomp  ferrite-modrinth  ferrite-curseforge
              ferrite-mod-scan  ferrite-mod-check  ferrite-library-patch
              ferrite-mrpack  ferrite-cfpack  ferrite-skin  ferrite-server-list
-             ferrite-worlds
+             ferrite-worlds  ferrite-server-status
 transport    ferrite-download  ferrite-net
 data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
@@ -32,7 +32,9 @@ system       ferrite-command
 
 A crate only depends on crates in its own layer or below. The data crates do
 no I/O, and every networked crate talks through the `ferrite-net` `Transport` trait, so
-all of them are tested without network access.
+all of them are tested without network access. The exception is
+`ferrite-server-status`: a Minecraft server does not speak HTTP, so it opens
+its own connections, and its tests ask servers on the same computer.
 
 | Crate | Responsibility | Does I/O |
 | --- | --- | --- |
@@ -97,6 +99,7 @@ all of them are tested without network access.
 | `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |
 | `ferrite-server-address` | Addresses of multiplayer servers as the game reads them; refuses what could be taken for a command-line option | No |
 | `ferrite-server-list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |
+| `ferrite-server-status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-worlds` | The singleplayer worlds of a game directory, read from `saves`: folder, name in the game, version, last played, icon; finds one by folder or name | Disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
