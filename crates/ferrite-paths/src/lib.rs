@@ -150,6 +150,12 @@ impl Layout {
         self.root.join("cache").join("icons")
     }
 
+    /// What the Javas on this computer said about themselves. Kept
+    /// outside game directories, like the mod cache.
+    pub fn java_memory_file(&self) -> PathBuf {
+        self.root.join("cache").join("java.json")
+    }
+
     /// File used to persist signed-in accounts.
     pub fn accounts_file(&self) -> PathBuf {
         self.root.join("accounts.json")

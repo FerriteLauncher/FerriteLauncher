@@ -99,6 +99,11 @@ Functional limits:
   published by Mojang is downloaded. Mojang does not publish runtimes for
   every platform (for example Linux on ARM), so there you must install Java
   yourself or pass `--java`.
+- **Remembered Java versions** (`<root>/cache/java.json`) leave out Javas
+  that did not start, and programs that start a Java kept elsewhere (such
+  as Oracle's `javapath\java.exe`); those are run at every launch that
+  looks for a system Java. A Java counts as changed when its `release` file
+  or the size or time of its executable or largest files did.
 - **Runtime downloads** use the uncompressed files from Mojang's runtime
   index, not the LZMA ones, so they are larger than necessary.
 - **Mod loaders:** a version JSON that uses `inheritsFrom` placed in

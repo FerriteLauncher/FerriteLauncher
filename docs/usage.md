@@ -211,6 +211,11 @@ off for the profile). Mojang publishes Java 8, 16, 17, 21 and 25 runtimes
 version asks for, and a path still picks one executable. `ferrite launch
 --java 21` works the same for one launch.
 
+To learn the version of a Java, Ferrite runs it once and keeps the answer
+in `<root>/cache/java.json`; later launches run it again only when its
+files changed. Deleting that file makes the next launch ask every Java
+again. `ferrite java` always asks.
+
 Library overrides change the libraries of the version a profile launches
 (the game's own and its mod loader's), and are applied every time it is
 installed or launched; the files in `libraries/` that other profiles use

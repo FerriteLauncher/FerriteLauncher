@@ -122,7 +122,7 @@ impl Launcher {
                     let required = json.java_version.as_ref().map_or(8, |j| j.major_version);
                     let chosen = match &profile.java {
                         JavaSetting::Version { major } => Some(*major),
-                        JavaSetting::Path { path } => match ferrite_java::probe(path) {
+                        JavaSetting::Path { path } => match self.java_memory().probe(path) {
                             Ok(j) => Some(j.major),
                             Err(e) => {
                                 out.warnings.push(format!("{e}"));

@@ -117,7 +117,7 @@ impl Launcher {
     /// downloaded. `None` when that cannot be told.
     fn java_for_check(&self, minecraft: &str) -> Option<u32> {
         match &self.config.java {
-            JavaChoice::Path(path) => return ferrite_java::probe(path).ok().map(|j| j.major),
+            JavaChoice::Path(path) => return self.java_memory().probe(path).ok().map(|j| j.major),
             // A launch uses exactly this version, or does not start.
             JavaChoice::Version(major) => return Some(*major),
             JavaChoice::Auto => {}
@@ -131,11 +131,11 @@ impl Launcher {
                 (j.major_version, j.component.clone())
             });
         if let Some(exe) = self.provisioner().installed(&component) {
-            if let Ok(java) = ferrite_java::probe(&exe) {
+            if let Ok(java) = self.java_memory().probe(&exe) {
                 return Some(java.major);
             }
         }
-        let system = ferrite_java::discover(&[]);
+        let system = self.java_memory().discover(&[]);
         if let Some(java) = ferrite_java::select(&system, required) {
             return Some(java.major);
         }

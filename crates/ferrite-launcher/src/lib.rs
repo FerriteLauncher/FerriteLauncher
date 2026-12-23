@@ -49,7 +49,7 @@ use ferrite_auth::{AuthError, MicrosoftAuth, MicrosoftLogin, OfflineError, Sessi
 use ferrite_curseforge::CurseForge;
 use ferrite_download::{CancelToken, Downloader, Progress};
 use ferrite_install::{Endpoints, InstallError, InstallEvent, InstalledVersion, Installer};
-use ferrite_java::JavaInstall;
+use ferrite_java::{JavaInstall, JavaMemory};
 use ferrite_jre::{JreError, RuntimeProvisioner};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
@@ -439,13 +439,6 @@ pub enum LauncherError {
     Cancelled,
 }
 
-fn probe_java(path: &Path) -> Result<JavaInstall, LauncherError> {
-    ferrite_java::probe(path).map_err(|source| LauncherError::Java {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
 /// The warning for a profile whose Java version is not the one the
 /// Minecraft version asks for.
 pub fn java_mismatch(required: u32, chosen: u32) -> String {
@@ -605,6 +598,21 @@ impl Launcher {
         self.prepare(&id, cancel, on_event)
     }
 
+    /// Reads the versions of Javas, running only those that are new or
+    /// changed since the last time.
+    fn java_memory(&self) -> JavaMemory {
+        JavaMemory::new(self.layout.java_memory_file())
+    }
+
+    fn probe_java(&self, path: &Path) -> Result<JavaInstall, LauncherError> {
+        self.java_memory()
+            .probe(path)
+            .map_err(|source| LauncherError::Java {
+                path: path.to_path_buf(),
+                source,
+            })
+    }
+
     fn provisioner(&self) -> RuntimeProvisioner {
         RuntimeProvisioner::new(
             self.client.clone(),
@@ -662,7 +670,7 @@ impl Launcher {
     ) -> Result<JavaInstall, LauncherError> {
         match choice {
             JavaChoice::Path(path) => {
-                let java = probe_java(path)?;
+                let java = self.probe_java(path)?;
                 if java.major != required {
                     on_event(LaunchEvent::Warning(format!(
                         "version wants Java {required} but {} is Java {}",
@@ -711,7 +719,7 @@ impl Launcher {
         let fits = |java: &JavaInstall| !exact || java.major == major;
         let provisioner = self.provisioner();
         if let Some(exe) = component.as_deref().and_then(|c| provisioner.installed(c)) {
-            if let Ok(java) = probe_java(&exe) {
+            if let Ok(java) = self.probe_java(&exe) {
                 if fits(&java) {
                     return Ok(java);
                 }
@@ -719,14 +727,14 @@ impl Launcher {
         }
         if exact {
             for (_, exe) in provisioner.installed_all() {
-                if let Ok(java) = probe_java(&exe) {
+                if let Ok(java) = self.probe_java(&exe) {
                     if java.major == major && java.matches_host_arch() {
                         return Ok(java);
                     }
                 }
             }
         }
-        let system = ferrite_java::discover(&[]);
+        let system = self.java_memory().discover(&[]);
         let found = if exact {
             system
                 .iter()
@@ -748,7 +756,7 @@ impl Launcher {
         let exe = provisioner.ensure(&component, &downloader, cancel, &|p| {
             on_event(LaunchEvent::RuntimeDownload(component.clone(), p.clone()))
         })?;
-        let java = probe_java(&exe)?;
+        let java = self.probe_java(&exe)?;
         if !fits(&java) {
             // The index said this component holds `major`; it did not.
             return Err(LauncherError::NoJava(major));
@@ -1395,6 +1403,49 @@ mod tests {
             launcher.find_java(33, None, true, &cancel, &|_| {}),
             Err(LauncherError::NoJava(33))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_java_is_run_again_only_when_it_changed() {
+        if ferrite_jre::platform_key().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_runtime(dir.path(), "java-runtime-delta", "21.0.3");
+        let home = exe.parent().unwrap().parent().unwrap().to_path_buf();
+        let answer = |version: &str| {
+            format!(
+                "#!/bin/sh\necho x >>'{0}/runs'\n\
+                 echo '    java.version = {version}' >&2\necho '    java.home = {0}' >&2\n",
+                home.display()
+            )
+        };
+        let runs = || {
+            std::fs::read_to_string(home.join("runs"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        std::fs::write(&exe, answer("21.0.3")).unwrap();
+        // Each launch of the command line is a new launcher.
+        let version = || {
+            Launcher::new(LauncherConfig::new(dir.path()))
+                .find_java(
+                    21,
+                    Some("java-runtime-delta".into()),
+                    false,
+                    &CancelToken::new(),
+                    &|_| {},
+                )
+                .unwrap()
+                .version
+        };
+        assert_eq!((version(), runs()), ("21.0.3".into(), 1));
+        assert_eq!((version(), runs()), ("21.0.3".into(), 1));
+        std::fs::write(&exe, answer("21.0.10")).unwrap();
+        assert_eq!((version(), runs()), ("21.0.10".into(), 2));
+        assert_eq!((version(), runs()), ("21.0.10".into(), 2));
     }
 
     #[test]
