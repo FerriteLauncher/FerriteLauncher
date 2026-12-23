@@ -19,10 +19,23 @@ data         ferrite-meta  ferrite-paths  ferrite-sandbox  ferrite-nbt
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
-no I/O, and every networked crate talks through the `ferrite-net` `Transport` trait, so
-all of them are tested without network access. The exception is
-`ferrite_multiplayer::status`: a Minecraft server does not speak HTTP, so it opens
-its own connections, and its tests ask servers on the same computer.
+no I/O, and everything networked talks through the `ferrite-net` `Transport`
+trait, so all of it is tested without network access. The exception is
+`ferrite_multiplayer::status`: a Minecraft server does not speak HTTP, so it
+opens its own connections, and its tests ask servers on the same computer.
+
+New code goes into a module of the crate whose subject it belongs to. It gets
+a crate of its own only when it is a subject of its own, or when crates that
+have nothing else in common need it:
+
+- `ferrite-jar` is read by both the mods and the loaders, `ferrite-nbt` by
+  both the worlds and the server list.
+- `ferrite-sandbox` holds the levels and the policy that a profile names;
+  `ferrite-confine`, which enforces them with each system's own calls, is
+  needed only to start the game.
+- `ferrite-sources` needs both the mods and the packs, and neither needs it.
+- `ferrite-templates` names mods, whose model needs `ferrite-profile`, so it
+  cannot be a part of that one.
 
 | Crate or module | Responsibility | Does I/O |
 | --- | --- | --- |

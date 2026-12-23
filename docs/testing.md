@@ -62,7 +62,7 @@ For the sandbox, the fake game probes what it can reach: writing in its
 game directory and temp directory, reading a file outside, writing outside
 and into `libraries`, a secret environment variable and a TCP connection
 to the mirror. The test launches it with `off`, `filesystem` and `strict`
-and checks each result. The sandbox crates also have unit tests that apply
+and checks each result. `ferrite-confine` also has unit tests that apply
 real Landlock rules and the seccomp filter in a forked child.
 
 `tests/e2e/mods.sh` starts `fake_mod_api.py`, a small server that answers

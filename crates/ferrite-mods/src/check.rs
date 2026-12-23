@@ -894,7 +894,7 @@ fn merge(problems: Vec<Problem>, index: &ModIndex) -> Vec<Problem> {
 }
 
 /// Check the jars of `index` for `env`. `unreadable` are the jars that
-/// could not be read (as `crate::scan::scan_dir` returns them).
+/// could not be read (as [`crate::scan::scan_dir`] returns them).
 pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environment) -> Report {
     check_with(index, unreadable, env, &Overrides::default())
 }
