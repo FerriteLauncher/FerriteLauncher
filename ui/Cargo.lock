@@ -1756,12 +1756,10 @@ dependencies = [
  "ferrite-install",
  "ferrite-jar",
  "ferrite-launcher",
- "ferrite-loader-installer",
  "ferrite-loaders",
  "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
- "ferrite-processors",
  "ferrite-profile",
  "ferrite-server",
  "ferrite-skin",
@@ -1803,18 +1801,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-fabric"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "ferrite-git"
 version = "0.1.0"
 dependencies = [
@@ -1832,17 +1818,6 @@ dependencies = [
  "ferrite-profile",
  "thiserror 2.0.21",
  "zip",
-]
-
-[[package]]
-name = "ferrite-install-profile"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-paths",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1881,7 +1856,6 @@ dependencies = [
  "ferrite-accounts",
  "ferrite-confine",
  "ferrite-curseforge",
- "ferrite-fabric",
  "ferrite-git",
  "ferrite-install",
  "ferrite-java",
@@ -1896,7 +1870,6 @@ dependencies = [
  "ferrite-modpack-import",
  "ferrite-modrinth",
  "ferrite-mods",
- "ferrite-neoforge",
  "ferrite-net",
  "ferrite-pack",
  "ferrite-pack-options",
@@ -1910,19 +1883,6 @@ dependencies = [
  "ferrite-templates",
  "ferrite-worlds",
  "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-loader-installer"
-version = "0.1.0"
-dependencies = [
- "ferrite-install-profile",
- "ferrite-jar",
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "ferrite-processors",
  "thiserror 2.0.21",
 ]
 
@@ -1943,20 +1903,14 @@ dependencies = [
 name = "ferrite-loaders"
 version = "0.1.0"
 dependencies = [
- "ferrite-fabric",
- "ferrite-loader-installer",
+ "ferrite-jar",
  "ferrite-meta",
- "ferrite-neoforge",
  "ferrite-net",
  "ferrite-paths",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-maven-metadata"
-version = "0.1.0"
-dependencies = [
+ "ferrite-process",
  "quick-xml 0.38.4",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2103,17 +2057,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-neoforge"
-version = "0.1.0"
-dependencies = [
- "ferrite-maven-metadata",
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "ferrite-net"
 version = "0.1.0"
 dependencies = [
@@ -2164,17 +2107,6 @@ dependencies = [
  "libc",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "ferrite-processors"
-version = "0.1.0"
-dependencies = [
- "ferrite-install-profile",
- "ferrite-jar",
- "ferrite-net",
- "ferrite-process",
- "thiserror 2.0.21",
 ]
 
 [[package]]

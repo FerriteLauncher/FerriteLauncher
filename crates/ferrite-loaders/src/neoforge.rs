@@ -3,8 +3,8 @@
 //! NeoForge has no launcher API. Its versions are listed in the
 //! `maven-metadata.xml` of `net.neoforged:neoforge`, and each version ships
 //! an installer jar (`...:installer`) holding an `install_profile.json`, a
-//! version JSON and post-processing steps. This crate finds versions and
-//! downloads installers; running them is `ferrite-loader-installer`'s job.
+//! version JSON and post-processing steps. This module finds versions and
+//! downloads installers; running them is [`crate::installer`]'s job.
 //!
 //! NeoForge version numbers encode the Minecraft version:
 //!
@@ -19,7 +19,7 @@
 
 use std::cmp::Ordering;
 
-use ferrite_maven_metadata::{MavenMetadata, MetadataError};
+use crate::maven_metadata::{MavenMetadata, MetadataError};
 use ferrite_meta::maven::Coordinate;
 use ferrite_net::download::DownloadTask;
 use ferrite_net::{Client, NetError};

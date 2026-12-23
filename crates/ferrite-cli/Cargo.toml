@@ -24,8 +24,6 @@ ferrite-server.workspace = true
 ferrite-server-address.workspace = true
 ferrite-server-status.workspace = true
 ferrite-loaders.workspace = true
-ferrite-loader-installer.workspace = true
-ferrite-processors.workspace = true
 serde_json.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }

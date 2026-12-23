@@ -23,13 +23,7 @@ ferrite-launch-args = { path = "crates/ferrite-launch-args" }
 ferrite-process = { path = "crates/ferrite-process" }
 ferrite-install = { path = "crates/ferrite-install" }
 ferrite-launcher = { path = "crates/ferrite-launcher" }
-ferrite-fabric = { path = "crates/ferrite-fabric" }
-ferrite-maven-metadata = { path = "crates/ferrite-maven-metadata" }
-ferrite-neoforge = { path = "crates/ferrite-neoforge" }
-ferrite-install-profile = { path = "crates/ferrite-install-profile" }
 ferrite-jar = { path = "crates/ferrite-jar" }
-ferrite-processors = { path = "crates/ferrite-processors" }
-ferrite-loader-installer = { path = "crates/ferrite-loader-installer" }
 ferrite-loaders = { path = "crates/ferrite-loaders" }
 ferrite-profile = { path = "crates/ferrite-profile" }
 ferrite-sandbox = { path = "crates/ferrite-sandbox" }

@@ -2,7 +2,7 @@
 //! to each artifact to list its published versions. Mod loaders that are
 //! not described by a JSON API (NeoForge) are discovered through it.
 //!
-//! This crate is pure data: it does no I/O.
+//! This module is pure data: it does no I/O.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;

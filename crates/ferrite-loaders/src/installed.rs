@@ -79,7 +79,7 @@ pub fn installed_version_id(
     version: Option<&str>,
 ) -> Option<String> {
     match kind {
-        LoaderKind::Fabric => ferrite_fabric::installed_profiles(layout, minecraft)
+        LoaderKind::Fabric => crate::fabric::installed_profiles(layout, minecraft)
             .into_iter()
             .find(|p| version.is_none_or(|v| v == p.loader))
             .map(|p| p.id),
@@ -98,7 +98,7 @@ pub fn installed_version_id(
                     (json.inherits_from.as_deref() == Some(minecraft)).then_some((id, v))
                 })
                 .collect();
-            found.sort_by(|a, b| ferrite_neoforge::compare(&b.1, &a.1));
+            found.sort_by(|a, b| crate::neoforge::compare(&b.1, &a.1));
             found.into_iter().next().map(|(id, _)| id)
         }
     }

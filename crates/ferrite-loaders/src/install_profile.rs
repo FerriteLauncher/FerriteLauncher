@@ -3,7 +3,7 @@
 //! turning its `data` values and processor arguments into concrete
 //! strings and paths.
 //!
-//! This crate is pure data: it does no I/O. Reading the installer jar and
+//! This module is pure data: it does no I/O. Reading the installer jar and
 //! running processors happens elsewhere.
 //!
 //! # Values

@@ -5,10 +5,10 @@
 //! install and launch path can start:
 //!
 //! * **Fabric**: fetch the profile from Fabric's metadata service and
-//!   store it (`ferrite-fabric`).
-//! * **NeoForge**: pick a version (`ferrite-neoforge`), download its installer,
+//!   store it ([`fabric`]).
+//! * **NeoForge**: pick a version ([`neoforge`]), download its installer,
 //!   have the caller install the vanilla version and pick a Java runtime,
-//!   then run the installer's client steps (`ferrite-loader-installer`).
+//!   then run the installer's client steps ([`installer`]).
 //!
 //! When the loader's servers cannot be reached, an already installed
 //! profile or a cached installer is used instead, so a loader version
@@ -18,15 +18,22 @@ use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 
-use ferrite_fabric::{FabricError, FabricMeta};
-use ferrite_loader_installer::{LoaderInstallError, LoaderInstallEvent, LoaderInstaller};
+use crate::fabric::{FabricError, FabricMeta};
+use crate::installer::{LoaderInstallError, LoaderInstallEvent, LoaderInstaller};
+use crate::neoforge::{NeoForgeError, NeoForgeRepo};
 use ferrite_meta::VersionJson;
-use ferrite_neoforge::{NeoForgeError, NeoForgeRepo};
 use ferrite_net::Client;
 use ferrite_net::download::{CancelToken, DownloadError, Downloader, Progress};
 use ferrite_paths::Layout;
 
+pub mod fabric;
+mod install_profile;
 mod installed;
+pub mod installer;
+mod maven_metadata;
+pub mod neoforge;
+pub mod processors;
+
 pub use installed::{
     InstalledLoader, installed_loader, installed_version_id, read_installed_loader,
 };
@@ -86,8 +93,8 @@ pub struct LoaderEndpoints {
 impl Default for LoaderEndpoints {
     fn default() -> Self {
         Self {
-            fabric_meta_url: ferrite_fabric::FABRIC_META_URL.to_owned(),
-            neoforge_maven_url: ferrite_neoforge::NEOFORGE_MAVEN_URL.to_owned(),
+            fabric_meta_url: crate::fabric::FABRIC_META_URL.to_owned(),
+            neoforge_maven_url: crate::neoforge::NEOFORGE_MAVEN_URL.to_owned(),
         }
     }
 }
@@ -205,7 +212,7 @@ impl Loaders {
             Ok(p) => p,
             // Unreachable service: fall back to a profile installed earlier.
             Err(FabricError::Net(e)) => {
-                let local = ferrite_fabric::installed_profiles(&self.layout, game)
+                let local = crate::fabric::installed_profiles(&self.layout, game)
                     .into_iter()
                     .find(|p| request.version.as_ref().is_none_or(|v| *v == p.loader));
                 let Some(local) = local else {
@@ -260,7 +267,7 @@ impl Loaders {
         };
 
         // Installer jar (kept in the libraries directory for offline use).
-        let installer_path = ferrite_neoforge::installer_path(&self.layout, &version);
+        let installer_path = crate::neoforge::installer_path(&self.layout, &version);
         if !installer_path.is_file() {
             let task = repo.installer_task(&self.layout, &version);
             self.downloader()
@@ -310,11 +317,11 @@ impl Loaders {
                 let json = fs::read(self.layout.version_json(&id)).ok()?;
                 let json = VersionJson::from_slice(&json).ok()?;
                 (json.inherits_from.as_deref() == Some(minecraft)
-                    && ferrite_neoforge::installer_path(&self.layout, &version).is_file())
+                    && crate::neoforge::installer_path(&self.layout, &version).is_file())
                 .then_some(version)
             })
             .collect();
-        found.sort_by(|a, b| ferrite_neoforge::compare(b, a));
+        found.sort_by(|a, b| crate::neoforge::compare(b, a));
         found.into_iter().next()
     }
 }

@@ -15,7 +15,7 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
-use ferrite_install_profile::ResolvedProcessor;
+use crate::install_profile::ResolvedProcessor;
 use ferrite_jar::{Jar, JarError};
 use ferrite_net::download::{CancelToken, file_sha1};
 

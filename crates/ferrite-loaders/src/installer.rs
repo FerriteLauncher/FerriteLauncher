@@ -26,7 +26,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_install_profile::{DataValue, InstallProfile, ProfileError};
+use crate::install_profile::{DataValue, InstallProfile, ProfileError};
+use crate::processors::{ProcessorError, ProcessorEvent};
 use ferrite_jar::{Jar, JarError};
 use ferrite_meta::maven::Coordinate;
 use ferrite_meta::{Library, MetaError, VersionJson};
@@ -34,7 +35,6 @@ use ferrite_net::download::{
     CancelToken, DownloadError, DownloadTask, Downloader, Progress, file_sha1,
 };
 use ferrite_paths::Layout;
-use ferrite_processors::{ProcessorError, ProcessorEvent};
 
 /// Directory inside installers that holds bundled maven artifacts.
 const EMBEDDED_MAVEN: &str = "maven/";
@@ -280,7 +280,7 @@ impl LoaderInstaller {
             path: work.to_path_buf(),
             source,
         })?;
-        ferrite_processors::run_all(java, &processors, work, cancel, &|e| {
+        crate::processors::run_all(java, &processors, work, cancel, &|e| {
             on_event(LoaderInstallEvent::Processor(e))
         })?;
         Ok(())
@@ -310,7 +310,7 @@ impl LoaderInstaller {
             let Some(value) = &value.client else {
                 continue;
             };
-            let resolved = match ferrite_install_profile::classify(value)? {
+            let resolved = match crate::install_profile::classify(value)? {
                 DataValue::Artifact(c) => s(&self.layout.library(&c.path())),
                 DataValue::Literal(l) => l,
                 DataValue::InstallerFile(entry) => {

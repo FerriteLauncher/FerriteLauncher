@@ -8,20 +8,17 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-loaders  ferrite-loader-installer  ferrite-confine
-             ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
-             ferrite-mod-list  ferrite-server  ferrite-accounts
-             ferrite-install
-features     ferrite-launch-args  ferrite-fabric  ferrite-neoforge
-             ferrite-processors  ferrite-jar  ferrite-sandbox-linux
+pipelines    ferrite-confine  ferrite-mods  ferrite-loader-overrides
+             ferrite-modpack-import  ferrite-mod-list  ferrite-server
+             ferrite-accounts  ferrite-install  ferrite-loaders
+features     ferrite-launch-args  ferrite-jar  ferrite-sandbox-linux
              ferrite-sandbox-macos  ferrite-sandbox-windows  ferrite-seccomp
              ferrite-modrinth  ferrite-curseforge  ferrite-mod-scan
              ferrite-mod-check  ferrite-mrpack  ferrite-cfpack  ferrite-skin
              ferrite-server-list  ferrite-worlds  ferrite-server-status
              ferrite-process  ferrite-java  ferrite-profile
 transport    ferrite-net
-data         ferrite-paths  ferrite-maven-metadata  ferrite-install-profile
-             ferrite-templates  ferrite-sandbox  ferrite-mod
+data         ferrite-paths  ferrite-templates  ferrite-sandbox  ferrite-mod
              ferrite-mod-version  ferrite-mod-metadata  ferrite-modpack
              ferrite-server-address  ferrite-nbt  ferrite-meta
 ```
@@ -54,14 +51,14 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite_install::libraries` | Classpath, native archives and library download plan; native extraction | Disk |
 | `ferrite_install::assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
 | `ferrite_install::library_patch` | Apply library overrides to a version's libraries and to the JVM arguments that name library files (NeoForge's module path) | No |
-| `ferrite-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
-| `ferrite-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
 | `ferrite-jar` | Read jar files from disk or memory: entries, size-limited reads, extraction, `Main-Class` from the manifest | Disk |
-| `ferrite-fabric` | Fabric meta API: game and loader versions, profile JSON install | Network, disk |
-| `ferrite-neoforge` | NeoForge version list, Minecraft version mapping, installer download | Network |
-| `ferrite-processors` | Run installer processors (`java -cp ... Main`) and check their outputs | Runs `java` |
-| `ferrite-loader-installer` | Install from a Forge-format installer jar: bundled libraries, downloads, processors, version JSON | Network, disk |
 | `ferrite-loaders` | Loader pipeline: pick a version, get the installer or profile, install the base game first, fall back to what is installed when offline | Network, disk |
+| `ferrite_loaders::fabric` | Fabric meta API: game and loader versions, profile JSON install | Network, disk |
+| `ferrite_loaders::neoforge` | NeoForge version list, Minecraft version mapping, installer download | Network |
+| `ferrite_loaders::maven_metadata` | Parse `maven-metadata.xml` (version lists) | No |
+| `ferrite_loaders::install_profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
+| `ferrite_loaders::processors` | Run installer processors (`java -cp ... Main`) and check their outputs | Runs `java` |
+| `ferrite_loaders::installer` | Install from a Forge-format installer jar: bundled libraries, downloads, processors, version JSON | Network, disk |
 | `ferrite-profile` | Launch profile model: settings, validation, ids, partial edits | No |
 | `ferrite_profile::store` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
 | `ferrite_profile::dep_override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |

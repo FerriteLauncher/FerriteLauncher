@@ -1,9 +1,9 @@
 //! Checking that the versions a profile asks for exist and fit together
 //! (Minecraft, mod loader, Java), before a change is saved.
 
-use ferrite_fabric::FabricError;
 use ferrite_install::ManifestSource;
-use ferrite_neoforge::NeoForgeError;
+use ferrite_loaders::fabric::FabricError;
+use ferrite_loaders::neoforge::NeoForgeError;
 use ferrite_net::NetError;
 use ferrite_profile::{JavaSetting, ModLoader, Profile};
 

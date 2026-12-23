@@ -5,10 +5,10 @@ use std::sync::Mutex;
 
 use ferrite_install::{InstallEvent, Stage};
 use ferrite_launcher::{HistoryEvent, LaunchEvent};
-use ferrite_loader_installer::LoaderInstallEvent;
 use ferrite_loaders::LoaderEvent;
+use ferrite_loaders::installer::LoaderInstallEvent;
+use ferrite_loaders::processors::ProcessorEvent;
 use ferrite_net::download::Progress;
-use ferrite_processors::ProcessorEvent;
 
 pub struct Printer {
     tty: bool,
