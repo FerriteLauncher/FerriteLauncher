@@ -26,6 +26,7 @@ both front ends share one data directory and behave the same.
 | 1q | Profile servers: a dedicated server per profile (vanilla, Fabric, NeoForge) that shares the profile's mods that work on a server, with mods left out or added for the server alone; console, EULA, server.properties | Done; real servers installed and started up to their EULA stop, a full run only against a fake server |
 | 1r | Servers to join: the game's own server list edited from outside the game, and starting the game straight into a server | Done; the arguments and the file format checked against Mojang's data and client files, no real server joined |
 | 1s | Worlds to open: the worlds of a game directory listed, and starting the game straight into one of them (from 1.20) | Done; the argument and what the game makes of it checked against Mojang's data and client files, no world opened in the real game |
+| 1t | Problem mods: starting the game with parts of the mods, in a copy of the game directory, until the ones behind a problem are found | Done; what a crash and a finished start look like checked against the real game, no whole search done with it |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
 
 ## Stage 1: core crates and CLI
@@ -1123,6 +1124,50 @@ Functional limits:
 - **A folder whose name is not Unicode is not listed**, because it cannot
   be passed on to the game.
 
+## Stage 1t: problem mods
+
+What was verified:
+
+- The order of the starts, in unit tests with made-up `mods` folders: one
+  mod, several that cause the problem together or each alone, mods that
+  require each other, requirements that are not declared, starts that tell
+  nothing, and 60 random folders of up to 31 mods.
+- What a crash leaves behind, with the real 1.21.1 under Xvfb (December
+  2026): a mod that throws while it loads and a missing requirement, on
+  Fabric 0.20.1 and NeoForge 21.1.268, and the log of a start on Fabric
+  that got to the title screen. The logs and reports of these starts are
+  the samples of the unit tests.
+- Whole searches in `tests/e2e/culprit.sh` and by hand in the window, with
+  the fake game (see [Testing](testing.md)). After each one in the script,
+  every file of the profile's game directory was as before.
+
+**No whole search was done with the real game**, because nobody can sign
+in until Mojang approves the application. The real starts above were made
+by hand, not by Ferrite.
+
+Functional limits:
+
+- **A problem that comes and goes misleads it.** An answer is taken as
+  certain. "Start again" makes the same start once more, and the last start
+  shows whether leaving out what was found helps.
+- **The game's title screen is told from its log** (the sound engine and
+  the texture atlases have loaded, and then it is quiet for 10 seconds, or
+  a minute has passed). A crash that comes only later is one to look for as
+  "something else". A start that logs nothing for two minutes is asked
+  about.
+- **Sinytra Connector:** what a Fabric mod requires is not known when it
+  runs on NeoForge. Such a start can fail for that reason; the search works
+  around it, or asks, and `--needs` helps.
+- **Settings that hold a full path** to the profile's folder still point
+  there from the copy, so a mod with such a setting reads and writes the
+  real files.
+- **Servers are real.** Joining one during a search is not in a copy.
+- **The copy takes space**, once, for the time of the search. Backups,
+  logs, screenshots, other worlds and the like are left out of it.
+- **Closing Ferrite while the game runs** leaves the game open, as when
+  playing. The search goes on with that start.
+- Datapacks, resource packs and shaders are not searched, only mods.
+
 ## Stage 2: gpui UI
 
 The design (crates, state, jobs, screens, steps) is in
@@ -1138,7 +1183,9 @@ What was verified:
   editing (with the version check), copying and deleting profiles;
   installing and playing the fake game with progress, its console and
   Stop; offline accounts; adding mods with their dependencies, updates,
-  removal, the mods check and dependency overrides; the hints for a
+  removal, the mods check and dependency overrides; finding problem mods,
+  with and without answers, with a world, paused, taken back and with mods
+  changed meanwhile; the hints for a
   missing CurseForge key and for files that must be downloaded by hand;
   resource packs (add, order, switch on and off, update, remove) and
   shaders (adding the shader mod, choosing a pack, turning shaders off);

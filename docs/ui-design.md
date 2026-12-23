@@ -468,6 +468,15 @@ place that shows its progress in full.
   that fit this profile, and warnings for mods with no fitting version,
   files to download by hand and files nobody knows. The list's overrides
   are not copied. Add mods runs it as one job.
+- **Find problem mod** (Mods tab, and the Log tab after a crash): what goes
+  wrong (a crash at start, or something the player sees), the world to
+  open, and under "More options" the mods that stay in and requirements
+  the mods do not declare. The search itself is a panel at the top of the
+  Mods tab and not a dialog, because the game is played meanwhile and the
+  search may last for days: it shows which start it is and with which
+  mods, asks "Is the problem there?", and at the end lists what was found
+  with a Remove button for each mod. While it runs, the page's Play button
+  is "Pause search".
 - **Microsoft sign-in:** checks the keychain first, shows the code with a
   Copy button and "Open sign-in page" (`open_url`), waits with a spinner,
   Cancel at any time.

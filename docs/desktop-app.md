@@ -5,7 +5,7 @@ create, edit, copy and delete profiles (with the version check before
 saving), install and play with live progress and the game's console, sign
 in with Microsoft, add offline accounts once an owner is signed in, search and add mods, resource
 packs and shaders with a plan to confirm first, check for updates, run the
-mods check, set dependency and library overrides, import a Modrinth or
+mods check, find the mod behind a problem, set dependency and library overrides, import a Modrinth or
 CurseForge modpack (including the files CurseForge does not allow to
 download), start the game straight into one of the profile's worlds (the
 Worlds tab), edit the game's server list, see who is on and join a server in one
@@ -32,6 +32,14 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   Ubuntu: `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev
   pkg-config`); running needs a Vulkan driver (Mesa's, including the
   software `lavapipe`, works).
+- **Find problem mod** (in the Mods tab, and in the log after the game
+  crashed) starts the game again and again with parts of the mods. It
+  asks what goes wrong: for a crash while the game starts nobody has to
+  watch, and for anything else the Mods tab asks after each start whether
+  the problem is there. The search can be paused, an answer taken back,
+  and it goes on after Ferrite was closed. The game runs in a copy, so the
+  profile stays as it is; the mods that were found can be removed right
+  there. See [Usage](usage.md) for how it works.
 - **Settings** (at the bottom of the sidebar) hold the theme, the
   Microsoft client ID used for sign-in (see
   [Accounts and sign-in](accounts.md)), the CurseForge API key (kept in the OS keychain), the number of

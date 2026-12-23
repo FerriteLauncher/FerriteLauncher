@@ -16,6 +16,9 @@ MOJANG OR MICROSOFT.**
 - **Mods and packs:** find, install, update and remove mods, resource packs
   and shaders from Modrinth and CurseForge, with their dependencies, and
   check for missing or incompatible mods before the game starts.
+- **Problem mods:** when the game crashes or something is wrong, start it
+  with parts of the mods until the ones behind it are found. This happens in
+  a copy of the game folder.
 - **Modpacks:** import Modrinth and CurseForge modpacks.
 - **Skins and capes:** preview and change those of a signed-in account.
 - **Sandbox:** keep the game and its mods away from the rest of your files.
