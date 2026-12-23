@@ -658,8 +658,15 @@ pub fn cannot_open_worlds(version: &str) -> String {
 }
 
 // Multiplayer tab
-pub const MULTIPLAYER_HELP: &str =
-    "The servers of the game's Multiplayer screen. Changes made in the game show up here too.";
+pub const MULTIPLAYER_HELP: &str = "The servers of the game's Multiplayer screen. Like there, each one is asked for its status when this tab opens.";
+pub const REFRESH_SERVERS: &str = "Refresh";
+pub const REFRESH_SERVERS_TOOLTIP: &str = "Ask the servers for their status again";
+pub const ASKING_SERVER: &str = "Asking the server…";
+pub const SERVER_NO_ADDRESS: &str = "Not a server address";
+pub const SERVER_UNKNOWN_HOST: &str = "Host not found";
+pub const SERVER_UNREACHABLE: &str = "Offline or unreachable";
+pub const SERVER_NO_ANSWER: &str = "No answer";
+pub const SERVER_NOT_MINECRAFT: &str = "Not a Minecraft server";
 pub const JOIN: &str = "Join";
 pub const JOIN_TOOLTIP: &str = "Start the game and go straight to this server";
 pub const ADD_LISTED_SERVER: &str = "Add server";
@@ -668,7 +675,7 @@ pub const REMOVE_LISTED_SERVER: &str = "Remove from the list";
 pub const NO_LISTED_SERVERS: &str = "No servers yet. Add one to join it from here.";
 pub const LISTED_SERVERS_LOCKED: &str =
     "The list can be changed once the game and the profile's other jobs have finished.";
-pub const STRICT_SANDBOX_NO_SERVER: &str = "This profile's strict sandbox blocks the network, so the game cannot join servers. The filesystem level (Advanced) allows it.";
+pub const STRICT_SANDBOX_NO_SERVER: &str = "This profile's strict sandbox blocks the network, so the game cannot join servers. The filesystem level (Advanced) allows it. Ferrite does not ask them for their status either.";
 pub const LISTED_SERVER_NAME: &str = "Name";
 pub const LISTED_SERVER_NAME_PLACEHOLDER: &str = "The address, if left empty";
 pub const LISTED_SERVER_ADDRESS: &str = "Address";
@@ -682,6 +689,31 @@ pub fn remove_listed_server_question(name: &str) -> String {
 
 pub fn listed_server_removed(name: &str) -> String {
     format!("{name} is no longer in the list.")
+}
+
+/// `3/20`, with commas in large numbers.
+pub fn players(online: i64, max: i64) -> String {
+    format!("{}/{}", with_commas(online), with_commas(max))
+}
+
+pub fn more_players(n: i64) -> String {
+    format!("… and {} more", with_commas(n))
+}
+
+fn with_commas(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::from(if n < 0 { "-" } else { "" });
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+pub fn ping(time: std::time::Duration) -> String {
+    format!("{} ms", time.as_millis())
 }
 
 // Import modpack
@@ -1371,6 +1403,13 @@ pub fn server_mods_check_stopped(summary: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_numbers_have_commas() {
+        assert_eq!(players(3, 20), "3/20");
+        assert_eq!(players(48213, 1_000_000), "48,213/1,000,000");
+        assert_eq!(players(-1234, 0), "-1,234/0");
+    }
 
     #[test]
     fn ago_words() {

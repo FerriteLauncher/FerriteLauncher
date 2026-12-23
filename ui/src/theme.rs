@@ -6,7 +6,7 @@
 //! the dark tile for surfaces.
 
 use ferrite_app::ThemeSetting;
-use gpui::{App, Hsla, Window, rgb};
+use gpui::{App, Hsla, Rgba, Window, rgb};
 use gpui_component::{Theme, ThemeColor, ThemeMode};
 
 const ACCENT: u32 = 0xE8914A;
@@ -148,29 +148,47 @@ fn black(t: &mut ThemeColor) {
     t.overlay = c(BLACK).opacity(0.6);
 }
 
+fn luminance(color: Hsla) -> f32 {
+    let c = Rgba::from(color);
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+/// WCAG contrast, 1 to 21.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Contrast from which small text can be read.
+const READABLE: f32 = 4.5;
+
+/// `color`, which someone chose for another background (red, green and
+/// blue), made darker or lighter until it can be read on `background`.
+pub fn readable([r, g, b]: [u8; 3], background: Hsla) -> Hsla {
+    let mut color = c(u32::from_be_bytes([0, r, g, b]));
+    let step = if luminance(background) < 0.18 {
+        0.02
+    } else {
+        -0.02
+    };
+    while contrast(color, background) < READABLE && (0.0..=1.0).contains(&(color.l + step)) {
+        color.l += step;
+    }
+    color
+}
+
 #[cfg(test)]
 mod tests {
-    use gpui::{Rgba, TestAppContext};
+    use gpui::TestAppContext;
 
     use super::*;
-
-    fn luminance(color: Hsla) -> f32 {
-        let c = Rgba::from(color);
-        let linear = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
-    }
-
-    /// WCAG contrast, 1 to 21.
-    fn contrast(a: Hsla, b: Hsla) -> f32 {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
 
     fn colors(setting: ThemeSetting, cx: &mut App) -> ThemeColor {
         apply(setting, None, cx);
@@ -191,6 +209,30 @@ mod tests {
                     assert!(ratio >= 4.5, "{text:?} on {under:?}: {ratio}");
                 }
             }
+        });
+    }
+
+    #[gpui::test]
+    fn colors_from_elsewhere_can_be_read(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            for setting in [ThemeSetting::Light, ThemeSetting::Dark, ThemeSetting::Black] {
+                let under = colors(setting, cx).background;
+                for level in [0, 0x55, 0xaa, 0xff] {
+                    for color in [
+                        [level; 3],
+                        [level, 0, 0],
+                        [0, level, 0],
+                        [0, 0, level],
+                        [255, 255, level],
+                    ] {
+                        let ratio = contrast(readable(color, under), under);
+                        assert!(ratio >= READABLE, "{color:?} in {setting:?}: {ratio}");
+                    }
+                }
+            }
+            // One that can be read stays.
+            assert_eq!(readable([0xff, 0xaa, 0], c(BLACK)), c(0xFFAA00));
         });
     }
 

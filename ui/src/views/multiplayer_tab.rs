@@ -1,19 +1,26 @@
 //! The Multiplayer tab: the servers of the game's Multiplayer screen
 //! (`servers.dat`), changed here or in the game, each with a button that
-//! starts the game and joins it. The server that Ferrite runs itself is
+//! starts the game and joins it. Each server is asked for its status when
+//! the tab is opened: icon, message, players and ping. The server that Ferrite runs itself is
 //! the Server tab's.
 
+use std::ops::Range;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use ferrite_app::Problem;
 use ferrite_launcher::{LauncherError, ListedServer, Profile, ServerList};
+use ferrite_server_status::{Line, Players, Status};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontStyle, FontWeight,
+    HighlightStyle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
+    UnderlineStyle, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::notification::Notification;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
     v_flex,
@@ -22,10 +29,11 @@ use gpui_kit_assets::IconName;
 
 use super::problem::problem_panel;
 use crate::models::jobs::JobKind;
+use crate::models::servers::Answer;
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::{help, picture_tile};
-use crate::{background, icons};
+use crate::{background, icons, theme};
 
 /// The player asked to start the game and join this server.
 pub struct Join(pub ListedServer);
@@ -41,11 +49,22 @@ pub struct MultiplayerTab {
     /// `None` until the list was read, and when it cannot be read.
     rows: Option<Vec<Row>>,
     loading: bool,
+    /// The tab was opened, and its servers were not asked again yet.
+    opened: bool,
     problem: Option<Problem>,
     /// A change is being written.
     changing: bool,
     /// The game of this profile ran at the last look.
     playing: bool,
+}
+
+/// Which servers to ask.
+enum Ask {
+    /// Those never asked.
+    New,
+    /// Those asked some time ago.
+    Old,
+    All,
 }
 
 impl EventEmitter<Join> for MultiplayerTab {}
@@ -54,7 +73,9 @@ impl MultiplayerTab {
     pub fn new(profile: &Profile, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
         let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
+        let servers = state.servers.clone();
         cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
+        cx.observe(&servers, |_, _, cx| cx.notify()).detach();
         cx.observe(&jobs, |this, jobs, cx| {
             let playing = jobs.read(cx).running(cx).any(|j| {
                 let j = j.read(cx);
@@ -72,6 +93,7 @@ impl MultiplayerTab {
             id: profile.id.clone(),
             rows: None,
             loading: false,
+            opened: true,
             problem: None,
             changing: false,
             playing: false,
@@ -115,7 +137,12 @@ impl MultiplayerTab {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok(Ok(rows)) => this.rows = Some(rows),
+                    Ok(Ok(rows)) => {
+                        this.rows = Some(rows);
+                        if std::mem::take(&mut this.opened) {
+                            this.ask(Ask::Old, cx);
+                        }
+                    }
                     Ok(Err(e)) => {
                         this.rows = None;
                         this.problem = Some(Problem::from_error(&e));
@@ -133,7 +160,31 @@ impl MultiplayerTab {
     /// may be gone.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.problem = None;
+        self.opened = true;
         self.reload(cx);
+    }
+
+    /// Ask the servers of the list for their status.
+    fn ask(&self, which: Ask, cx: &mut Context<Self>) {
+        // The game can write the list. Asking for a name it put there
+        // would carry something out of a sandbox without network.
+        if self.profile(cx).is_none_or(|p| p.sandbox.blocks_network()) {
+            return;
+        }
+        let rows = self.rows.iter().flatten();
+        let addresses = rows.map(|r| r.server.address.as_str());
+        let servers = AppState::get(cx).servers.clone();
+        servers.update(cx, |servers, cx| match which {
+            Ask::New => servers.ask_new(addresses, cx),
+            Ask::Old => servers.ask_old(addresses, cx),
+            Ask::All => servers.ask(addresses, cx),
+        });
+    }
+
+    fn is_asking(&self, cx: &App) -> bool {
+        let servers = AppState::get(cx).servers.read(cx);
+        let mut rows = self.rows.iter().flatten();
+        rows.any(|r| servers.is_asking(&r.server.address))
     }
 
     /// Move the server at `from` one place up (`-1`) or down (`1`).
@@ -200,7 +251,7 @@ impl MultiplayerTab {
         row: &Row,
         can_join: bool,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let busy = self.busy(cx);
         let name = shown_name(&row.server);
@@ -209,26 +260,63 @@ impl MultiplayerTab {
         let (to_edit, to_remove, to_join) =
             (row.server.clone(), row.server.clone(), row.server.clone());
         let (edit_tab, remove_tab) = (tab.clone(), tab);
+        // Without network for the game, its servers are not asked, and what
+        // another profile learned would look as if they were.
+        let servers = AppState::get(cx).servers.read(cx);
+        let answer = servers.answer(&row.server.address).filter(|_| can_join);
+        let picture = match answer {
+            Some(Answer::Online { picture, .. }) => picture.clone(),
+            _ => row.picture.clone(),
+        };
+        let version = match answer {
+            Some(Answer::Online { status, .. }) => status.version.clone(),
+            _ => None,
+        };
+        let (message, numbers) = match answer {
+            Some(Answer::Online { status, .. }) => {
+                (message(&status.motd, cx), Some(numbers(index, status, cx)))
+            }
+            Some(Answer::Offline { why, details }) => {
+                let details = SharedString::from(details.clone());
+                let why = div()
+                    .id(id("server-offline"))
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(*why)
+                    .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx));
+                (vec![why.into_any_element()], None)
+            }
+            None if servers.is_asking(&row.server.address) && can_join => {
+                (vec![help(s::ASKING_SERVER, cx).into_any_element()], None)
+            }
+            None => (Vec::new(), None),
+        };
         h_flex()
             .gap_3()
             .py_2()
             .px_2()
             .border_b_1()
             .border_color(theme.border)
-            .child(picture_tile(row.picture.clone(), &name, px(36.), cx))
+            .child(picture_tile(picture, &name, px(48.), cx))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .child(div().text_sm().font_medium().truncate().child(name.clone()))
+                    .children(message)
                     .child(
-                        div()
+                        h_flex()
+                            .gap_2()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(row.server.address.clone()),
+                            .child(div().flex_none().child(row.server.address.clone()))
+                            .when_some(version, |d, v| {
+                                d.child(div().flex_none().child("·"))
+                                    .child(div().min_w_0().truncate().child(v))
+                            }),
                     ),
             )
+            .children(numbers)
             .child(
                 h_flex()
                     .gap_0p5()
@@ -296,6 +384,95 @@ impl MultiplayerTab {
     }
 }
 
+/// The server's message in its colors.
+fn message(motd: &[Line], cx: &App) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let line = |line: &Line| {
+        let mut text = String::new();
+        let highlights: Vec<(Range<usize>, HighlightStyle)> = line
+            .iter()
+            .map(|span| {
+                let start = text.len();
+                text.push_str(&span.text);
+                let color = span.color.map(|c| theme::readable(c, theme.background));
+                let style = HighlightStyle {
+                    color,
+                    font_weight: span.bold.then_some(FontWeight::BOLD),
+                    font_style: span.italic.then_some(FontStyle::Italic),
+                    underline: span.underlined.then(|| UnderlineStyle {
+                        thickness: px(1.),
+                        color,
+                        wavy: false,
+                    }),
+                    strikethrough: span.strikethrough.then(|| StrikethroughStyle {
+                        thickness: px(1.),
+                        color,
+                    }),
+                    ..Default::default()
+                };
+                (start..text.len(), style)
+            })
+            .collect();
+        div()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .truncate()
+            .child(StyledText::new(text).with_highlights(highlights))
+            .into_any_element()
+    };
+    motd.iter().map(line).collect()
+}
+
+/// How many play there and how far away it is.
+fn numbers(index: usize, status: &Status, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let entry = |icon: IconName, color: Hsla, text: String| {
+        h_flex()
+            .gap_1()
+            .justify_end()
+            .child(Icon::new(icon).xsmall().text_color(color))
+            .child(text)
+    };
+    let players = match &status.players {
+        Some(p) => s::players(p.online, p.max),
+        // What the game shows then.
+        None => "???".to_owned(),
+    };
+    let names = status.players.as_ref().and_then(names);
+    let (signal, color) = match status.ping {
+        t if t < Duration::from_millis(150) => (IconName::Signal, theme.success),
+        t if t < Duration::from_millis(300) => (IconName::SignalHigh, theme.success),
+        t if t < Duration::from_millis(600) => (IconName::SignalMedium, theme.warning),
+        _ => (IconName::SignalLow, theme.danger),
+    };
+    v_flex()
+        .flex_none()
+        .gap_1()
+        .text_xs()
+        .child(
+            entry(IconName::Users, theme.muted_foreground, players)
+                .id(SharedString::from(format!("server-players-{index}")))
+                .when_some(names, |d, names| {
+                    d.tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx))
+                }),
+        )
+        .child(entry(signal, color, s::ping(status.ping)))
+        .into_any_element()
+}
+
+/// The players a server names, one to a line.
+fn names(players: &Players) -> Option<SharedString> {
+    let more = players.online.saturating_sub(players.sample.len() as i64);
+    let mut lines = players.sample.clone();
+    if lines.is_empty() {
+        return None;
+    }
+    if more > 0 {
+        lines.push(s::more_players(more));
+    }
+    Some(lines.join("\n").into())
+}
+
 /// The name to show: without color codes, or the address when nothing is
 /// left.
 pub fn shown_name(server: &ListedServer) -> String {
@@ -314,6 +491,9 @@ impl Render for MultiplayerTab {
             return div().into_any_element();
         };
         let can_join = !profile.sandbox.blocks_network();
+        // Those that a change here or the game added.
+        self.ask(Ask::New, cx);
+        let asking = self.is_asking(cx);
         let tab = cx.entity().downgrade();
         let notice = |icon: IconName, text: &'static str| {
             h_flex()
@@ -335,6 +515,18 @@ impl Render for MultiplayerTab {
                         .label(s::ADD_LISTED_SERVER)
                         .disabled(self.busy(cx) || self.rows.is_none())
                         .on_click(move |_, window, cx| open_entry(tab.clone(), None, window, cx)),
+                )
+                .child(
+                    Button::new("refresh-listed-servers")
+                        .outline()
+                        .icon(Icon::new(IconName::RefreshCw))
+                        .label(s::REFRESH_SERVERS)
+                        .tooltip(s::REFRESH_SERVERS_TOOLTIP)
+                        .loading(asking && can_join)
+                        .disabled(
+                            asking || !can_join || self.rows.as_ref().is_none_or(Vec::is_empty),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.ask(Ask::All, cx))),
                 )
                 .child(
                     div()

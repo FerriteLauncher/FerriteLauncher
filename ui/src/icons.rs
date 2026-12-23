@@ -136,6 +136,29 @@ pub fn from_bytes(bytes: &[u8], cache_dir: &Path) -> Option<PathBuf> {
     Some(cached)
 }
 
+/// The cached picture made from `bytes`, the icon that the server at
+/// `address` sent just now. It takes the place of the one before: some
+/// servers send another icon each time they are asked.
+pub fn from_server(address: &str, bytes: &[u8], cache_dir: &Path) -> Option<PathBuf> {
+    let of_server = format!("s-{:016x}-", fnv1a(address.as_bytes()));
+    let name = format!("{of_server}{:016x}.png", fnv1a(bytes));
+    let cached = cache_dir.join(&name);
+    if cached.is_file() {
+        return Some(cached);
+    }
+    if let Err(e) = shrink(bytes).and_then(|p| save(&p, &cached)) {
+        log(&format!("icon of {address:?}: {e}"));
+        return None;
+    }
+    for entry in fs::read_dir(cache_dir).into_iter().flatten().flatten() {
+        let other = entry.file_name();
+        if other.to_string_lossy().starts_with(&of_server) && *other != *name {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Some(cached)
+}
+
 /// Decode a picture and fit it into an [`ICON_PIXELS`] square, centred
 /// on transparency. Small pixel-art icons are enlarged by whole steps
 /// without smoothing, so they stay crisp; larger ones are scaled down.
@@ -262,6 +285,24 @@ mod tests {
         assert_eq!(from_bytes(&png(64, 64), &cache), Some(first.clone()));
         assert_ne!(from_bytes(&png(32, 32), &cache), Some(first));
         assert_eq!(from_bytes(b"\x89PNG\r\n\x1a\nbroken", &cache), None);
+    }
+
+    #[test]
+    fn keeps_one_picture_of_a_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("icons");
+        let other = from_server("b.example", &png(64, 64), &cache).unwrap();
+        let first = from_server("a.example", &png(64, 64), &cache).unwrap();
+        assert_ne!(first, other);
+        assert_eq!(
+            from_server("a.example", &png(64, 64), &cache),
+            Some(first.clone())
+        );
+        let second = from_server("a.example", &png(32, 32), &cache).unwrap();
+        assert!(second.is_file() && other.is_file());
+        assert!(!first.exists());
+        assert_eq!(from_server("a.example", b"broken", &cache), None);
+        assert!(second.is_file());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use gpui::{App, AppContext as _, Entity, Global, WeakEntity};
 
 use crate::models::{
     accounts::AccountsModel, catalog::CatalogModel, icons::IconsModel, jobs::JobsModel,
-    profiles::ProfilesModel, templates::TemplatesModel,
+    profiles::ProfilesModel, servers::ServersModel, templates::TemplatesModel,
 };
 use crate::views::shell::{Route, Shell};
 
@@ -24,6 +24,7 @@ pub struct AppState {
     pub jobs: Entity<JobsModel>,
     pub catalog: Entity<CatalogModel>,
     pub icons: Entity<IconsModel>,
+    pub servers: Entity<ServersModel>,
     /// The main window's layout, for navigation from anywhere.
     pub shell: Option<WeakEntity<Shell>>,
 }
@@ -38,6 +39,7 @@ impl AppState {
         let jobs = cx.new(|_| JobsModel::default());
         let catalog = cx.new(|_| CatalogModel::default());
         let icon_cache = ferrite_paths::Layout::new(root.clone()).icon_cache_dir();
+        let servers = cx.new(|_| ServersModel::new(icon_cache.clone()));
         let client = services.client().clone();
         let icons = cx.new(|cx| IconsModel::new(client, icon_cache, cx));
         cx.set_global(AppState {
@@ -51,6 +53,7 @@ impl AppState {
             jobs,
             catalog,
             icons,
+            servers,
             shell: None,
         });
         profiles.update(cx, |m, cx| m.reload(cx));

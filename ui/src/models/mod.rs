@@ -5,4 +5,5 @@ pub mod catalog;
 pub mod icons;
 pub mod jobs;
 pub mod profiles;
+pub mod servers;
 pub mod templates;

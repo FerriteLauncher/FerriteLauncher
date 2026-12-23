@@ -1047,6 +1047,16 @@ What was verified:
   (see [Testing](testing.md)). The Multiplayer tab was tried by hand
   against the same fake game.
 
+What a server says about itself (`ferrite-server-status`) was verified
+with unit tests against servers in the tests themselves, with
+`tests/e2e/multiplayer.sh`, and by hand against servers made with another
+implementation of the protocol (the npm package `minecraft-protocol`): the
+status of 1.12.2, 1.20.4 and 1.21.1, the request of versions before 1.7,
+slow and silent servers and one that is no Minecraft server. **No server on
+the internet was asked**, because the computer Ferrite was tested on
+reaches only web pages. The look-up of DNS entries (SRV) was tried with a
+DNS server of the tests on Linux, and with no real entry on any system.
+
 **No real server was joined and the real game did not read a list written
 by Ferrite**, because nobody can sign in until Mojang approves the
 application.
@@ -1063,8 +1073,13 @@ Functional limits:
   while a game it started runs. A game started by the command or another
   launcher is not noticed: with its Multiplayer screen open, it can write
   its own version over a change.
-- **Servers are not contacted.** The list shows no player counts and no
-  "online"; icons are those the game stored when it last asked.
+- **Servers are asked for their status, but no game version is
+  compared.** The list shows the version a server names and does not say
+  whether the profile's version fits. Scrambled text (`§k`) is shown as it
+  is, and a translated message by its fallback or its key.
+- **An icon a server sent is not written into the game's list.** The game
+  stores it there when it asks the server itself; Ferrite keeps its own copy
+  in its cache.
 - **A list that is a symbolic link is not changed.** The game would
   replace the link as well.
 - **Copies and templates bring no servers.** Copying a profile copies its

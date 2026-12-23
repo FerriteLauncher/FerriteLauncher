@@ -2409,6 +2409,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-server-status"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ferrite-server-address",
+ "idna",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ferrite-skin"
 version = "0.1.0"
 dependencies = [
@@ -2447,6 +2459,8 @@ dependencies = [
  "ferrite-paths",
  "ferrite-process",
  "ferrite-server",
+ "ferrite-server-address",
+ "ferrite-server-status",
  "ferrite-skin",
  "gpui",
  "gpui-component",
