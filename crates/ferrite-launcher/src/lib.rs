@@ -300,6 +300,9 @@ pub enum LaunchEvent {
     Install(InstallEvent),
     /// Mod loader installation.
     Loader(LoaderEvent),
+    /// Looking for a Java that fits: each one not known yet is run once,
+    /// which can take seconds.
+    CheckingJava,
     /// Downloading a Java runtime component.
     RuntimeDownload(String, Progress),
     JavaSelected(JavaInstall),
@@ -681,6 +684,7 @@ impl Launcher {
         cancel: &CancelToken,
         on_event: &(dyn Fn(LaunchEvent) + Sync),
     ) -> Result<JavaInstall, LauncherError> {
+        on_event(LaunchEvent::CheckingJava);
         match choice {
             JavaChoice::Path(path) => {
                 let java = self.probe_java(path)?;
@@ -769,6 +773,8 @@ impl Launcher {
         let exe = provisioner.ensure(&component, &downloader, cancel, &|p| {
             on_event(LaunchEvent::RuntimeDownload(component.clone(), p.clone()))
         })?;
+        // The new runtime is run for the first time here.
+        on_event(LaunchEvent::CheckingJava);
         let java = self.probe_java(&exe)?;
         if !fits(&java) {
             // The index said this component holds `major`; it did not.
@@ -1416,6 +1422,49 @@ mod tests {
             launcher.find_java(33, None, true, &cancel, &|_| {}),
             Err(LauncherError::NoJava(33))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_java_check_is_announced_before_a_java_is_run() {
+        if ferrite_jre::platform_key().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_runtime(dir.path(), "java-runtime-delta", "21.0.3");
+        let ran = dir.path().join("ran");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\ntouch '{}'\necho '    java.version = 21.0.3' >&2\n",
+                ran.display()
+            ),
+        )
+        .unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        for choice in [
+            JavaChoice::Auto,
+            JavaChoice::Version(21),
+            JavaChoice::Path(exe.clone()),
+        ] {
+            let _ = std::fs::remove_file(&ran);
+            let _ = std::fs::remove_file(launcher.layout().java_memory_file());
+            let events = Mutex::new(Vec::new());
+            launcher
+                .resolve_java_with(
+                    &choice,
+                    21,
+                    "java-runtime-delta",
+                    &CancelToken::new(),
+                    &|e| events.lock().unwrap().push((e, ran.exists())),
+                )
+                .unwrap();
+            assert!(ran.exists());
+            assert_eq!(
+                events.into_inner().unwrap(),
+                [(LaunchEvent::CheckingJava, false)]
+            );
+        }
     }
 
     #[cfg(unix)]

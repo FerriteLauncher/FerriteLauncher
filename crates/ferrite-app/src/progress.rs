@@ -57,6 +57,7 @@ impl JobProgress {
         match e {
             LaunchEvent::Install(e) => self.apply_install(e),
             LaunchEvent::Loader(e) => self.apply_loader(e),
+            LaunchEvent::CheckingJava => self.stage("Checking Java"),
             LaunchEvent::RuntimeDownload(component, p) => {
                 self.download(format!("Downloading Java runtime ({component})"), p)
             }
@@ -193,6 +194,29 @@ mod tests {
             p(10, 10, 0, 0),
         )));
         assert_eq!(j.fraction(), Some(1.0));
+    }
+
+    #[test]
+    fn the_java_check_is_not_shown_as_the_natives() {
+        let mut j = JobProgress::default();
+        j.apply(&LaunchEvent::Install(InstallEvent::StageStarted(
+            Stage::Natives,
+        )));
+        j.apply(&LaunchEvent::Install(InstallEvent::StageFinished(
+            Stage::Natives,
+        )));
+        j.apply(&LaunchEvent::CheckingJava);
+        assert_eq!(j.stage, "Checking Java");
+        assert_eq!(j.fraction(), None);
+        // A runtime just downloaded is run once too.
+        j.apply(&LaunchEvent::RuntimeDownload(
+            "java-runtime-delta".into(),
+            p(3, 3, 30, 30),
+        ));
+        assert_eq!(j.fraction(), Some(1.0));
+        j.apply(&LaunchEvent::CheckingJava);
+        assert_eq!(j.stage, "Checking Java");
+        assert_eq!(j.fraction(), None);
     }
 
     #[test]

@@ -28,6 +28,10 @@ impl Printer {
         match e {
             LaunchEvent::Install(e) => self.install(e),
             LaunchEvent::Loader(e) => self.loader(e),
+            LaunchEvent::CheckingJava => {
+                self.end_line();
+                eprintln!("Checking Java...");
+            }
             LaunchEvent::RuntimeDownload(component, p) => {
                 self.progress(&format!("Java runtime {component}"), p)
             }
