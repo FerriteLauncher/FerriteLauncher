@@ -10,6 +10,7 @@
 //! Jars may come from anywhere, so every read is size-limited and the
 //! nesting depth and count are bounded.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -421,6 +422,78 @@ pub fn scan_dir(dir: &Path, loader: ModLoader) -> io::Result<(ModIndex, Vec<(Str
     Ok((index, errors))
 }
 
+/// Which jars directly inside `dir` hold which of `entries` (paths inside
+/// a jar, like `a/b/C.class`), by entry. An entry that no jar holds
+/// itself is looked for in the jars nested inside them, under the name of
+/// the outer one. Jars that cannot be read are passed over.
+pub fn jars_with(
+    dir: &Path,
+    loader: ModLoader,
+    entries: &BTreeSet<String>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut jars = Vec::new();
+    for file in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if entries.is_empty() || !is_mod_file_name(&name) {
+            continue;
+        }
+        if let Ok(jar) = Jar::open(&file.path()) {
+            jars.push((name, jar));
+        }
+    }
+    jars.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, jar) in &jars {
+        for entry in entries.iter().filter(|e| jar.contains(e)) {
+            found.entry(entry.clone()).or_default().push(name.clone());
+        }
+    }
+    let rest: BTreeSet<&String> = entries.iter().filter(|e| !found.contains_key(*e)).collect();
+    if rest.is_empty() {
+        return found;
+    }
+    for (name, jar) in &mut jars {
+        let mut inside = BTreeSet::new();
+        entries_of_nested(jar, loader, 0, &mut { MAX_NESTED }, &rest, &mut inside);
+        for entry in inside {
+            found.entry(entry).or_default().push(name.clone());
+        }
+    }
+    found
+}
+
+/// Add those of `wanted` that a jar nested inside `jar` holds to `found`.
+fn entries_of_nested<R: Read + Seek>(
+    jar: &mut Jar<R>,
+    loader: ModLoader,
+    depth: usize,
+    budget: &mut usize,
+    wanted: &BTreeSet<&String>,
+    found: &mut BTreeSet<String>,
+) {
+    let Ok(Some((meta, _))) = metadata(jar, loader) else {
+        return;
+    };
+    for entry in meta.nested {
+        if *budget == 0 || depth + 1 >= MAX_DEPTH {
+            return;
+        }
+        *budget -= 1;
+        let Ok(bytes) = jar.read_limited(&entry, MAX_NESTED_BYTES) else {
+            continue;
+        };
+        if let Ok(mut inner) = Jar::from_bytes(entry, bytes) {
+            found.extend(
+                wanted
+                    .iter()
+                    .filter(|e| inner.contains(e))
+                    .map(|e| (*e).clone()),
+            );
+            entries_of_nested(&mut inner, loader, depth + 1, budget, wanted, found);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -455,6 +528,32 @@ mod tests {
             jars.join(",")
         )
         .into_bytes()
+    }
+
+    #[test]
+    fn finds_the_jars_that_hold_a_class() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = zip_bytes(&[
+            ("fabric.mod.json", &fabric("lib", "1", "", &[])),
+            ("lib/Api.class", b""),
+        ]);
+        let outer = zip_bytes(&[
+            ("fabric.mod.json", &fabric("outer", "1", "", &["lib.jar"])),
+            ("outer/Main.class", b""),
+            ("lib.jar", &lib),
+        ]);
+        write(dir.path(), "outer.jar", &outer);
+        write(dir.path(), "broken.jar", b"no zip");
+        let wanted = ["outer/Main.class", "lib/Api.class", "gone/X.class"];
+        let wanted: BTreeSet<String> = wanted.map(str::to_owned).into();
+        let find = || jars_with(dir.path(), ModLoader::Fabric, &wanted);
+        let found = find();
+        assert_eq!(found["outer/Main.class"], ["outer.jar"]);
+        assert_eq!(found["lib/Api.class"], ["outer.jar"]);
+        assert_eq!(found.len(), 2);
+        // The library's own jar goes before the one that brings it along.
+        write(dir.path(), "zlib.jar", &lib);
+        assert_eq!(find()["lib/Api.class"], ["zlib.jar"]);
     }
 
     #[test]
