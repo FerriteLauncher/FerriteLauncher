@@ -137,7 +137,9 @@ Direct Connect entry) and reads the result with NBT code of its own
 number and address and checks what it received: the Quick Play option,
 also with Fabric, and `--server` and `--port` for a version without it. It
 checks that a version from before 1.6 and the strict sandbox say that they
-cannot join, and that a damaged list is left as it is.
+cannot join, and that a damaged list is left as it is. It also asks a
+server of its own (`fake_status_server.py`) for its status, next to one
+that is off.
 
 `tests/e2e/worlds.sh` uses the same fake game and keyring. It writes worlds
 like the game's (`level_dat.py`), two of them with the name of another

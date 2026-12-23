@@ -4,9 +4,10 @@
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use ferrite_launcher::{
-    Launcher, LauncherConfig, LauncherError, ListedServer, Profile, ServerListError,
+    Launcher, LauncherConfig, LauncherError, ListedServer, Profile, ServerList, ServerListError,
 };
 use ferrite_server_address::Address;
+use ferrite_server_status::Status;
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -17,6 +18,18 @@ pub enum MultiplayerAction {
         #[arg(long)]
         profile: Option<String>,
         /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask the servers for their message, players, version and ping.
+    Status {
+        /// Name, address or number in the list, or an address that is not
+        /// in it; all of the list if left out.
+        server: Option<String>,
+        /// Profile (name or id); defaults to the selected one.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Print the answers as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -97,6 +110,14 @@ pub fn run(cfg: LauncherConfig, action: MultiplayerAction) -> Result<()> {
                 println!("{:>3}  {:<30} {}", i + 1, s.plain_name(), s.address);
             }
         }
+        MultiplayerAction::Status {
+            server,
+            profile,
+            json,
+        } => {
+            let (profile, list) = open(profile.as_deref())?;
+            status(&profile, &list, server.as_deref(), json)?;
+        }
         MultiplayerAction::Add {
             address,
             name,
@@ -150,6 +171,105 @@ pub fn run(cfg: LauncherConfig, action: MultiplayerAction) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// How many servers are asked at once.
+const ASKED_AT_ONCE: usize = 16;
+
+fn status(profile: &Profile, list: &ServerList, server: Option<&str>, json: bool) -> Result<()> {
+    let mut servers = list.servers();
+    let mut from_list = true;
+    if let Some(text) = server {
+        servers = match list.find(text) {
+            Ok(at) => vec![servers.swap_remove(at)],
+            Err(ServerListError::NotFound(_)) => {
+                from_list = false;
+                let address = text.trim().parse::<Address>();
+                vec![ListedServer {
+                    name: String::new(),
+                    address: address
+                        .with_context(|| {
+                            format!("no server {text:?} in the list of {}", profile.name)
+                        })?
+                        .to_string(),
+                    icon: None,
+                }]
+            }
+            Err(e) => return Err(e.into()),
+        };
+    }
+    // The game can write the list. Asking for a name it put there would
+    // carry something out of a sandbox that has no network.
+    if from_list && profile.sandbox.blocks_network() {
+        bail!(
+            "the strict sandbox of {} has no network, so the servers in its list are not asked",
+            profile.name
+        );
+    }
+    let mut rows = Vec::new();
+    for some in servers.chunks(ASKED_AT_ONCE) {
+        let answers: Vec<_> = std::thread::scope(|scope| {
+            let asked: Vec<_> = some.iter().map(|s| scope.spawn(|| ask(s))).collect();
+            let answers = asked.into_iter().map(|a| a.join());
+            answers
+                .map(|a| a.unwrap_or_else(|_| bail!("asking the server failed")))
+                .collect()
+        });
+        for (server, answer) in some.iter().zip(answers) {
+            if json {
+                rows.push(status_json(server, &answer));
+            } else {
+                print_status(server, &answer);
+            }
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+    } else if servers.is_empty() {
+        println!("No servers in {}.", profile.name);
+    }
+    Ok(())
+}
+
+fn ask(server: &ListedServer) -> Result<Status> {
+    Ok(ferrite_server_status::query(&server.address.parse()?)?)
+}
+
+fn print_status(server: &ListedServer, answer: &Result<Status>) {
+    println!("{}", label(server));
+    let status = match answer {
+        Ok(status) => status,
+        Err(e) => return println!("    {e:#}"),
+    };
+    for line in status.motd_text().lines() {
+        println!("    {line}");
+    }
+    let players = match &status.players {
+        Some(p) => format!("{}/{} players", p.online, p.max),
+        None => "players unknown".to_owned(),
+    };
+    let version = status.version.as_deref().unwrap_or("version unknown");
+    println!("    {players}, {} ms, {version}", status.ping.as_millis());
+}
+
+fn status_json(server: &ListedServer, answer: &Result<Status>) -> serde_json::Value {
+    let (name, address) = (server.plain_name(), &server.address);
+    match answer {
+        Ok(status) => json!({
+            "name": name,
+            "address": address,
+            "motd": status.motd_text(),
+            "players": status.players.as_ref().map(|p| json!({
+                "online": p.online,
+                "max": p.max,
+                "sample": p.sample,
+            })),
+            "version": status.version,
+            "ping_ms": status.ping.as_millis() as u64,
+            "has_icon": status.icon.is_some(),
+        }),
+        Err(e) => json!({ "name": name, "address": address, "error": format!("{e:#}") }),
+    }
 }
 
 /// `Name (address)`, or the address alone when it is the name too.

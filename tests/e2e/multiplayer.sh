@@ -22,9 +22,10 @@ work="$(mktemp -d)"
 port="${FERRITE_E2E_PORT:-8785}"
 base="http://127.0.0.1:$port"
 server_pid=""
+status_pid=""
 source "$here/owner.sh"
 cleanup() {
-    for pid in "$server_pid" "$keyring_pid"; do
+    for pid in "$server_pid" "$status_pid" "$keyring_pid"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     done
     rm -rf "$work"
@@ -162,6 +163,33 @@ echo "== the strict sandbox has no network"
 fails profile launch --offline Steve --server base --sandbox strict
 check "the strict sandbox blocks the network"
 checknot "FAKE-GAME"
+
+echo "== asking servers for their message, players, version and ping"
+python3 -I "$here/fake_status_server.py" "$work/status-port" &
+status_pid=$!
+for _ in $(seq 50); do [ -s "$work/status-port" ] && break; sleep 0.1; done
+status_port="$(cat "$work/status-port")"
+run profile create Asked e2e-1.0
+run multiplayer add "127.0.0.1:$status_port" --name Here --profile asked
+# Nothing listens on the port that is for one service only.
+run multiplayer add 127.0.0.1:1 --name Off --profile asked
+run multiplayer status --profile asked
+check "Here (127.0.0.1:$status_port)"
+check "^    Hello \[31mthere$"
+check "^    Second line$"
+check "3/20 players, [0-9]* ms, Fake 1.21.1"
+check "Off (127.0.0.1:1)"
+check "the server cannot be reached"
+run multiplayer status here --profile asked --json
+check '"online": 3'
+check '"has_icon": true'
+checknot '"error"'
+echo "== the list of a profile without network is not asked, an address is"
+run profile edit asked --sandbox strict
+fails multiplayer status --profile asked
+check "are not asked"
+run multiplayer status "127.0.0.1:$status_port" --profile play
+check "3/20 players"
 
 echo "== a damaged list is left alone, and an address still works"
 head -c 40 "$list" >"$work/cut" && cp "$work/cut" "$list"

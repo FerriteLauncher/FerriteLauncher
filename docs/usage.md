@@ -649,6 +649,8 @@ Servers to join (the list of the game's Multiplayer screen):
 ```sh
 target/release/ferrite multiplayer add play.example.org --name "Friends" --profile "Modded 1.21"
 target/release/ferrite multiplayer list --profile "Modded 1.21"        # --json for scripts
+target/release/ferrite multiplayer status --profile "Modded 1.21"      # ask them all: message, players, ping, version
+target/release/ferrite multiplayer status play.example.org             # one, in the list or not
 target/release/ferrite multiplayer edit Friends --address play.example.org:25570 --profile "Modded 1.21"
 target/release/ferrite multiplayer move Friends 1 --profile "Modded 1.21"
 target/release/ferrite multiplayer remove Friends --profile "Modded 1.21"
@@ -665,6 +667,13 @@ and the addresses from Direct Connect stay (with a new address, the icon
 and the answer of the old server go). The version before a change is kept
 as `servers.dat_old`, as the game does. A file that cannot be read is
 never written over.
+
+`multiplayer status` asks the servers themselves, as the game's Multiplayer
+screen does; the desktop app does it when the Multiplayer tab is opened. A
+server sees your IP address then, and nothing else about you. The list of a
+profile with the `strict` sandbox is not asked: the game can write that
+file, and asking for a name in it would carry something out of a sandbox
+that has no network.
 
 Joining works from Minecraft 1.6 on: with Quick Play from 1.20
 (`--quickPlayMultiplayer`), before that with the game's `--server` and

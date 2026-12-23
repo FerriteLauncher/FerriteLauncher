@@ -774,6 +774,7 @@ dependencies = [
  "ferrite-processors",
  "ferrite-server",
  "ferrite-server-address",
+ "ferrite-server-status",
  "ferrite-skin",
  "serde_json",
 ]

@@ -23,6 +23,7 @@ ferrite-paths.workspace = true
 ferrite-process.workspace = true
 ferrite-server.workspace = true
 ferrite-server-address.workspace = true
+ferrite-server-status.workspace = true
 ferrite-loaders.workspace = true
 ferrite-loader-installer.workspace = true
 ferrite-processors.workspace = true
