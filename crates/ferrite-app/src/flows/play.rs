@@ -3,7 +3,8 @@
 //! before any download (a bad account fails fast), the mods are checked
 //! before the game starts, a kept skin and cape are put back just before
 //! it, the launch is recorded once the process exists,
-//! and the git history is committed after it exits, also after a stop.
+//! a crash is explained, and the git history is committed after it exits,
+//! also after a stop.
 
 use std::process::ExitStatus;
 use std::sync::Arc;
@@ -11,11 +12,13 @@ use std::time::Duration;
 
 use ferrite_accounts::auth::Session;
 use ferrite_launcher::{
-    LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport, Prepared, Severity,
+    CrashExplanation, LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport,
+    Prepared, Severity,
 };
 use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
 
+use crate::flows::crash::CrashWatch;
 use crate::flows::kept_look::{self, PutBack};
 
 /// How often a running game is polled for its exit and for a stop.
@@ -47,6 +50,15 @@ pub enum PlayEvent {
     RecordFailed(String),
     /// The game exited. Sent before the history is committed.
     Exited(Exit),
+    /// It had crashed, and what is known about why. Sent after
+    /// [`PlayEvent::Exited`].
+    Crashed(Box<CrashExplanation>),
+}
+
+/// A game that was started with [`start`].
+pub struct Running {
+    game: GameProcess,
+    watch: CrashWatch,
 }
 
 /// How the game ended.
@@ -150,7 +162,7 @@ pub fn start(
     profile_id: Option<&str>,
     on_line: Arc<LineHandler>,
     on_event: &(dyn Fn(PlayEvent) + Sync),
-) -> Result<GameProcess, LauncherError> {
+) -> Result<Running, LauncherError> {
     // Before the game starts, so it reads the kept look from the start.
     match kept_look::put_back(launcher, session) {
         Ok(Some(done)) if done.any() => on_event(PlayEvent::LookPutBack(done)),
@@ -159,11 +171,12 @@ pub fn start(
             crate::Problem::from_error(&e).full_text(),
         )),
     }
+    let watch = CrashWatch::new(&launcher.game_dir());
     let game = launcher.launch(
         prepared,
         session,
         &|e| on_event(PlayEvent::Launch(e)),
-        on_line,
+        watch.following(on_line),
     )?;
     on_event(PlayEvent::Started {
         pid: game.id(),
@@ -177,17 +190,21 @@ pub fn start(
             ));
         }
     }
-    Ok(game)
+    Ok(Running { game, watch })
 }
 
-/// Wait for the game to exit, killing it when `stop` is set, then commit
-/// the history ([`Launcher::after_exit`]).
+/// Wait for the game to exit, killing it when `stop` is set, explain its
+/// crash if it had one, then commit the history
+/// ([`Launcher::after_exit`]).
 pub fn wait(
     launcher: &Launcher,
-    mut game: GameProcess,
+    prepared: &Prepared,
+    running: Running,
     stop: &CancelToken,
     on_event: &(dyn Fn(PlayEvent) + Sync),
 ) -> Result<Exit, LauncherError> {
+    let Running { mut game, watch } = running;
+    let pid = game.id();
     let mut stopped = false;
     loop {
         if game.try_wait()?.is_some() {
@@ -203,6 +220,11 @@ pub fn wait(
     let status = game.wait()?;
     let exit = Exit { status, stopped };
     on_event(PlayEvent::Exited(exit));
+    if !stopped {
+        if let Some(crash) = watch.explain(launcher, prepared, pid, status) {
+            on_event(PlayEvent::Crashed(Box::new(crash)));
+        }
+    }
     launcher.after_exit(status.code(), &|e| on_event(PlayEvent::Launch(e)));
     Ok(exit)
 }
@@ -231,5 +253,5 @@ pub fn run(
         on_line,
         on_event,
     )?;
-    Ok(wait(launcher, game, &control.stop, on_event)?)
+    Ok(wait(launcher, &prepared, game, &control.stop, on_event)?)
 }

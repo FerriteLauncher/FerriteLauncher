@@ -2,6 +2,7 @@
 //! all launcher logic lives in `ferrite-launcher`.
 
 mod check;
+mod crash;
 mod culprit;
 mod history;
 mod libraries;
@@ -175,6 +176,9 @@ enum Command {
         #[command(subcommand)]
         action: packs::PackAction,
     },
+    /// Say why the last game of a profile crashed, as far as its crash
+    /// report, its log and the mods tell, and what to try.
+    Crash(crash::CrashArgs),
     /// Import Modrinth (.mrpack) and CurseForge modpacks as new profiles.
     Modpack {
         #[command(subcommand)]
@@ -439,6 +443,7 @@ fn run() -> Result<()> {
             packs::run(cfg, ferrite_launcher::PackKind::ResourcePack, action)
         }
         Command::Shader { action } => packs::run(cfg, ferrite_launcher::PackKind::Shader, action),
+        Command::Crash(args) => crash::run(&Launcher::new(cfg), &args),
         Command::Modpack { action } => modpacks::run(cfg, action),
         Command::Sandbox => {
             sandbox_report();
@@ -680,6 +685,7 @@ fn start(
             output::note!("warning: could not record the launch: {problem}")
         }
         PlayEvent::Exited(exit) => output::note!("Game exited with {}", exit.status),
+        PlayEvent::Crashed(crash) => crash::print(&crash, profile_id.is_some()),
         PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) => {}
     };
     let game = play::start(
@@ -695,7 +701,7 @@ fn start(
         &on_event,
     )?;
     // The CLI has no stop button; Ctrl-C reaches the game directly.
-    let exit = play::wait(launcher, game, &CancelToken::new(), &on_event)?;
+    let exit = play::wait(launcher, prepared, game, &CancelToken::new(), &on_event)?;
     if !exit.success() {
         std::process::exit(exit.code().unwrap_or(1));
     }

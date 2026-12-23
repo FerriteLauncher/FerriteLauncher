@@ -12,10 +12,8 @@
 //! `culprit` module). It can be paused at any time and goes on with the
 //! start it was at.
 
-use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
@@ -26,11 +24,11 @@ use ferrite_launcher::{
     LauncherError, ModCheck, ModCheckReport, ModsChange, Prepared, Profile,
 };
 use ferrite_net::download::CancelToken;
-use ferrite_process::crash::StartLog;
 use ferrite_process::{GameProcess, LineHandler};
 
 pub use ferrite_process::crash::Crash;
 
+use crate::flows::crash::CrashWatch;
 use crate::flows::play::{self, PlayError, PlayEvent, PlayTarget};
 
 /// How often a running game is looked at.
@@ -375,18 +373,12 @@ impl Runner<'_> {
 
     /// Run the game until it ends or its start is answered.
     fn watch(&self, number: usize, problem: CulpritProblem) -> Result<Ended, LauncherError> {
-        let reports = self.launcher.game_dir().join("crash-reports");
-        let old = report_files(&reports);
-        let log = Arc::new(Mutex::new(StartLog::default()));
-        let (lines, on_line) = (log.clone(), self.on_line.clone());
+        let watch = CrashWatch::new(&self.launcher.game_dir());
         let mut game = self.launcher.launch(
             &self.prepared,
             self.session,
             &|e| (self.on_event)(CulpritEvent::Play(PlayEvent::Launch(e))),
-            Arc::new(move |stream, line: &str| {
-                lines.lock().unwrap().line(line, Instant::now());
-                on_line(stream, line);
-            }),
+            watch.following(self.on_line.clone()),
         )?;
         (self.on_event)(CulpritEvent::Play(PlayEvent::Started {
             pid: game.id(),
@@ -416,7 +408,7 @@ impl Runner<'_> {
             if game.try_wait()?.is_some() {
                 break;
             }
-            if reported.is_none() && new_report(&reports, &old).is_some() {
+            if reported.is_none() && watch.report().is_some() {
                 reported = Some(now);
             }
             if let Some(since) = reported {
@@ -426,7 +418,7 @@ impl Runner<'_> {
                 }
             } else if watches_start {
                 let (settled, silent) = {
-                    let log = log.lock().unwrap();
+                    let log = watch.log();
                     (log.settled(now), log.silent_for(SILENT, now))
                 };
                 if settled {
@@ -442,13 +434,13 @@ impl Runner<'_> {
         }
         // Also reads the rest of the log.
         let status = game.wait()?;
-        let report = new_report(&reports, &old);
+        let report = watch.report();
         if report.is_none() && status.success() {
             return Ok(Ended::Closed);
         }
         let text = report.and_then(|path| fs::read(path).ok());
         let text = text.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-        let log = log.lock().unwrap();
+        let log = watch.log();
         Ok(Ended::Crashed(log.crash(status.code(), text.as_deref())))
     }
 }
@@ -473,23 +465,10 @@ fn judge(search: &CulpritSearch, purpose: CulpritPurpose, crash: &Crash) -> Opti
     search.known_crash(crash)
 }
 
-fn report_files(dir: &Path) -> BTreeSet<PathBuf> {
-    fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "txt"))
-        .collect()
-}
-
-/// The newest report in `dir` that is not one of `old`; their names hold
-/// the time.
-fn new_report(dir: &Path, old: &BTreeSet<PathBuf>) -> Option<PathBuf> {
-    report_files(dir).into_iter().rfind(|p| !old.contains(p))
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn crash(mark: &str, refused: bool) -> Crash {
@@ -562,19 +541,5 @@ mod tests {
         for wrong in ["mymod", "=a", "mymod=", "mymod= ,"] {
             assert!(parse_needs(wrong).is_err(), "{wrong}");
         }
-    }
-
-    #[test]
-    fn only_a_new_report_counts() {
-        let dir = tempfile::tempdir().unwrap();
-        let write = |name: &str| fs::write(dir.path().join(name), "x").unwrap();
-        assert_eq!(new_report(&dir.path().join("none"), &BTreeSet::new()), None);
-        write("crash-2026-12-23_18.32.44-client.txt");
-        let old = report_files(dir.path());
-        assert_eq!(new_report(dir.path(), &old), None);
-        write("crash-2026-12-23_18.33.50-fml.txt");
-        write("crash-2026-12-23_18.33.51-client.txt.tmp");
-        let new = new_report(dir.path(), &old).unwrap();
-        assert!(new.ends_with("crash-2026-12-23_18.33.50-fml.txt"));
     }
 }

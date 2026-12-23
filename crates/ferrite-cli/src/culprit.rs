@@ -122,7 +122,7 @@ pub fn run(launcher: &Launcher, action: CulpritAction) -> Result<()> {
 }
 
 /// The profile, and a launcher with its settings.
-fn open(launcher: &Launcher, profile: Option<&str>) -> Result<(Launcher, Profile)> {
+pub fn open(launcher: &Launcher, profile: Option<&str>) -> Result<(Launcher, Profile)> {
     let profile = launcher
         .profiles()
         .resolve(profile)
