@@ -268,6 +268,7 @@ impl Render for SettingsView {
                     ThemeSetting::System => s::THEME_SYSTEM,
                     ThemeSetting::Light => s::THEME_LIGHT,
                     ThemeSetting::Dark => s::THEME_DARK,
+                    ThemeSetting::Black => s::THEME_BLACK,
                 };
                 Button::new(t.key()).label(label).selected(self.theme == t)
             }))

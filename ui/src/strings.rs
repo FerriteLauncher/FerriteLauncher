@@ -60,6 +60,7 @@ pub const THEME: &str = "Appearance";
 pub const THEME_SYSTEM: &str = "System";
 pub const THEME_LIGHT: &str = "Light";
 pub const THEME_DARK: &str = "Dark";
+pub const THEME_BLACK: &str = "Black";
 pub const MIRRORS: &str = "Mirrors";
 pub const MIRRORS_HELP: &str = "Replace the official services, for example with a mirror. Leave empty for the default. FERRITE_* environment variables win over these.";
 pub const SAVE: &str = "Save";

@@ -556,9 +556,14 @@ The CLI's confirmation-style flags map to explicit steps:
   - accent `#E8914A` (rust orange), pressed `#CF6223`, highlight `#FFC766`
     (the glowing notch) for focus rings and progress;
   - dark surfaces from the icon tile, `#16171B` and `#30323A`;
-  - a light theme with the same accent on neutral greys.
+  - a light theme with the same accent on neutral greys;
+  - a black theme, chosen only by hand: every surface is `#000000`, thin
+    lines part them, and only cards, buttons, menus and the row under the
+    pointer are lighter.
 - **Light or dark** follows the system (`window_appearance`), with an
-  override in Settings.
+  override in Settings (Light, Dark or Black). `settings.json` keeps Black
+  as `"theme": "dark"` with `"theme_black": true`, so a Ferrite from before
+  it reads the file and shows Dark.
 - **Fonts:** the system UI font. Japanese and other CJK text needs font
   fallback to work; this is checked on all three systems at the first
   milestone, since mod names and profile names can be in any script.

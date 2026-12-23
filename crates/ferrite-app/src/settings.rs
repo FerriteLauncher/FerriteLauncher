@@ -13,22 +13,25 @@ use serde::{Deserialize, Serialize};
 /// File name of the settings under the data root.
 pub const SETTINGS_FILE: &str = "settings.json";
 
-/// Light or dark appearance of the UI.
+/// Light, dark or black appearance of the UI.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(from = "ThemeOnDisk", into = "ThemeOnDisk")]
 pub enum ThemeSetting {
     /// Follow the operating system.
     #[default]
     System,
     Light,
     Dark,
+    /// Darker than `Dark`: pure black surfaces.
+    Black,
 }
 
 impl ThemeSetting {
-    pub const ALL: [ThemeSetting; 3] = [
+    pub const ALL: [ThemeSetting; 4] = [
         ThemeSetting::System,
         ThemeSetting::Light,
         ThemeSetting::Dark,
+        ThemeSetting::Black,
     ];
 
     pub fn key(self) -> &'static str {
@@ -36,6 +39,52 @@ impl ThemeSetting {
             ThemeSetting::System => "system",
             ThemeSetting::Light => "light",
             ThemeSetting::Dark => "dark",
+            ThemeSetting::Black => "black",
+        }
+    }
+}
+
+/// How [`ThemeSetting`] is written: `Black` is `"theme": "dark"` with
+/// `"theme_black": true` beside it. Versions from before `Black` know only
+/// the first three values of `theme` and reject the whole file, with every
+/// other setting in it, on a fourth; this way they show their dark theme.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ThemeOnDisk {
+    theme: ThemeName,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    theme_black: bool,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ThemeName {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl From<ThemeOnDisk> for ThemeSetting {
+    fn from(disk: ThemeOnDisk) -> Self {
+        match disk.theme {
+            ThemeName::System => ThemeSetting::System,
+            ThemeName::Light => ThemeSetting::Light,
+            ThemeName::Dark if disk.theme_black => ThemeSetting::Black,
+            ThemeName::Dark => ThemeSetting::Dark,
+        }
+    }
+}
+
+impl From<ThemeSetting> for ThemeOnDisk {
+    fn from(setting: ThemeSetting) -> Self {
+        ThemeOnDisk {
+            theme: match setting {
+                ThemeSetting::System => ThemeName::System,
+                ThemeSetting::Light => ThemeName::Light,
+                ThemeSetting::Dark | ThemeSetting::Black => ThemeName::Dark,
+            },
+            theme_black: setting == ThemeSetting::Black,
         }
     }
 }
@@ -165,6 +214,7 @@ pub struct AppSettings {
     /// Parallel downloads; `None` for the default (16).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<usize>,
+    #[serde(flatten)]
     pub theme: ThemeSetting,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowSize>,
@@ -278,6 +328,46 @@ mod tests {
         s.save(dir.path()).unwrap();
         assert_eq!(AppSettings::load(dir.path()).unwrap(), s);
         assert!(!dir.path().join("settings.json.tmp").exists());
+    }
+
+    #[test]
+    fn every_theme_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        for theme in ThemeSetting::ALL {
+            let s = AppSettings {
+                theme,
+                concurrency: Some(4),
+                ..Default::default()
+            };
+            s.save(dir.path()).unwrap();
+            assert_eq!(AppSettings::load(dir.path()).unwrap(), s);
+        }
+    }
+
+    /// Versions from before the black theme fail on a `theme` they do not
+    /// know and then start with the default settings.
+    #[test]
+    fn black_is_dark_to_older_versions() {
+        let file = |theme| {
+            serde_json::to_value(AppSettings {
+                theme,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let black = file(ThemeSetting::Black);
+        assert_eq!(black["theme"], "dark");
+        assert_eq!(black["theme_black"], true);
+        // The other themes are written as they always were.
+        for theme in [
+            ThemeSetting::System,
+            ThemeSetting::Light,
+            ThemeSetting::Dark,
+        ] {
+            let v = file(theme);
+            assert_eq!(v["theme"], theme.key());
+            assert!(v.get("theme_black").is_none());
+        }
     }
 
     #[test]

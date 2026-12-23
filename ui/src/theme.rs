@@ -7,7 +7,7 @@
 
 use ferrite_app::ThemeSetting;
 use gpui::{App, Hsla, Window, rgb};
-use gpui_component::{Theme, ThemeMode};
+use gpui_component::{Theme, ThemeColor, ThemeMode};
 
 const ACCENT: u32 = 0xE8914A;
 const ACCENT_PRESSED: u32 = 0xCF6223;
@@ -18,6 +18,17 @@ const TILE_LIGHT: u32 = 0x30323A;
 const SURFACE_DARK: u32 = 0x1E1F24;
 const SURFACE_DARK_RAISED: u32 = 0x26272D;
 
+// The black theme: every surface is pure black and thin lines part them.
+// Only what lies on a surface (cards, buttons, menus, the row under the
+// pointer) is lighter, in the hue of the dark tile.
+const BLACK: u32 = 0x000000;
+const BLACK_MENU: u32 = 0x0E0F12;
+const BLACK_RAISED: u32 = 0x16171B;
+const BLACK_HOVER: u32 = 0x212228;
+const BLACK_PRESSED: u32 = 0x2B2D34;
+const BLACK_LINE: u32 = 0x2E3038;
+const BLACK_INPUT_LINE: u32 = 0x42454F;
+
 fn c(hex: u32) -> Hsla {
     rgb(hex).into()
 }
@@ -27,7 +38,7 @@ pub fn mode(setting: ThemeSetting, cx: &App) -> ThemeMode {
     match setting {
         ThemeSetting::System => ThemeMode::from(cx.window_appearance()),
         ThemeSetting::Light => ThemeMode::Light,
-        ThemeSetting::Dark => ThemeMode::Dark,
+        ThemeSetting::Dark | ThemeSetting::Black => ThemeMode::Dark,
     }
 }
 
@@ -38,7 +49,6 @@ pub fn apply(setting: ThemeSetting, window: Option<&mut Window>, cx: &mut App) {
     // Colours are edited after the mode switch: switching loads the
     // mode's theme over them.
     Theme::update(cx, |t| {
-        let dark = mode.is_dark();
         let on_accent = c(TILE_DARK);
         t.primary = c(ACCENT);
         t.primary_hover = c(ACCENT_LIGHT);
@@ -56,18 +66,142 @@ pub fn apply(setting: ThemeSetting, window: Option<&mut Window>, cx: &mut App) {
         t.sidebar_primary_foreground = on_accent;
         t.link = c(ACCENT_PRESSED);
         t.link_hover = c(ACCENT);
-        if dark {
-            t.background = c(TILE_DARK);
-            t.sidebar = c(SURFACE_DARK);
-            t.title_bar = c(SURFACE_DARK);
-            t.status_bar = c(SURFACE_DARK);
-            t.border = c(TILE_LIGHT);
-            t.sidebar_border = c(TILE_LIGHT);
-            t.title_bar_border = c(TILE_LIGHT);
-            t.status_bar_border = c(TILE_LIGHT);
-            t.muted = c(SURFACE_DARK_RAISED);
-            t.popover = c(SURFACE_DARK);
-            t.link = c(ACCENT_LIGHT);
+        if mode.is_dark() {
+            dark(t);
+        }
+        if setting == ThemeSetting::Black {
+            black(t);
         }
     });
+}
+
+fn dark(t: &mut ThemeColor) {
+    t.background = c(TILE_DARK);
+    t.sidebar = c(SURFACE_DARK);
+    t.title_bar = c(SURFACE_DARK);
+    t.status_bar = c(SURFACE_DARK);
+    t.border = c(TILE_LIGHT);
+    t.sidebar_border = c(TILE_LIGHT);
+    t.title_bar_border = c(TILE_LIGHT);
+    t.status_bar_border = c(TILE_LIGHT);
+    t.muted = c(SURFACE_DARK_RAISED);
+    t.popover = c(SURFACE_DARK);
+    t.link = c(ACCENT_LIGHT);
+}
+
+/// On top of [`dark`]. gpui-component's own dark theme fills in what `dark`
+/// leaves alone, with greys made for a grey window, so more is named here.
+fn black(t: &mut ThemeColor) {
+    for surface in [
+        &mut t.background,
+        &mut t.sidebar,
+        &mut t.title_bar,
+        &mut t.status_bar,
+        &mut t.tab_active,
+        &mut t.tab_bar,
+        &mut t.list,
+        &mut t.table,
+        &mut t.accordion,
+        &mut t.group_box,
+    ] {
+        *surface = c(BLACK);
+    }
+    for line in [
+        &mut t.border,
+        &mut t.sidebar_border,
+        &mut t.title_bar_border,
+        &mut t.status_bar_border,
+        &mut t.table_row_border,
+        &mut t.window_border,
+    ] {
+        *line = c(BLACK_LINE);
+    }
+    for raised in [
+        &mut t.muted,
+        &mut t.secondary,
+        &mut t.button_secondary,
+        &mut t.tab_bar_segmented,
+        &mut t.skeleton,
+        &mut t.description_list_label,
+        &mut t.list_head,
+        &mut t.table_head,
+        &mut t.table_foot,
+    ] {
+        *raised = c(BLACK_RAISED);
+    }
+    for hover in [
+        &mut t.accent,
+        &mut t.sidebar_accent,
+        &mut t.list_hover,
+        &mut t.table_hover,
+        &mut t.secondary_hover,
+        &mut t.button_secondary_hover,
+    ] {
+        *hover = c(BLACK_HOVER);
+    }
+    for pressed in [&mut t.secondary_active, &mut t.button_secondary_active] {
+        *pressed = c(BLACK_PRESSED);
+    }
+    t.popover = c(BLACK_MENU);
+    t.input = c(BLACK_INPUT_LINE);
+    // A dialog is as black as the window behind it, so that is dimmed more.
+    t.overlay = c(BLACK).opacity(0.6);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Rgba, TestAppContext};
+
+    use super::*;
+
+    fn luminance(color: Hsla) -> f32 {
+        let c = Rgba::from(color);
+        let linear = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+    }
+
+    /// WCAG contrast, 1 to 21.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    fn colors(setting: ThemeSetting, cx: &mut App) -> ThemeColor {
+        apply(setting, None, cx);
+        **Theme::global(cx)
+    }
+
+    #[gpui::test]
+    fn black_is_black_and_readable(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            let t = colors(ThemeSetting::Black, cx);
+            for surface in [t.background, t.sidebar, t.title_bar, t.status_bar, t.list] {
+                assert_eq!(surface, c(BLACK));
+            }
+            for under in [t.background, t.muted, t.popover, t.accent, t.sidebar_accent] {
+                for text in [t.foreground, t.muted_foreground, t.link, t.danger] {
+                    let ratio = contrast(text, under);
+                    assert!(ratio >= 4.5, "{text:?} on {under:?}: {ratio}");
+                }
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn dark_is_the_same_after_black(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            let dark = colors(ThemeSetting::Dark, cx);
+            let black = colors(ThemeSetting::Black, cx);
+            assert!(dark != black);
+            assert!(colors(ThemeSetting::Dark, cx) == dark);
+        });
+    }
 }
