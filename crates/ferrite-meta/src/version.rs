@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use ferrite_rules::Rule;
+use crate::rules::Rule;
 use serde::{Deserialize, Serialize};
 
 use crate::MetaError;

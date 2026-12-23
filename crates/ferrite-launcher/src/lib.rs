@@ -52,6 +52,7 @@ use ferrite_java::jre::{JreError, RuntimeProvisioner};
 use ferrite_java::{JavaInstall, JavaMemory};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
+use ferrite_meta::rules::Environment;
 use ferrite_mod::ModProvider;
 pub use ferrite_mod::Target;
 use ferrite_modrinth::Modrinth;
@@ -59,7 +60,6 @@ use ferrite_net::Client;
 use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_paths::Layout;
 use ferrite_process::{GameProcess, LaunchSpec, LineHandler, ProcessError};
-use ferrite_rules::Environment;
 use ferrite_sandbox::{GameFiles, Host};
 
 pub use ferrite_confine::{

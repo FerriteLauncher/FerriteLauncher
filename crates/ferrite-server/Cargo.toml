@@ -9,14 +9,12 @@ rust-version.workspace = true
 [dependencies]
 ferrite-net.workspace = true
 ferrite-libraries.workspace = true
-ferrite-maven.workspace = true
 ferrite-meta.workspace = true
 ferrite-mod.workspace = true
 ferrite-mod-scan.workspace = true
 ferrite-paths.workspace = true
 ferrite-process.workspace = true
 ferrite-profile.workspace = true
-ferrite-rules.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

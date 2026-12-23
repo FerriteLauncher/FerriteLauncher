@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use ferrite_install_profile::{DataValue, InstallProfile, ProfileError};
 use ferrite_jar::{Jar, JarError};
-use ferrite_maven::Coordinate;
+use ferrite_meta::maven::Coordinate;
 use ferrite_meta::{Library, MetaError, VersionJson};
 use ferrite_net::download::{
     CancelToken, DownloadError, DownloadTask, Downloader, Progress, file_sha1,
@@ -351,7 +351,7 @@ fn library_file(lib: &Library) -> Result<Option<LibraryFile>, LoaderInstallError
                 url: lib
                     .url
                     .as_deref()
-                    .map(|repo| ferrite_maven::url(repo, &coord.path()))
+                    .map(|repo| ferrite_meta::maven::url(repo, &coord.path()))
                     .unwrap_or_default(),
                 path: coord.path(),
                 sha1: lib.sha1.clone(),

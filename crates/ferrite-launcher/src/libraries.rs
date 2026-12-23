@@ -106,7 +106,7 @@ impl Launcher {
         let libraries = version
             .libraries
             .iter()
-            .filter(|l| ferrite_rules::is_allowed(l.rules.as_deref().unwrap_or(&[]), env))
+            .filter(|l| ferrite_meta::rules::is_allowed(l.rules.as_deref().unwrap_or(&[]), env))
             .map(|l| LibraryLine {
                 name: l.name.clone(),
                 changed: !original.contains(&l.name),
@@ -142,7 +142,7 @@ impl Launcher {
         let mut out = Vec::new();
         for &i in &patched.unchecked {
             let lib = &version.libraries[i];
-            if !ferrite_rules::is_allowed(lib.rules.as_deref().unwrap_or(&[]), env) {
+            if !ferrite_meta::rules::is_allowed(lib.rules.as_deref().unwrap_or(&[]), env) {
                 continue;
             }
             let Some(a) = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()) else {

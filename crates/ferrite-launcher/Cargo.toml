@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-paths.workspace = true
-ferrite-rules.workspace = true
+ferrite-meta.workspace = true
 ferrite-net.workspace = true
 ferrite-install.workspace = true
 ferrite-java.workspace = true
@@ -28,7 +28,6 @@ ferrite-mods.workspace = true
 ferrite-pack.workspace = true
 ferrite-packs.workspace = true
 ferrite-pack-options.workspace = true
-ferrite-meta.workspace = true
 ferrite-mod-scan.workspace = true
 ferrite-mod-check.workspace = true
 ferrite-loader-overrides.workspace = true

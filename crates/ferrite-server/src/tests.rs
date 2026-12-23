@@ -367,7 +367,7 @@ fn plans_vanilla_and_fabric_servers() {
     install::check_fabric_profile(&fabric, "1.21.1").unwrap();
     assert!(install::check_fabric_profile(&fabric, "1.20.1").is_err());
     let layout = Layout::new(tmp.path().join("root"));
-    let env = ferrite_rules::Environment::current();
+    let env = ferrite_meta::rules::Environment::current();
     let (launch, tasks) = install::fabric_plan(&fabric, &layout, &env, &dir).unwrap();
     assert_eq!(tasks.len(), 2);
     assert_eq!(

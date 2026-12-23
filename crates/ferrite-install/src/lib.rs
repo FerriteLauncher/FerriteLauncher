@@ -20,11 +20,11 @@ use ferrite_libraries::{LibraryError, LibraryPlan};
 pub use ferrite_library_override::LibraryOverrides;
 use ferrite_library_patch::PatchError;
 pub use ferrite_library_patch::Patched;
+use ferrite_meta::rules::Environment;
 use ferrite_meta::{VersionJson, VersionManifest};
 use ferrite_net::Client;
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_paths::Layout;
-use ferrite_rules::Environment;
 use ferrite_versions::{VersionRepository, VersionsError};
 
 pub use ferrite_meta::{VersionManifest as Manifest, VersionType};

@@ -22,12 +22,11 @@ features     ferrite-versions  ferrite-libraries  ferrite-assets
              ferrite-skin  ferrite-server-list  ferrite-worlds
              ferrite-server-status  ferrite-process  ferrite-java
 transport    ferrite-net
-data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
-             ferrite-maven-metadata  ferrite-install-profile  ferrite-profile
-             ferrite-templates  ferrite-sandbox  ferrite-mod
+data         ferrite-paths  ferrite-maven-metadata  ferrite-install-profile
+             ferrite-profile  ferrite-templates  ferrite-sandbox  ferrite-mod
              ferrite-mod-version  ferrite-mod-metadata  ferrite-dep-override
              ferrite-library-override  ferrite-modpack
-             ferrite-server-address  ferrite-nbt
+             ferrite-server-address  ferrite-nbt  ferrite-meta
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -39,9 +38,9 @@ its own connections, and its tests ask servers on the same computer.
 | Crate or module | Responsibility | Does I/O |
 | --- | --- | --- |
 | `ferrite-paths` | Directory layout (`versions/`, `libraries/`, `assets/`, `runtimes/`) | No |
-| `ferrite-rules` | OS / architecture / feature rule evaluation | No |
-| `ferrite-maven` | Maven coordinates and repository paths | No |
 | `ferrite-meta` | Serde models for the version manifest, version JSON and asset index; `inheritsFrom` merging | No |
+| `ferrite_meta::rules` | OS / architecture / feature rule evaluation | No |
+| `ferrite_meta::maven` | Maven coordinates and repository paths | No |
 | `ferrite-net` | Blocking HTTP `Transport` trait, a `ureq` implementation and an in-memory one for tests | Network |
 | `ferrite_net::download` | Parallel downloads with SHA-1 / size checks, retries, progress, cancellation | Network, disk |
 | `ferrite_net::url` | Percent-encoding, path segments and query strings, so user input cannot change the shape of an API URL | No |

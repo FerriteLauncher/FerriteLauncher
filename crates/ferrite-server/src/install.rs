@@ -18,10 +18,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ferrite_meta::VersionJson;
+use ferrite_meta::rules::Environment;
 use ferrite_net::download::{CancelToken, DownloadTask};
 use ferrite_paths::Layout;
 use ferrite_process::{LaunchSpec, LineHandler};
-use ferrite_rules::Environment;
 
 use crate::{Launch, Result, SERVER_JAR, ServerDir, ServerError};
 

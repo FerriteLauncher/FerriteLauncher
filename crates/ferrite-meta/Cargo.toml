@@ -1,13 +1,13 @@
 [package]
 name = "ferrite-meta"
-description = "Data models for Mojang launcher metadata (version manifest, version JSON, asset index)."
+description = "Data models for Mojang launcher metadata (version manifest, version JSON, asset index), its rules and library names."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-rules.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+regex = "1"

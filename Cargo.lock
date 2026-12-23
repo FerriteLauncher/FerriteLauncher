@@ -843,7 +843,6 @@ dependencies = [
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
- "ferrite-rules",
  "ferrite-versions",
  "serde_json",
  "tempfile",
@@ -854,7 +853,6 @@ dependencies = [
 name = "ferrite-install-profile"
 version = "0.1.0"
 dependencies = [
- "ferrite-maven",
  "ferrite-meta",
  "ferrite-paths",
  "serde",
@@ -889,7 +887,6 @@ name = "ferrite-launch-args"
 version = "0.1.0"
 dependencies = [
  "ferrite-meta",
- "ferrite-rules",
  "ferrite-server-address",
  "serde_json",
  "thiserror",
@@ -929,7 +926,6 @@ dependencies = [
  "ferrite-process",
  "ferrite-profile",
  "ferrite-profiles",
- "ferrite-rules",
  "ferrite-sandbox",
  "ferrite-server",
  "ferrite-server-list",
@@ -945,11 +941,9 @@ dependencies = [
 name = "ferrite-libraries"
 version = "0.1.0"
 dependencies = [
- "ferrite-maven",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
- "ferrite-rules",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -970,7 +964,6 @@ name = "ferrite-library-patch"
 version = "0.1.0"
 dependencies = [
  "ferrite-library-override",
- "ferrite-maven",
  "ferrite-meta",
  "serde_json",
  "thiserror",
@@ -982,7 +975,6 @@ version = "0.1.0"
 dependencies = [
  "ferrite-install-profile",
  "ferrite-jar",
- "ferrite-maven",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
@@ -1023,13 +1015,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-maven"
-version = "0.1.0"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
 name = "ferrite-maven-metadata"
 version = "0.1.0"
 dependencies = [
@@ -1041,7 +1026,7 @@ dependencies = [
 name = "ferrite-meta"
 version = "0.1.0"
 dependencies = [
- "ferrite-rules",
+ "regex",
  "serde",
  "serde_json",
  "thiserror",
@@ -1190,8 +1175,8 @@ dependencies = [
 name = "ferrite-neoforge"
 version = "0.1.0"
 dependencies = [
- "ferrite-maven",
  "ferrite-maven-metadata",
+ "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
  "tempfile",
@@ -1293,15 +1278,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-rules"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ferrite-sandbox"
 version = "0.1.0"
 dependencies = [
@@ -1350,7 +1326,6 @@ name = "ferrite-server"
 version = "0.1.0"
 dependencies = [
  "ferrite-libraries",
- "ferrite-maven",
  "ferrite-meta",
  "ferrite-mod",
  "ferrite-mod-scan",
@@ -1358,7 +1333,6 @@ dependencies = [
  "ferrite-paths",
  "ferrite-process",
  "ferrite-profile",
- "ferrite-rules",
  "serde",
  "serde_json",
  "tempfile",

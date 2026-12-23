@@ -19,8 +19,8 @@
 
 use std::cmp::Ordering;
 
-use ferrite_maven::Coordinate;
 use ferrite_maven_metadata::{MavenMetadata, MetadataError};
+use ferrite_meta::maven::Coordinate;
 use ferrite_net::download::DownloadTask;
 use ferrite_net::{Client, NetError};
 use ferrite_paths::Layout;
@@ -135,7 +135,7 @@ impl NeoForgeRepo {
     }
 
     fn metadata_url(&self) -> String {
-        ferrite_maven::url(
+        ferrite_meta::maven::url(
             &self.maven_url,
             &format!("{}/{ARTIFACT}/maven-metadata.xml", GROUP.replace('.', "/")),
         )
@@ -194,7 +194,7 @@ impl NeoForgeRepo {
     /// Download task for the installer jar, with the checksum the
     /// repository publishes next to it when it can be read.
     pub fn installer_task(&self, layout: &Layout, version: &str) -> DownloadTask {
-        let url = ferrite_maven::url(&self.maven_url, &installer_coordinate(version).path());
+        let url = ferrite_meta::maven::url(&self.maven_url, &installer_coordinate(version).path());
         let sha1 = self
             .client
             .get_bytes(&format!("{url}.sha1"))

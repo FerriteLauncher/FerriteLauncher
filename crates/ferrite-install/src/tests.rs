@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
+use ferrite_meta::rules::OsName;
 use ferrite_net::download::bytes_sha1;
 use ferrite_net::memory::MemoryTransport;
-use ferrite_rules::OsName;
 use serde_json::json;
 
 use super::*;

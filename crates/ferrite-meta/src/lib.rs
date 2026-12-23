@@ -4,9 +4,13 @@
 //! * [`manifest`] - the global list of versions.
 //! * [`version`] - the per-version JSON (libraries, arguments, downloads).
 //! * [`assets`] - asset indexes.
+//! * [`rules`] - which libraries and arguments apply to a computer.
+//! * [`maven`] - the names of libraries and the paths they stand for.
 
 pub mod assets;
 pub mod manifest;
+pub mod maven;
+pub mod rules;
 pub mod version;
 
 pub use assets::{AssetIndex, AssetObject};

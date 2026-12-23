@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use ferrite_meta::rules::{Environment, OsName, features};
 use ferrite_meta::{Argument, VersionJson};
-use ferrite_rules::{Environment, OsName, features};
 use ferrite_server_address::{Address, AddressError};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -403,7 +403,7 @@ fn expand(
         match arg {
             Argument::Plain(s) => out.push(substitute(s, vars)),
             Argument::Conditional { rules, value } => {
-                if ferrite_rules::is_allowed(rules, env) {
+                if ferrite_meta::rules::is_allowed(rules, env) {
                     out.extend(value.values().iter().map(|s| substitute(s, vars)));
                 }
             }

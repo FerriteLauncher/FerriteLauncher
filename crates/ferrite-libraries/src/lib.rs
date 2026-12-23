@@ -11,11 +11,11 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_maven::Coordinate;
+use ferrite_meta::maven::Coordinate;
+use ferrite_meta::rules::Environment;
 use ferrite_meta::{Download, Library};
 use ferrite_net::download::DownloadTask;
 use ferrite_paths::Layout;
-use ferrite_rules::Environment;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -23,7 +23,7 @@ pub enum LibraryError {
     Coordinate {
         name: String,
         #[source]
-        source: ferrite_maven::ParseError,
+        source: ferrite_meta::maven::ParseError,
     },
     #[error("failed to extract natives from {archive}: {message}")]
     Extract { archive: PathBuf, message: String },
@@ -69,7 +69,7 @@ pub fn plan(
     let mut seen_paths = HashSet::new();
 
     for lib in libraries {
-        if !ferrite_rules::is_allowed(lib.rules.as_deref().unwrap_or(&[]), env) {
+        if !ferrite_meta::rules::is_allowed(lib.rules.as_deref().unwrap_or(&[]), env) {
             continue;
         }
         let coord: Coordinate = lib
@@ -93,7 +93,7 @@ pub fn plan(
                 path: Some(coord.path()),
                 sha1: lib.sha1.clone(),
                 size: lib.size,
-                url: ferrite_maven::url(repository, &coord.path()),
+                url: ferrite_meta::maven::url(repository, &coord.path()),
             }),
             None => None,
         };
@@ -118,7 +118,7 @@ pub fn plan(
                     .unwrap_or_else(|| {
                         let rel = coord.with_classifier(&classifier).path();
                         Download {
-                            url: ferrite_maven::url(repository, &rel),
+                            url: ferrite_meta::maven::url(repository, &rel),
                             path: Some(rel),
                             sha1: None,
                             size: None,
@@ -212,7 +212,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::io::Write;
 
-    use ferrite_rules::OsName;
+    use ferrite_meta::rules::OsName;
 
     use super::*;
 

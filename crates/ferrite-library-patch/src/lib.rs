@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use ferrite_library_override::{
     LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
 };
-use ferrite_maven::Coordinate;
+use ferrite_meta::maven::Coordinate;
 use ferrite_meta::{Argument, ArgumentValue, Arguments, Download, Library, LibraryDownloads};
 
 #[derive(Debug, thiserror::Error)]
@@ -21,7 +21,7 @@ pub enum PatchError {
     Coordinate {
         name: String,
         #[source]
-        source: ferrite_maven::ParseError,
+        source: ferrite_meta::maven::ParseError,
     },
 }
 
@@ -125,7 +125,7 @@ fn library_from(
                 path: Some(coord.path()),
                 sha1: None,
                 size: None,
-                url: ferrite_maven::url(&repository, &coord.path()),
+                url: ferrite_meta::maven::url(&repository, &coord.path()),
             });
             Library {
                 name: coord.to_string(),

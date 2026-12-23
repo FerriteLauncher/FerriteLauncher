@@ -22,8 +22,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use ferrite_maven::Coordinate;
 use ferrite_meta::Library;
+use ferrite_meta::maven::Coordinate;
 use ferrite_paths::Layout;
 use serde::Deserialize;
 

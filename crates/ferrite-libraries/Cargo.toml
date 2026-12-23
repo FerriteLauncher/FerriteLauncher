@@ -8,8 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-meta.workspace = true
-ferrite-rules.workspace = true
-ferrite-maven.workspace = true
 ferrite-paths.workspace = true
 ferrite-net.workspace = true
 thiserror.workspace = true
