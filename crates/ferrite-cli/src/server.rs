@@ -15,7 +15,7 @@ use ferrite_process::Stream;
 use ferrite_server::mods::{Basis, SharedMod};
 
 use crate::mods::{parse_channel, split_source};
-use crate::progress;
+use crate::{output, progress};
 
 #[derive(Subcommand)]
 pub enum ServerAction {
@@ -453,10 +453,7 @@ fn start(launcher: &Launcher, p: &Profile, force: bool) -> Result<()> {
         }
     });
     let printer = progress::Printer::new();
-    let on_line = Arc::new(|stream: Stream, line: &str| match stream {
-        Stream::Stdout => println!("{line}"),
-        Stream::Stderr => eprintln!("{line}"),
-    });
+    let on_line = Arc::new(|stream: Stream, line: &str| output::line(stream, line));
     let mode = if force { ModCheck::Off } else { p.mod_check };
     let result = flow::run(launcher, p, mode, &control, rx, on_line, &|e| match e {
         ServerRunEvent::Install(e) => print_install(&printer, &e),
@@ -489,17 +486,17 @@ fn start(launcher: &Launcher, p: &Profile, force: bool) -> Result<()> {
             crate::check::print(&report, false);
         }
         ServerRunEvent::Started { pid, label } => {
-            eprintln!(
+            output::note!(
                 "Started the server (Minecraft {label}, process {pid}); type `stop` to stop it."
             )
         }
         ServerRunEvent::Command(_) => {}
-        ServerRunEvent::Stopping => eprintln!("Stopping the server..."),
-        ServerRunEvent::Killed => eprintln!("The server did not stop in time and was killed."),
+        ServerRunEvent::Stopping => output::note!("Stopping the server..."),
+        ServerRunEvent::Killed => output::note!("The server did not stop in time and was killed."),
         ServerRunEvent::Exited(exit) => match exit.status.code() {
-            Some(0) => eprintln!("The server stopped."),
-            Some(c) => eprintln!("The server exited with code {c}."),
-            None => eprintln!("The server was ended."),
+            Some(0) => output::note!("The server stopped."),
+            Some(c) => output::note!("The server exited with code {c}."),
+            None => output::note!("The server was ended."),
         },
         ServerRunEvent::History(e) => printer.launch(&e),
     });

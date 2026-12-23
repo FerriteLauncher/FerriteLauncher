@@ -7,6 +7,7 @@ mod libraries;
 mod modpacks;
 mod mods;
 mod multiplayer;
+mod output;
 mod overrides;
 mod packs;
 mod profile;
@@ -33,7 +34,6 @@ use ferrite_launcher::{
     JavaChoice, JavaSetting, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
     Prepared, QuickPlay, SandboxLevel,
 };
-use ferrite_process::Stream;
 
 #[derive(Parser)]
 #[command(name = "ferrite", version, about = "Minecraft: Java Edition launcher")]
@@ -663,8 +663,8 @@ fn start(
             pid,
             version,
             player,
-        } => eprintln!("Started {version} as {player} (pid {pid})"),
-        PlayEvent::LookPutBack(done) => eprintln!(
+        } => output::note!("Started {version} as {player} (pid {pid})"),
+        PlayEvent::LookPutBack(done) => output::note!(
             "Put back the kept {}",
             match (done.skin, done.cape) {
                 (true, true) => "skin and cape",
@@ -673,12 +673,12 @@ fn start(
             }
         ),
         PlayEvent::LookNotPutBack(problem) => {
-            eprintln!("warning: the kept skin and cape were not put back: {problem}")
+            output::note!("warning: the kept skin and cape were not put back: {problem}")
         }
         PlayEvent::RecordFailed(problem) => {
-            eprintln!("warning: could not record the launch: {problem}")
+            output::note!("warning: could not record the launch: {problem}")
         }
-        PlayEvent::Exited(exit) => eprintln!("Game exited with {}", exit.status),
+        PlayEvent::Exited(exit) => output::note!("Game exited with {}", exit.status),
         PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) => {}
     };
     let game = play::start(
@@ -687,12 +687,8 @@ fn start(
         session,
         profile_id,
         Arc::new(move |stream, line| {
-            if quiet {
-                return;
-            }
-            match stream {
-                Stream::Stdout => println!("{line}"),
-                Stream::Stderr => eprintln!("{line}"),
+            if !quiet {
+                output::line(stream, line);
             }
         }),
         &on_event,
