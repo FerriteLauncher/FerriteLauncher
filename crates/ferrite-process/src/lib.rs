@@ -1,4 +1,7 @@
-//! Starts the game JVM and forwards its output line by line.
+//! Starts the game JVM and forwards its output line by line. Log events
+//! that log4j writes as XML are forwarded as plain lines ([`ferrite_log4j`]).
+
+mod local_time;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -158,7 +161,8 @@ impl GameProcess {
 }
 
 /// Start the process. Each output line is passed to `on_line` from a
-/// background thread.
+/// background thread; a log event that log4j wrote as XML is passed as the
+/// lines of its text.
 pub fn spawn(spec: &LaunchSpec, on_line: Arc<LineHandler>) -> Result<GameProcess, ProcessError> {
     spawn_isolated(spec, on_line, Isolation::None)
 }
@@ -282,16 +286,19 @@ fn forward(
     std::thread::spawn(move || {
         let mut reader = BufReader::new(source);
         let mut buf = Vec::new();
+        let mut decoder = ferrite_log4j::Decoder::new(local_time::time_of_day);
+        let mut out = |line: &str| on_line(stream, line);
         loop {
             buf.clear();
             match reader.read_until(b'\n', &mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
                     let line = String::from_utf8_lossy(&buf);
-                    on_line(stream, line.trim_end_matches(['\r', '\n']));
+                    decoder.line(line.trim_end_matches(['\r', '\n']), &mut out);
                 }
             }
         }
+        decoder.finish(&mut out);
     })
 }
 
@@ -328,6 +335,45 @@ mod tests {
             lines
                 .iter()
                 .any(|(_, l)| std::path::Path::new(l) == canonical)
+        );
+    }
+
+    #[test]
+    fn xml_events_of_log4j_are_passed_as_plain_lines() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        // The second event is cut off, as when the game crashes.
+        let script = r#"
+            event() {
+                printf '  <log4j:Event logger="a" timestamp="1700000000000"'
+                printf ' level="%s" thread="main">\r\n' "$1"
+                printf '    <log4j:Message><![CDATA[%s' "$2"
+            }
+            echo before
+            event INFO hello
+            printf ']]></log4j:Message>\r\n  </log4j:Event>\r\n'
+            event ERROR 'cut o'"#;
+        let spec = LaunchSpec {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            working_dir: std::env::temp_dir(),
+            env: vec![],
+            clear_env: false,
+        };
+        let p = spawn(
+            &spec,
+            Arc::new(move |_, l| sink.lock().unwrap().push(l.to_owned())),
+        )
+        .unwrap();
+        assert!(p.wait().unwrap().success());
+        let time = local_time::time_of_day(1_700_000_000_000);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            [
+                "before".to_owned(),
+                format!("[{time}] [main/INFO]: hello"),
+                format!("[{time}] [main/ERROR]: cut o"),
+            ]
         );
     }
 

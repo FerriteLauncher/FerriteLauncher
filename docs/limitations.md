@@ -126,9 +126,14 @@ Functional limits:
 - The CLI has no cancel command; stopping it with Ctrl+C stops downloads
   but may leave `*.ferrite-part` files behind (they are replaced on the next
   run).
-- **The game's log is printed as it comes.** Vanilla and Fabric write their
-  console log as log4j XML events, and the CLI shows that XML instead of
-  plain lines. NeoForge writes plain lines.
+- **The game's log is shown as in `logs/latest.log`.** Vanilla and Fabric
+  write their console log as log4j XML events, because of the logging
+  configuration that Mojang publishes for each version. Ferrite keeps that
+  configuration (its filters also guard older versions against the
+  Log4Shell hole) and turns each event into plain lines, in the desktop app
+  and the CLI. Other lines, such as those of NeoForge, are shown as they
+  come. Recent versions replace control characters in the XML, such as
+  those of terminal colors, with `�`.
 - **Progress totals count only what is missing**, so a second install shows
   small totals such as `0.0/113.1 MiB` for files already present.
 

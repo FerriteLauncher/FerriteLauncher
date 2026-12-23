@@ -2060,6 +2060,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-log4j"
+version = "0.1.0"
+
+[[package]]
 name = "ferrite-maven"
 version = "0.1.0"
 dependencies = [
@@ -2277,7 +2281,10 @@ name = "ferrite-process"
 version = "0.1.0"
 dependencies = [
  "ferrite-command",
+ "ferrite-log4j",
+ "libc",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

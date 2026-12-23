@@ -1296,7 +1296,10 @@ name = "ferrite-process"
 version = "0.1.0"
 dependencies = [
  "ferrite-command",
+ "ferrite-log4j",
+ "libc",
  "thiserror",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
