@@ -13,6 +13,8 @@ use ferrite_app::{JobProgress, LogBuffer, Problem};
 use ferrite_launcher::{ListedServer, World};
 use gpui::{App, AppContext as _, Context, Entity, Task};
 
+use super::culprit::CulpritRun;
+
 /// What kind of work a job does (for its row in the jobs panel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobKind {
@@ -27,6 +29,9 @@ pub enum JobKind {
     Import,
     /// Installing and running a profile's server.
     Server,
+    /// Starting the game with parts of the mods, to find the ones behind a
+    /// problem.
+    Culprit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,15 +77,43 @@ pub struct Job {
     pub game_running: bool,
     /// Play jobs: where the game goes when it starts.
     pub destination: Option<Destination>,
+    /// Play jobs: the game ran and closed with an error.
+    pub crashed: bool,
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
     /// Server jobs: commands for the running server and its stop.
     pub server: Option<ferrite_app::flows::server::ServerControl>,
+    /// Culprit jobs: how far the search is, and the player's answers to it.
+    pub culprit: Option<CulpritRun>,
     _drain: Option<Task<()>>,
 }
 
 impl Job {
+    fn new(id: JobId, spec: JobSpec, cancel: CancelToken, state: JobState) -> Self {
+        Job {
+            id,
+            kind: spec.kind,
+            title: spec.title,
+            profile: spec.profile,
+            state,
+            progress: JobProgress::default(),
+            notes: Vec::new(),
+            warnings: Vec::new(),
+            log: LogBuffer::default(),
+            cancel,
+            stop: spec.stop,
+            detail: None,
+            game_running: false,
+            destination: None,
+            crashed: false,
+            mod_check: None,
+            server: None,
+            culprit: None,
+            _drain: None,
+        }
+    }
+
     pub fn is_running(&self) -> bool {
         self.state.is_running()
     }
@@ -161,49 +194,15 @@ impl JobsModel {
         let (id, cancel, events) = match started {
             Ok(h) => (h.id, h.cancel, h.events),
             Err(e) => {
-                let job = cx.new(|_| Job {
-                    id: JobId(0),
-                    kind: spec.kind,
-                    title: spec.title,
-                    profile: spec.profile,
-                    state: JobState::Failed(Problem::new(format!("could not start a thread: {e}"))),
-                    progress: JobProgress::default(),
-                    notes: Vec::new(),
-                    warnings: Vec::new(),
-                    log: LogBuffer::default(),
-                    cancel: CancelToken::new(),
-                    stop: spec.stop,
-                    detail: None,
-                    game_running: false,
-                    destination: None,
-                    mod_check: None,
-                    server: None,
-                    _drain: None,
-                });
+                let failed =
+                    JobState::Failed(Problem::new(format!("could not start a thread: {e}")));
+                let job = cx.new(|_| Job::new(JobId(0), spec, CancelToken::new(), failed));
                 self.jobs.push(job.clone());
                 cx.notify();
                 return job;
             }
         };
-        let job = cx.new(|_| Job {
-            id,
-            kind: spec.kind,
-            title: spec.title,
-            profile: spec.profile,
-            state: JobState::Running,
-            progress: JobProgress::default(),
-            notes: Vec::new(),
-            warnings: Vec::new(),
-            log: LogBuffer::default(),
-            cancel,
-            stop: spec.stop,
-            detail: None,
-            game_running: false,
-            destination: None,
-            mod_check: None,
-            server: None,
-            _drain: None,
-        });
+        let job = cx.new(|_| Job::new(id, spec, cancel, JobState::Running));
         let drain = cx.spawn({
             let job = job.clone();
             async move |this, cx| {

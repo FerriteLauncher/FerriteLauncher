@@ -1,8 +1,11 @@
 //! The page of one profile: header with the Play button, and its tabs.
 
+use std::time::Instant;
+
 use ferrite_app::LogStream;
 use ferrite_app::flows::history::HistoryKind;
-use ferrite_launcher::{ModCheck, PackKind, Profile, ProfileTab, Severity};
+use ferrite_launcher::{CulpritProblem, ModCheck, PackKind, Profile, ProfileTab, Severity};
+use ferrite_process::crash::StartLog;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
@@ -20,6 +23,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::advanced_tab::AdvancedTab;
+use super::culprit::{Begin, open_setup};
 use super::history_tab::HistoryTab;
 use super::mods_tab::ModsTab;
 use super::multiplayer_tab::{Join, MultiplayerTab};
@@ -31,9 +35,11 @@ use super::server_tab::ServerTab;
 use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
 use super::worlds_tab::{OpenWorld, WorldsTab};
+use crate::background;
 use crate::models::jobs::{Destination, Job, JobKind, JobState};
 use crate::state::AppState;
 use crate::strings as s;
+use crate::widgets::help;
 
 pub fn tab_label(tab: ProfileTab) -> &'static str {
     match tab {
@@ -58,6 +64,18 @@ fn tab_on_open(chosen: Option<ProfileTab>, left: ProfileTab, playing: bool) -> P
         Some(_) if playing && left == ProfileTab::Log => left,
         Some(tab) => tab,
         None => left,
+    }
+}
+
+/// What a crash is for a search: whether it came before the title screen.
+/// A log with lines `dropped` belongs to a game that ran for a while.
+fn started_problem<'a>(log: impl Iterator<Item = &'a str>, dropped: bool) -> CulpritProblem {
+    let (mut start, now) = (StartLog::default(), Instant::now());
+    log.for_each(|line| start.line(line, now));
+    if dropped || start.loaded() {
+        CulpritProblem::Other
+    } else {
+        CulpritProblem::StartCrash
     }
 }
 
@@ -172,7 +190,7 @@ impl ProfileView {
         }
     }
 
-    /// The newest play or install job of this profile.
+    /// The newest job of this profile that installs or starts the game.
     fn current_job(&self, cx: &App) -> Option<Entity<Job>> {
         let jobs = AppState::get(cx).jobs.read(cx);
         jobs.jobs
@@ -181,7 +199,7 @@ impl ProfileView {
             .find(|j| {
                 let j = j.read(cx);
                 j.profile.as_deref() == Some(self.id.as_str())
-                    && matches!(j.kind, JobKind::Play | JobKind::Install)
+                    && matches!(j.kind, JobKind::Play | JobKind::Install | JobKind::Culprit)
             })
             .cloned()
     }
@@ -246,6 +264,33 @@ impl ProfileView {
         window.push_notification(note, cx);
     }
 
+    /// Show the Mods tab, where a search for problem mods is, and offer to
+    /// begin one about the crash of `job` unless one is under way.
+    fn find_culprit(&mut self, job: &Entity<Job>, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(ProfileTab::Mods, cx);
+        cx.notify();
+        let Some(profile) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
+            return;
+        };
+        let log = &job.read(cx).log;
+        let problem = started_problem(log.iter().map(|l| l.text.as_str()), log.dropped() > 0);
+        let services = AppState::services(cx);
+        let work = background::run(move || {
+            let search = services.launcher_for(&profile).culprit_search(&profile.id);
+            matches!(search, Ok(Some(s)) if s.verdict.is_none())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if work.await == Ok(true) {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                open_setup(&this.id, Begin::New(problem), window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn render_header(
         &self,
         profile: &Profile,
@@ -261,13 +306,25 @@ impl ProfileView {
         let main_button = match &running {
             Some(job) => {
                 let game = job.read(cx).game_running;
+                let searches = job.read(cx).kind == JobKind::Culprit;
+                let (icon, label) = match (searches, game) {
+                    (true, _) => (IconName::Pause, s::PAUSE_SEARCH),
+                    (false, true) => (IconName::Square, s::STOP),
+                    (false, false) => (IconName::X, s::CANCEL),
+                };
                 let job = job.clone();
                 Button::new("play")
                     .large()
                     .min_w(px(132.))
-                    .map(|b| if game { b.danger() } else { b.outline() })
-                    .icon(Icon::new(if game { IconName::Square } else { IconName::X }))
-                    .label(if game { s::STOP } else { s::CANCEL })
+                    .map(|b| {
+                        if game && !searches {
+                            b.danger()
+                        } else {
+                            b.outline()
+                        }
+                    })
+                    .icon(Icon::new(icon))
+                    .label(label)
                     .on_click(cx.listener(move |_, _, _, cx| stop_or_cancel(&job, cx)))
             }
             None => Button::new("play")
@@ -358,6 +415,7 @@ impl ProfileView {
         let Some(job) = job else {
             return body.child(empty_console(cx)).into_any_element();
         };
+        let crashed = job.clone();
         let job = job.read(cx);
 
         if job.is_running() && !job.game_running {
@@ -394,7 +452,27 @@ impl ProfileView {
                 Some(profile),
                 cx,
             ));
-            if let Some(report) = &job.mod_check {
+            if job.crashed && profile.loader.is_some() {
+                body = body.child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("find-culprit")
+                                .small()
+                                .outline()
+                                .icon(Icon::new(IconName::Search))
+                                .label(s::FIND_CULPRIT)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.find_culprit(&crashed, window, cx)
+                                })),
+                        )
+                        .child(help(s::FIND_CULPRIT_HELP, cx)),
+                );
+            }
+            // A search has its own way to go on, in the Mods tab.
+            if job.kind == JobKind::Play
+                && let Some(report) = &job.mod_check
+            {
                 let (p, destination) = (profile.clone(), job.destination.clone());
                 body =
                     body.child(
@@ -756,6 +834,16 @@ impl Render for ProfileView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crash_after_the_title_screen_is_no_start_crash() {
+        let loading = "[12:00:00] [Render thread/INFO]: Reloading ResourceManager: vanilla";
+        let title = "[12:00:09] [Render thread/INFO]: Sound engine started";
+        let of = |lines: &[&'static str], dropped| started_problem(lines.iter().copied(), dropped);
+        assert_eq!(of(&[loading], false), CulpritProblem::StartCrash);
+        assert_eq!(of(&[loading, title], false), CulpritProblem::Other);
+        assert_eq!(of(&[], true), CulpritProblem::Other);
+    }
 
     #[test]
     fn opens_on_the_chosen_tab() {

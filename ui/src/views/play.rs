@@ -91,6 +91,7 @@ pub fn start_play(
                 match result {
                     Ok(exit) if exit.stopped => JobState::Succeeded,
                     Ok(exit) if !exit.success() => {
+                        job.crashed = true;
                         JobState::Failed(Problem::new(s::game_exited_with(exit.code())))
                     }
                     Ok(_) => JobState::Succeeded,
@@ -166,7 +167,7 @@ fn failed(e: &(dyn std::error::Error + 'static)) -> JobState {
 }
 
 /// Fold one play event into the job.
-fn fold_play(job: &mut Job, msg: PlayMsg) {
+pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
     match msg {
         PlayMsg::Line(stream, line) => job.log.push(stream, line),
         PlayMsg::Event(e) => match e {

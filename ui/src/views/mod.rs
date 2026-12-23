@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod add_dialog;
 pub mod advanced_tab;
 pub mod appearance;
+pub mod culprit;
 pub mod history_tab;
 pub mod import_modpack;
 pub mod jobs;

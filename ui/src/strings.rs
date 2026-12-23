@@ -444,6 +444,180 @@ pub fn mods_removed(titles: &[String]) -> String {
     format!("Removed {}.", titles.join(", "))
 }
 
+// Finding problem mods
+pub const FIND_CULPRIT: &str = "Find problem mod";
+pub const FIND_CULPRIT_HELP: &str = "If you do not know which mod it is, Ferrite can find out.";
+pub const PAUSE_SEARCH: &str = "Pause search";
+pub const CULPRIT_HELP: &str = "Ferrite starts the game a few times with some of the mods left out, until it knows which one causes the problem. This happens in a copy: your mods, settings and worlds stay as they are.";
+pub const CULPRIT_PROBLEM: &str = "What goes wrong?";
+pub const CULPRIT_START_CRASH: &str = "The game crashes while it starts";
+pub const CULPRIT_START_CRASH_HELP: &str =
+    "Ferrite sees that by itself, so nobody has to watch it.";
+pub const CULPRIT_OTHER: &str = "Something else";
+pub const CULPRIT_OTHER_HELP: &str =
+    "You look for the problem in the game, and say after each start whether it is there.";
+pub const CULPRIT_WORLD: &str = "World to open";
+pub const CULPRIT_NO_WORLD: &str = "None";
+pub const CULPRIT_WORLD_HELP: &str =
+    "The game opens a fresh copy of it each time. The other worlds are not in the copy.";
+pub const CULPRIT_WORLD_TOO_OLD: &str = "A fresh copy of it is in the list of worlds each time. This Minecraft version cannot open it by itself.";
+pub const MORE_OPTIONS: &str = "More options";
+pub const CULPRIT_KEEP: &str = "Mods that always stay in";
+pub const CULPRIT_KEEP_HELP: &str =
+    "The ones you need to see the problem. What they require stays in too.";
+pub const CULPRIT_NEEDS: &str = "Requirements the mods do not declare";
+pub const CULPRIT_NEEDS_HELP: &str = "If a mod does not start without another one and does not say so, say it here. The search would take that crash for the problem.";
+pub const CULPRIT_NEEDS_PLACEHOLDER: &str = "mod=needed mod, e.g. mymod=cloth-config";
+pub const START_SEARCH: &str = "Start";
+pub const CULPRIT_RUNNING: &str = "Looking for the problem mod";
+pub const CULPRIT_PAUSED: &str = "The search is paused";
+pub const CULPRIT_NOT_STARTED: &str = "The search has not started";
+pub const CULPRIT_WATCHING: &str =
+    "The game is starting. It is closed as soon as it stands at its title screen.";
+pub const CULPRIT_CLOSING: &str = "Closing the game";
+pub const CULPRIT_ASK: &str = "Is the problem there?";
+pub const CULPRIT_ASK_RUNNING: &str = "Look for it in the game. Your answer closes the game.";
+pub const CULPRIT_ASK_SILENT: &str =
+    "The game has written nothing for two minutes. Your answer closes it.";
+pub const CULPRIT_ASK_CLOSED: &str = "The game has closed.";
+pub const CULPRIT_THERE: &str = "Yes, it is there";
+pub const CULPRIT_GONE: &str = "No, it is gone";
+pub const CULPRIT_UNCLEAR: &str = "Cannot tell";
+pub const CULPRIT_AGAIN: &str = "Start again";
+pub const CULPRIT_UNDO: &str = "Undo last answer";
+pub const CONTINUE: &str = "Continue";
+pub const START_OVER: &str = "Start over";
+pub const DISCARD_SEARCH_TITLE: &str = "Discard the search?";
+pub const DISCARD_SEARCH: &str = "Its answers so far are lost. Nothing else changes.";
+pub const SEARCH_ANYWAY: &str = "Search anyway";
+pub const CULPRIT_NOT_REPRODUCED: &str = "The problem did not show up";
+pub const CULPRIT_NOT_REPRODUCED_HELP: &str = "It was not there with all mods in, so there was nothing to narrow down. The search has none of your worlds unless you choose one: if the problem is in a world, search again with it.";
+pub const CULPRIT_NOT_MODS: &str = "No mod causes the problem";
+pub const CULPRIT_NOT_MODS_HELP: &str = "It is there without any mods too. Look at the Minecraft and loader version, Java, the graphics driver, resource packs and settings.";
+pub const CULPRIT_KEPT_ONLY: &str = "The problem is there with only the mods that stay in";
+pub const CULPRIT_KEPT_ONLY_HELP: &str = "It is one of these, or the game itself:";
+pub const CULPRIT_TOGETHER: &str = "The problem needs these together:";
+pub const CULPRIT_ONE_OF: &str = "One of these, which could not be told apart:";
+pub const CULPRIT_ANOTHER: &str = "Another one causes it too:";
+pub const CULPRIT_UNCHANGED: &str = "The search itself changed nothing in this profile. You can remove a mod here, or see whether a newer version fixes it with Check for updates.";
+pub const CULPRIT_REMOVED: &str = "Not in the mods folder any more";
+pub const CULPRIT_MODS_CHANGED: &str = "The search cannot go on";
+
+/// "A, B and C".
+pub fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+pub fn job_culprit(profile: &str) -> String {
+    format!("Find the problem mod in {profile}")
+}
+
+/// "Start 3, about 4 left" next to the title of a running search.
+pub fn culprit_start(number: usize, left: usize) -> String {
+    match left {
+        0 | 1 => format!("Start {number}, the last one if all goes well"),
+        // The one being made is not left.
+        n => format!("Start {number}, about {} more", n - 1),
+    }
+}
+
+pub fn culprit_with_all(all: usize) -> String {
+    format!("With all {all} mods, to see the problem.")
+}
+
+pub fn culprit_without(stay_in: usize) -> String {
+    match stay_in {
+        0 => "Without mods, to see that the problem is gone.".into(),
+        1 => "With only the mod that stays in.".into(),
+        n => format!("With only the {n} mods that stay in."),
+    }
+}
+
+pub fn culprit_narrow(mods: usize, all: usize, suspects: usize) -> String {
+    format!("With {mods} of {all} mods. {suspects} mods may still be the cause.")
+}
+
+pub fn culprit_alone(mods: &str, n: usize) -> String {
+    let they = if n == 1 {
+        "it requires"
+    } else {
+        "they require"
+    };
+    format!("With only {mods} and what {they}.")
+}
+
+pub fn culprit_confirm(mods: &str) -> String {
+    format!("Without {mods}, to make sure that the problem is gone.")
+}
+
+pub fn culprit_next(what: &str) -> String {
+    format!("Next start: {what}")
+}
+
+pub fn culprit_copying(bytes: u64) -> String {
+    match bytes >> 20 {
+        0 => "Copying the game folder".into(),
+        mib => format!("Copying the game folder ({mib} MiB)"),
+    }
+}
+
+pub fn culprit_crashed(summary: &str) -> String {
+    format!("The game crashed: {summary}")
+}
+
+pub fn earlier_starts(n: usize) -> String {
+    format!("Earlier starts ({n})")
+}
+
+/// "3. 12 of 24 mods: the problem was gone".
+pub fn earlier_start(number: usize, mods: usize, all: usize, outcome: &str) -> String {
+    format!("{number}. {mods} of {all} mods: {outcome}")
+}
+
+pub const WAS_THERE: &str = "the problem was there";
+pub const WAS_GONE: &str = "the problem was gone";
+pub const WAS_UNCLEAR: &str = "could not be told";
+
+pub fn culprit_found(n: usize) -> String {
+    match n {
+        1 => "Found the problem mod".into(),
+        n => format!("Found {n} mods that cause the problem"),
+    }
+}
+
+pub fn culprit_gone_without(mods: &str, confirmed: bool) -> String {
+    if confirmed {
+        format!("The problem was gone without {mods}.")
+    } else {
+        format!("It could not be told whether the problem is gone without {mods}.")
+    }
+}
+
+pub fn culprit_required_by(mods: &str) -> String {
+    format!("Required by {mods}")
+}
+
+pub fn culprit_mods_changed(change: &str) -> String {
+    format!(
+        "The mods changed since it began ({change}). Put them back, or start over with the mods as they are now."
+    )
+}
+
+pub fn culprit_check_stopped(summary: &str) -> String {
+    format!(
+        "The mods check found {summary}, which can be the problem itself. Fix the mods first, or search anyway."
+    )
+}
+
+/// The toast when the search has ended while another page shows.
+pub fn culprit_done(profile: &str) -> String {
+    format!("The search in {profile} is done.")
+}
+
 // Add mods dialog
 pub const SEARCH: &str = "Search";
 pub const SEARCH_MODS_PLACEHOLDER: &str = "Search mods";

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
 use ferrite_launcher::{
-    DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModsError, Profile, Severity,
-    overrides_file_for,
+    CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModsError,
+    Profile, Severity, overrides_file_for,
 };
 use ferrite_net::download::Progress;
 use gpui::{
@@ -24,6 +24,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::culprit::{Begin, CulpritPanel, open_setup};
 use super::play::report_lines;
 use super::problem::problem_panel;
 use crate::background;
@@ -127,6 +128,14 @@ pub fn plan_panel(plan: &InstallPlan, cx: &App) -> impl IntoElement {
         }))
 }
 
+/// What became of a jar that a search began with.
+pub enum FileState {
+    Installed(Box<InstalledRow>),
+    /// In the mods folder, which this holds, but not from the launcher.
+    AddedByHand(PathBuf),
+    Gone,
+}
+
 pub struct ModsTab {
     id: String,
     /// Minecraft version and loader the list was read for.
@@ -146,6 +155,7 @@ pub struct ModsTab {
     saving_overrides: bool,
     /// A mods job of this profile was running at the last look.
     mods_job_running: bool,
+    culprit: Entity<CulpritPanel>,
 }
 
 impl ModsTab {
@@ -174,6 +184,9 @@ impl ModsTab {
         .detach();
         let override_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(s::OVERRIDE_PLACEHOLDER));
+        let tab = cx.entity().downgrade();
+        let culprit = cx.new(|cx| CulpritPanel::new(profile.id.clone(), tab, cx));
+        cx.observe(&culprit, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             id: profile.id.clone(),
             loaded_for: None,
@@ -190,6 +203,7 @@ impl ModsTab {
             override_error: None,
             saving_overrides: false,
             mods_job_running: false,
+            culprit,
         };
         this.reload(cx);
         this
@@ -210,6 +224,7 @@ impl ModsTab {
         };
         self.loaded_for = Some(key(&profile));
         self.updates = None;
+        self.culprit.update(cx, |c, cx| c.reload(cx));
         if profile.loader.is_none() {
             self.list = None;
             return;
@@ -245,6 +260,17 @@ impl ModsTab {
             .ok();
         })
         .detach();
+    }
+
+    /// The jar `file` in the mods folder. `None` until the list is read.
+    pub fn find_file(&self, file: &str) -> Option<FileState> {
+        let (list, dir) = (self.list.as_ref()?, self.mods_dir.as_ref()?);
+        let row = list.rows.iter().find(|r| r.installed.file_name == file);
+        Some(match row {
+            Some(row) if !row.file_missing => FileState::Installed(Box::new(row.clone())),
+            None if list.untracked.iter().any(|f| f == file) => FileState::AddedByHand(dir.clone()),
+            _ => FileState::Gone,
+        })
     }
 
     fn check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -438,6 +464,17 @@ impl ModsTab {
                     .disabled(self.checking_mods)
                     .on_click(cx.listener(|this, _, _, cx| this.check_mods(cx))),
             )
+            .child({
+                let id = self.id.clone();
+                Button::new("find-culprit")
+                    .outline()
+                    .icon(Icon::new(IconName::Search))
+                    .label(s::FIND_CULPRIT)
+                    .disabled(busy || self.culprit.read(cx).unfinished())
+                    .on_click(move |_, window, cx| {
+                        open_setup(&id, Begin::New(CulpritProblem::StartCrash), window, cx)
+                    })
+            })
             .child(div().flex_1())
             .child(
                 div()
@@ -795,6 +832,9 @@ impl Render for ModsTab {
                 .into_any_element();
         }
         let mut body = v_flex().gap_4().child(self.render_toolbar(&profile, cx));
+        if self.culprit.read(cx).shows() {
+            body = body.child(self.culprit.clone());
+        }
         if self.busy(cx) {
             body = body.child(
                 h_flex()
@@ -879,7 +919,7 @@ impl Render for ModsTab {
 }
 
 /// Ask before removing `row`, naming the mods that need it.
-fn open_remove(
+pub fn open_remove(
     profile: &Profile,
     row: InstalledRow,
     tab: WeakEntity<ModsTab>,
