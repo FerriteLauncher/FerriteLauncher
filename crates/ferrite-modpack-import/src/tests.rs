@@ -2,7 +2,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferrite_mod::ModSource;
+use ferrite_mods::model::ModSource;
 use ferrite_net::Client;
 use ferrite_net::memory::MemoryTransport;
 use serde_json::json;
@@ -223,7 +223,7 @@ fn imports_a_modrinth_pack() {
     assert_eq!(
         plan.loader,
         Some(LoaderSetting {
-            kind: ferrite_mod::ModLoader::Fabric,
+            kind: ferrite_mods::model::ModLoader::Fabric,
             version: Some("0.16.14".into())
         })
     );
@@ -524,7 +524,7 @@ fn imports_a_curseforge_pack() {
     let plan = env.plan(&pack, &ImportOptions::default()).unwrap();
     assert_eq!(
         plan.loader.as_ref().map(|l| l.kind),
-        Some(ferrite_mod::ModLoader::NeoForge)
+        Some(ferrite_mods::model::ModLoader::NeoForge)
     );
     let paths: Vec<&str> = plan.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["mods/jei.jar", "shaderpacks/shader.zip"]);

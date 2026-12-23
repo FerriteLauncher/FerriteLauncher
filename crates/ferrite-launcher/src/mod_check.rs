@@ -7,7 +7,7 @@ use std::path::Path;
 
 use ferrite_loaders::LoaderKind;
 use ferrite_meta::VersionJson;
-use ferrite_mod_check::{Environment, Report};
+use ferrite_mods::check::{Environment, Report};
 use ferrite_profile::{ModCheck, ModLoader, Overrides, Profile};
 
 use crate::{JavaChoice, Launcher, LauncherError, Prepared, profile_loader};
@@ -27,9 +27,9 @@ fn check_dir(
     overrides: &Overrides,
 ) -> Result<Report, LauncherError> {
     let dir = game_dir.join("mods");
-    let (index, unreadable) = ferrite_mod_scan::scan_dir(&dir, env.loader)
+    let (index, unreadable) = ferrite_mods::scan::scan_dir(&dir, env.loader)
         .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
-    Ok(ferrite_mod_check::check_with(
+    Ok(ferrite_mods::check::check_with(
         &index,
         &unreadable,
         env,
@@ -49,7 +49,7 @@ impl Launcher {
             loader_version: Some(loader.version),
             fml_version: loader.fml_version,
             java: Some(prepared.java.major),
-            side: ferrite_mod_scan::Side::Client,
+            side: ferrite_mods::scan::Side::Client,
         })
     }
 
@@ -102,7 +102,7 @@ impl Launcher {
             minecraft: Some(minecraft),
             loader_version,
             fml_version,
-            side: ferrite_mod_scan::Side::Client,
+            side: ferrite_mods::scan::Side::Client,
         };
         check_dir(
             &profile.game_dir_path(&self.layout),

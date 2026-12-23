@@ -1793,7 +1793,7 @@ dependencies = [
 name = "ferrite-curseforge"
 version = "0.1.0"
 dependencies = [
- "ferrite-mod",
+ "ferrite-mods",
  "ferrite-net",
  "ferrite-pack",
  "serde",
@@ -1860,13 +1860,9 @@ dependencies = [
  "ferrite-install",
  "ferrite-java",
  "ferrite-launch-args",
- "ferrite-loader-overrides",
  "ferrite-loaders",
  "ferrite-meta",
- "ferrite-mod",
- "ferrite-mod-check",
  "ferrite-mod-list",
- "ferrite-mod-scan",
  "ferrite-modpack-import",
  "ferrite-modrinth",
  "ferrite-mods",
@@ -1884,19 +1880,6 @@ dependencies = [
  "ferrite-worlds",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-loader-overrides"
-version = "0.1.0"
-dependencies = [
- "ferrite-mod-scan",
- "ferrite-mod-version",
- "ferrite-profile",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "toml_edit 0.23.10+spec-1.0.0",
 ]
 
 [[package]]
@@ -1925,32 +1908,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-mod"
-version = "0.1.0"
-dependencies = [
- "ferrite-profile",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-mod-check"
-version = "0.1.0"
-dependencies = [
- "ferrite-mod-scan",
- "ferrite-mod-version",
- "ferrite-profile",
- "serde",
-]
-
-[[package]]
 name = "ferrite-mod-list"
 version = "0.1.0"
 dependencies = [
  "ferrite-cfpack",
  "ferrite-curseforge",
- "ferrite-mod",
  "ferrite-modpack",
  "ferrite-modpack-import",
  "ferrite-modrinth",
@@ -1963,31 +1925,6 @@ dependencies = [
  "thiserror 2.0.21",
  "zip",
 ]
-
-[[package]]
-name = "ferrite-mod-metadata"
-version = "0.1.0"
-dependencies = [
- "ferrite-mod-version",
- "ferrite-profile",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "ferrite-mod-scan"
-version = "0.1.0"
-dependencies = [
- "ferrite-jar",
- "ferrite-mod-metadata",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-mod-version"
-version = "0.1.0"
 
 [[package]]
 name = "ferrite-modpack"
@@ -2005,7 +1942,6 @@ version = "0.1.0"
 dependencies = [
  "ferrite-cfpack",
  "ferrite-curseforge",
- "ferrite-mod",
  "ferrite-modpack",
  "ferrite-modrinth",
  "ferrite-mods",
@@ -2022,7 +1958,7 @@ dependencies = [
 name = "ferrite-modrinth"
 version = "0.1.0"
 dependencies = [
- "ferrite-mod",
+ "ferrite-mods",
  "ferrite-net",
  "ferrite-pack",
  "serde",
@@ -2033,11 +1969,14 @@ dependencies = [
 name = "ferrite-mods"
 version = "0.1.0"
 dependencies = [
- "ferrite-mod",
- "ferrite-mod-scan",
+ "ferrite-jar",
  "ferrite-net",
+ "ferrite-profile",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+ "toml_edit 0.23.10+spec-1.0.0",
 ]
 
 [[package]]
@@ -2071,7 +2010,7 @@ dependencies = [
 name = "ferrite-pack"
 version = "0.1.0"
 dependencies = [
- "ferrite-mod",
+ "ferrite-mods",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2133,8 +2072,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-install",
  "ferrite-meta",
- "ferrite-mod",
- "ferrite-mod-scan",
+ "ferrite-mods",
  "ferrite-net",
  "ferrite-paths",
  "ferrite-process",
@@ -2188,7 +2126,7 @@ dependencies = [
 name = "ferrite-templates"
 version = "0.1.0"
 dependencies = [
- "ferrite-mod",
+ "ferrite-mods",
  "ferrite-paths",
  "ferrite-profile",
  "serde",
@@ -2205,7 +2143,7 @@ dependencies = [
  "ferrite-accounts",
  "ferrite-app",
  "ferrite-launcher",
- "ferrite-mod-scan",
+ "ferrite-mods",
  "ferrite-net",
  "ferrite-paths",
  "ferrite-process",

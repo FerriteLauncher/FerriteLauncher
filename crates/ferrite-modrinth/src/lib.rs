@@ -7,7 +7,7 @@
 //! on the server) and a single version. Modrinth asks clients to send a
 //! User-Agent that names the application; the launcher's `Client` sets it.
 
-use ferrite_mod::{
+use ferrite_mods::model::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, ServerSupport, Target,
 };
@@ -589,7 +589,7 @@ impl RawDependency {
 mod tests {
     use std::sync::Arc;
 
-    use ferrite_mod::{ModLoader, pick_version};
+    use ferrite_mods::model::{ModLoader, pick_version};
     use ferrite_net::memory::MemoryTransport;
     use ferrite_pack::{PackKind, PackQuery};
     use serde_json::json;

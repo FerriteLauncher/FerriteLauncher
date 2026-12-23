@@ -1,4 +1,4 @@
-use ferrite_mod_scan::{
+use crate::scan::{
     FORGE_MODS_TOML, JarError, LanguageLoader, ModEntry, NEOFORGE_MODS_TOML, ScannedJar,
 };
 
@@ -578,9 +578,9 @@ fn overrides_drop_relations_like_the_loader() {
 fn neoforge_keeps_the_declared_load_order() {
     let mut index = ModIndex::default();
     let mut after = rel(RelationKind::Required, "strict", "lib", fabric(">=2.0"));
-    after.ordering = ferrite_mod_scan::Ordering::After;
+    after.ordering = crate::scan::Ordering::After;
     let mut gone = rel(RelationKind::Required, "strict", "gone", fabric("*"));
-    gone.ordering = ferrite_mod_scan::Ordering::After;
+    gone.ordering = crate::scan::Ordering::After;
     index.insert(
         "strict.jar",
         jar(

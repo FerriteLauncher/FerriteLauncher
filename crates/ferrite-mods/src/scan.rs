@@ -1,7 +1,7 @@
 //! What the jars in a `mods` folder declare.
 //!
 //! [`read_jar`] opens one mod jar, reads the metadata file its loader
-//! uses (see `ferrite-mod-metadata`) and follows the jars nested inside it
+//! uses (see [`crate::metadata`]) and follows the jars nested inside it
 //! (Fabric `jars`, NeoForge jar-in-jar), because a mod that bundles a
 //! library mod provides that library's id too. [`ModIndex`] collects the
 //! results for a folder and answers which jar provides a mod id and which
@@ -14,17 +14,17 @@ use std::fs;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
-pub use ferrite_jar::JarError;
-use ferrite_jar::{Jar, manifest_attribute};
-pub use ferrite_mod_metadata::{
+pub use crate::metadata::{
     FABRIC_MOD_JSON, FORGE_MODS_TOML, JarMetadata, LanguageLoader, MetadataError, ModEntry,
     ModLoader, NEOFORGE_MODS_TOML, Ordering, Relation, RelationKind, Requirement, Side,
     VersionRange, builtin_ids,
 };
-use ferrite_mod_metadata::{
+use crate::metadata::{
     ICON_FILES, JARJAR_METADATA, LOADER_FILES, MANIFEST, PACK_PNG, icon_entries, metadata_files,
     parse_fabric, parse_jarjar, parse_mods_toml,
 };
+pub use ferrite_jar::JarError;
+use ferrite_jar::{Jar, manifest_attribute};
 
 /// Largest metadata file read from a jar.
 pub const MAX_METADATA_BYTES: u64 = 1 << 20;

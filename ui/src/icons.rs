@@ -4,7 +4,7 @@
 //! A picture comes from the address its source gave (Modrinth's icon,
 //! CurseForge's logo thumbnail) or, without one or when that cannot be
 //! fetched, from the jar or pack file itself (see
-//! [`ferrite_mod_scan::read_icon`]). Either is decoded, shrunk to fit a
+//! [`ferrite_mods::scan::read_icon`]). Either is decoded, shrunk to fit a
 //! square of [`ICON_PIXELS`] and saved as PNG under the icon cache, so a
 //! list draws small pictures whatever the originals were, and later
 //! sessions read them from disk without asking the source again.
@@ -115,7 +115,7 @@ fn from_file(file: &Path, cache_dir: &Path) -> Result<Option<PathBuf>, String> {
     if cached.is_file() {
         return Ok(Some(cached));
     }
-    let Some(bytes) = ferrite_mod_scan::read_icon(file).map_err(|e| e.to_string())? else {
+    let Some(bytes) = ferrite_mods::scan::read_icon(file).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
     save(&shrink(&bytes)?, &cached)?;

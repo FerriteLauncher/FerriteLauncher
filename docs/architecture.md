@@ -8,18 +8,17 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
-             ferrite-mod-list  ferrite-server  ferrite-accounts
-             ferrite-install  ferrite-loaders  ferrite-confine
+pipelines    ferrite-modpack-import  ferrite-mod-list  ferrite-server
+             ferrite-accounts  ferrite-install  ferrite-loaders
+             ferrite-confine  ferrite-mods
 features     ferrite-launch-args  ferrite-jar  ferrite-modrinth
-             ferrite-curseforge  ferrite-mod-scan  ferrite-mod-check
-             ferrite-mrpack  ferrite-cfpack  ferrite-skin
+             ferrite-curseforge  ferrite-mrpack  ferrite-cfpack  ferrite-skin
              ferrite-server-list  ferrite-worlds  ferrite-server-status
              ferrite-process  ferrite-java  ferrite-profile
 transport    ferrite-net
-data         ferrite-paths  ferrite-templates  ferrite-sandbox  ferrite-mod
-             ferrite-mod-version  ferrite-mod-metadata  ferrite-modpack
-             ferrite-server-address  ferrite-nbt  ferrite-meta
+data         ferrite-paths  ferrite-templates  ferrite-sandbox
+             ferrite-modpack  ferrite-server-address  ferrite-nbt
+             ferrite-meta
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
@@ -69,15 +68,15 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite_confine::linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
 | `ferrite_confine::macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
 | `ferrite_confine::windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
-| `ferrite-mod` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
-| `ferrite-mod-version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
-| `ferrite-mod-metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |
-| `ferrite-mod-scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
-| `ferrite-mod-check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
-| `ferrite-loader-overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
+| `ferrite_mods::model` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
+| `ferrite_mods::version` | Compare mod version strings; Fabric version predicates and Maven version ranges | No |
+| `ferrite_mods::metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |
+| `ferrite_mods::scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
+| `ferrite_mods::check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
+| `ferrite_mods::overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
 | `ferrite-pack` | Resource pack and shader pack model: the two kinds and their folders, which versions fit (Minecraft version, shader format), the `PackProvider` trait, safe `.zip` names and the installed-packs record | No |
 | `ferrite-packs` | Resource packs and shaders of one game directory: search, plan, checksum-verified download, record, update, remove; copy a local `.zip` in with a look at its contents; list files added by hand | Network, disk |
 | `ferrite-pack-options` | Switch resource packs on and off in `options.txt` and pick the shader pack in Iris's or Oculus's settings file, keeping every other line | Disk |

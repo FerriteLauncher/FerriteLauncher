@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use ferrite_mod::{Channel, ModSource};
+use ferrite_mods::model::{Channel, ModSource};
 use ferrite_profile::{ModCheck, ModLoader, Profile, ProfileEdit, ProfileError, SandboxLevel};
 use serde::{Deserialize, Serialize};
 

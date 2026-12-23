@@ -13,11 +13,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferrite_curseforge::CurseForge;
-use ferrite_mod::{Channel, ModVersion, Project, ProviderError};
 use ferrite_modpack_import::{
     FillReport, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive, PackRecord, Sources,
 };
 use ferrite_modrinth::Modrinth;
+use ferrite_mods::model::{Channel, ModVersion, Project, ProviderError};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
 use ferrite_profile::{GameDir, Profile, ProfileEdit};
 
@@ -139,7 +139,7 @@ impl Launcher {
                 let project = curseforge.modpack(project).map_err(ModpackError::from)?;
                 let chosen = match file {
                     Some(id) => {
-                        use ferrite_mod::ModProvider;
+                        use ferrite_mods::model::ModProvider;
                         curseforge
                             .version(&project.id, id)
                             .map_err(ModpackError::from)?

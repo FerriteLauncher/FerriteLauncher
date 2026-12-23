@@ -12,7 +12,7 @@
 //! An override drops every relation the mod declares on the other id:
 //! requirements, recommendations, optional mods, incompatibilities and
 //! discouraged mods. On NeoForge the launcher writes back the load order
-//! the mod declared on it (see `ferrite-loader-overrides`); Fabric Loader
+//! the mod declared on it (see `ferrite_mods::overrides`); Fabric Loader
 //! does not order mods by their dependencies.
 //!
 //! This module does no I/O.

@@ -1,7 +1,7 @@
 //! Dependency overrides: written into the loader's own override file
 //! right before the game starts ([`Launcher::apply_dependency_overrides`]).
 
-use ferrite_loader_overrides::{Declared, Plan, SyncReport, reads_overrides};
+use ferrite_mods::overrides::{Declared, Plan, SyncReport, reads_overrides};
 use ferrite_profile::ModLoader;
 
 use crate::{LaunchEvent, Launcher, LauncherError, Prepared, mod_check::mod_loader};
@@ -26,17 +26,17 @@ impl Launcher {
                 // NeoForge needs the load orders the mods declare.
                 let declared = if kind == ModLoader::NeoForge {
                     let dir = self.game_dir().join("mods");
-                    let (index, _) = ferrite_mod_scan::scan_dir(&dir, kind)
+                    let (index, _) = ferrite_mods::scan::scan_dir(&dir, kind)
                         .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
                     Declared::from_index(&index)
                 } else {
                     Declared::default()
                 };
-                ferrite_loader_overrides::plan(kind, overrides, &declared)
+                ferrite_mods::overrides::plan(kind, overrides, &declared)
             }
             _ => Plan::default(),
         };
-        let report = ferrite_loader_overrides::sync(&self.game_dir(), kind, &plan)?;
+        let report = ferrite_mods::overrides::sync(&self.game_dir(), kind, &plan)?;
         let Some(loader) = loader else {
             if !overrides.is_empty() {
                 on_event(LaunchEvent::Warning(
@@ -57,7 +57,7 @@ impl Launcher {
                 ModLoader::Fabric => format!(
                     "Fabric Loader {} reads dependency overrides only from version {}",
                     loader.version,
-                    ferrite_loader_overrides::FABRIC_SINCE
+                    ferrite_mods::overrides::FABRIC_SINCE
                 ),
                 ModLoader::NeoForge => format!(
                     "NeoForge {} (FancyModLoader {}) does not read dependency overrides; \

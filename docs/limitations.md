@@ -994,7 +994,7 @@ What was verified:
 - Unit tests of `ferrite-server` (record, start commands of all three
   kinds, EULA, `server.properties`, which profile mods are shared and
   why, copying in and out without touching other files), the side of
-  mods and relations in `ferrite-mod-metadata` and `ferrite-mod-check`,
+  mods and relations in `ferrite_mods::metadata` and `ferrite_mods::check`,
   Modrinth's `server_side`, the console of `ferrite_app::flows::server`
   (commands, stop, end).
 - `tests/e2e/server.sh` against fake server jars (see [Testing](testing.md)).

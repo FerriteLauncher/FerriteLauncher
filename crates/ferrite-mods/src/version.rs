@@ -14,7 +14,7 @@
 //! cannot be understood (for example an unexpanded `${file.jarVersion}`),
 //! [`VersionRange::matches`] answers `None` instead of guessing.
 //!
-//! This crate does no I/O.
+//! This module does no I/O.
 
 use std::cmp::Ordering;
 use std::fmt;

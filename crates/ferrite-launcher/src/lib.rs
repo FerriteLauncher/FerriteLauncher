@@ -17,7 +17,7 @@
 //! game with [`Launcher::check_mods`] (on demand, installs nothing) and
 //! [`Launcher::check_before_launch`] (after [`Launcher::prepare`], as
 //! [`LauncherConfig::mod_check`] says), both returning a
-//! `ferrite-mod-check` [`ModCheckReport`].
+//! `ferrite_mods::check` [`ModCheckReport`].
 //!
 //! With [`LauncherConfig::sandbox`] set, the game is started inside the
 //! sandbox of `ferrite-sandbox` / `ferrite-confine`: [`Launcher::command`]
@@ -55,9 +55,9 @@ use ferrite_java::{JavaInstall, JavaMemory};
 use ferrite_launch_args::{ArgsError, LaunchContext, Player};
 use ferrite_loaders::{BoxError, LoaderError, LoaderEvent, Loaders};
 use ferrite_meta::rules::Environment;
-use ferrite_mod::ModProvider;
-pub use ferrite_mod::Target;
 use ferrite_modrinth::Modrinth;
+use ferrite_mods::model::ModProvider;
+pub use ferrite_mods::model::Target;
 use ferrite_net::Client;
 use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_paths::Layout;
@@ -70,15 +70,15 @@ pub use ferrite_confine::{
 pub use ferrite_git::{CommitInfo, DEFAULT_GITIGNORE, Git, GitError, Repo, redact_url};
 pub use ferrite_install::Stage;
 pub use ferrite_launch_args::QuickPlay;
-pub use ferrite_loader_overrides::{
-    STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
-    file_for as overrides_file_for,
-};
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
-pub use ferrite_mod_check::{
+pub use ferrite_mods::check::{
     CheckedJar, CheckedMod, Dropped, Effect as OverrideEffect, Environment as ModEnvironment,
     Found, Issue as ModIssue, OverrideUse, Problem as ModProblem, Report as ModCheckReport,
     Severity,
+};
+pub use ferrite_mods::overrides::{
+    STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
+    file_for as overrides_file_for,
 };
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,
@@ -392,7 +392,7 @@ pub enum LauncherError {
         source: std::io::Error,
     },
     #[error("dependency overrides")]
-    Overrides(#[from] ferrite_loader_overrides::SyncError),
+    Overrides(#[from] ferrite_mods::overrides::SyncError),
     #[error("the mods check found {}; the game was not started", .0.summary())]
     ModCheckFailed(Box<ModCheckReport>),
     #[error("git history")]

@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-mod.workspace = true
+ferrite-mods.workspace = true
 ferrite-paths.workspace = true
 ferrite-profile.workspace = true
 serde.workspace = true

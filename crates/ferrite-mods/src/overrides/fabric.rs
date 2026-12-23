@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::FileError;
+use crate::overrides::FileError;
 
 /// Path of the file, relative to the game directory.
 pub const FILE: &str = "config/fabric_loader_dependencies.json";

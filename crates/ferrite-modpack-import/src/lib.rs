@@ -32,14 +32,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use archive::{OverrideEntry, Pack, PackArchive};
 use ferrite_curseforge::{CurseForge, MODS_CLASS_ID, RESOURCE_PACKS_CLASS_ID, SHADERS_CLASS_ID};
-use ferrite_mod::{
-    InstalledMod, ModManifest, ModVersion, Project, ProviderError, Target, is_safe_jar_name,
-};
 pub use ferrite_modpack::{
     BlockedFile, FileOrigin, LoaderSetting, PackError, PackFile, PackFormat, PackInfo, PackLoader,
     PackPath, PackRecord, Side, is_allowed_download, url_origin,
 };
 use ferrite_modrinth::Modrinth;
+use ferrite_mods::model::{
+    InstalledMod, ModManifest, ModVersion, Project, ProviderError, Target, is_safe_jar_name,
+};
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_pack::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
 

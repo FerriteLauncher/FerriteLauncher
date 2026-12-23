@@ -1,19 +1,21 @@
 [package]
 name = "ferrite-mods"
-description = "Mod install pipeline for one game directory: search, plan with dependencies (declared by the source and inside the jars), download, record, remove, update."
+description = "Mods of one game directory: install, update and remove with dependencies, read what the jars declare, check them against the game, override dependencies."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ferrite-mod.workspace = true
-ferrite-mod-scan.workspace = true
 ferrite-net.workspace = true
+ferrite-profile.workspace = true
+ferrite-jar.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+toml_edit = { version = "0.23", default-features = false, features = ["parse", "display"] }
 
 [dev-dependencies]
 zip = { version = "2", default-features = false, features = ["deflate"] }
-ferrite-net.workspace = true
 tempfile = "3"

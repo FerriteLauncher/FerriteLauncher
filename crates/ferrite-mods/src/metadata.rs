@@ -11,12 +11,12 @@
 //!   listed in `META-INF/jarjar/metadata.json`. A dependency's `side`
 //!   says whether it applies on the client, the server or both.
 //!
-//! This crate parses those files from bytes; reading them out of jars is
-//! `ferrite-mod-scan`'s job. It does no I/O.
+//! This module parses those files from bytes; reading them out of jars is
+//! [`crate::scan`]'s job. It does no I/O.
 
 use std::collections::BTreeMap;
 
-pub use ferrite_mod_version::VersionRange;
+pub use crate::version::VersionRange;
 pub use ferrite_profile::ModLoader;
 use serde::Deserialize;
 

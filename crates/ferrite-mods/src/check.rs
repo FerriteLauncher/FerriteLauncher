@@ -1,7 +1,7 @@
 //! Check the mods of a `mods` folder the way the loader will.
 //!
 //! [`check`] takes a [`ModIndex`] (what each jar declares, from
-//! `ferrite-mod-scan`) and the [`Environment`] the game runs in (Minecraft,
+//! [`crate::scan`]) and the [`Environment`] the game runs in (Minecraft,
 //! loader, FancyModLoader and Java versions) and reports, for every mod:
 //!
 //! - required mods that are missing, or present only at versions outside
@@ -27,16 +27,16 @@
 //! is not checked, and the report says which overrides took effect (and
 //! where NeoForge keeps the declared load order).
 //!
-//! This crate does no I/O.
+//! This module does no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ferrite_mod_scan::{
+use crate::scan::{
     IndexedJar, ModIndex, ModLoader, Ordering, Relation, RelationKind, ScanError, Side,
     VersionRange, builtin_ids,
 };
-use ferrite_mod_version::{compare, fabric_minecraft_version};
+use crate::version::{compare, fabric_minecraft_version};
 use ferrite_profile::dep_override::{DependencyOverride, Overrides};
 use serde::Serialize;
 
@@ -497,7 +497,7 @@ fn builtin_name(id: &str) -> &str {
 /// Whether a NeoForge profile for `minecraft` reads only
 /// `neoforge.mods.toml` (Minecraft 1.20.5 and later).
 fn neoforge_reads_only_new_file(minecraft: &str) -> bool {
-    ferrite_mod_version::is_comparable(minecraft)
+    crate::version::is_comparable(minecraft)
         && compare(minecraft, "1.20.5-") != std::cmp::Ordering::Less
 }
 
@@ -799,7 +799,7 @@ impl Checker<'_> {
         &self,
         file: &str,
         mod_id: Option<&str>,
-        lang: &ferrite_mod_scan::LanguageLoader,
+        lang: &crate::scan::LanguageLoader,
     ) -> Option<Problem> {
         let name = lang.name.as_str();
         let range = lang.range.to_string();
@@ -894,7 +894,7 @@ fn merge(problems: Vec<Problem>, index: &ModIndex) -> Vec<Problem> {
 }
 
 /// Check the jars of `index` for `env`. `unreadable` are the jars that
-/// could not be read (as `ferrite_mod_scan::scan_dir` returns them).
+/// could not be read (as `crate::scan::scan_dir` returns them).
 pub fn check(index: &ModIndex, unreadable: &[(String, ScanError)], env: &Environment) -> Report {
     check_with(index, unreadable, env, &Overrides::default())
 }
@@ -926,7 +926,7 @@ pub fn check_with(
             also: Vec::new(),
             issue,
         };
-        if forge_only_ignored && jar.metadata_file == Some(ferrite_mod_scan::FORGE_MODS_TOML) {
+        if forge_only_ignored && jar.metadata_file == Some(crate::scan::FORGE_MODS_TOML) {
             ignored.insert(&j.file);
             problems.push(problem(Severity::Warning, Issue::ForgeMod));
         } else if !jar.is_mod() && jar.bundled.is_empty() {

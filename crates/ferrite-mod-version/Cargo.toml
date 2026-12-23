@@ -1,9 +1,0 @@
-[package]
-name = "ferrite-mod-version"
-description = "Mod version numbers and the version ranges mods declare: Fabric predicates and Maven ranges."
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-rust-version.workspace = true
-
-[dependencies]

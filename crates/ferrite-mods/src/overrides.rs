@@ -118,8 +118,8 @@ pub fn reads_overrides(
     fml_version: Option<&str>,
 ) -> Option<bool> {
     match loader {
-        ModLoader::Fabric => ferrite_mod_version::is_comparable(loader_version)
-            .then(|| ferrite_mod_version::compare(loader_version, FABRIC_SINCE).is_ge()),
+        ModLoader::Fabric => crate::version::is_comparable(loader_version)
+            .then(|| crate::version::compare(loader_version, FABRIC_SINCE).is_ge()),
         ModLoader::NeoForge => {
             let major = fml_version?.split('.').next()?.parse::<u64>().ok()?;
             Some(major >= FML_SINCE_MAJOR)

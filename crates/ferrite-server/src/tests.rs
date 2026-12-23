@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use ferrite_meta::VersionJson;
-use ferrite_mod::{Channel, InstalledMod, ModManifest, ModSource, ServerSupport, Target};
+use ferrite_mods::model::{Channel, InstalledMod, ModManifest, ModSource, ServerSupport, Target};
 use ferrite_paths::Layout;
 
 use super::eula;

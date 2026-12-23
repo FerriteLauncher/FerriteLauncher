@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use ferrite_mod::{
+use ferrite_mods::model::{
     Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
     ProviderError, SearchPage, SearchQuery, Target,
 };
@@ -45,10 +45,10 @@ pub const MAX_RESULT_WINDOW: u32 = 10_000;
 const MAX_FILES: u32 = 500;
 
 /// `ModLoaderType` values of the API.
-fn loader_type(loader: ferrite_mod::ModLoader) -> u32 {
+fn loader_type(loader: ferrite_mods::model::ModLoader) -> u32 {
     match loader {
-        ferrite_mod::ModLoader::Fabric => 4,
-        ferrite_mod::ModLoader::NeoForge => 6,
+        ferrite_mods::model::ModLoader::Fabric => 4,
+        ferrite_mods::model::ModLoader::NeoForge => 6,
     }
 }
 
@@ -755,7 +755,7 @@ struct RawDependency {
 mod tests {
     use std::sync::Arc;
 
-    use ferrite_mod::{ModLoader, pick_version};
+    use ferrite_mods::model::{ModLoader, pick_version};
     use ferrite_net::memory::MemoryTransport;
     use serde_json::json;
 

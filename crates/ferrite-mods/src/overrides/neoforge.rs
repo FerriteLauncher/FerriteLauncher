@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
 
-use crate::FileError;
+use crate::overrides::FileError;
 
 /// Path of the file, relative to the game directory.
 pub const FILE: &str = "config/fml.toml";

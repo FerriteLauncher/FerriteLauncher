@@ -21,8 +21,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use ferrite_mod::{ModManifest, ModSource};
-use ferrite_mod_scan::{FABRIC_MOD_JSON, RelationKind, Side};
+use ferrite_mods::model::{ModManifest, ModSource};
+use ferrite_mods::scan::{FABRIC_MOD_JSON, RelationKind, Side};
 use ferrite_profile::{ModLoader, ServerSetting, shared_mod_key};
 use serde::Serialize;
 
@@ -78,7 +78,7 @@ pub fn shared_mods(
     let mut jars = Vec::new();
     for m in &manifest.mods {
         let key = shared_mod_key(Some((m.source.key(), &m.project_id)), &m.file_name);
-        let jar = ferrite_mod_scan::read_jar(&client_mods_dir.join(&m.file_name), loader).ok();
+        let jar = ferrite_mods::scan::read_jar(&client_mods_dir.join(&m.file_name), loader).ok();
         let (runs, basis) = match m.server {
             Some(s) => (Some(s.runs_on_server()), Basis::Source),
             None => jar_verdict(jar.as_ref()),
@@ -101,7 +101,7 @@ pub fn shared_mods(
     }
     for file in untracked {
         let key = shared_mod_key(None, file);
-        let jar = ferrite_mod_scan::read_jar(&client_mods_dir.join(file), loader).ok();
+        let jar = ferrite_mods::scan::read_jar(&client_mods_dir.join(file), loader).ok();
         let (runs, basis) = jar_verdict(jar.as_ref());
         out.push(SharedMod {
             included: setting.includes(&key, runs),
@@ -123,8 +123,8 @@ pub fn shared_mods(
     // source) that only a left-out mod provides. The record's other
     // links are not used: a jar's requirement may be met by a copy that
     // another mod bundles.
-    let builtin = ferrite_mod_scan::builtin_ids(loader);
-    let provides = |jar: &Option<ferrite_mod_scan::ScannedJar>, id: &str| {
+    let builtin = ferrite_mods::scan::builtin_ids(loader);
+    let provides = |jar: &Option<ferrite_mods::scan::ScannedJar>, id: &str| {
         jar.as_ref().is_some_and(|j| j.ids().any(|i| i == id))
     };
     for i in 0..out.len() {
@@ -167,7 +167,7 @@ pub fn shared_mods(
 
 /// What a mod's jar says about servers: Fabric jars declare an
 /// environment (none means both); NeoForge jars declare nothing.
-fn jar_verdict(jar: Option<&ferrite_mod_scan::ScannedJar>) -> (Option<bool>, Basis) {
+fn jar_verdict(jar: Option<&ferrite_mods::scan::ScannedJar>) -> (Option<bool>, Basis) {
     let Some(jar) = jar else {
         return (None, Basis::Unknown);
     };
@@ -220,7 +220,7 @@ pub fn sync(
     let mut report = SyncReport::default();
 
     for m in shared.iter().filter(|m| m.included) {
-        if !ferrite_mod::is_safe_jar_name(&m.file_name) {
+        if !ferrite_mods::model::is_safe_jar_name(&m.file_name) {
             continue;
         }
         let from = client_mods_dir.join(&m.file_name);

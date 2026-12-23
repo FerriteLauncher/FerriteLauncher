@@ -3,8 +3,8 @@ use std::io::Read;
 use std::sync::Arc;
 
 use ferrite_curseforge::CurseForge;
-use ferrite_mod::{ModManifest, ModSource};
 use ferrite_modrinth::Modrinth;
+use ferrite_mods::model::{ModManifest, ModSource};
 use ferrite_net::Client;
 use ferrite_net::memory::MemoryTransport;
 use serde_json::json;

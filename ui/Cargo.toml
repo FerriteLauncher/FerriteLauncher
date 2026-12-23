@@ -25,7 +25,7 @@ ferrite-launcher = { path = "../crates/ferrite-launcher" }
 ferrite-accounts = { path = "../crates/ferrite-accounts" }
 ferrite-net = { path = "../crates/ferrite-net" }
 ferrite-paths = { path = "../crates/ferrite-paths" }
-ferrite-mod-scan = { path = "../crates/ferrite-mod-scan" }
+ferrite-mods = { path = "../crates/ferrite-mods" }
 ferrite-skin = { path = "../crates/ferrite-skin" }
 ferrite-process = { path = "../crates/ferrite-process" }
 ferrite-server = { path = "../crates/ferrite-server" }

@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use ferrite_java::JavaInstall;
-use ferrite_mod_check::{Environment, Report};
-use ferrite_mod_scan::Side;
 use ferrite_modrinth::Modrinth;
+use ferrite_mods::check::{Environment, Report};
+use ferrite_mods::scan::Side;
 use ferrite_mods::{ModManager, ModSource, ServerSupport};
 use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_process::{LaunchSpec, Stream};
@@ -381,9 +381,9 @@ impl Launcher {
         };
         let dir = self.server_dir(profile);
         let mods = dir.mods_dir();
-        let (index, unreadable) = ferrite_mod_scan::scan_dir(&mods, loader.kind)
+        let (index, unreadable) = ferrite_mods::scan::scan_dir(&mods, loader.kind)
             .map_err(|source| LauncherError::ModsFolder { path: mods, source })?;
-        Ok(Some(ferrite_mod_check::check_with(
+        Ok(Some(ferrite_mods::check::check_with(
             &index,
             &unreadable,
             &env,

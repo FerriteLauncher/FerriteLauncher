@@ -34,9 +34,9 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_mod::ProviderError;
 use ferrite_modpack_import::ImportError;
 use ferrite_mods::ModsError;
+use ferrite_mods::model::ProviderError;
 
 pub use ferrite_modpack::{PackFormat, PackLoader};
 pub use ferrite_modpack_import::Sources;

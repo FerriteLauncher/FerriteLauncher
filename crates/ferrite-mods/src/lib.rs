@@ -27,7 +27,20 @@
 //! id as a project slug and then by searching for it; a candidate is only
 //! taken when its jar really contains that mod id. Ids that cannot be found
 //! are listed in [`InstallPlan::missing`].
+//!
+//! The parts it is made of:
+//!
+//! * [`model`] - what a mod is, whichever source it comes from.
+//! * [`scan`] - what the jars in a `mods` folder say about themselves.
+//! * [`check`] - whether those mods fit the game and each other.
+//! * [`overrides`] - telling the loader to ignore what a mod requires.
 
+pub mod check;
+mod metadata;
+pub mod model;
+pub mod overrides;
+pub mod scan;
+mod version;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs;
@@ -36,13 +49,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use ferrite_mod::{
+use crate::scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
+use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
+pub use model::{
     Channel, Dependency, DependencyKind, InstalledMod, ManifestError, ModFile, ModLoader,
     ModManifest, ModProvider, ModRef, ModSource, ModVersion, Project, ProviderError, SearchPage,
     SearchQuery, ServerSupport, Target, is_safe_jar_name, pick_version,
 };
-use ferrite_mod_scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
-use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 
 /// File name of the installed-mods record inside the game directory.
 pub const MANIFEST_FILE: &str = "ferrite-mods.json";
@@ -485,7 +498,7 @@ impl ModManager {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let jar = match ferrite_mod_scan::read_jar(path, self.target.loader) {
+            let jar = match crate::scan::read_jar(path, self.target.loader) {
                 Ok(jar) => jar,
                 Err(e) => {
                     planner.note(format!(
@@ -830,7 +843,7 @@ impl<'a> Planner<'a> {
     fn index(&mut self) -> &mut ModIndex {
         if self.index.is_none() {
             let dir = self.manager.mods_dir();
-            let index = match ferrite_mod_scan::scan_dir(&dir, self.loader()) {
+            let index = match crate::scan::scan_dir(&dir, self.loader()) {
                 Ok((index, errors)) => {
                     for (file, e) in errors {
                         self.note(format!(
@@ -891,7 +904,7 @@ impl<'a> Planner<'a> {
             }
             self.fetched.push(path.clone());
         }
-        let jar = match ferrite_mod_scan::read_jar(&path, self.loader()) {
+        let jar = match crate::scan::read_jar(&path, self.loader()) {
             Ok(jar) => jar,
             Err(e) => {
                 self.note(format!(

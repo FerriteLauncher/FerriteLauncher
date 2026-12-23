@@ -92,7 +92,7 @@ impl Launcher {
             });
         };
         let dir = profile.game_dir_path(&self.layout).join("mods");
-        let (index, _) = ferrite_mod_scan::scan_dir(&dir, kind)
+        let (index, _) = ferrite_mods::scan::scan_dir(&dir, kind)
             .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
         let shader_mod = [ShaderMod::Iris, ShaderMod::Oculus]
             .into_iter()

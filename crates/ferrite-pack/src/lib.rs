@@ -9,7 +9,7 @@
 //!
 //! Sources (`ferrite-modrinth`, `ferrite-curseforge`) implement
 //! [`PackProvider`] and reuse the project and version types of
-//! `ferrite-mod`. The record of installed packs ([`PackManifest`]) is
+//! `ferrite_mods::model`. The record of installed packs ([`PackManifest`]) is
 //! defined here so a UI can show it without knowing any API.
 //!
 //! This crate does no I/O.
@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-pub use ferrite_mod::{
+pub use ferrite_mods::model::{
     Channel, ModFile, ModSource, ModVersion, Project, ProviderError, SearchPage, is_safe_file_name,
 };
 use serde::{Deserialize, Serialize};

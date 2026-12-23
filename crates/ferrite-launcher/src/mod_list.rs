@@ -4,9 +4,9 @@
 
 use std::path::Path;
 
-use ferrite_mod::ModLoader;
 use ferrite_mod_list::{ListFormat, PackLoader, Sources, export, import};
 use ferrite_modpack_import::PackArchive;
+use ferrite_mods::model::ModLoader;
 use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_profile::Profile;
 

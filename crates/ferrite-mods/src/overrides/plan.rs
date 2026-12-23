@@ -14,12 +14,12 @@
 
 use std::collections::BTreeSet;
 
-use ferrite_mod_scan::{ModIndex, Ordering, Relation};
+use crate::scan::{ModIndex, Ordering, Relation};
 use ferrite_profile::ModLoader;
 use ferrite_profile::dep_override::Overrides;
 use serde::{Deserialize, Serialize};
 
-use crate::{fabric, neoforge};
+use crate::overrides::{fabric, neoforge};
 
 /// The entries the launcher writes into each loader's file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,7 +109,7 @@ pub fn plan(loader: ModLoader, overrides: &Overrides, declared: &Declared) -> Pl
 
 #[cfg(test)]
 mod tests {
-    use ferrite_mod_scan::{RelationKind, VersionRange};
+    use crate::scan::{RelationKind, VersionRange};
     use ferrite_profile::dep_override::DependencyOverride;
 
     use super::*;

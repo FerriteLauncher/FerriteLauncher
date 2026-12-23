@@ -2,11 +2,11 @@
 //!
 //! Mod sources (`ferrite-modrinth`, `ferrite-curseforge`) turn their API
 //! responses into these types and implement [`ModProvider`]; the install
-//! pipeline (`ferrite-mods`) only works with this crate's types. The
+//! pipeline (`ferrite-mods`) only works with these types. The
 //! record of what is installed in a game directory ([`ModManifest`]) is
 //! defined here too, so a UI can show it without knowing any API.
 //!
-//! This crate does no I/O.
+//! This module does no I/O.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -385,7 +385,7 @@ pub fn is_safe_file_name(name: &str, extension: &str) -> bool {
     !stem.is_empty() && !RESERVED.contains(&base)
 }
 
-/// Version of the installed-mods file format written by this crate.
+/// Version of the installed-mods file format written by Ferrite.
 pub const MANIFEST_SCHEMA: u32 = 1;
 
 fn default_schema() -> u32 {
