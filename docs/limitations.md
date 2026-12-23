@@ -618,7 +618,9 @@ Functional limits:
   commits) is reported and not retried or forced.
 - **Pushes cannot ask for a password.** A remote that needs one typed in
   fails with a warning; SSH can still ask on the terminal when it has no
-  key in an agent.
+  key in an agent. In the desktop app on Windows there is no terminal to
+  ask on: SSH asks through the program in `SSH_ASKPASS`, or the push fails
+  when there is none, also for a host it does not know yet.
 - **No timeout on pushes.** The push after the exit runs until git ends;
   a slow or hanging remote keeps the launcher from finishing.
 - **A failed commit before the launch skips that launch's push**, and the
