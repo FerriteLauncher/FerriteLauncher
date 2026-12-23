@@ -18,6 +18,7 @@
 //!   profiles/_state.json       (selected profile)
 //!   instances/<id>/            (per-profile game directories)
 //!   repos/<id>.git/            (git history of a profile, when enabled)
+//!   culprit/<id>/              (search for the mods behind a problem)
 //!   tmp/                       (installer scratch space)
 //! ```
 //!
@@ -228,6 +229,22 @@ impl Layout {
     /// Game directory of profile `id` when it does not share one.
     pub fn instance_dir(&self, id: &str) -> PathBuf {
         self.instances_dir().join(id)
+    }
+
+    /// Directory of the search for the mods behind a problem of profile
+    /// `id`: its state and a copy of the game directory to start.
+    pub fn culprit_dir(&self, id: &str) -> PathBuf {
+        self.root.join("culprit").join(id)
+    }
+
+    /// What is known of that search so far.
+    pub fn culprit_file(&self, id: &str) -> PathBuf {
+        self.culprit_dir(id).join("search.json")
+    }
+
+    /// The game directory of that search.
+    pub fn culprit_game_dir(&self, id: &str) -> PathBuf {
+        self.culprit_dir(id).join("game")
     }
 
     /// Directory holding the dedicated servers of profiles.

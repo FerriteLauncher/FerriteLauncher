@@ -240,7 +240,8 @@ impl ProfileStore {
     /// directory (`repos/<id>.git`) goes with it: it is deleted only
     /// when the game directory is. So does the profile's server directory
     /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
-    /// whatever game directory the profile uses.
+    /// whatever game directory the profile uses. A search for the mods
+    /// behind a problem (`culprit/<id>`) holds only copies and always goes.
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
         let profile = self.find(key)?;
         let was_selected = self.read_state()?.selected.as_deref() == Some(profile.id.as_str());
@@ -250,6 +251,8 @@ impl ProfileStore {
             let next = self.list()?.recent().first().map(|p| p.id.clone());
             self.set_selected(next)?;
         }
+        // What cannot be deleted keeps its id from being used again.
+        let _ = fs::remove_dir_all(self.layout.culprit_dir(&profile.id));
         let mut removed = None;
         if delete_game_dir && profile.game_dir.is_owned() {
             let dir = self.layout.instance_dir(&profile.id);
@@ -378,6 +381,7 @@ impl ProfileStore {
                 || self.layout.profile_repo(id).exists()
                 || self.layout.server_dir(id).exists()
                 || self.layout.server_repo(id).exists()
+                || self.layout.culprit_dir(id).exists()
         })
     }
 }
@@ -544,8 +548,11 @@ mod tests {
         let b = s.create("B", "1.21", &ProfileEdit::default()).unwrap();
         let a_dir = a.game_dir_path(s.layout());
         fs::create_dir_all(a_dir.join("saves")).unwrap();
+        let a_search = s.layout().culprit_game_dir(&a.id);
+        fs::create_dir_all(&a_search).unwrap();
 
         let gone = s.delete("A", false).unwrap();
+        assert!(!a_search.exists());
         assert_eq!(gone.game_dir, None);
         assert!(a_dir.exists());
         // The selection moves to a remaining profile.

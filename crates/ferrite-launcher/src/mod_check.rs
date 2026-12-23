@@ -81,6 +81,20 @@ impl Launcher {
     /// when it is not installed yet) and the Java a launch would use.
     /// Fails for profiles without a mod loader.
     pub fn check_mods(&self, profile: &Profile) -> Result<Report, LauncherError> {
+        let env = self.expected_mod_environment(profile)?;
+        check_dir(
+            &profile.game_dir_path(&self.layout),
+            &env,
+            &profile.overrides(),
+        )
+    }
+
+    /// The game a launch of `profile` would run now, as far as mods care,
+    /// without installing or downloading anything.
+    pub(crate) fn expected_mod_environment(
+        &self,
+        profile: &Profile,
+    ) -> Result<Environment, LauncherError> {
         let target = self.mod_target(profile)?;
         let (kind, pinned) = profile_loader(profile)
             .ok_or_else(|| LauncherError::NoModLoader(profile.name.clone()))?;
@@ -96,19 +110,14 @@ impl Launcher {
             Some(l) => (Some(l.version), l.fml_version),
             None => (pinned, None),
         };
-        let env = Environment {
+        Ok(Environment {
             loader: mod_loader(kind),
             java: self.java_for_check(&minecraft),
             minecraft: Some(minecraft),
             loader_version,
             fml_version,
             side: ferrite_mods::scan::Side::Client,
-        };
-        check_dir(
-            &profile.game_dir_path(&self.layout),
-            &env,
-            &profile.overrides(),
-        )
+        })
     }
 
     /// The Java major version a launch of `minecraft` would use, without

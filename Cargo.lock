@@ -833,6 +833,7 @@ dependencies = [
  "ferrite-sources",
  "ferrite-templates",
  "ferrite-worlds",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

@@ -28,6 +28,10 @@
 //! through [`Launcher::open_modpack`], [`Launcher::plan_modpack`] and
 //! [`Launcher::import_modpack`] (see the `modpack` module).
 //!
+//! The mods behind a problem are searched by starting the game with parts
+//! of them, in a copy of the game directory (see the `culprit` module and
+//! [`Launcher::new_culprit_search`]).
+//!
 //! Playing is for owners of the game: [`Launcher::command`], which every
 //! start goes through, refuses an offline session until a signed-in
 //! Microsoft account is confirmed to own Minecraft
@@ -76,6 +80,11 @@ pub use ferrite_mods::check::{
     Found, Issue as ModIssue, OverrideUse, Problem as ModProblem, Report as ModCheckReport,
     Severity,
 };
+pub use ferrite_mods::culprit::{
+    Attempt as CulpritAttempt, Culprit, Next as CulpritNext, Outcome as CulpritOutcome,
+    Part as CulpritPart, Purpose as CulpritPurpose, Rules as CulpritRules,
+    Suspects as CulpritSuspects, Trial as CulpritTrial, Verdict as CulpritVerdict,
+};
 pub use ferrite_mods::overrides::{
     STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
     file_for as overrides_file_for,
@@ -92,8 +101,10 @@ pub use ferrite_profile::{
     ProfileError, ProfileTab, Resolution, ServerSetting, shared_mod_key,
 };
 
+mod culprit;
 mod history;
 mod libraries;
+mod mirror;
 mod mod_check;
 mod mod_list;
 mod modpack;
@@ -101,6 +112,10 @@ mod overrides;
 mod packs;
 mod server;
 mod versions;
+pub use culprit::{
+    AnsweredBy, CulpritError, CulpritOptions, CulpritProblem, CulpritSearch, CulpritStart,
+    ModsChange, SearchedJar,
+};
 pub use ferrite_modpack::import::{FillReport, ImportEvent, ImportPlan, PackRecord};
 pub use ferrite_multiplayer::list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_packs::model::{InstalledPack, PackKind, PackManifest};
@@ -121,6 +136,7 @@ pub use history::{
     SETTING_SNAPSHOT_FILE,
 };
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
+pub use mirror::Copied;
 pub use mod_list::{
     ExportLeftOut, ExportLeftOutReason, ExportListed, ExportReference, ModListApplied,
     ModListError, ModListExport, ModListFormat, ModListImport, ModListKept, ModListManual,
@@ -438,6 +454,9 @@ pub enum LauncherError {
         "the strict sandbox blocks the network, so the game cannot join a server; the filesystem level allows it"
     )]
     SandboxBlocksServer,
+    /// The search for the mods behind a problem.
+    #[error(transparent)]
+    Culprit(#[from] CulpritError),
     #[error("downloading the server files failed")]
     ServerDownload(#[source] ferrite_net::download::DownloadError),
     #[error("cancelled")]
