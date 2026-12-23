@@ -30,6 +30,7 @@ ferrite-auth = { path = "crates/ferrite-auth" }
 ferrite-accounts = { path = "crates/ferrite-accounts" }
 ferrite-launch-args = { path = "crates/ferrite-launch-args" }
 ferrite-process = { path = "crates/ferrite-process" }
+ferrite-log4j = { path = "crates/ferrite-log4j" }
 ferrite-install = { path = "crates/ferrite-install" }
 ferrite-launcher = { path = "crates/ferrite-launcher" }
 ferrite-fabric = { path = "crates/ferrite-fabric" }

@@ -1,0 +1,27 @@
+[12:34:56] [main/INFO]: Setting user: Player
+[12:34:56] [main/WARN]: two
+lines <with> & "tags"
+[12:34:56] [main/INFO]: cdata end ]]> inside ]]> twice
+[12:34:56] [main/INFO]: cdata start <![CDATA[ and </log4j:Message> </log4j:Event> text
+[12:34:56] [main/INFO]: 
+[12:34:56] [main/INFO]: trailing newline
+
+[12:34:56] [main/INFO]: 	tab indented
+
+  blank between
+[12:34:56] [main/INFO]: windows
+line
+[12:34:56] [main/INFO]: 日本語 §aGreen [31mred[0m
+[12:34:56] [main/ERROR]: Oh no
+java.lang.RuntimeException: outer <x> ]]> y
+	at LogTest.main(LogTest.java:15)
+Caused by: java.lang.IllegalStateException: inner
+second line
+	... 1 more
+[12:34:56] [main/ERROR]: no message
+java.lang.RuntimeException
+	at LogTest.main(LogTest.java:16)
+[12:34:56] [main/INFO]: with marker
+[12:34:56] [main/INFO]: nameless logger
+[12:34:56] [Render "thread" <1> & 'x'/FATAL]: from odd thread
+[12:34:56] [main/CUSTOM]: custom level

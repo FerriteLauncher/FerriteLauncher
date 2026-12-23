@@ -26,6 +26,7 @@ data         ferrite-meta  ferrite-maven  ferrite-rules  ferrite-paths
              ferrite-sandbox  ferrite-mod  ferrite-url  ferrite-mod-version
              ferrite-mod-metadata  ferrite-dep-override  ferrite-library-override
              ferrite-modpack  ferrite-server-address  ferrite-nbt
+             ferrite-log4j
 system       ferrite-command
 ```
 
@@ -50,7 +51,8 @@ all of them are tested without network access.
 | `ferrite-auth` | Offline sessions and the Microsoft / Xbox Live / Minecraft services sign-in chain | Network |
 | `ferrite-accounts` | Store accounts in a JSON file and their tokens in the OS keychain | Disk, keychain |
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
-| `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output | Process |
+| `ferrite-log4j` | Turn the XML events of the game's log4j console into plain log lines | No |
+| `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output as plain lines | Process |
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
 | `ferrite-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
 | `ferrite-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |

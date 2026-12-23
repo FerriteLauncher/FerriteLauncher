@@ -1,0 +1,58 @@
+plain line before
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521670" level="INFO" thread="main">
+    <log4j:Message><![CDATA[Setting user: Player]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521671" level="WARN" thread="main">
+    <log4j:Message><![CDATA[two
+lines <with> & "tags"]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521671" level="INFO" thread="main">
+    <log4j:Message><![CDATA[cdata end ]]>]]&gt;<![CDATA[ inside ]]>]]&gt;<![CDATA[ twice]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521671" level="INFO" thread="main">
+    <log4j:Message><![CDATA[cdata start <![CDATA[ and </log4j:Message> </log4j:Event> text]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521671" level="INFO" thread="main">
+    <log4j:Message><![CDATA[]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521671" level="INFO" thread="main">
+    <log4j:Message><![CDATA[trailing newline
+]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521672" level="INFO" thread="main">
+    <log4j:Message><![CDATA[	tab indented
+
+  blank between]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521672" level="INFO" thread="main">
+    <log4j:Message><![CDATA[windows
+line]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521672" level="INFO" thread="main">
+    <log4j:Message><![CDATA[日本語 §aGreen [31mred[0m]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521672" level="ERROR" thread="main">
+    <log4j:Message><![CDATA[Oh no]]></log4j:Message>
+    <log4j:Throwable><![CDATA[java.lang.RuntimeException: outer <x> ]]>]]&gt;<![CDATA[ y
+	at LogTest.main(LogTest.java:15)
+Caused by: java.lang.IllegalStateException: inner
+second line
+	... 1 more
+]]></log4j:Throwable>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521675" level="ERROR" thread="main">
+    <log4j:Message><![CDATA[no message]]></log4j:Message>
+    <log4j:Throwable><![CDATA[java.lang.RuntimeException
+	at LogTest.main(LogTest.java:16)
+]]></log4j:Throwable>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521675" level="INFO" thread="main">
+    <log4j:Message><![CDATA[with marker]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="root" timestamp="1798028521675" level="INFO" thread="main">
+    <log4j:Message><![CDATA[nameless logger]]></log4j:Message>
+  </log4j:Event>
+  <log4j:Event logger="net.minecraft.client.Minecraft" timestamp="1798028521676" level="FATAL" thread="Render &quot;thread&quot; &lt;1&gt; &amp; 'x'">
+    <log4j:Message><![CDATA[from odd thread]]></log4j:Message>
+  </log4j:Event>
+plain line after
