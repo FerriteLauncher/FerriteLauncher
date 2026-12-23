@@ -103,6 +103,16 @@ fn data_root() -> Result<PathBuf, String> {
     }
 }
 
+/// Read the versions of the installed Javas on a thread of its own, so
+/// that a launch does not have to. Nothing waits for it or reports how it
+/// went; a launch reads what is missing itself.
+fn look_at_javas(cx: &App) {
+    let services = AppState::services(cx);
+    drop(background::run(move || {
+        services.launcher().remember_javas()
+    }));
+}
+
 fn open_main_window(window_size: Size<gpui::Pixels>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -122,6 +132,8 @@ fn open_main_window(window_size: Size<gpui::Pixels>, cx: &mut App) {
         let shell = cx.new(|cx| views::shell::Shell::new(window, cx));
         cx.global_mut::<AppState>().shell = Some(shell.downgrade());
         views::shell::confirm_close_while_busy(window, cx);
+        // Once the window shows, so that it does not open later for this.
+        window.on_next_frame(|_, cx| look_at_javas(cx));
         cx.new(|cx| Root::new(shell, window, cx))
     })
     .detach();

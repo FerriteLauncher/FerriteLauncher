@@ -213,8 +213,10 @@ version asks for, and a path still picks one executable. `ferrite launch
 
 To learn the version of a Java, Ferrite runs it once and keeps the answer
 in `<root>/cache/java.json`; later launches run it again only when its
-files changed. Deleting that file makes the next launch ask every Java
-again. `ferrite java` always asks.
+files changed. The desktop app also does this in the background once its
+window is open, so that the first launch does not have to wait for it.
+Deleting that file makes Ferrite ask every Java again. `ferrite java`
+always asks.
 
 Library overrides change the libraries of the version a profile launches
 (the game's own and its mod loader's), and are applied every time it is

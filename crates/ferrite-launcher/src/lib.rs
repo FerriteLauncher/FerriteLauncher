@@ -604,6 +604,19 @@ impl Launcher {
         JavaMemory::new(self.layout.java_memory_file())
     }
 
+    /// Read the versions of every Java a launch might look at, so that
+    /// the launch finds them remembered. Meant for a thread of its own
+    /// after start-up; a launch meanwhile waits only for the Java being
+    /// run at that moment. Javas that do not start are passed over.
+    pub fn remember_javas(&self) {
+        let memory = self.java_memory();
+        // The Mojang runtimes first: launches prefer them.
+        for (_, exe) in self.provisioner().installed_all() {
+            let _ = memory.probe(&exe);
+        }
+        memory.discover(&[]);
+    }
+
     fn probe_java(&self, path: &Path) -> Result<JavaInstall, LauncherError> {
         self.java_memory()
             .probe(path)
@@ -1446,6 +1459,11 @@ mod tests {
         std::fs::write(&exe, answer("21.0.10")).unwrap();
         assert_eq!((version(), runs()), ("21.0.10".into(), 2));
         assert_eq!((version(), runs()), ("21.0.10".into(), 2));
+        // Read ahead of the launch, as the desktop app does.
+        std::fs::write(&exe, answer("21.0.11")).unwrap();
+        Launcher::new(LauncherConfig::new(dir.path())).remember_javas();
+        assert_eq!(runs(), 3);
+        assert_eq!((version(), runs()), ("21.0.11".into(), 3));
     }
 
     #[test]
