@@ -14,7 +14,7 @@
 //!
 //! This module only holds the data model, its validation and parsing. It
 //! does no I/O and does not know the version JSON format; applying the
-//! overrides to a version is `ferrite-library-patch`'s job.
+//! overrides to a version is `ferrite_install::library_patch`'s job.
 
 use std::fmt;
 use std::str::FromStr;

@@ -722,17 +722,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-assets"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
 name = "ferrite-cfpack"
 version = "0.1.0"
 dependencies = [
@@ -815,17 +804,14 @@ dependencies = [
 name = "ferrite-install"
 version = "0.1.0"
 dependencies = [
- "ferrite-assets",
- "ferrite-libraries",
- "ferrite-library-patch",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
  "ferrite-profile",
- "ferrite-versions",
  "serde_json",
  "tempfile",
  "thiserror",
+ "zip",
 ]
 
 [[package]]
@@ -876,7 +862,6 @@ name = "ferrite-launcher"
 version = "0.1.0"
 dependencies = [
  "ferrite-accounts",
- "ferrite-assets",
  "ferrite-confine",
  "ferrite-curseforge",
  "ferrite-fabric",
@@ -911,29 +896,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "zip",
-]
-
-[[package]]
-name = "ferrite-libraries"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "serde_json",
- "tempfile",
- "thiserror",
- "zip",
-]
-
-[[package]]
-name = "ferrite-library-patch"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-profile",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -1278,7 +1240,7 @@ dependencies = [
 name = "ferrite-server"
 version = "0.1.0"
 dependencies = [
- "ferrite-libraries",
+ "ferrite-install",
  "ferrite-meta",
  "ferrite-mod",
  "ferrite-mod-scan",
@@ -1342,18 +1304,6 @@ dependencies = [
  "ferrite-paths",
  "ferrite-profile",
  "serde",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "ferrite-versions"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
  "serde_json",
  "tempfile",
  "thiserror",

@@ -17,9 +17,6 @@ rust-version = "1.85"
 ferrite-paths = { path = "crates/ferrite-paths" }
 ferrite-meta = { path = "crates/ferrite-meta" }
 ferrite-net = { path = "crates/ferrite-net" }
-ferrite-versions = { path = "crates/ferrite-versions" }
-ferrite-assets = { path = "crates/ferrite-assets" }
-ferrite-libraries = { path = "crates/ferrite-libraries" }
 ferrite-java = { path = "crates/ferrite-java" }
 ferrite-accounts = { path = "crates/ferrite-accounts" }
 ferrite-launch-args = { path = "crates/ferrite-launch-args" }
@@ -62,7 +59,6 @@ ferrite-mod-scan = { path = "crates/ferrite-mod-scan" }
 ferrite-mod-check = { path = "crates/ferrite-mod-check" }
 ferrite-loader-overrides = { path = "crates/ferrite-loader-overrides" }
 ferrite-git = { path = "crates/ferrite-git" }
-ferrite-library-patch = { path = "crates/ferrite-library-patch" }
 ferrite-modpack = { path = "crates/ferrite-modpack" }
 ferrite-mrpack = { path = "crates/ferrite-mrpack" }
 ferrite-cfpack = { path = "crates/ferrite-cfpack" }

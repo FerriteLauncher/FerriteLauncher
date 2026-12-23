@@ -84,7 +84,7 @@ pub fn fabric_plan(
     env: &Environment,
     dir: &ServerDir,
 ) -> Result<(Launch, Vec<DownloadTask>)> {
-    let plan = ferrite_libraries::plan(&json.libraries, env, layout, FABRIC_MAVEN)?;
+    let plan = ferrite_install::libraries::plan(&json.libraries, env, layout, FABRIC_MAVEN)?;
     let main_class = json
         .main_class
         .clone()

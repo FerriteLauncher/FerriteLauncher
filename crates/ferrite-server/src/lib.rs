@@ -98,7 +98,7 @@ pub enum ServerError {
     #[error("the NeoForge installer left no {0}")]
     NoArgsFile(String),
     #[error("library list: {0}")]
-    Libraries(#[from] ferrite_libraries::LibraryError),
+    Libraries(#[from] ferrite_install::libraries::LibraryError),
     #[error("{path} is a symbolic link; the server directory must not lead elsewhere")]
     Symlink { path: PathBuf },
     #[error("{path}: {error}")]

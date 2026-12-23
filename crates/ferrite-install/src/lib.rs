@@ -13,22 +13,27 @@
 //! Files that are already present and valid are not downloaded again, so
 //! re-running an install is cheap and works offline once complete.
 
+pub mod assets;
+pub mod libraries;
+mod library_patch;
+mod versions;
+
 use std::path::{Path, PathBuf};
 
-use ferrite_assets::{AssetLocations, AssetsError};
-use ferrite_libraries::{LibraryError, LibraryPlan};
-use ferrite_library_patch::PatchError;
-pub use ferrite_library_patch::Patched;
+use crate::assets::{AssetLocations, AssetsError};
+use crate::libraries::{LibraryError, LibraryPlan};
+use crate::library_patch::PatchError;
+use crate::versions::{VersionRepository, VersionsError};
 use ferrite_meta::rules::Environment;
 use ferrite_meta::{VersionJson, VersionManifest};
 use ferrite_net::Client;
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_paths::Layout;
 pub use ferrite_profile::library_override::LibraryOverrides;
-use ferrite_versions::{VersionRepository, VersionsError};
+pub use library_patch::Patched;
 
 pub use ferrite_meta::{VersionManifest as Manifest, VersionType};
-pub use ferrite_versions::ManifestSource;
+pub use versions::ManifestSource;
 
 /// Remote endpoints; override them to use a mirror.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +174,7 @@ impl Installer {
     }
 
     /// Change the libraries of every version this installer installs
-    /// (see `ferrite-library-patch`).
+    /// (see [`library_patch`]).
     pub fn library_overrides(mut self, overrides: LibraryOverrides) -> Self {
         self.library_overrides = overrides;
         self
@@ -195,7 +200,7 @@ impl Installer {
     /// The version manifest (remote, or cached when offline).
     pub fn manifest(
         &self,
-    ) -> Result<(VersionManifest, ferrite_versions::ManifestSource), VersionsError> {
+    ) -> Result<(VersionManifest, crate::versions::ManifestSource), VersionsError> {
         self.repository().manifest()
     }
 
@@ -239,8 +244,8 @@ impl Installer {
 
         on_event(InstallEvent::StageStarted(Stage::Manifest));
         let manifest = match repo.manifest() {
-            Ok((m, ferrite_versions::ManifestSource::Remote)) => Some(m),
-            Ok((m, ferrite_versions::ManifestSource::Cache)) => {
+            Ok((m, crate::versions::ManifestSource::Remote)) => Some(m),
+            Ok((m, crate::versions::ManifestSource::Cache)) => {
                 on_event(InstallEvent::Warning(
                     "using the cached version manifest (offline?)".into(),
                 ));
@@ -286,7 +291,7 @@ impl Installer {
             None if source_jar.is_file() => {}
             None => return Err(InstallError::NoClientJar(version.id.clone())),
         }
-        let libraries = ferrite_libraries::plan(
+        let libraries = crate::libraries::plan(
             &version.libraries,
             &self.env,
             &self.layout,
@@ -332,9 +337,9 @@ impl Installer {
             .ok_or_else(|| InstallError::NoAssetIndex(version.id.clone()))?
             .to_owned();
         let index = match &version.asset_index {
-            Some(r) => match ferrite_assets::fetch_index(&self.client, &self.layout, r) {
+            Some(r) => match crate::assets::fetch_index(&self.client, &self.layout, r) {
                 Ok(i) => i,
-                Err(e) => match ferrite_assets::load_local_index(&self.layout, &index_id) {
+                Err(e) => match crate::assets::load_local_index(&self.layout, &index_id) {
                     Ok(i) => {
                         on_event(InstallEvent::Warning(format!(
                             "using local asset index: {e}"
@@ -344,21 +349,21 @@ impl Installer {
                     Err(_) => return Err(e.into()),
                 },
             },
-            None => ferrite_assets::load_local_index(&self.layout, &index_id)?,
+            None => crate::assets::load_local_index(&self.layout, &index_id)?,
         };
         let asset_tasks =
-            ferrite_assets::plan_downloads(&index, &self.layout, &self.endpoints.assets_base_url);
+            crate::assets::plan_downloads(&index, &self.layout, &self.endpoints.assets_base_url);
         self.downloader()
             .run(asset_tasks, cancel, &|p| {
                 on_event(InstallEvent::Progress(Stage::Assets, p.clone()))
             })
             .map_err(|e| InstallError::Download(Stage::Assets, e))?;
-        let assets = ferrite_assets::materialize(&index, &index_id, &self.layout, game_dir)?;
+        let assets = crate::assets::materialize(&index, &index_id, &self.layout, game_dir)?;
         on_event(InstallEvent::StageFinished(Stage::Assets));
 
         on_event(InstallEvent::StageStarted(Stage::Natives));
         let natives_dir = self.layout.natives_dir(&version.id);
-        ferrite_libraries::extract_natives(&libraries.natives, &natives_dir)?;
+        crate::libraries::extract_natives(&libraries.natives, &natives_dir)?;
         on_event(InstallEvent::StageFinished(Stage::Natives));
 
         Ok(InstalledVersion {
@@ -378,14 +383,14 @@ impl Installer {
     /// JVM arguments that name library files. Nothing is downloaded and
     /// no checksum is looked up.
     pub fn patch_version(&self, version: &mut VersionJson) -> Result<Patched, InstallError> {
-        let patched = ferrite_library_patch::patch(
+        let patched = crate::library_patch::patch(
             &version.libraries,
             &self.library_overrides,
             &self.endpoints.libraries_base_url,
         )?;
         version.libraries = patched.libraries.clone();
         if let Some(args) = &mut version.arguments {
-            ferrite_library_patch::rewrite_arguments(args, &patched.moved);
+            crate::library_patch::rewrite_arguments(args, &patched.moved);
         }
         Ok(patched)
     }
@@ -455,7 +460,7 @@ pub fn patch_warnings(patched: &Patched, version: &VersionJson) -> Vec<String> {
         ));
     }
     if let Some(args) = &version.arguments {
-        for path in ferrite_library_patch::named_in_arguments(args, &patched.removed) {
+        for path in crate::library_patch::named_in_arguments(args, &patched.removed) {
             out.push(format!(
                 "{path} is named in the JVM arguments of {} (module path); leaving it out will most likely stop the game from starting",
                 version.id

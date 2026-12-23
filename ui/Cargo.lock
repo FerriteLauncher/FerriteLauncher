@@ -1771,16 +1771,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrite-assets"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "ferrite-cfpack"
 version = "0.1.0"
 dependencies = [
@@ -1836,15 +1826,12 @@ dependencies = [
 name = "ferrite-install"
 version = "0.1.0"
 dependencies = [
- "ferrite-assets",
- "ferrite-libraries",
- "ferrite-library-patch",
  "ferrite-meta",
  "ferrite-net",
  "ferrite-paths",
  "ferrite-profile",
- "ferrite-versions",
  "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]
@@ -1923,26 +1910,6 @@ dependencies = [
  "ferrite-templates",
  "ferrite-worlds",
  "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ferrite-libraries"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "thiserror 2.0.21",
- "zip",
-]
-
-[[package]]
-name = "ferrite-library-patch"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-profile",
  "thiserror 2.0.21",
 ]
 
@@ -2267,7 +2234,7 @@ dependencies = [
 name = "ferrite-server"
 version = "0.1.0"
 dependencies = [
- "ferrite-libraries",
+ "ferrite-install",
  "ferrite-meta",
  "ferrite-mod",
  "ferrite-mod-scan",
@@ -2358,16 +2325,6 @@ dependencies = [
  "tempfile",
  "winresource",
  "zip",
-]
-
-[[package]]
-name = "ferrite-versions"
-version = "0.1.0"
-dependencies = [
- "ferrite-meta",
- "ferrite-net",
- "ferrite-paths",
- "thiserror 2.0.21",
 ]
 
 [[package]]

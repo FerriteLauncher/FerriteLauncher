@@ -8,19 +8,17 @@ module of its own.
 front ends   ferrite-cli  ferrite-ui (ui/, its own workspace)
 app          ferrite-app
 facade       ferrite-launcher
-pipelines    ferrite-install  ferrite-loaders  ferrite-loader-installer
-             ferrite-confine  ferrite-mods  ferrite-loader-overrides
-             ferrite-modpack-import  ferrite-mod-list  ferrite-server
-             ferrite-accounts
-features     ferrite-versions  ferrite-libraries  ferrite-assets
-             ferrite-launch-args  ferrite-fabric  ferrite-neoforge
+pipelines    ferrite-loaders  ferrite-loader-installer  ferrite-confine
+             ferrite-mods  ferrite-loader-overrides  ferrite-modpack-import
+             ferrite-mod-list  ferrite-server  ferrite-accounts
+             ferrite-install
+features     ferrite-launch-args  ferrite-fabric  ferrite-neoforge
              ferrite-processors  ferrite-jar  ferrite-sandbox-linux
              ferrite-sandbox-macos  ferrite-sandbox-windows  ferrite-seccomp
              ferrite-modrinth  ferrite-curseforge  ferrite-mod-scan
-             ferrite-mod-check  ferrite-library-patch  ferrite-mrpack
-             ferrite-cfpack  ferrite-skin  ferrite-server-list
-             ferrite-worlds  ferrite-server-status  ferrite-process
-             ferrite-java  ferrite-profile
+             ferrite-mod-check  ferrite-mrpack  ferrite-cfpack  ferrite-skin
+             ferrite-server-list  ferrite-worlds  ferrite-server-status
+             ferrite-process  ferrite-java  ferrite-profile
 transport    ferrite-net
 data         ferrite-paths  ferrite-maven-metadata  ferrite-install-profile
              ferrite-templates  ferrite-sandbox  ferrite-mod
@@ -43,9 +41,6 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-net` | Blocking HTTP `Transport` trait, a `ureq` implementation and an in-memory one for tests | Network |
 | `ferrite_net::download` | Parallel downloads with SHA-1 / size checks, retries, progress, cancellation | Network, disk |
 | `ferrite_net::url` | Percent-encoding, path segments and query strings, so user input cannot change the shape of an API URL | No |
-| `ferrite-versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
-| `ferrite-libraries` | Classpath, native archives and library download plan; native extraction | Disk |
-| `ferrite-assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
 | `ferrite-java` | Find installed Java runtimes, read their version (and remember it until the Java changes), pick one | Disk, runs `java` |
 | `ferrite_java::jre` | Download the Java runtime that Mojang publishes for a version, or for a Java version | Network, disk |
 | `ferrite-accounts` | Store accounts in a JSON file and their tokens in the OS keychain | Disk, keychain |
@@ -55,6 +50,10 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite_process::command` | Start other programs without a console window appearing on Windows; every program Ferrite starts goes through it (`clippy.toml` refuses `Command::new`) | Process |
 | `ferrite_process::log4j` | Turn the XML events of the game's log4j console into plain log lines | No |
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
+| `ferrite_install::versions` | Fetch and cache the manifest and version JSON files; resolve inheritance chains | Network, disk |
+| `ferrite_install::libraries` | Classpath, native archives and library download plan; native extraction | Disk |
+| `ferrite_install::assets` | Asset index, object downloads, legacy `virtual` / `resources` copies | Network, disk |
+| `ferrite_install::library_patch` | Apply library overrides to a version's libraries and to the JVM arguments that name library files (NeoForge's module path) | No |
 | `ferrite-maven-metadata` | Parse `maven-metadata.xml` (version lists) | No |
 | `ferrite-install-profile` | Models for a Forge-format `install_profile.json`; token and data-value resolution | No |
 | `ferrite-jar` | Read jar files from disk or memory: entries, size-limited reads, extraction, `Main-Class` from the manifest | Disk |
@@ -80,7 +79,6 @@ its own connections, and its tests ask servers on the same computer.
 | `ferrite-mod-scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
 | `ferrite-mod-check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
 | `ferrite-loader-overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
-| `ferrite-library-patch` | Apply library overrides to a version's libraries and to the JVM arguments that name library files (NeoForge's module path) | No |
 | `ferrite-modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
 | `ferrite-curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |

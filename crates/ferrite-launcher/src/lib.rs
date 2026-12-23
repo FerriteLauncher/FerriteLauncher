@@ -2016,7 +2016,7 @@ mod tests {
                 chain: vec!["1.21.1".into()],
                 client_jar: dir.path().join("client.jar"),
                 libraries: Default::default(),
-                assets: ferrite_assets::AssetLocations {
+                assets: ferrite_install::assets::AssetLocations {
                     assets_root: dir.path().join("assets"),
                     game_assets: dir.path().join("assets"),
                 },
