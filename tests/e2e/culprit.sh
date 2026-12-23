@@ -194,6 +194,10 @@ game_does -Dferrite.e2e.culprits=one -Dferrite.e2e.problem=line
 printf 'y\ny\n' | "$ferrite" mod culprit find --offline Steve --start-over --problem other >"$work/log" 2>&1
 out="$(cat "$work/log")"
 check "no mod causes it"
+mv "$game/mods/one.jar" "$work/one.jar"
+run mod culprit status
+check "no mod causes it"
+mv "$work/one.jar" "$game/mods/one.jar"
 printf 'y\n' | "$ferrite" mod culprit find --offline Steve --start-over --problem other >/dev/null 2>&1
 putmod four
 fails mod culprit find --offline Steve

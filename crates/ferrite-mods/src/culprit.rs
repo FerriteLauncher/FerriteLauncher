@@ -91,7 +91,7 @@ pub struct Attempt {
 }
 
 /// How a search ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "verdict", rename_all = "snake_case")]
 pub enum Verdict {
     /// The problem was not seen with all mods in.
@@ -113,14 +113,14 @@ pub enum Verdict {
 }
 
 /// Mods that cause the problem when they are all present.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Culprit {
     /// More than one when the problem needs several mods together.
     pub parts: Vec<Part>,
 }
 
 /// One mod of a [`Culprit`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part {
     /// Usually one jar. Several when they could not be told apart: they
     /// require each other, or no start without some of them was clear.

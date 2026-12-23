@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use ferrite_mods::culprit::{Next, Outcome, Rules, Suspects, Trial};
+use ferrite_mods::culprit::{Next, Outcome, Rules, Suspects, Trial, Verdict};
 use ferrite_mods::scan::{ModIndex, is_mod_file_name, scan_dir};
 use ferrite_net::download::CancelToken;
 use ferrite_process::crash::Crash;
@@ -108,6 +108,10 @@ pub struct CulpritSearch {
     pub rules: Rules,
     pub jars: Vec<SearchedJar>,
     pub starts: Vec<CulpritStart>,
+    /// How the search ended. Kept, because acting on it (removing the mod)
+    /// changes the mods it would be worked out from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
 }
 
 impl CulpritSearch {
@@ -413,6 +417,7 @@ impl Launcher {
             rules,
             jars,
             starts: Vec::new(),
+            verdict: None,
         };
         self.save_culprit_search(&profile.id, &search)?;
         Ok(search)

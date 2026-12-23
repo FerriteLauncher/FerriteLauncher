@@ -222,6 +222,11 @@ impl StartLog {
         }
     }
 
+    /// Whether the game got through loading.
+    pub fn loaded(&self) -> bool {
+        self.loaded.is_some()
+    }
+
     /// Whether nothing was logged for `time`, though loading has not
     /// finished: the game may hang.
     pub fn silent_for(&self, time: Duration, now: Instant) -> bool {

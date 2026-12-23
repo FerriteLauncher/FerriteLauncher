@@ -74,7 +74,7 @@ pub struct FindArgs {
     keep: Vec<String>,
     /// A requirement the mods do not declare: MOD does not start without
     /// each DEP. Mod ids or file names (repeatable).
-    #[arg(long, value_name = "MOD=DEP[,DEP...]", value_parser = parse_needs)]
+    #[arg(long, value_name = "MOD=DEP[,DEP...]", value_parser = culprit::parse_needs)]
     needs: Vec<(String, Vec<String>)>,
     /// Forget an earlier search and begin a new one.
     #[arg(long)]
@@ -92,20 +92,6 @@ pub struct FindArgs {
     /// Show the game's output.
     #[arg(long)]
     log: bool,
-}
-
-fn parse_needs(text: &str) -> Result<(String, Vec<String>), String> {
-    let example = "expected MOD=DEP[,DEP...], for example mymod=cloth-config";
-    let (one, needed) = text.split_once('=').ok_or(example)?;
-    let needed: Vec<String> = needed
-        .split(',')
-        .map(|d| d.trim().to_owned())
-        .filter(|d| !d.is_empty())
-        .collect();
-    if one.trim().is_empty() || needed.is_empty() {
-        return Err(example.to_owned());
-    }
-    Ok((one.trim().to_owned(), needed))
 }
 
 pub fn run(launcher: &Launcher, action: CulpritAction) -> Result<()> {
@@ -511,21 +497,6 @@ fn status(launcher: &Launcher, profile: &Profile, json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn needs_are_a_mod_and_a_list() {
-        let ok = parse_needs(" mymod = cloth-config, library.jar ,").unwrap();
-        assert_eq!(
-            ok,
-            (
-                "mymod".to_owned(),
-                vec!["cloth-config".to_owned(), "library.jar".to_owned()]
-            )
-        );
-        for wrong in ["mymod", "=a", "mymod=", "mymod= ,"] {
-            assert!(parse_needs(wrong).is_err(), "{wrong}");
-        }
-    }
 
     #[test]
     fn replies() {

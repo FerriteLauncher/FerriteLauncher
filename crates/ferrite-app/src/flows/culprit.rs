@@ -123,6 +123,22 @@ pub struct CulpritState {
     pub next: Result<CulpritNext, ModsChange>,
 }
 
+/// Read `MOD=DEP[,DEP...]`, a requirement the jars do not declare, for
+/// [`CulpritOptions::needs`](ferrite_launcher::CulpritOptions::needs).
+pub fn parse_needs(text: &str) -> Result<(String, Vec<String>), String> {
+    let example = "expected MOD=DEP[,DEP...], for example mymod=cloth-config";
+    let (one, needed) = text.split_once('=').ok_or(example)?;
+    let needed: Vec<String> = needed
+        .split(',')
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty())
+        .collect();
+    if one.trim().is_empty() || needed.is_empty() {
+        return Err(example.to_owned());
+    }
+    Ok((one.trim().to_owned(), needed))
+}
+
 /// The search of `profile`, if there is one.
 pub fn state(
     launcher: &Launcher,
@@ -131,6 +147,10 @@ pub fn state(
     let Some(search) = launcher.culprit_search(&profile.id)? else {
         return Ok(None);
     };
+    if let Some(verdict) = search.verdict.clone() {
+        let next = Ok(CulpritNext::Done(verdict));
+        return Ok(Some(CulpritState { search, next }));
+    }
     let next = match launcher.culprit_suspects(profile, &search) {
         Ok(suspects) => Ok(search.next(&suspects)),
         Err(LauncherError::Culprit(CulpritError::ModsChanged(change))) => Err(change),
@@ -147,6 +167,7 @@ pub fn undo(launcher: &Launcher, profile: &Profile) -> Result<Option<CulpritStar
     };
     let last = search.starts.pop();
     if last.is_some() {
+        search.verdict = None;
         launcher.save_culprit_search(&profile.id, &search)?;
     }
     Ok(last)
@@ -185,6 +206,9 @@ fn search(
     let mut search = launcher
         .culprit_search(&profile.id)?
         .ok_or_else(|| CulpritRunError::NoSearch(profile.name.clone()))?;
+    if let Some(verdict) = search.verdict {
+        return Ok(CulpritEnd::Done(verdict));
+    }
     let play_event = |e| on_event(CulpritEvent::Play(e));
     let target = PlayTarget::profile(profile);
     let prepared = play::prepare(launcher, &target, &control.cancel, &play_event)?;
@@ -206,6 +230,8 @@ fn search(
     loop {
         let attempt = match search.next(&suspects) {
             CulpritNext::Done(verdict) => {
+                search.verdict = Some(verdict.clone());
+                launcher.save_culprit_search(&profile.id, &search)?;
                 launcher.delete_culprit_copy(&profile.id)?;
                 return Ok(CulpritEnd::Done(verdict));
             }
@@ -521,6 +547,21 @@ mod tests {
         assert_eq!(judge(&s, Narrow, &both), Some(Happens));
         // A problem that is no crash.
         assert_eq!(judge(&search("other", &[]), Narrow, &a), None);
+    }
+
+    #[test]
+    fn needs_are_a_mod_and_a_list() {
+        let ok = parse_needs(" mymod = cloth-config, library.jar ,").unwrap();
+        assert_eq!(
+            ok,
+            (
+                "mymod".to_owned(),
+                vec!["cloth-config".to_owned(), "library.jar".to_owned()]
+            )
+        );
+        for wrong in ["mymod", "=a", "mymod=", "mymod= ,"] {
+            assert!(parse_needs(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
