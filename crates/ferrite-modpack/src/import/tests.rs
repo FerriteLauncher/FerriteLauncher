@@ -385,7 +385,7 @@ fn overrides_must_be_plain_files() {
     for name in [
         "overrides/../evil.txt",
         "overrides//etc/passwd",
-        "overrides/ferrite-mods.json",
+        "overrides/.ferrite/mods.json",
         "client-overrides/C:/x",
     ] {
         let pack = env.zip(

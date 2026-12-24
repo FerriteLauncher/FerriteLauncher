@@ -66,7 +66,7 @@ mod tests {
             .create(name, "1.21.1", &Default::default())
             .unwrap();
         let game = launcher.game_dir_of(&p).unwrap();
-        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(game.join(".ferrite")).unwrap();
         let record = serde_json::json!({
             "format": "curseforge", "name": "Pack", "minecraft": "1.21.1",
             "blocked": [{

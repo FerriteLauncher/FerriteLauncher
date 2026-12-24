@@ -50,7 +50,7 @@ pub use fill::{Downloads, FillReport, Filling, fill_blocked};
 use serde::Serialize;
 
 /// File name of the pack record inside the game directory.
-pub const RECORD_FILE: &str = "ferrite-modpack.json";
+pub const RECORD_FILE: &str = ".ferrite/modpack.json";
 /// Largest pack index read from a zip.
 pub const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -664,14 +664,6 @@ fn download(
     }
 }
 
-fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), ImportError> {
-    let mut bytes = serde_json::to_vec_pretty(value).expect("JSON serializes");
-    bytes.push(b'\n');
-    let tmp = archive::part_path(path);
-    fs::write(&tmp, &bytes).map_err(io_err(&tmp))?;
-    archive::replace(&tmp, path)
-}
-
 /// Write a record of Ferrite's own into the game directory.
 fn write_note(game_dir: &Path, file: &str, value: &impl Serialize) -> Result<(), ImportError> {
     let mut bytes = serde_json::to_vec_pretty(value).expect("records serialize");
@@ -683,10 +675,8 @@ fn write_note(game_dir: &Path, file: &str, value: &impl Serialize) -> Result<(),
 /// there.
 pub fn read_record(game_dir: &Path) -> Result<Option<PackRecord>, ImportError> {
     let path = game_dir.join(RECORD_FILE);
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io_err(&path)(e)),
+    let Some(bytes) = ferrite_notes::read(game_dir, RECORD_FILE).map_err(io_err(&path))? else {
+        return Ok(None);
     };
     let bad = |message: String| ImportError::BadRecord {
         path: path.clone(),
@@ -698,10 +688,7 @@ pub fn read_record(game_dir: &Path) -> Result<Option<PackRecord>, ImportError> {
 }
 
 pub fn write_record(game_dir: &Path, record: &PackRecord) -> Result<(), ImportError> {
-    write_json(
-        &game_dir.join(RECORD_FILE),
-        &serde_json::to_value(record).expect("record serializes"),
-    )
+    write_note(game_dir, RECORD_FILE, record)
 }
 
 fn now_unix() -> u64 {

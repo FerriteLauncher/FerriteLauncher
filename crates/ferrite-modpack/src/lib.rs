@@ -188,8 +188,8 @@ pub fn check_minecraft(version: &str) -> Result<(), PackError> {
 ///
 /// Only plain paths are accepted: no absolute paths, no `.` or `..`, no
 /// drive letters or other `:`, no backslashes, no characters or names
-/// that Windows refuses, nothing hidden at the top level that the
-/// launcher keeps for itself (`ferrite-*`, `.ferrite-*`). Paths are
+/// that Windows refuses, nothing in the folder that the launcher keeps for
+/// itself ([`NOTES_DIR`](ferrite_paths::NOTES_DIR)). Paths are
 /// compared without regard to case, because the game directory may be on
 /// a file system that ignores it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -229,7 +229,8 @@ impl PackPath {
             }
         }
         let top = parts[0].to_ascii_lowercase();
-        if top.starts_with("ferrite-") || top.starts_with(".ferrite") {
+        // The second is the short name that Windows gives the folder.
+        if top.starts_with(ferrite_paths::NOTES_DIR) || top.starts_with("ferrit~") {
             return Err(bad());
         }
         Ok(Self(path.to_owned()))
@@ -422,7 +423,7 @@ impl BlockedFile {
 }
 
 /// What was imported into a game directory, kept as
-/// `ferrite-modpack.json` there.
+/// `.ferrite/modpack.json` there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackRecord {
     #[serde(default = "default_schema")]
@@ -504,6 +505,7 @@ mod tests {
             "options.txt",
             "mods/sub/x.jar",
             "ferrite.txt",
+            "config/.ferrite/x",
         ] {
             assert!(PackPath::parse(ok).is_ok(), "{ok}");
         }
@@ -521,9 +523,10 @@ mod tests {
             "mods/x.jar.",
             "mods/x ",
             "a\u{0}b",
-            "ferrite-mods.json",
-            "Ferrite-modpack.json",
-            ".ferrite-sandbox/x",
+            ".ferrite",
+            ".ferrite/mods.json",
+            ".Ferrite/profile_id",
+            "FERRIT~1/mods.json",
         ] {
             assert!(PackPath::parse(bad).is_err(), "{bad:?}");
         }

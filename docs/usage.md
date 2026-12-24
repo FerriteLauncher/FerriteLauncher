@@ -756,7 +756,7 @@ Defaults the import picks:
   by their SHA-1), so `ferrite resourcepack` and `ferrite shader` list
   and update them. Which of them are on is left to the pack's own
   `options.txt` and shader settings.
-- `ferrite-modpack.json` in the game directory records the pack (name,
+- `.ferrite/modpack.json` in the game directory records the pack (name,
   version, source, loader, files) for `modpack status`.
 
 Packs that cannot be imported stop with a message before anything is
