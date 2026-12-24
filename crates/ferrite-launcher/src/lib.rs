@@ -95,10 +95,11 @@ pub use ferrite_mods::{
     Update, pick_version,
 };
 pub use ferrite_profile::{
-    DEFAULT_GIT_REMOTE, DependencyOverride, GameDir, GitSetting, JavaSetting, LibraryChange,
-    LibraryKey, LibraryOverride, LibraryOverrideError, LibraryOverrides, LibrarySource,
-    LoaderSetting, ModCheck, ModLoader, OverrideError, Overrides, Profile, ProfileEdit,
-    ProfileError, ProfileTab, Resolution, ServerSetting, shared_mod_key,
+    DEFAULT_GIT_REMOTE, DependencyOverride, FolderCandidate, FolderProblem, FolderProblemKind,
+    GameDir, GitSetting, JavaSetting, LibraryChange, LibraryKey, LibraryOverride,
+    LibraryOverrideError, LibraryOverrides, LibrarySource, LoaderSetting, ModCheck, ModLoader,
+    OverrideError, Overrides, Profile, ProfileEdit, ProfileError, ProfileTab, Resolution,
+    ServerSetting, shared_mod_key,
 };
 
 mod crash_cause;
@@ -130,7 +131,7 @@ pub use ferrite_packs::{
     PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck, pick_pack_version,
 };
 pub use ferrite_profile::groups::{Group, Grouped, group_key, grouped};
-pub use ferrite_profile::store::{Deleted, ProfileList, ProfileStore, ProfilesError};
+pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
 pub use ferrite_templates::{
     Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
@@ -381,6 +382,9 @@ pub enum LauncherError {
     SignInAgain(String),
     #[error(transparent)]
     Profiles(#[from] ProfilesError),
+    /// The next launch finds it.
+    #[error("the game folder of {0:?} got another name meanwhile; start the game again")]
+    FolderRenamed(String),
     #[error(transparent)]
     Templates(#[from] TemplatesError),
     #[error(transparent)]
@@ -1011,10 +1015,28 @@ impl Launcher {
             .mark_played(id, ferrite_profile::store::now_unix())?)
     }
 
+    /// The game directory of `profile` as it is now: its folder may have
+    /// got another name since `profile` was read. Fails when it is not
+    /// known which folder it is, so that no empty one is used instead.
+    pub fn game_dir_of(&self, profile: &Profile) -> Result<PathBuf, LauncherError> {
+        Ok(self.profiles().game_dir_of(profile)?)
+    }
+
+    /// Fail unless this launcher starts the game in the folder that the
+    /// profile `id` has now.
+    pub fn check_folder(&self, id: &str) -> Result<(), LauncherError> {
+        let profile = self.profiles().get(id)?;
+        if profile.game_dir_path(&self.layout) == self.game_dir() {
+            Ok(())
+        } else {
+            Err(LauncherError::FolderRenamed(profile.name))
+        }
+    }
+
     /// The game's list of multiplayer servers in `profile`'s game
     /// directory. Profiles that share a game directory share the list.
     pub fn server_list(&self, profile: &Profile) -> Result<ServerList, LauncherError> {
-        Ok(ServerList::load(&profile.game_dir_path(&self.layout))?)
+        Ok(ServerList::load(&self.game_dir_of(profile)?)?)
     }
 
     // ---- worlds ------------------------------------------------------
@@ -1073,7 +1095,7 @@ impl Launcher {
     /// Minecraft version and loader. Fails for profiles without a loader.
     pub fn mods(&self, profile: &Profile) -> Result<ModManager, LauncherError> {
         let target = self.mod_target(profile)?;
-        let game_dir = profile.game_dir_path(&self.layout);
+        let game_dir = self.game_dir_of(profile)?;
         Ok(ModManager::new(
             game_dir,
             target,

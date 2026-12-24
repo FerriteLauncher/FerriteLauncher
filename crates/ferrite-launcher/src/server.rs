@@ -336,7 +336,7 @@ impl Launcher {
             .record()?
             .ok_or(ferrite_server::ServerError::NotInstalled)?;
         let shared = self.server_shared_mods(profile)?;
-        let client_mods = profile.game_dir_path(&self.layout).join("mods");
+        let client_mods = self.game_dir_of(profile)?.join("mods");
         let report = ferrite_server::mods::sync(&dir, &client_mods, &shared, &mut record)?;
         dir.save_record(&record)?;
         Ok(report)

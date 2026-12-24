@@ -114,7 +114,8 @@ impl Launcher {
         Repo::new(
             self.config.git.clone(),
             self.layout.profile_repo(&profile.id),
-            profile.game_dir_path(&self.layout),
+            self.game_dir_of(profile)
+                .unwrap_or_else(|_| profile.game_dir_path(&self.layout)),
         )
     }
 
@@ -275,10 +276,15 @@ impl Launcher {
     }
 
     /// The server directory refuses to be a symbolic link; the game
-    /// directory is the profile's business.
+    /// directory only has to be known.
     fn prepare_work_tree(&self, profile: &Profile, kind: HistoryKind) -> Result<(), LauncherError> {
-        if kind == HistoryKind::Server {
-            self.server_dir(profile).create()?;
+        match kind {
+            HistoryKind::Game => {
+                self.game_dir_of(profile)?;
+            }
+            HistoryKind::Server => {
+                self.server_dir(profile).create()?;
+            }
         }
         Ok(())
     }
@@ -612,6 +618,47 @@ mod tests {
         // Turning it off keeps the history.
         assert_eq!(launcher.disable_history("modded").unwrap().git, None);
         assert!(repo.exists());
+    }
+
+    #[test]
+    fn the_history_goes_on_after_the_folder_was_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        let profile = launcher
+            .profiles()
+            .create("Modded", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        let folder = |name: &str| launcher.layout().instance_dir(name);
+        fs::write(folder("modded").join("options.txt"), "fov:70").unwrap();
+        let start = launcher
+            .enable_history("Modded", GitSetting::default(), None)
+            .unwrap();
+
+        // The profile as it was read before; a game may have run meanwhile.
+        fs::rename(folder("modded"), folder("renamed")).unwrap();
+        fs::write(folder("renamed").join("servers.dat"), "x").unwrap();
+        launcher
+            .commit_history(&start.profile, "After the rename")
+            .unwrap()
+            .expect("a commit with the new file only");
+        let repo = launcher.profile_repo(&start.profile);
+        assert_eq!(
+            tracked(&repo),
+            [
+                ".gitignore",
+                PROFILE_SNAPSHOT_FILE,
+                "options.txt",
+                "servers.dat"
+            ]
+        );
+        assert!(!folder("modded").exists());
+
+        // Without the folder, no commit says that everything was deleted.
+        fs::remove_dir_all(folder("renamed")).unwrap();
+        assert!(launcher.commit_history(&profile, "Gone").is_err());
+        assert!(!folder("modded").exists() && !folder("renamed").exists());
     }
 
     #[test]

@@ -82,11 +82,7 @@ impl Launcher {
     /// Fails for profiles without a mod loader.
     pub fn check_mods(&self, profile: &Profile) -> Result<Report, LauncherError> {
         let env = self.expected_mod_environment(profile)?;
-        check_dir(
-            &profile.game_dir_path(&self.layout),
-            &env,
-            &profile.overrides(),
-        )
+        check_dir(&self.game_dir_of(profile)?, &env, &profile.overrides())
     }
 
     /// The game a launch of `profile` would run now, as far as mods care,

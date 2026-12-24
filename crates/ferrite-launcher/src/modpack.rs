@@ -317,7 +317,7 @@ impl Launcher {
     /// imported there.
     pub fn modpack_record(&self, profile: &Profile) -> Result<Option<PackRecord>, LauncherError> {
         Ok(ferrite_modpack::import::read_record(
-            &profile.game_dir_path(&self.layout),
+            &self.game_dir_of(profile)?,
         )?)
     }
 
@@ -329,7 +329,7 @@ impl Launcher {
         dirs: &[PathBuf],
     ) -> Result<FillReport, LauncherError> {
         Ok(ferrite_modpack::import::fill_blocked(
-            &profile.game_dir_path(&self.layout),
+            &self.game_dir_of(profile)?,
             dirs,
         )?)
     }

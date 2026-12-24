@@ -74,7 +74,7 @@ impl Launcher {
     pub fn packs(&self, profile: &Profile) -> Result<PackManager, LauncherError> {
         let version = self.minecraft_version(profile)?;
         Ok(PackManager::new(
-            profile.game_dir_path(&self.layout),
+            self.game_dir_of(profile)?,
             version,
             self.pack_providers(),
             Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
@@ -91,7 +91,7 @@ impl Launcher {
                 shader_mod: None,
             });
         };
-        let dir = profile.game_dir_path(&self.layout).join("mods");
+        let dir = self.game_dir_of(profile)?.join("mods");
         let (index, _) = ferrite_mods::scan::scan_dir(&dir, kind)
             .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
         let shader_mod = [ShaderMod::Iris, ShaderMod::Oculus]
@@ -125,7 +125,7 @@ impl Launcher {
         profile: &Profile,
         plan: &PackPlan,
     ) -> Result<(), LauncherError> {
-        let game_dir = profile.game_dir_path(&self.layout);
+        let game_dir = self.game_dir_of(profile)?;
         let mut options: Option<GameOptions> = None;
         for p in &plan.packs {
             let Some(old) = &p.replaces else { continue };
@@ -161,7 +161,7 @@ impl Launcher {
         kind: PackKind,
         file_name: &str,
     ) -> Result<bool, LauncherError> {
-        let game_dir = profile.game_dir_path(&self.layout);
+        let game_dir = self.game_dir_of(profile)?;
         match kind {
             PackKind::ResourcePack => {
                 let mut o = GameOptions::load(&game_dir)?;
@@ -190,7 +190,7 @@ impl Launcher {
         kind: PackKind,
         file_name: Option<&str>,
     ) -> Result<bool, LauncherError> {
-        let game_dir = profile.game_dir_path(&self.layout);
+        let game_dir = self.game_dir_of(profile)?;
         match kind {
             PackKind::ResourcePack => {
                 let Some(name) = file_name else {
@@ -220,7 +220,7 @@ impl Launcher {
         kind: PackKind,
         file_name: &str,
     ) -> Result<(), LauncherError> {
-        let game_dir = profile.game_dir_path(&self.layout);
+        let game_dir = self.game_dir_of(profile)?;
         match kind {
             PackKind::ResourcePack => {
                 let mut o = GameOptions::load(&game_dir)?;
@@ -238,7 +238,7 @@ impl Launcher {
     /// File names of the resource packs that are on, highest priority
     /// first.
     pub fn enabled_resource_packs(&self, profile: &Profile) -> Result<Vec<String>, LauncherError> {
-        let o = GameOptions::load(&profile.game_dir_path(&self.layout))?;
+        let o = GameOptions::load(&self.game_dir_of(profile)?)?;
         Ok(o.enabled_files()?)
     }
 
@@ -247,7 +247,7 @@ impl Launcher {
     pub fn shader_selection(&self, profile: &Profile) -> Result<ShaderSelection, LauncherError> {
         let shader_mod = self.shader_support(profile)?.settings_mod();
         Ok(ferrite_packs::options::shader_selection(
-            &profile.game_dir_path(&self.layout),
+            &self.game_dir_of(profile)?,
             shader_mod,
         )?)
     }

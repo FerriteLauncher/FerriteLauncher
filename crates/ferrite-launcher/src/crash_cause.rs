@@ -437,7 +437,7 @@ impl Launcher {
             Err(LauncherError::NoModLoader(_)) => None,
             Err(e) => return Err(e),
         };
-        let dir = profile.game_dir_path(self.layout());
+        let dir = self.game_dir_of(profile)?;
         Ok(explain_in(&dir, env.as_ref(), &profile.overrides(), record))
     }
 }

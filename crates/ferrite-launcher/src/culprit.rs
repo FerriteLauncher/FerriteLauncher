@@ -344,7 +344,7 @@ fn find_jar(name: &str, jars: &[SearchedJar], index: &ModIndex) -> Result<String
 
 impl Launcher {
     fn scan_mods(&self, profile: &Profile, loader: ModLoader) -> Result<Scanned, LauncherError> {
-        let dir = profile.game_dir_path(self.layout()).join("mods");
+        let dir = self.game_dir_of(profile)?.join("mods");
         let (index, unreadable) =
             scan_dir(&dir, loader).map_err(|source| LauncherError::ModsFolder {
                 path: dir.clone(),
@@ -386,7 +386,7 @@ impl Launcher {
     ) -> Result<CulpritSearch, LauncherError> {
         let loader = self.mod_target(profile)?.loader;
         if let Some(world) = &options.world {
-            ferrite_worlds::check_folder(&profile.game_dir_path(self.layout()), world)?;
+            ferrite_worlds::check_folder(&self.game_dir_of(profile)?, world)?;
         }
         let Scanned {
             mut jars, index, ..
@@ -512,7 +512,7 @@ impl Launcher {
         cancel: &CancelToken,
         on_copied: &dyn Fn(Copied),
     ) -> Result<(), LauncherError> {
-        let game_dir = profile.game_dir_path(self.layout());
+        let game_dir = self.game_dir_of(profile)?;
         if let Some(change) = change(&search.jars, &list_jars(&game_dir.join("mods"))?) {
             return Err(CulpritError::ModsChanged(change).into());
         }
