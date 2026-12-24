@@ -24,6 +24,8 @@ mod modrinth;
 mod official;
 mod prism;
 
+pub(crate) use atlauncher::DISABLED_MODS as ATLAUNCHER_DISABLED;
+
 /// The launchers that instances can be moved from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
@@ -123,6 +125,8 @@ pub struct Instance {
     /// The launcher's own folders. A link in the game directory that leads
     /// into one of them is a part of the instance.
     pub own: Vec<PathBuf>,
+    /// The game directories of other instances that are inside this one's.
+    pub others: Vec<PathBuf>,
     /// The Minecraft version, or `latest-release` / `latest-snapshot`;
     /// `None` when it cannot be told.
     pub minecraft: Option<String>,
@@ -138,13 +142,19 @@ pub struct Instance {
 }
 
 impl Instance {
-    fn new(kind: Kind, key: impl Into<String>, name: impl Into<String>, game_dir: PathBuf) -> Self {
+    pub(crate) fn new(
+        kind: Kind,
+        key: impl Into<String>,
+        name: impl Into<String>,
+        game_dir: PathBuf,
+    ) -> Self {
         Self {
             kind,
             key: key.into(),
             name: name.into(),
             group: None,
             own: vec![game_dir.clone()],
+            others: Vec::new(),
             game_dir,
             minecraft: None,
             loader: None,
@@ -263,7 +273,7 @@ pub fn usual_folders(kind: Kind, places: &Places) -> Vec<PathBuf> {
 
 /// The data of `kind` in `root`; `None` when it has none there.
 fn read(kind: Kind, root: &Path) -> Option<Install> {
-    match kind {
+    let mut install = match kind {
         Kind::Official => official::read(root),
         Kind::Prism | Kind::MultiMc => prism::read(root),
         Kind::CurseForge => curseforge::read(root),
@@ -271,7 +281,17 @@ fn read(kind: Kind, root: &Path) -> Option<Install> {
         Kind::AtLauncher => atlauncher::read(root),
         Kind::GdLauncher => gdlauncher::read(root),
         Kind::Folder => folder::read(root),
+    }?;
+    let dirs: Vec<PathBuf> = install
+        .instances
+        .iter()
+        .map(|i| i.game_dir.clone())
+        .collect();
+    for i in &mut install.instances {
+        let inside = |d: &&PathBuf| **d != i.game_dir && d.starts_with(&i.game_dir);
+        i.others = dirs.iter().filter(inside).cloned().collect();
     }
+    Some(install)
 }
 
 /// What is in the folder the user chose: the data of a launcher, one of its

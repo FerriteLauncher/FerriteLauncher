@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
 
-use ferrite_paths::{Layout, NOTES_DIR, PROFILE_ID_FILE};
+use ferrite_paths::{IMPORT_DIR_PREFIX, Layout, NOTES_DIR, PROFILE_ID_FILE};
 use serde::{Deserialize, Serialize};
 
 use crate::folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
@@ -617,11 +617,16 @@ fn search(
 }
 
 /// The folders in `dir`, by name. A link to a folder counts as that folder.
+/// Those that are still being put together do not count.
 fn children(dir: &Path) -> Vec<Seat> {
     let mut found: Vec<_> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            !name.to_string_lossy().starts_with(IMPORT_DIR_PREFIX)
+        })
         .filter_map(|e| match look(&e.path()) {
             Here::Folder(seat) => Some(seat),
             _ => None,

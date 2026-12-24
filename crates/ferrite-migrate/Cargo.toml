@@ -9,12 +9,19 @@ rust-version.workspace = true
 [dependencies]
 ferrite-loaders.workspace = true
 ferrite-mods.workspace = true
+ferrite-net.workspace = true
+ferrite-paths.workspace = true
 ferrite-profile.workspace = true
 ferrite-worlds.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+sha1_smol = "1"
+sha2 = "0.10"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell"] }

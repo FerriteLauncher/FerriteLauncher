@@ -19,6 +19,7 @@
 //!   profiles/_folders.json     (where each profile's game directory is)
 //!   instances/<id>/            (per-profile game directories; the user
 //!                              may give them other names)
+//!   instances/.importing-*/    (what is being copied from another launcher)
 //!   repos/<id>.git/            (git history of a profile, when enabled)
 //!   culprit/<id>/              (search for the mods behind a problem)
 //!   mod-updates/<id>/          (what the last update of mods replaced)
@@ -38,6 +39,10 @@ pub const NOTES_DIR: &str = ".ferrite";
 /// File in a game directory with the ids of the profiles it belongs to,
 /// one on each line, and nothing else. It is in [`NOTES_DIR`].
 pub const PROFILE_ID_FILE: &str = ".ferrite/profile_id";
+
+/// How the names of folders in `instances` begin in which a game directory
+/// is still being put together. None of them is a profile's.
+pub const IMPORT_DIR_PREFIX: &str = ".importing-";
 
 /// Shared directory layout rooted at a single directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
