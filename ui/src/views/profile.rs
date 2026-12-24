@@ -28,6 +28,7 @@ use gpui_kit_assets::IconName;
 use super::advanced_tab::AdvancedTab;
 use super::crash::{OnClick, crash_panel};
 use super::culprit::{Begin, open_setup};
+use super::folder::FolderView;
 use super::history_tab::HistoryTab;
 use super::mods_tab::ModsTab;
 use super::multiplayer_tab::{Join, MultiplayerTab};
@@ -98,6 +99,10 @@ pub struct ProfileView {
     advanced: Option<Entity<AdvancedTab>>,
     history: Option<Entity<HistoryTab>>,
     server: Option<Entity<ServerTab>>,
+    /// Shown in place of the tabs while the game folder is not known.
+    folder: Option<Entity<FolderView>>,
+    /// The game folder the tabs were made for, and whether it was known.
+    shown_folder: Option<(std::path::PathBuf, bool)>,
     console: UniformListScrollHandle,
     /// Lines shown at the last render, to follow new output, and whether
     /// what is known about a crash took some of their space.
@@ -112,7 +117,12 @@ impl ProfileView {
         let state = AppState::get(cx);
         let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
         let chosen = profiles.read(cx).get(&id).and_then(|p| p.open_tab);
-        cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
+        cx.observe(&profiles, |this, _, cx| {
+            this.follow_folder(cx);
+            cx.notify();
+        })
+        .detach();
+        let shown_folder = game_folder(&id, cx);
         cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
         Self {
             id,
@@ -126,9 +136,31 @@ impl ProfileView {
             advanced: None,
             history: None,
             server: None,
+            folder: None,
+            shown_folder,
             console: UniformListScrollHandle::new(),
             console_shown: (0, false),
             unseen_launch: None,
+        }
+    }
+
+    /// What the tabs show is gone when the profile has another game folder
+    /// than before, or got one after it was not known: make them again.
+    fn follow_folder(&mut self, cx: &mut Context<Self>) {
+        let now = game_folder(&self.id, cx);
+        if now == self.shown_folder {
+            return;
+        }
+        self.shown_folder = now;
+        self.mods = None;
+        self.resource_packs = None;
+        self.shaders = None;
+        self.worlds = None;
+        self.multiplayer = None;
+        self.history = None;
+        self.folder = None;
+        if let Some(t) = &self.server {
+            t.update(cx, |t, cx| t.reload(cx));
         }
     }
 
@@ -313,6 +345,7 @@ impl ProfileView {
             None => s::NEVER_PLAYED.to_owned(),
         };
         let running = job.filter(|j| j.read(cx).is_running()).cloned();
+        let folder_known = profile.folder.problem.is_none();
         let main_button = match &running {
             Some(job) => {
                 let game = job.read(cx).game_running;
@@ -343,6 +376,7 @@ impl ProfileView {
                 .min_w(px(132.))
                 .icon(Icon::new(IconName::Play))
                 .label(s::PLAY)
+                .disabled(!folder_known)
                 .on_click(cx.listener(|this, _, window, cx| this.play(None, window, cx))),
         };
         let p = profile.clone();
@@ -395,6 +429,7 @@ impl ProfileView {
                     .large()
                     .icon(Icon::new(IconName::LayoutTemplate))
                     .tooltip(s::SAVE_AS_TEMPLATE)
+                    .disabled(!folder_known)
                     .on_click(move |_, window, cx| super::templates::open_new(Some(&p), window, cx))
             })
             .child({
@@ -413,7 +448,7 @@ impl ProfileView {
                     .large()
                     .icon(Icon::new(IconName::Download))
                     .tooltip(s::INSTALL_TOOLTIP)
-                    .disabled(running.is_some())
+                    .disabled(running.is_some() || !folder_known)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = ProfileTab::Log;
                         start_install(&p, cx);
@@ -680,6 +715,17 @@ impl ProfileView {
     }
 }
 
+/// The game folder of the profile `id`, and whether it is known.
+fn game_folder(id: &str, cx: &App) -> Option<(std::path::PathBuf, bool)> {
+    let state = AppState::get(cx);
+    let profile = state.profiles.read(cx).get(id)?;
+    let layout = ferrite_paths::Layout::new(state.root.clone());
+    Some((
+        profile.game_dir_path(&layout),
+        profile.folder.problem.is_none(),
+    ))
+}
+
 fn empty_console(cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
@@ -708,6 +754,26 @@ impl Render for ProfileView {
             .position(|t| *t == self.tab)
             .unwrap_or(0);
         let header = self.render_header(&profile, job.as_ref(), cx);
+        if profile.folder.problem.is_some() {
+            let folder = self
+                .folder
+                .get_or_insert_with(|| cx.new(|_| FolderView::new(profile.id.clone())))
+                .clone();
+            return v_flex()
+                .size_full()
+                .child(header)
+                .child(
+                    div()
+                        .id("folder-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_6()
+                        .py_4()
+                        .child(folder),
+                )
+                .into_any_element();
+        }
         let content = match self.tab {
             ProfileTab::Log => self.render_log_tab(&profile, job, cx),
             ProfileTab::Versions => {

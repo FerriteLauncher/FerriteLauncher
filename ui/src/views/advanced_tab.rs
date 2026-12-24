@@ -87,7 +87,10 @@ impl AdvancedTab {
         let (dir, folder) = match &profile.game_dir {
             GameDir::Instance => (DirChoice::Own, String::new()),
             GameDir::Shared => (DirChoice::Shared, String::new()),
-            GameDir::Custom { path } => (DirChoice::Folder, path.display().to_string()),
+            GameDir::Custom { path } => {
+                let path = profile.folder.moved_to.as_ref().unwrap_or(path);
+                (DirChoice::Folder, path.display().to_string())
+            }
         };
         let area = |text: String, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| TextareaState::new(window, cx).rows(3).default_value(text))
@@ -177,7 +180,11 @@ impl AdvancedTab {
                 GameDir::Custom { path }
             }
         };
-        if dir != p.game_dir {
+        let renamed = match &dir {
+            GameDir::Custom { path } => p.folder.moved_to.as_ref() == Some(path),
+            _ => false,
+        };
+        if dir != p.game_dir && !renamed {
             edit.game_dir = Some(dir);
         }
         let jvm = args_of(&self.jvm_args.read(cx).value());

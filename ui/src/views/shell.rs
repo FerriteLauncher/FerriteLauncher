@@ -373,9 +373,17 @@ impl Shell {
             .child(
                 div()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(if p.folder.problem.is_some() {
+                        theme.warning
+                    } else {
+                        theme.muted_foreground
+                    })
                     .truncate()
-                    .child(profile_subtitle(p)),
+                    .child(if p.folder.problem.is_some() {
+                        s::FOLDER_SIDEBAR.to_owned()
+                    } else {
+                        profile_subtitle(p)
+                    }),
             )
             .on_click(
                 cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),

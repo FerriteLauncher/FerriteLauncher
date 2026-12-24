@@ -317,6 +317,8 @@ pub const COPY_NAME_HELP: &str =
     "The copy gets the same settings and a game folder of its own; game files are not copied.";
 pub const DELETE_PROFILE: &str = "Delete profile";
 pub const DELETE: &str = "Delete";
+pub const DELETE_FOLDER_UNKNOWN: &str =
+    "It is not certain which folder is its game folder, so no game files are deleted.";
 pub const ALSO_DELETE_GAME_DIR: &str = "Also delete the game folder (saves, mods, settings)";
 pub const NOTHING_CHANGED: &str = "Nothing to save.";
 pub const PROFILE_SAVED: &str = "Profile saved";
@@ -1609,6 +1611,35 @@ pub fn bad_max_players(text: &str) -> String {
 pub fn server_mods_check_stopped(summary: &str) -> String {
     format!("The server's mods check found {summary}; it was not started.")
 }
+
+// Which folder is a profile's game folder.
+pub const FOLDER_MISSING: &str = "The game folder was not found";
+pub const FOLDER_UNSURE: &str = "Which folder is the game folder?";
+pub fn folder_missing_text(path: &str) -> String {
+    format!(
+        "It was {path}. It may have been moved, deleted or put back from a backup. The game does not start and no files change until you choose."
+    )
+}
+pub fn folder_unsure_text(path: &str) -> String {
+    format!(
+        "Another folder stands where it was: {path}. The game does not start and no files change until you choose."
+    )
+}
+pub fn folder_holds(mods: usize, worlds: usize) -> String {
+    let count = |n: usize, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    format!("{} · {}", count(worlds, "world"), count(mods, "mod"))
+}
+pub const FOLDER_USED_BEFORE: &str = "Used before";
+pub const FOLDER_USE: &str = "Use this folder";
+pub const FOLDER_OPEN: &str = "Open";
+pub const FOLDER_EMPTY: &str = "Start with an empty folder";
+pub const FOLDER_CHOOSE: &str = "Choose a folder";
+pub const FOLDER_LOOK_AGAIN: &str = "Look again";
+pub const FOLDER_ALL: &str = "Open the folder of all profiles";
+pub const FOLDER_SIDEBAR: &str = "Choose its game folder";
 
 #[cfg(test)]
 mod tests {

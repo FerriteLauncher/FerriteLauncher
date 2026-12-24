@@ -160,7 +160,8 @@ impl Render for DeleteView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         // Only a folder of the profile's own can go with it.
-        let own_dir = self.profile.game_dir == GameDir::Instance;
+        let known = self.profile.folder.problem.is_none();
+        let own_dir = known && self.profile.game_dir == GameDir::Instance;
         v_flex()
             .gap_3()
             .child(
@@ -168,6 +169,14 @@ impl Render for DeleteView {
                     .text_sm()
                     .child(s::delete_question(&self.profile.name)),
             )
+            .when(!known, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(s::DELETE_FOLDER_UNKNOWN),
+                )
+            })
             .when(own_dir, |d| {
                 d.child(
                     Checkbox::new("delete-game-dir")
