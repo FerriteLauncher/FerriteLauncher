@@ -175,18 +175,19 @@ impl Repo {
         Ok(Some(out.stdout))
     }
 
-    /// The paths of the files that `commit` holds in the directory `dir`.
-    pub fn files_at(&self, commit: &str, dir: &str) -> Result<Vec<RepoPath>> {
+    /// The files in the directory `dir` of the work tree that the history
+    /// leaves out.
+    pub fn left_out(&self, dir: &str) -> Result<Vec<RepoPath>> {
         self.require()?;
-        let dir = format!("{dir}/");
         let out = self.run([
-            "ls-tree",
-            "-r",
+            "--literal-pathspecs",
+            "ls-files",
             "-z",
-            "--name-only",
-            commit,
+            "--others",
+            "--ignored",
+            "--exclude-standard",
             "--",
-            dir.as_str(),
+            dir,
         ])?;
         Ok(tokens(&out.stdout).map(RepoPath::new).collect())
     }

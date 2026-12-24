@@ -40,7 +40,8 @@
 //! A profile with a git setting has its game directory committed by
 //! [`Launcher::launch`] right before the game starts and by
 //! [`Launcher::after_exit`] once it has exited (see the `history` module
-//! and [`Launcher::enable_history`]).
+//! and [`Launcher::enable_history`]). [`Launcher::go_back`] puts it back as
+//! it was in one of the commits (see the `going_back` module).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -105,6 +106,7 @@ pub use ferrite_profile::{
 
 mod crash_cause;
 mod culprit;
+mod going_back;
 mod history;
 mod libraries;
 mod mirror;
@@ -143,6 +145,10 @@ pub use ferrite_templates::{
     TemplateError, TemplateList, TemplateStore, TemplatesError,
 };
 pub use ferrite_worlds::{World, WorldsError};
+pub use going_back::{
+    GoingBack, HistoryCommit, HistoryPart, ItemChange, PartChange, VersionChange, WentBack,
+    WorldChange,
+};
 pub use history::{
     HistoryEvent, HistoryKind, HistoryStart, PROFILE_SNAPSHOT_FILE, PendingPush, SERVER_GITIGNORE,
     SETTING_SNAPSHOT_FILE,
@@ -431,6 +437,18 @@ pub enum LauncherError {
     Git(#[from] GitError),
     #[error("git remote {0:?} has no URL")]
     NoGitRemote(String),
+    #[error("there is no commit {0:?} in the history")]
+    NoCommit(String),
+    #[error("nothing of what was chosen is different from then")]
+    NothingToGoBack,
+    #[error("the game of {0:?} is running; its files can go back once it has ended")]
+    GameRunning(String),
+    #[error("the server of {0:?} is running; its files can go back once it has stopped")]
+    ServerRunning(String),
+    #[error(
+        "the world {0:?} cannot go back: files of it are left out of the history now, so how it is could not be kept"
+    )]
+    WorldLeftOut(String),
     #[error("could not write the profile's settings to {path}")]
     Snapshot {
         path: PathBuf,

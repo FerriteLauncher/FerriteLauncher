@@ -493,7 +493,7 @@ fn write_if_changed(path: &Path, json: &[u8]) -> Result<(), LauncherError> {
 }
 
 /// An error with its causes, `a: b: c`.
-fn chain(e: &dyn Error) -> String {
+pub(crate) fn chain(e: &dyn Error) -> String {
     let mut s = e.to_string();
     let mut source = e.source();
     while let Some(cause) = source {

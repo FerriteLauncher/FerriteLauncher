@@ -126,12 +126,6 @@ fn files_of_a_commit_can_be_read() {
     assert_eq!(at("mods/a.jar").as_deref(), Some(&b"1"[..]));
     assert_eq!(at("mods"), None);
     assert_eq!(at("y"), None);
-    let names = |commit: &str| -> Vec<String> {
-        let files = f.repo.files_at(commit, "mods").unwrap();
-        files.iter().map(|p| p.text().into_owned()).collect()
-    };
-    assert_eq!(names(&first), ["mods/a.jar", "mods/sub/b.jar"]);
-    assert_eq!(names("HEAD"), [""; 0]);
 }
 
 #[test]
@@ -234,6 +228,12 @@ fn a_file_the_history_leaves_out_is_never_replaced() {
         remove(&f.repo, "dir/b");
         f.repo.commit_all("again").unwrap();
     }
+    let names = |dir| -> Vec<String> {
+        let files = f.repo.left_out(dir).unwrap();
+        files.iter().map(|p| p.text().into_owned()).collect()
+    };
+    assert_eq!(names("dir"), ["dir/a"]);
+    assert_eq!(names("d*"), [""; 0], "it is a name");
     for path in ["secret.toml", "dir/a", "plain/some.log", "x"] {
         assert_eq!(read(&f.repo, path).as_deref(), Some("now"), "{path}");
     }
