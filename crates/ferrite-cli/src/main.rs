@@ -4,6 +4,7 @@
 mod check;
 mod crash;
 mod culprit;
+mod going_back;
 mod groups;
 mod history;
 mod libraries;

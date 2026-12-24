@@ -8,6 +8,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use ferrite_launcher::{GitSetting, HistoryKind, Launcher, Profile, Repo, redact_url};
 
+use crate::going_back::{self, LogArgs, RestoreArgs, ShowArgs};
+
 #[derive(Subcommand)]
 pub enum GitAction {
     /// Keep the profile's whole game directory (and a copy of its
@@ -50,6 +52,15 @@ pub enum GitAction {
         /// Profile (default: the selected one).
         profile: Option<String>,
     },
+    /// List the commits, the newest first, with what each changed.
+    Log(LogArgs),
+    /// Show what a commit changed, by name.
+    Show(ShowArgs),
+    /// Go back to a commit: put mods, packs and settings back as they were
+    /// then, or only what you choose. Worlds stay unless you name them. How
+    /// things are now is committed first, and nothing is taken out of the
+    /// history, so you can go forward again.
+    Restore(RestoreArgs),
     /// Run any git command on the profile's history, for example
     /// `ferrite profile git run -- log --oneline`.
     Run {
@@ -189,6 +200,15 @@ pub fn run_of(launcher: &Launcher, kind: HistoryKind, action: GitAction) -> Resu
             let p = find(profile.as_deref())?;
             let remote = launcher.push_history_of(&p, kind)?;
             println!("Pushed to {remote}");
+        }
+        GitAction::Log(args) => {
+            going_back::log(launcher, &find(args.profile.as_deref())?, kind, &args)?;
+        }
+        GitAction::Show(args) => {
+            going_back::show(launcher, &find(args.profile.as_deref())?, kind, &args)?;
+        }
+        GitAction::Restore(args) => {
+            going_back::restore(launcher, &find(args.profile.as_deref())?, kind, &args)?;
         }
         GitAction::Run { profile, args } => {
             let p = find(profile.as_deref())?;

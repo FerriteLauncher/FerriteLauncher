@@ -136,7 +136,7 @@ jobs:
           export PATH="${JAVA_HOME_21_X64:-$JAVA_HOME_21_arm64}/bin:$PATH"
           export FERRITE_E2E_BIN="$APP/ferrite"
           # The others need Linux: they start its game files and keyring.
-          if [ "$RUNNER_OS" = macOS ]; then set -- mods modlist modpack packs templates groups folders server; fi
+          if [ "$RUNNER_OS" = macOS ]; then set -- mods modlist modpack packs templates groups folders history server; fi
           tests/e2e/all.sh "$@"
       - name: Unit tests (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
