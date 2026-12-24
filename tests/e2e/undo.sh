@@ -9,6 +9,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+source "$here/common.sh"
 
 if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
     for tool in dbus-run-session gnome-keyring-daemon secret-tool javac jar; do
@@ -38,6 +39,7 @@ start_keyring
 python3 -I "$here/fake_mod_api.py" "$mod_port" >"$work/mods.log" 2>&1 &
 mods_pid=$!
 source "$here/fake_mirror.sh"
+wait_for_server "$mod_port" "$mods_pid"
 ferrite="${FERRITE_E2E_BIN:-${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite}"
 samples="$repo/crates/ferrite-process/fixtures/crash"
 
@@ -163,7 +165,7 @@ jars fablib-1.0.jar fastmod-1.0.jar
 echo "== an update that the mods check does not let start"
 python3 -I "$here/fake_mod_api.py" "$mod_port" >"$work/mods.log" 2>&1 &
 mods_pid=$!
-sleep 0.5
+wait_for_server "$mod_port" "$mods_pid"
 python3 -I - "$game/mods/old-friend.jar" <<'PY'
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:

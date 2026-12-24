@@ -6,6 +6,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+source "$here/common.sh"
 work="$(mktemp -d)"
 port="${FERRITE_E2E_MODPACK_PORT:-8767}"
 base="http://127.0.0.1:$port"
@@ -22,7 +23,7 @@ server_pid=$!
 echo "== building ferrite"
 [ -n "${FERRITE_E2E_BIN:-}" ] || cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
 ferrite="${FERRITE_E2E_BIN:-${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite}"
-sleep 0.5
+wait_for_server "$port" "$server_pid"
 
 export FERRITE_ROOT="$work/root"
 export FERRITE_MODRINTH_URL="$base/modrinth/v2"

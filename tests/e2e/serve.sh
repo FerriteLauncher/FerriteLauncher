@@ -11,6 +11,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
+source "$here/common.sh"
 work="${1:?usage: serve.sh <work dir>}"
 mkdir -p "$work"
 work="$(cd "$work" && pwd)"

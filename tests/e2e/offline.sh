@@ -9,6 +9,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+source "$here/common.sh"
 
 if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
     for tool in dbus-run-session gnome-keyring-daemon secret-tool javac jar; do

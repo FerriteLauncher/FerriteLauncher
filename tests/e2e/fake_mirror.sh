@@ -1,6 +1,7 @@
 # Sourced by run.sh and serve.sh: builds the fake game and mod loaders,
 # generates a fake mirror in $work/www for $base, and serves it on $port
-# (the server's pid in $server_pid). Needs $here, $work, $port and $base.
+# (the server's pid in $server_pid). Needs $here, $work, $port, $base
+# and common.sh.
 
 echo "== building fake game in $work"
 mkdir -p "$work/classes" "$work/jars" "$work/natives/META-INF" "$work/www"
@@ -28,5 +29,5 @@ python3 -I "$here/make_mirror.py" "$(readlink -f "$(command -v java)")" "$work/w
 python3 -I "$here/make_loaders.py" "$work/www" "$base" "$work/jars"
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/www" >"$work/http.log" 2>&1 &
 server_pid=$!
-sleep 1
+wait_for_server "$port" "$server_pid"
 

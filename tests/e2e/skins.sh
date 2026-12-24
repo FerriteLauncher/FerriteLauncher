@@ -10,6 +10,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+source "$here/common.sh"
 
 if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
     for tool in dbus-run-session gnome-keyring-daemon secret-tool; do
@@ -42,7 +43,7 @@ sleep 0.5
 python3 -I "$here/fake_services.py" "$port" 2>"$work/services.log" &
 server_pid=$!
 ferrite="${FERRITE_E2E_BIN:-${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite}"
-sleep 0.5
+wait_for_server "$port" "$server_pid"
 
 export FERRITE_ROOT="$work/root"
 export FERRITE_SERVICES_URL="$base"
