@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-net.workspace = true
+ferrite-notes.workspace = true
 ferrite-install.workspace = true
 ferrite-meta.workspace = true
 ferrite-mods.workspace = true

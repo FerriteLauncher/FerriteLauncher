@@ -496,7 +496,7 @@ fn the_world_and_the_settings_of_a_server_go_back_and_its_mods_stay() {
         "ops.json",
         "mods/a.jar",
         "eula.txt",
-        "ferrite-server.json",
+        ".ferrite/server.json",
         "notes.txt",
     ];
     for file in files {

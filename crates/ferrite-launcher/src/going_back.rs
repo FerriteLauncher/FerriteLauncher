@@ -157,9 +157,7 @@ fn stays(kind: HistoryKind, top: &str) -> bool {
     always.contains(&top)
         || kind == HistoryKind::Server
             // The install puts these in, for the mods the profile has.
-            && (["mods", "eula.txt", ferrite_mods::MANIFEST_FILE].contains(&top)
-                || top == ferrite_server::RECORD_FILE
-                || top.ends_with(".jar"))
+            && (["mods", "eula.txt"].contains(&top) || top.ends_with(".jar"))
 }
 
 /// The part that a file of Ferrite's own belongs to: a record goes back

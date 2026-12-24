@@ -8,7 +8,7 @@
 //! - [`install`]: the server files for vanilla Minecraft (Mojang's
 //!   server jar), Fabric (its server libraries and the vanilla jar) and
 //!   NeoForge (its installer run with `--installServer`), and the record
-//!   of what was installed ([`ServerRecord`], `ferrite-server.json`).
+//!   of what was installed ([`ServerRecord`], `.ferrite/server.json`).
 //! - [`mods`]: which of the profile's mods the server shares (the ones
 //!   that work on a server, minus those the user left out, plus those the
 //!   user kept), copying them into the server's `mods` folder and taking
@@ -42,7 +42,7 @@ pub mod mods;
 pub mod properties;
 
 /// File name of the server record inside the server directory.
-pub const RECORD_FILE: &str = "ferrite-server.json";
+pub const RECORD_FILE: &str = ".ferrite/server.json";
 /// File name of Mojang's server jar inside the server directory.
 pub const SERVER_JAR: &str = "server.jar";
 /// Argument that keeps the server from opening its own window.
@@ -147,7 +147,7 @@ pub struct InstalledLoader {
     pub version: String,
 }
 
-/// What is installed in a server directory (`ferrite-server.json`).
+/// What is installed in a server directory (`.ferrite/server.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerRecord {
     #[serde(default = "default_schema")]
@@ -250,10 +250,9 @@ impl ServerDir {
     /// The record, or `None` when nothing is installed.
     pub fn record(&self) -> Result<Option<ServerRecord>> {
         let path = self.record_path();
-        let bytes = match fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(io_err(&path)(e)),
+        let Some(bytes) = ferrite_notes::read(&self.dir, RECORD_FILE).map_err(io_err(&path))?
+        else {
+            return Ok(None);
         };
         let record: ServerRecord =
             serde_json::from_slice(&bytes).map_err(|e| ServerError::BadRecord {
@@ -268,12 +267,9 @@ impl ServerDir {
 
     pub fn save_record(&self, record: &ServerRecord) -> Result<()> {
         self.create()?;
-        let path = self.record_path();
         let mut bytes = serde_json::to_vec_pretty(record).expect("record serializes");
         bytes.push(b'\n');
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, &bytes).map_err(io_err(&tmp))?;
-        fs::rename(&tmp, &path).map_err(io_err(&path))
+        ferrite_notes::write(&self.dir, RECORD_FILE, &bytes).map_err(io_err(&self.record_path()))
     }
 
     /// Delete the whole directory (world included). Missing is fine.

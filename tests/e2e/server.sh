@@ -113,7 +113,7 @@ check "There are 0 of a max of 20 players online"
 check "Stopping the server"
 check "The server stopped."
 exists vanilla/server.jar
-exists vanilla/ferrite-server.json
+exists vanilla/.ferrite/server.json
 contains vanilla/server.properties "server-port=25565"
 run server set --profile vanilla --port 25570 --motd "Yuko's server" --memory 1024
 check "Saved the server settings"
@@ -177,7 +177,7 @@ lacks "zoomy"
 check "The server stopped."
 exists fab/mods/fastmod-2.0.jar
 absent fab/mods/zoomy-1.0.jar
-contains fab/ferrite-server.json '"kind": "classpath"'
+contains fab/.ferrite/server.json '"kind": "classpath"'
 
 echo "== leaving a mod out takes the copy out of the server again"
 run server mod leave-out "Fast Mod"
@@ -202,7 +202,7 @@ check "Running the NeoForge installer"
 check "Started the server (Minecraft 1.21.1 with NeoForge 21.1.77"
 check "Stopping the server"
 exists neo/libraries/net/neoforged/neoforge/21.1.77/unix_args.txt
-contains neo/ferrite-server.json '"kind": "argsfile"'
+contains neo/.ferrite/server.json '"kind": "argsfile"'
 
 echo "== the server keeps a git history of its own, apart from the profile's"
 history="$work/root/repos/servers/vanilla.git"
@@ -224,7 +224,7 @@ check "Pushes to origin"
 [ ! -e "$work/root/repos/vanilla.git" ] || { echo "FAILED: the profile got a history" >&2; exit 1; }
 tracked="$(git --git-dir="$history" ls-tree -r --name-only HEAD)"
 echo "$tracked"
-for f in .gitignore eula.txt ferrite-server.json .ferrite/server-setting.json server.properties; do
+for f in .gitignore eula.txt .ferrite/server.json .ferrite/server-setting.json server.properties; do
     grep -qx "$f" <<<"$tracked" || { echo "FAILED: $f is not in the server's history" >&2; exit 1; }
 done
 if grep -qE '^(server.jar|logs/)' <<<"$tracked"; then echo "FAILED: the history keeps server.jar or logs" >&2; exit 1; fi

@@ -2039,6 +2039,7 @@ dependencies = [
  "ferrite-meta",
  "ferrite-mods",
  "ferrite-net",
+ "ferrite-notes",
  "ferrite-paths",
  "ferrite-process",
  "ferrite-profile",

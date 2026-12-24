@@ -968,7 +968,7 @@ Git history below): `ferrite server git` takes the same commands as
 `run`), with its own remote and push setting (`server.git` in the
 profile). Its repository is `repos/servers/<id>.git`, outside the server
 folder, and it keeps the server folder: the world, `server.properties`,
-`eula.txt`, the player lists, the mods, `ferrite-server.json` (what was
+`eula.txt`, the player lists, the mods, `.ferrite/server.json` (what was
 installed) and a copy of the server's settings
 (`.ferrite/server-setting.json`). The `.gitignore` written when it is
 turned on leaves out logs, crash reports and caches, and the server jar
@@ -1055,7 +1055,7 @@ The History tab of the desktop app does the same with **Go back**.
 - **Files that `.gitignore` leaves out stay as they are,** and are named
   when they are in the way. A world of which it leaves out region or
   `.dat` files cannot go back. `.gitignore` itself and the profile's id
-  (`.ferrite`) stay too.
+  (`.ferrite/profile_id`) stay too.
 - **A warning names the worlds played since then** that stay while the
   mods go back: older mods or an older Minecraft may lose things in them
   or not open them.

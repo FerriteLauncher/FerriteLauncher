@@ -991,7 +991,8 @@ mod tests {
         fs::write(server.join("world/session.lock"), "lock").unwrap();
         fs::write(server.join("mods/a.jar"), "jar").unwrap();
         fs::write(server.join("server.properties"), "server-port=25565\n").unwrap();
-        fs::write(server.join("ferrite-server.json"), "{}").unwrap();
+        fs::create_dir_all(server.join(".ferrite")).unwrap();
+        fs::write(server.join(".ferrite/server.json"), "{}").unwrap();
         fs::write(server.join("server.jar"), "jar").unwrap();
         fs::write(server.join("libraries/a/b.jar"), "jar").unwrap();
         fs::write(server.join("logs/latest.log"), "log").unwrap();
@@ -1037,8 +1038,8 @@ mod tests {
             tracked(&repo),
             [
                 SETTING_SNAPSHOT_FILE,
+                ".ferrite/server.json",
                 ".gitignore",
-                "ferrite-server.json",
                 "mods/a.jar",
                 "server.properties",
                 "world/level.dat",
