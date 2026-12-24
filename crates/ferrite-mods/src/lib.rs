@@ -35,6 +35,7 @@
 //! * [`check`] - whether those mods fit the game and each other.
 //! * [`culprit`] - which of them causes a problem, by leaving some out.
 //! * [`overrides`] - telling the loader to ignore what a mod requires.
+//! * [`undo`] - going back to the mods from before the last update.
 
 pub mod check;
 pub mod culprit;
@@ -42,6 +43,7 @@ mod metadata;
 pub mod model;
 pub mod overrides;
 pub mod scan;
+pub mod undo;
 mod version;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -125,6 +127,12 @@ pub enum ModsError {
         #[source]
         error: ManifestError,
     },
+    #[error("the kept update {path} cannot be read: {message}")]
+    BadKeptUpdate { path: PathBuf, message: String },
+    #[error("there is no update of mods to undo")]
+    NothingToUndo,
+    #[error("the mods changed meanwhile; look at what would change again")]
+    ChangedMeanwhile,
     #[error("{path}: {error}")]
     Io {
         path: PathBuf,
@@ -269,6 +277,8 @@ pub struct Removed {
 pub struct ModManager {
     game_dir: PathBuf,
     cache_dir: PathBuf,
+    /// Where the last update is kept, to undo it (see [`undo`]).
+    update_dir: Option<PathBuf>,
     target: Target,
     providers: Vec<Arc<dyn ModProvider>>,
     downloader: Downloader,
@@ -284,6 +294,7 @@ impl ModManager {
         let game_dir = game_dir.into();
         Self {
             cache_dir: game_dir.join(".ferrite-mod-cache"),
+            update_dir: None,
             game_dir,
             target,
             providers,
@@ -599,7 +610,9 @@ impl ModManager {
 
     /// Download everything in `plan`, then update the record. Nothing is
     /// recorded or removed unless every download succeeded; files this
-    /// run created are deleted again when one fails.
+    /// run created are deleted again when one fails, and those it wrote
+    /// over come back. The jars that make way for another version are kept
+    /// for [`ModManager::undo`].
     pub fn apply(
         &self,
         plan: &InstallPlan,
@@ -612,32 +625,43 @@ impl ModManager {
         let mut manifest = self.manifest()?;
         let dir = self.mods_dir();
         fs::create_dir_all(&dir).map_err(io_err(&dir))?;
+        // Checked again here in case the plan was built by hand.
+        for m in &plan.mods {
+            if !is_safe_jar_name(&m.version.file.file_name) {
+                return Err(ModsError::UnsafeFileName {
+                    title: m.project.title.clone(),
+                    file_name: m.version.file.file_name.clone(),
+                });
+            }
+            if m.version.file.url.is_none() {
+                return Err(not_downloadable(m));
+            }
+        }
+        let keeping = self.keep_replaced(plan, &manifest)?;
         let mut tasks = Vec::new();
         let mut created = Vec::new();
         for m in &plan.mods {
             let file = &m.version.file;
-            // Checked again here in case the plan was built by hand.
-            if !is_safe_jar_name(&file.file_name) {
-                return Err(ModsError::UnsafeFileName {
-                    title: m.project.title.clone(),
-                    file_name: file.file_name.clone(),
-                });
-            }
-            let url = file.url.clone().ok_or_else(|| not_downloadable(m))?;
             let dest = dir.join(&file.file_name);
             if !dest.exists() {
                 created.push(dest.clone());
             }
             self.copy_from_cache(&m.version, &dest);
             tasks.push(
-                DownloadTask::new(url, dest)
+                DownloadTask::new(file.url.clone().unwrap_or_default(), dest)
                     .sha1(file.sha1.clone())
                     .size(file.size),
             );
         }
-        if let Err(e) = self.downloader.run(tasks, cancel, on_progress) {
-            for path in created {
+        let delete_created = || {
+            for path in &created {
                 let _ = fs::remove_file(path);
+            }
+        };
+        if let Err(e) = self.downloader.run(tasks, cancel, on_progress) {
+            delete_created();
+            if let Some(keeping) = keeping {
+                keeping.give_up();
             }
             return Err(e.into());
         }
@@ -654,7 +678,20 @@ impl ModManager {
                     entry.slug = old.slug.clone();
                 }
                 entry.extra = old.extra.clone();
-                if !old.file_name.eq_ignore_ascii_case(&entry.file_name) {
+            }
+            installed.push(entry);
+        }
+        if let Some(keeping) = keeping {
+            if let Err(e) = keeping.finish(&installed) {
+                delete_created();
+                return Err(e);
+            }
+        }
+        for entry in &installed {
+            if let Some(old) = manifest.upsert(entry.clone()) {
+                // Its name may be the one of another new jar.
+                let in_use = |m: &InstalledMod| old.file_name.eq_ignore_ascii_case(&m.file_name);
+                if !installed.iter().any(in_use) {
                     let old_path = dir.join(&old.file_name);
                     match fs::remove_file(&old_path) {
                         Ok(()) => {}
@@ -663,8 +700,6 @@ impl ModManager {
                     }
                 }
             }
-            manifest.upsert(entry.clone());
-            installed.push(entry);
         }
         self.save_manifest(&manifest)?;
         for m in &plan.mods {

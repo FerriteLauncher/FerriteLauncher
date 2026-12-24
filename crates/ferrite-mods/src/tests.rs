@@ -7,6 +7,8 @@ use ferrite_net::memory::MemoryTransport;
 
 use super::*;
 
+mod undo;
+
 /// In-memory mod source.
 struct FakeProvider {
     source: ModSource,
@@ -157,7 +159,8 @@ fn env_with(two_sources: bool) -> Env {
         providers,
         downloader,
     )
-    .with_cache_dir(dir.path().join("cache"));
+    .with_cache_dir(dir.path().join("cache"))
+    .with_update_dir(dir.path().join("updates"));
     Env {
         _dir: dir,
         game,
