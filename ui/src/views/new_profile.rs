@@ -22,6 +22,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::groups::group_names;
 use super::problem::problem_panel;
 use super::shell::Route;
 use super::version_fields::{LATEST_RELEASE, VersionFields, label_row};
@@ -68,6 +69,9 @@ pub struct NewProfileView {
     plan_round: u64,
     plan_cancel: CancelToken,
     name: Entity<InputState>,
+    /// Groups to choose from (after "No group").
+    groups: Vec<String>,
+    group_select: Entity<SelectState<Vec<SharedString>>>,
     fields: Entity<VersionFields>,
     dir: DirChoice,
     folder: Entity<InputState>,
@@ -95,6 +99,11 @@ impl NewProfileView {
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(s::PROFILE_NAME_PLACEHOLDER));
         name.update(cx, |n, cx| n.focus(window, cx));
+        let groups = group_names(cx);
+        let mut names = vec![SharedString::from(s::NO_GROUP)];
+        names.extend(groups.iter().map(|g| SharedString::from(g.clone())));
+        let first = Some(IndexPath::new(0));
+        let group_select = cx.new(|cx| SelectState::new(names, first, window, cx));
         let fields = cx.new(|cx| VersionFields::new(LATEST_RELEASE.into(), None, None, window, cx));
         let mut last = fields.read(cx).values();
         cx.observe(&fields, move |this, fields, cx| {
@@ -116,6 +125,8 @@ impl NewProfileView {
             plan_round: 0,
             plan_cancel: CancelToken::default(),
             name,
+            groups,
+            group_select,
             fields,
             dir: DirChoice::Own,
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/folder")),
@@ -149,6 +160,12 @@ impl NewProfileView {
         self.problem = None;
         self.replan(cx);
         cx.notify();
+    }
+
+    /// The group chosen in the list, if any.
+    fn group(&self, cx: &App) -> Option<String> {
+        let row = self.group_select.read(cx).selected_index(cx)?.row;
+        self.groups.get(row.checked_sub(1)?).cloned()
     }
 
     fn game_dir(&self, cx: &App) -> Result<GameDir, Problem> {
@@ -227,6 +244,7 @@ impl NewProfileView {
             return;
         }
         let mut plan = (**plan).clone();
+        plan.profile.group = self.group(cx);
         if plan.profile.name != name {
             // Typed after the plan was made; the id follows the name.
             plan.profile.name = name;
@@ -433,6 +451,7 @@ impl NewProfileView {
             loader: Some(f.loader),
             loader_version: f.loader_version.clone().map(Some),
             game_dir: Some(game_dir),
+            group: Some(self.group(cx)),
             ..Default::default()
         };
         let services = AppState::services(cx);
@@ -498,6 +517,14 @@ impl Render for NewProfileView {
                 s::PROFILE_NAME,
                 div().w(px(320.)).child(Input::new(&self.name).small()),
             ))
+            .when(!self.groups.is_empty(), |d| {
+                d.child(label_row(
+                    s::GROUP,
+                    div()
+                        .w(px(320.))
+                        .child(Select::new(&self.group_select).small()),
+                ))
+            })
             .child(self.fields.clone())
             .child(label_row(
                 s::GAME_FOLDER,
