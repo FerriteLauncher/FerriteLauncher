@@ -1292,6 +1292,8 @@ What was verified:
   editing (with the version check), copying and deleting profiles;
   putting profiles into groups by menu, by dragging and in the New profile
   dialog, folding, renaming and dissolving groups;
+  All profiles with none, with 11 and with 200 profiles, its filter,
+  starting, cancelling and stopping the fake game from a card;
   installing and playing the fake game with progress, its console and
   Stop; offline accounts; adding mods with their dependencies, updates,
   removal, the mods check and dependency overrides; finding problem mods,

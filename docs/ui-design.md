@@ -217,6 +217,7 @@ ui/                   its own workspace (see section 2), not under crates/
       icons.rs        IconsModel: pictures loaded by worker threads (per session)
     views/
       shell.rs        window layout: title bar, sidebar, content, status bar
+      overview.rs     every profile as a card
       profile.rs      profile header and tabs
       play.rs, mods_tab.rs, packs_tab.rs (resource packs and shaders),
       versions_tab.rs, advanced_tab.rs (sandbox, arguments, libraries),
@@ -381,15 +382,28 @@ keeps the same assumption for anything that writes:
   themselves only in the profiles (`ferrite_profile::groups`). Below:
   "New profile", "Import modpack", "Templates", the account switcher,
   Settings.
-- **Main area:** the selected profile. There is no separate home page;
-  with no profiles, the main area shows an empty state with "New profile"
-  and "Import modpack".
+- **Main area:** the selected profile, also when Ferrite starts. With no
+  profiles, the main area shows an empty state with "New profile" and
+  "Import modpack".
+- **All profiles** (`views/overview.rs`, opened from the top of the
+  sidebar): every profile as a card in as many columns as fit, those
+  without a group first and then each group with its "…" menu. Groups are
+  not folded here, whatever the sidebar does, and the profiles of each are
+  sorted by name, so that no card moves from under the pointer when a game
+  starts or ends. A card shows version, loader and number of mods (read on
+  a worker thread when the page opens, when the profiles change and when a
+  job ends), then when it was last played, the progress of its launch or
+  that this failed, and Play, Stop or Cancel. Play does what it does on the profile's page: it goes to the Log tab
+  unless "On play" is off, and then the page stays and a failure is told in
+  a notification. The context menu and dragging are the sidebar's. A filter
+  keeps the profiles in which every word is found (name, group, version,
+  loader).
 - **Status bar:** running jobs and the newest progress; it opens the jobs
   panel (a sheet) with every job, its warnings and errors.
 
 Navigation is one `Route` held in a `Navigator` entity:
-`Profile { id, tab } | Settings | Accounts | Appearance(account id) |
-Templates | Template(id)`. No back stack; dialogs and
+`Overview | Profile { id, tab } | Settings | Accounts |
+Appearance(account id) | Templates | Template(id)`. No back stack; dialogs and
 sheets sit on top.
 
 ### 6.2 Profile tabs
