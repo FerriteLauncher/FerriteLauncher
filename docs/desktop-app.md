@@ -34,8 +34,8 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   software `lavapipe`, works).
 - **All profiles** (at the top of the sidebar) shows every profile as a
   card, group by group and by name: its Minecraft version, its loader, how
-  many mods it has, when it was last played, and what happens while it is
-  installed or played. Click a card to open the profile, or start and stop
+  many mods it has, when it was last played and for how long in all, and
+  what happens while it is installed or played. Click a card to open the profile, or start and stop
   the game right there. The filter finds words in the name, the group, the
   version and the loader. The groups work as in the sidebar, by right-click
   or dragging, but are never folded here.
@@ -73,6 +73,11 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   again. When it is not certain which folder it is, the page of the
   profile lists the ones it could be, and Play waits until one is chosen.
   See [Usage](usage.md).
+- **Play time**: a profile's page and its card tell how long it was
+  played, up to the last game that ended. Ferrite measures it while the
+  game runs. So when you close the window during a game, Ferrite goes on
+  without it until the game has ended, and then quits; the git history is
+  committed then, too. [Usage](usage.md) says what is counted.
 - **Settings** (at the bottom of the sidebar) hold the theme, the
   Microsoft client ID to sign in with instead of Ferrite's own (see
   [Accounts and sign-in](accounts.md#signing-in)), the CurseForge API key (kept in the OS keychain), the number of

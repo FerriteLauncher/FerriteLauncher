@@ -1291,6 +1291,32 @@ Functional limits:
 - **Updates made before this was there** cannot be undone.
 - **The old jars take space** until the next update.
 
+## Stage 1w: play time
+
+What was verified:
+
+- Unit tests: games that add up, run at once, are cut off by a killed
+  launcher, or have a break as when the computer sleeps; damaged files;
+  copies, deleted profiles and settings changed during a game.
+- `tests/e2e/play_time.sh` with the fake game (see [Testing](testing.md)).
+- By hand in the window on Linux (headless sway), with the fake game:
+  playing to the end, stopping, and closing the window during the game.
+
+Not tried:
+
+- **The real game, Windows and macOS, and a computer that really sleeps.**
+
+Functional limits:
+
+- **Only while Ferrite runs.** If it is killed, or stopped with Ctrl+C,
+  the up to 30 seconds since the last write are missing, and so is what is
+  played after that.
+- **The time the game is open** is counted, not the time in a world: a game
+  left open in its menu counts.
+- **Two games at once count twice**, also of the same profile.
+- **What was played before** is not known, and cannot be entered.
+- **The window shows a game's time once it has ended.**
+
 ## Stage 2: gpui UI
 
 The design (crates, state, jobs, screens, steps) is in

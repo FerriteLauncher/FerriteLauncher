@@ -20,6 +20,7 @@ bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the 
 bash tests/e2e/culprit.sh     # finding the mods behind a problem, with the fake game
 bash tests/e2e/crash.sh       # what Ferrite says about a crash, with the fake game
 bash tests/e2e/undo.sh        # undoing an update of mods, with the fake game and the fake Modrinth
+bash tests/e2e/play_time.sh   # how long profiles were played, with the fake game
 bash tests/e2e/all.sh         # all of the end-to-end tests, or the ones named after it
 ```
 

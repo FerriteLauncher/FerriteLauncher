@@ -150,6 +150,20 @@ target/release/ferrite profile launch "Modded 1.21" --dry-run
 target/release/ferrite profile delete "PvP test" --delete-game-dir
 ```
 
+**Play time.** Ferrite adds up how long each profile is played, from the
+start of the game to its end; `profile list` and `profile show` tell it.
+
+- It counts the time the game is open, also in its menus and when it
+  crashes later. A time the computer sleeps is not counted.
+- Starts made to find a problem mod, servers, and `ferrite launch` (which
+  uses no profile) are not counted.
+- It starts at nothing for games played before Ferrite had this, and for a
+  copy of a profile. Deleting a profile deletes it.
+- It is kept in `<root>/play-time/<profile>`, one line for each game, and is
+  no part of the profile's settings or git history. While a game runs it is
+  written every 30 seconds, so if Ferrite is killed (or stopped with Ctrl+C)
+  that much can be missing, and what is played after it.
+
 A profile stores the Minecraft version (or `latest-release` /
 `latest-snapshot`), the mod loader and an optional pinned loader version,
 the game directory (`instance`: its own, `instances/<id>` at first, `shared`: the

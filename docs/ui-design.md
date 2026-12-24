@@ -356,7 +356,7 @@ keeps the same assumption for anything that writes:
 ```text
 ┌──────────────┬───────────────────────────────────────────────┐
 │ [icon] Ferrite│  Profile header: name · 1.21.1 · Fabric 0.16  │
-│              │  [ ▶ Play ]  last played · sandbox · account   │
+│              │  [ ▶ Play ]  last played · play time           │
 │ Profiles     ├───────────────────────────────────────────────┤
 │  ● Vanilla   │  Tabs: Log | Mods | Resource packs | Shaders   │
 │  ● Create    │        | Versions & Java | Advanced | History  │
@@ -393,8 +393,9 @@ keeps the same assumption for anything that writes:
   starts or ends. A card shows version, loader and number of mods (read on
   a worker thread when the page opens, when the profiles change and when a
   job ends), then when it was last played, the progress of its launch or
-  that this failed, and Play, Stop or Cancel. Play does what it does on the profile's page: it goes to the Log tab
-  unless "On play" is off, and then the page stays and a failure is told in
+  that this failed, below it how long it was played, and Play, Stop or
+  Cancel. Play does what it does on the profile's page: it goes to the Log
+  tab unless "On play" is off, and then the page stays and a failure is told in
   a notification. The context menu and dragging are the sidebar's. A filter
   keeps the profiles in which every word is found (name, group, version,
   loader).
