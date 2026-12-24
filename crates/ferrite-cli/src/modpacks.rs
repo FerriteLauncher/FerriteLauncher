@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use ferrite_launcher::{
-    BlockedFile, FillReport, ImportEvent, ImportPlan, Launcher, LauncherConfig, LeftOutReason,
-    PackFormat, PackRecord, PackSource, Profile,
+    BlockedFile, Downloads, FillReport, Filling, ImportEvent, ImportPlan, Launcher, LauncherConfig,
+    LeftOutReason, PackFormat, PackRecord, PackSource, Profile,
 };
 use ferrite_net::download::CancelToken;
 
@@ -67,6 +67,10 @@ pub enum ModpackAction {
         /// Downloads folder).
         #[arg(long = "from")]
         from: Vec<PathBuf>,
+        /// Stay and put each file in place when its download is finished,
+        /// until none is missing.
+        #[arg(long)]
+        watch: bool,
     },
 }
 
@@ -119,7 +123,11 @@ pub fn run(cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
             )
         }
         ModpackAction::Status { profile } => status(&launcher, profile.as_deref()),
-        ModpackAction::Fill { profile, from } => {
+        ModpackAction::Fill {
+            profile,
+            from,
+            watch,
+        } => {
             let profile = resolve(&launcher, profile.as_deref())?;
             let dirs = if from.is_empty() {
                 flows::modpack::default_downloads()
@@ -130,8 +138,19 @@ pub fn run(cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
                 bail!("no Downloads folder found; say where the files are with --from <folder>");
             }
             let report = launcher.fill_modpack(&profile, &dirs)?;
+            if watch && !report.missing.is_empty() {
+                return watch_downloads(&launcher, &profile, &dirs, report);
+            }
             print_fill(&report, &profile);
-            Ok(())
+            if report.missing.is_empty() {
+                print_all_there(&report, &profile);
+            } else {
+                print_blocked(&report.missing, &profile);
+            }
+            match report.failed.len() {
+                0 => Ok(()),
+                n => bail!("{n} file(s) could not be put in place"),
+            }
         }
     };
     result.map_err(crate::mods::hint)
@@ -295,6 +314,16 @@ fn print_plan(plan: &ImportPlan) {
 }
 
 fn print_blocked(blocked: &[BlockedFile], profile: &Profile) {
+    print_list(blocked);
+    println!(
+        "Then run `ferrite modpack fill --profile {} --from <folder with the files>` \
+         (without --from, your Downloads folder is searched; with --watch, it puts each file \
+         in place as it arrives). The game may not start without them.",
+        profile.id
+    );
+}
+
+fn print_list(blocked: &[BlockedFile]) {
     println!();
     println!(
         "{} file(s) of the pack were NOT installed: their authors only allow downloads from CurseForge itself.",
@@ -306,11 +335,6 @@ fn print_blocked(blocked: &[BlockedFile], profile: &Profile) {
         let page = b.page_url.as_deref().unwrap_or("(no page known)");
         println!("  - {title}: {} -> {page}", b.file_name());
     }
-    println!(
-        "Then run `ferrite modpack fill --profile {} --from <folder with the files>` \
-         (without --from, your Downloads folder is searched). The game may not start without them.",
-        profile.id
-    );
 }
 
 fn print_fill(report: &FillReport, profile: &Profile) {
@@ -323,18 +347,85 @@ fn print_fill(report: &FillReport, profile: &Profile) {
             src.display()
         );
     }
-    if report.missing.is_empty() {
-        if report.placed.is_empty() {
-            println!("Nothing is missing.");
-        } else {
-            println!(
-                "All files are in place. Start it with `ferrite profile launch {}`.",
-                profile.id
-            );
-        }
-    } else {
-        print_blocked(&report.missing, profile);
+    for (path, src) in &report.occupied {
+        println!(
+            "warning: {path} was not put in place from {}: another file is there \
+             (`ferrite modpack fill --profile {}` replaces it)",
+            src.display(),
+            profile.id
+        );
     }
+    for (path, why) in &report.failed {
+        println!("warning: {path} could not be put in place: {why}");
+    }
+}
+
+fn print_all_there(report: &FillReport, profile: &Profile) {
+    if report.placed.is_empty() && report.already_there.is_empty() {
+        println!("Nothing is missing.");
+    } else {
+        println!(
+            "All files are in place. Start it with `ferrite profile launch {}`.",
+            profile.id
+        );
+    }
+}
+
+/// Put the files that `first` still misses in place as they arrive in
+/// `dirs`. Ends when none is missing (or with Ctrl+C).
+fn watch_downloads(
+    launcher: &Launcher,
+    profile: &Profile,
+    dirs: &[PathBuf],
+    first: FillReport,
+) -> Result<()> {
+    print_fill(&first, profile);
+    print_list(&first.missing);
+    let watched: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+    println!(
+        "Watching {}: each file is put in place when its download is finished. Ctrl+C stops.",
+        watched.join(", ")
+    );
+    let mut downloads = Downloads::default();
+    // Each problem is told once, not at every look.
+    let mut told = FillReport {
+        mismatched: first.mismatched,
+        failed: first.failed,
+        ..Default::default()
+    };
+    let mut unreadable = Vec::new();
+    loop {
+        std::thread::sleep(flows::downloads::INTERVAL);
+        for (dir, e) in downloads.look(dirs) {
+            if !unreadable.contains(&dir) {
+                println!("warning: {} cannot be read: {e}", dir.display());
+                unreadable.push(dir);
+            }
+        }
+        let report = launcher.fill_modpack_from(profile, &mut downloads, Filling::ByItself)?;
+        let new = FillReport {
+            mismatched: unseen(&report.mismatched, &mut told.mismatched),
+            occupied: unseen(&report.occupied, &mut told.occupied),
+            failed: unseen(&report.failed, &mut told.failed),
+            ..report
+        };
+        print_fill(&new, profile);
+        if new.missing.is_empty() {
+            print_all_there(&new, profile);
+            return Ok(());
+        }
+        let arrived = new.placed.len() + new.already_there.len();
+        if arrived > 0 {
+            println!("{} file(s) still missing.", new.missing.len());
+        }
+    }
+}
+
+/// Those of `now` that are not in `told`, which has them all afterwards.
+fn unseen<T: Clone + PartialEq>(now: &[T], told: &mut Vec<T>) -> Vec<T> {
+    let new: Vec<T> = now.iter().filter(|n| !told.contains(n)).cloned().collect();
+    told.extend(new.iter().cloned());
+    new
 }
 
 fn status(launcher: &Launcher, profile: Option<&str>) -> Result<()> {

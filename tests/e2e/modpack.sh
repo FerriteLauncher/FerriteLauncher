@@ -32,6 +32,7 @@ export FERRITE_CURSEFORGE_URL="$base/cf"
 unset FERRITE_CURSEFORGE_API_KEY
 # No Downloads folder of the machine running the test is searched.
 export HOME="$work/home"
+unset XDG_CONFIG_HOME
 mkdir -p "$HOME"
 instances="$work/root/instances"
 
@@ -183,5 +184,35 @@ run modpack import "$work/cf-pack.zip" --name "From File" --force
 check "Put mods/locked-1.0.jar in place"
 check "Start it with \`ferrite profile launch from-file\`"
 exists "$instances/from-file/mods/locked-1.0.jar"
+
+echo "== files that arrive while a command watches the folder"
+run modpack import "$work/cf-pack.zip" --name "Watched" --force --from "$work/dl"
+check "1 file(s) of the pack were NOT installed"
+check "with --watch"
+watched="$work/browser"
+mkdir -p "$watched"
+"$ferrite" modpack fill --profile watched --from "$watched" --watch >"$work/watch.log" 2>&1 &
+watch_pid=$!
+# As a browser does: another name until all of it is there.
+fetch "$base/files/locked-1.0.jar" "$work/whole.jar"
+head -c 3 "$work/whole.jar" >"$watched/locked-1.0.jar.crdownload"
+sleep 3
+absent "$instances/watched/mods/locked-1.0.jar"
+cp "$work/whole.jar" "$watched/locked-1.0.jar.crdownload"
+mv "$watched/locked-1.0.jar.crdownload" "$watched/locked-1.0 (2).jar"
+for _ in $(seq 100); do kill -0 "$watch_pid" 2>/dev/null || break; sleep 0.1; done
+if kill "$watch_pid" 2>/dev/null; then
+    cat "$work/watch.log"
+    echo "FAILED: the watch did not end when all files were there" >&2
+    exit 1
+fi
+wait "$watch_pid"
+out="$(cat "$work/watch.log")"
+echo "$out"
+check "Watching $watched"
+check "Put mods/locked-1.0.jar in place from $watched/locked-1.0 (2).jar"
+check "All files are in place"
+cmp "$work/whole.jar" "$instances/watched/mods/locked-1.0.jar"
+cmp "$work/whole.jar" "$watched/locked-1.0 (2).jar"
 
 echo "modpack e2e: OK"
