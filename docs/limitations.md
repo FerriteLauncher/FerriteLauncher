@@ -222,10 +222,11 @@ Functional limits:
   directories are never deleted. A kept directory is not reused: a new
   profile with the same name gets a new id (`<name>-2`).
 - **Renamed game folders** are found again in the same parent folder only.
-  A folder moved elsewhere, one that was renamed before this version of
-  Ferrite had read the profile once, and one on a file system that gives
-  folders no lasting number (FAT, some network drives) are asked about
-  instead. The shared game directory, the server folders in `servers` and
+  A folder moved elsewhere, and one that was renamed before this version
+  of Ferrite had read the profile once and written its id into it, are
+  asked about instead. So are copies when the folder itself cannot be told
+  from them, for example on a file system that gives folders no lasting
+  number (FAT, some network drives). The shared game directory, the server folders in `servers` and
   the files in `profiles` must keep their names. A folder renamed while
   the game runs from it (Linux and macOS allow that) may get a second one
   beside it from the game; Ferrite then asks which one to use.

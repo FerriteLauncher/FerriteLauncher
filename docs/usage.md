@@ -184,15 +184,20 @@ The game folder of a profile can be renamed in the file manager, also
 while Ferrite is open: Ferrite finds it again by itself, and its worlds,
 mods, settings and git history go on as before. That holds for a
 profile's own folder in `instances`, and for a custom one that stays in
-the same parent folder. The profile keeps its name and id. Ferrite tells
-a folder by what the file system knows it by (its inode or file index and
-when it was created), which a new name leaves alone and a copy does not
-have, and remembers that in `profiles/_folders.json`; it writes nothing
-into the folder for it.
+the same parent folder. A folder put back there from a backup is found
+too. The profile keeps its name and id.
+
+Ferrite finds the folder by a small file in it, `.ferrite-profile-id`,
+with the profile's id and nothing else (one id on each line when several
+profiles chose the same custom folder). It is written when Ferrite reads
+the profile, and again when it is missing, also into custom folders. The
+git history leaves it out. A copy of a folder has the same id, so Ferrite
+also remembers in `profiles/_folders.json` where the folder was and the
+number the file system gives it, to tell it from its copies.
 
 When it is not certain which folder it is, Ferrite asks instead of
 guessing: when the folder is gone (deleted, or moved elsewhere), when
-only a copy of it is left, or when another folder was put in the place of
+only copies of it are left, or when another folder was put in the place of
 a renamed one. Until that is settled the profile does not start, and no
 folder is made, changed or deleted. The page of the profile shows the
 folders it could be, with their worlds and mods; on the command line:
@@ -200,6 +205,7 @@ folders it could be, with their worlds and mods; on the command line:
 ```sh
 target/release/ferrite profile folder "Modded 1.21"                      # the folder, or what it could be
 target/release/ferrite profile folder "Modded 1.21" --use "Backup copy"  # this one from now on
+target/release/ferrite profile folder "Modded 1.21" --use /games/modded  # moved out of `instances`: a custom folder now
 target/release/ferrite profile folder "Modded 1.21" --new                # a new, empty one; the others stay
 ```
 
