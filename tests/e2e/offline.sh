@@ -26,6 +26,7 @@ base="http://127.0.0.1:$port"
 server_pid=""
 source "$here/owner.sh"
 cleanup() {
+    show_failure $?
     for pid in "$server_pid" "$keyring_pid"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     done

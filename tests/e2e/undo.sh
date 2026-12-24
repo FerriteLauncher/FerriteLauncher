@@ -28,6 +28,7 @@ server_pid=""
 mods_pid=""
 source "$here/owner.sh"
 cleanup() {
+    show_failure $?
     for pid in "$server_pid" "$mods_pid" "$keyring_pid"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     done

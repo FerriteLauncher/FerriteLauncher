@@ -6,8 +6,9 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+source "$here/common.sh"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'show_failure $?; rm -rf "$work"' EXIT
 
 echo "== building ferrite"
 [ -n "${FERRITE_E2E_BIN:-}" ] || cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli

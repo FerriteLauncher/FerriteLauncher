@@ -15,6 +15,7 @@ port="${FERRITE_E2E_SERVER_PORT:-8774}"
 base="http://127.0.0.1:$port"
 server_pid=""
 cleanup() {
+    show_failure $?
     if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; fi
     rm -rf "$work"
 }

@@ -29,6 +29,7 @@ services="http://127.0.0.1:$port"
 server_pid=""
 keyring_pid=""
 cleanup() {
+    show_failure $?
     if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; fi
     if [ -n "$keyring_pid" ]; then kill "$keyring_pid" 2>/dev/null || true; fi
     rm -rf "$work"

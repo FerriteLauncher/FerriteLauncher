@@ -27,6 +27,10 @@ The end-to-end scripts build a debug `ferrite` and test that. Set
 `FERRITE_E2E_BIN` to a program to test it instead, for example a release
 build.
 
+What they share is in `tests/e2e/common.sh`. `wait_for_server` waits until a
+fake server answers, however long it takes to start. A test that fails ends
+with what `ferrite` said last and the end of its servers' logs.
+
 Unit tests that start a program of their own, such as a script in place of
 `java`, write it with `ferrite_process::testing::write_script`. One written
 with `fs::write` now and then fails to start on Linux ("Text file busy")

@@ -9,3 +9,18 @@ wait_for_server() {
         exit 1
     fi
 }
+
+# show_failure STATUS: called first when a test ends. If it failed, print
+# what `ferrite` said last (a command that fails ends the test before its
+# output is shown) and the end of the logs in $work.
+show_failure() {
+    [ "$1" -ne 0 ] || return 0
+    echo "== the test ended with status $1; ferrite's last output:"
+    printf '%s\n' "${out:-(none)}"
+    local log
+    for log in "$work"/*.log; do
+        [ -s "$log" ] || continue
+        echo "== the end of ${log##*/}:"
+        tail -n 40 "$log"
+    done
+}
