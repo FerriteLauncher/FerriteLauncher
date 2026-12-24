@@ -34,7 +34,7 @@ use super::mod_undo;
 use super::mods_tab::ModsTab;
 use super::multiplayer_tab::{Join, MultiplayerTab};
 use super::packs_tab::PacksTab;
-use super::play::{report_lines, start_install, start_play, stop_or_cancel};
+use super::play::{report_lines, start_install, start_play, stop_button, stop_or_cancel};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
 use super::server_tab::ServerTab;
@@ -230,15 +230,7 @@ impl ProfileView {
     /// The newest job of this profile that installs or starts the game.
     fn current_job(&self, cx: &App) -> Option<Entity<Job>> {
         let jobs = AppState::get(cx).jobs.read(cx);
-        jobs.jobs
-            .iter()
-            .rev()
-            .find(|j| {
-                let j = j.read(cx);
-                j.profile.as_deref() == Some(self.id.as_str())
-                    && matches!(j.kind, JobKind::Play | JobKind::Install | JobKind::Culprit)
-            })
-            .cloned()
+        jobs.newest_launch(&self.id, cx)
     }
 
     /// Start the game, and go straight to `destination` in it if there is
@@ -349,24 +341,12 @@ impl ProfileView {
         let folder_known = profile.folder.problem.is_none();
         let main_button = match &running {
             Some(job) => {
-                let game = job.read(cx).game_running;
-                let searches = job.read(cx).kind == JobKind::Culprit;
-                let (icon, label) = match (searches, game) {
-                    (true, _) => (IconName::Pause, s::PAUSE_SEARCH),
-                    (false, true) => (IconName::Square, s::STOP),
-                    (false, false) => (IconName::X, s::CANCEL),
-                };
+                let (icon, label, ends_game) = stop_button(job.read(cx));
                 let job = job.clone();
                 Button::new("play")
                     .large()
                     .min_w(px(132.))
-                    .map(|b| {
-                        if game && !searches {
-                            b.danger()
-                        } else {
-                            b.outline()
-                        }
-                    })
+                    .map(|b| if ends_game { b.danger() } else { b.outline() })
                     .icon(Icon::new(icon))
                     .label(label)
                     .on_click(cx.listener(move |_, _, _, cx| stop_or_cancel(&job, cx)))

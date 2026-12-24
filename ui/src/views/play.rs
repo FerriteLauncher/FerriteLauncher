@@ -10,6 +10,7 @@ use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
 use ferrite_launcher::{LauncherError, ModCheck, ModCheckReport, Profile, QuickPlay, Severity};
 use gpui::{App, Entity};
+use gpui_kit_assets::IconName;
 
 use super::multiplayer_tab::shown_name;
 use crate::models::jobs::{Destination, Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
@@ -238,6 +239,16 @@ pub fn report_lines(report: &ModCheckReport) -> Vec<(Severity, String)> {
             (p.severity, format!("{who}: {}", p.message()))
         })
         .collect()
+}
+
+/// The button that ends the running `job`: its icon and label, and whether
+/// it ends a game that is being played.
+pub fn stop_button(job: &Job) -> (IconName, &'static str, bool) {
+    match (job.kind == JobKind::Culprit, job.game_running) {
+        (true, _) => (IconName::Pause, s::PAUSE_SEARCH, false),
+        (false, true) => (IconName::Square, s::STOP, true),
+        (false, false) => (IconName::X, s::CANCEL, false),
+    }
 }
 
 /// Stop the game, or cancel the preparation, of `job`.

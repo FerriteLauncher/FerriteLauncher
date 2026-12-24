@@ -259,6 +259,19 @@ impl JobsModel {
             .any(|j| j.read(cx).profile.as_deref() == Some(profile))
     }
 
+    /// The newest job that installs or starts the game of `profile`.
+    pub fn newest_launch(&self, profile: &str, cx: &App) -> Option<Entity<Job>> {
+        self.jobs
+            .iter()
+            .rev()
+            .find(|j| {
+                let j = j.read(cx);
+                j.profile.as_deref() == Some(profile)
+                    && matches!(j.kind, JobKind::Play | JobKind::Install | JobKind::Culprit)
+            })
+            .cloned()
+    }
+
     /// Forget finished jobs.
     pub fn clear_finished(&mut self, cx: &mut Context<Self>) {
         self.jobs.retain(|j| j.read(cx).is_running());
