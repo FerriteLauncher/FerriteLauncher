@@ -1329,7 +1329,8 @@ What was verified:
   the command moved onto `ferrite-app`.
 - By hand, in a headless sway session on Linux x86_64 (December 2026)
   against the fake mirror and the fake mod APIs (see [Testing](testing.md)): creating,
-  editing (with the version check), copying and deleting profiles;
+  editing (with the version check), renaming (also by right-click), copying
+  and deleting profiles;
   putting profiles into groups by menu, by dragging and in the New profile
   dialog, folding, renaming and dissolving groups;
   All profiles with none, with 11 and with 200 profiles, its filter,

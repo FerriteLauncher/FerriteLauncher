@@ -375,8 +375,9 @@ keeps the same assumption for anything that writes:
 - **Sidebar:** profiles (recently played first, a loader badge each),
   those without a group first and then each group by name, under a row
   that folds it and shows how many profiles it has (highlighted when it
-  is folded over the profile on show). A profile's context menu lists the
-  groups, "No group" and "New group…"; a group's has Rename and Dissolve.
+  is folded over the profile on show). A profile's context menu has
+  "Rename…" (a dialog with the name; Enter saves), then the groups, "No
+  group" and "New group…"; a group's has Rename and Dissolve.
   Profiles can be dragged onto a group, or onto the "Profiles" title to
   take them out. Folded groups are kept in `settings.json`, groups
   themselves only in the profiles (`ferrite_profile::groups`). Below:

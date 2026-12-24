@@ -39,6 +39,10 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   the game right there. The filter finds words in the name, the group, the
   version and the loader. The groups work as in the sidebar, by right-click
   or dragging, but are never folded here.
+- **Rename a profile** by right-clicking it, in the sidebar or in All
+  profiles, or on the Versions & Java tab of its page. Only its name
+  changes: the game folder keeps its own, and a game that runs goes on. Two
+  profiles cannot have the same name.
 - **Groups** sort the profile list in the sidebar. Right-click a profile
   (or use the folder button on its page) to put it into a group, a new one
   or none, or drag it onto a group; dropping it on "Profiles" at the top
