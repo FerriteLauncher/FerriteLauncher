@@ -38,9 +38,10 @@ impl AppState {
         let profiles = cx.new(|_| ProfilesModel::default());
         let templates = cx.new(|_| TemplatesModel::default());
         let accounts = cx.new(|_| AccountsModel::default());
-        let jobs = cx.new(|_| JobsModel::default());
+        let layout = ferrite_paths::Layout::new(root.clone());
+        let jobs = cx.new(|_| JobsModel::new(layout.log_overflow_dir()));
         let catalog = cx.new(|_| CatalogModel::default());
-        let icon_cache = ferrite_paths::Layout::new(root.clone()).icon_cache_dir();
+        let icon_cache = layout.icon_cache_dir();
         let servers = cx.new(|_| ServersModel::new(icon_cache.clone()));
         let client = services.client().clone();
         let icons = cx.new(|cx| IconsModel::new(client, icon_cache, cx));

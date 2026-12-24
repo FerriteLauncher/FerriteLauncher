@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use ferrite_app::LogBuffer;
 use ferrite_app::flows::history::HistoryKind;
 use ferrite_app::jobs::JobId;
 use ferrite_launcher::{
@@ -73,11 +74,14 @@ fn tab_on_open(chosen: Option<ProfileTab>, left: ProfileTab, playing: bool) -> P
 }
 
 /// What a crash is for a search: whether it came before the title screen.
-/// A log with lines `dropped` belongs to a game that ran for a while.
-fn started_problem<'a>(log: impl Iterator<Item = &'a str>, dropped: bool) -> CulpritProblem {
+/// A log that lost lines belongs to a game that ran for a while.
+fn started_problem(log: &LogBuffer) -> CulpritProblem {
     let (mut start, now) = (StartLog::default(), Instant::now());
-    log.for_each(|line| start.line(line, now));
-    if dropped || start.loaded() {
+    log.for_each_row(|line| {
+        start.line(line, now);
+        !start.loaded()
+    });
+    if log.lost() > 0 || start.loaded() {
         CulpritProblem::Other
     } else {
         CulpritProblem::StartCrash
@@ -330,17 +334,17 @@ impl ProfileView {
         let Some(profile) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
             return;
         };
-        let log = &job.read(cx).log;
-        let problem = started_problem(log.iter().map(|l| l.text.as_str()), log.dropped() > 0);
+        let log = job.read(cx).log.clone();
         let services = AppState::services(cx);
         let work = background::run(move || {
             let search = services.launcher_for(&profile).culprit_search(&profile.id);
-            matches!(search, Ok(Some(s)) if s.verdict.is_none())
+            let under_way = matches!(search, Ok(Some(s)) if s.verdict.is_none());
+            (!under_way).then(|| started_problem(&log))
         });
         cx.spawn_in(window, async move |this, cx| {
-            if work.await == Ok(true) {
+            let Some(problem) = work.await.unwrap_or(Some(CulpritProblem::Other)) else {
                 return;
-            }
+            };
             this.update_in(cx, |this, window, cx| {
                 open_setup(&this.id, Begin::New(problem), window, cx)
             })
@@ -859,16 +863,20 @@ impl Render for ProfileView {
 
 #[cfg(test)]
 mod tests {
+    use ferrite_app::LogStream;
+
     use super::*;
 
     #[test]
     fn a_crash_after_the_title_screen_is_no_start_crash() {
         let loading = "[12:00:00] [Render thread/INFO]: Reloading ResourceManager: vanilla";
         let title = "[12:00:09] [Render thread/INFO]: Sound engine started";
-        let of = |lines: &[&'static str], dropped| started_problem(lines.iter().copied(), dropped);
-        assert_eq!(of(&[loading], false), CulpritProblem::StartCrash);
-        assert_eq!(of(&[loading, title], false), CulpritProblem::Other);
-        assert_eq!(of(&[], true), CulpritProblem::Other);
+        let log = LogBuffer::default();
+        log.push(LogStream::Stdout, loading);
+        assert_eq!(started_problem(&log), CulpritProblem::StartCrash);
+        log.push(LogStream::Stdout, title);
+        log.push(LogStream::Stdout, "more");
+        assert_eq!(started_problem(&log), CulpritProblem::Other);
     }
 
     #[test]

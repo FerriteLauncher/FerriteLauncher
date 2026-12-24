@@ -161,6 +161,12 @@ impl Layout {
         self.root.join("cache").join("icons")
     }
 
+    /// The older lines of the logs that the desktop app shows, while it
+    /// runs. The files have no names, so the directory looks empty.
+    pub fn log_overflow_dir(&self) -> PathBuf {
+        self.root.join("cache").join("logs")
+    }
+
     /// What the Javas on this computer said about themselves. Kept
     /// outside game directories, like the mod cache.
     pub fn java_memory_file(&self) -> PathBuf {

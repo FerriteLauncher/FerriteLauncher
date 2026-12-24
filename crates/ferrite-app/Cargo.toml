@@ -22,10 +22,13 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 async-channel = "2"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [dev-dependencies]
-tempfile = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }

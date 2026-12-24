@@ -712,6 +712,7 @@ dependencies = [
  "ferrite-profile",
  "ferrite-server",
  "ferrite-skin",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

@@ -7,10 +7,9 @@
 
 mod viewport;
 
-use std::ops::Range;
 use std::path::PathBuf;
 
-use ferrite_app::{LogLine, LogStream};
+use ferrite_app::{LogBuffer, LogStream};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollEvent,
@@ -19,11 +18,13 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::button::ButtonVariants as _;
+use gpui_component::notification::Notification;
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
 use self::viewport::{ROW, Scroll};
+use crate::background;
 use crate::models::jobs::Job;
 use crate::strings as s;
 
@@ -31,6 +32,9 @@ use crate::strings as s;
 const MARGIN: Pixels = px(12.);
 /// How far the arrow keys scroll a long line.
 const SIDE_STEP: Pixels = px(60.);
+/// The bytes of a log that Copy takes. More would only make the program it
+/// is pasted into hang.
+const MOST_COPIED: usize = 256 << 20;
 
 pub struct Console {
     job: Option<Entity<Job>>,
@@ -38,6 +42,8 @@ pub struct Console {
     folder: Option<PathBuf>,
     scroll: Scroll,
     focus: FocusHandle,
+    /// The text for the clipboard is put together.
+    copying: bool,
 }
 
 /// A row, ready to be painted.
@@ -53,6 +59,7 @@ impl Console {
             folder: None,
             scroll: Scroll::default(),
             focus: cx.focus_handle(),
+            copying: false,
         }
     }
 
@@ -66,13 +73,12 @@ impl Console {
         self.folder = folder;
     }
 
-    /// The rows that are kept, counted from the first of the log.
-    fn rows(&self, cx: &App) -> Range<u64> {
-        let Some(job) = &self.job else {
-            return 0..0;
-        };
-        let log = &job.read(cx).log;
-        log.dropped()..log.dropped() + log.len() as u64
+    fn log<'a>(&self, cx: &'a App) -> Option<&'a LogBuffer> {
+        self.job.as_ref().map(|job| &job.read(cx).log)
+    }
+
+    fn rows(&self, cx: &App) -> u64 {
+        self.log(cx).map_or(0, LogBuffer::rows)
     }
 
     fn lay_out(
@@ -81,30 +87,30 @@ impl Console {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Row> {
-        let Some(job) = &self.job else {
+        let Some(log) = self.log(cx) else {
             return Vec::new();
         };
-        let log = &job.read(cx).log;
-        let first = log.dropped();
         let mut view = self.scroll.0.borrow_mut();
-        view.settle(bounds, self.rows(cx));
+        view.settle(bounds, 0..self.rows(cx));
         let (visible, above) = view.visible();
         let theme = cx.theme();
         let style = window.text_style();
         let size = style.font_size.to_pixels(window.rem_size());
         let mut shown = Vec::new();
-        for (i, row) in visible.enumerate() {
-            let Some(LogLine { stream, text }) = log.get((row - first) as usize) else {
-                continue;
+        for (i, row) in log.get(visible).iter().enumerate() {
+            let (text, color) = match row {
+                Some(row) => {
+                    let color = match row.stream() {
+                        LogStream::Stdout => theme.foreground,
+                        LogStream::Stderr => theme.warning,
+                        LogStream::Launcher => theme.primary,
+                    };
+                    (SharedString::new(row.text()), color)
+                }
+                None => (SharedString::from(s::LINE_LOST), theme.muted_foreground),
             };
             let mut run = style.to_run(text.len());
-            run.color = match stream {
-                LogStream::Stdout => theme.foreground,
-                LogStream::Stderr => theme.warning,
-                LogStream::Launcher => theme.primary,
-            };
-            // Some of the launcher's own lines have more than one.
-            let text = SharedString::from(text.replace('\n', " "));
+            run.color = color;
             let line = window.text_system().shape_line(text, size, &[run], None);
             view.show_row(line.width() + MARGIN * 2.);
             let at = bounds.origin + point(MARGIN, ROW * i as f32 - above);
@@ -158,17 +164,50 @@ impl Console {
         cx.notify();
     }
 
-    fn copy(&self, cx: &mut Context<Self>) {
-        if let Some(job) = &self.job {
-            let text = job.read(cx).log.text();
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
+    /// Put the whole log on the clipboard, or the newest part of a huge
+    /// one.
+    fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(log) = self.log(cx).cloned() else {
+            return;
+        };
+        self.copying = true;
+        let text = background::run(move || log.text(MOST_COPIED));
+        cx.spawn_in(window, async move |this, cx| {
+            let text = text.await;
+            this.update_in(cx, |this, window, cx| {
+                this.copying = false;
+                cx.notify();
+                let note = match text {
+                    Ok((text, complete)) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        if complete {
+                            return;
+                        }
+                        Notification::warning(s::log_copied_in_part(MOST_COPIED >> 20))
+                    }
+                    Err(why) => Notification::error(why),
+                };
+                window.push_notification(note, cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let job = self.job.as_ref().map(|job| job.read(cx));
-        let dropped = job.map_or(0, |j| j.log.dropped());
+        let (mut about, mut trouble) = (String::new(), false);
+        if let Some(log) = self.log(cx) {
+            about = s::log_lines(log.lines());
+            let why = log.trouble().map(|why| s::log_not_written(&why));
+            let lost = (log.lost() > 0).then(|| s::lines_lost(log.lost()));
+            for problem in [why, lost].into_iter().flatten() {
+                about.push_str(" · ");
+                about.push_str(&problem);
+                trouble = true;
+            }
+        }
         h_flex()
             .px_3()
             .py_1()
@@ -180,7 +219,9 @@ impl Console {
             .child(
                 div()
                     .flex_1()
-                    .when(dropped > 0, |d| d.child(s::lines_dropped(dropped))),
+                    .min_w_0()
+                    .when(trouble, |d| d.text_color(theme.warning))
+                    .child(about),
             )
             .when_some(self.folder.clone(), |d, folder| {
                 d.child(
@@ -198,7 +239,8 @@ impl Console {
                     .ghost()
                     .icon(Icon::new(IconName::Copy))
                     .label(s::COPY)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
+                    .loading(self.copying)
+                    .on_click(cx.listener(|this, _, window, cx| this.copy(window, cx))),
             )
     }
 }
@@ -209,7 +251,7 @@ impl Render for Console {
         let behind = {
             let mut view = scroll.0.borrow_mut();
             let bounds = view.bounds;
-            view.settle(bounds, self.rows(cx));
+            view.settle(bounds, 0..self.rows(cx));
             view.behind()
         };
         let rows = canvas(
@@ -267,12 +309,14 @@ impl Render for Console {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use gpui::{TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::models::jobs::{JobKind, JobSpec, JobState, Reporter};
     use crate::state::AppState;
-    use crate::state::testing::window_with;
+    use crate::state::testing::{wait_for, window_with};
 
     /// The first line that shows.
     fn first_shown(console: &Entity<Console>, cx: &mut VisualTestContext) -> String {
@@ -282,11 +326,8 @@ mod tests {
         });
         console.read_with(cx, |c, cx| {
             let row = c.scroll.0.borrow().visible().0.start;
-            let log = &c.job.as_ref().unwrap().read(cx).log;
-            log.get((row - log.dropped()) as usize)
-                .unwrap()
-                .text
-                .clone()
+            let row = &c.log(cx).unwrap().get(row..row + 1)[0];
+            row.as_ref().unwrap().text().to_owned()
         })
     }
 
@@ -308,7 +349,7 @@ mod tests {
         });
         console.update(cx, |c, _| c.show(&job, None));
         let add = |lines: Range<u32>, cx: &mut VisualTestContext| {
-            job.update(cx, |j, _| {
+            job.read_with(cx, |j, _| {
                 for i in lines {
                     j.log.push(LogStream::Stdout, format!("line {i}"));
                 }
@@ -336,7 +377,9 @@ mod tests {
         assert_eq!(behind, Some(1000));
 
         // Copying takes all of it, not only what shows.
-        console.update(cx, |c, cx| c.copy(cx));
+        cx.update(|window, cx| console.update(cx, |c, cx| c.copy(window, cx)));
+        let done = console.clone();
+        wait_for(cx, move |cx| !done.read(cx).copying);
         let copied = cx.read_from_clipboard().unwrap().text().unwrap();
         assert_eq!(copied.lines().count(), 2000);
 

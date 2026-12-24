@@ -17,7 +17,7 @@
 //! - [`progress`]: one progress value folded from the launcher's events.
 //! - [`problems`]: an error as a title, causes and a hint a front end can
 //!   turn into words or a button.
-//! - [`log`]: a bounded buffer of game output lines.
+//! - [`log`]: the output of a game or a server, without a limit.
 //! - [`catalog`]: Minecraft and loader versions for pickers.
 //! - [`downloads_folder`]: where browsers put downloads.
 //! - [`flows`]: sign-in, account session, play, profile saving, mods, packs, modpack import
@@ -36,7 +36,7 @@ pub mod settings;
 
 pub use downloads_folder::downloads_folder;
 pub use jobs::{JobContext, JobHandle, JobId, KeyedLocks};
-pub use log::{LogBuffer, LogLine, LogStream};
+pub use log::{LogBuffer, LogStream};
 pub use problems::{Hint, Problem};
 pub use progress::JobProgress;
 pub use secrets::{KeychainSecrets, MemorySecrets, SecretStore};

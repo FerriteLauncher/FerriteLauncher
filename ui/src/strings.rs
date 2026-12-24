@@ -249,8 +249,41 @@ pub fn mod_check_warnings(summary: &str) -> String {
     format!("Mods check: {summary}")
 }
 
-pub fn lines_dropped(n: u64) -> String {
-    format!("{n} older line(s) are not kept")
+pub fn lines_lost(n: u64) -> String {
+    format!(
+        "{} line(s) could not be kept, because they could not be written to the disk",
+        grouped(n)
+    )
+}
+
+pub const LINE_LOST: &str = "(this line could not be kept)";
+
+pub fn log_not_written(why: &str) -> String {
+    format!("Older lines cannot be moved to the disk: {why}. Ferrite tries again")
+}
+
+pub fn log_copied_in_part(megabytes: usize) -> String {
+    format!("The log is too long for the clipboard. Its newest {megabytes} MB were copied.")
+}
+
+pub fn log_lines(n: u64) -> String {
+    match n {
+        1 => "1 line".to_owned(),
+        n => format!("{} lines", grouped(n)),
+    }
+}
+
+/// A number with its thousands apart.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 /// The button back to the newest line, with the `n` lines that came since.
@@ -258,7 +291,7 @@ pub fn newest_lines(n: u64) -> String {
     match n {
         0 => "Newest line".to_owned(),
         1 => "1 new line".to_owned(),
-        n => format!("{n} new lines"),
+        n => format!("{} new lines", grouped(n)),
     }
 }
 

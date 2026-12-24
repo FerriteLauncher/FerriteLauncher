@@ -1763,8 +1763,10 @@ dependencies = [
  "ferrite-profile",
  "ferrite-server",
  "ferrite-skin",
+ "libc",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]

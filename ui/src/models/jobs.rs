@@ -6,6 +6,7 @@
 //! once, so 16 download threads reporting per file cost one frame. The
 //! `Job` owns that task, so closing a view does not stop the job.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferrite_app::jobs::{self, CancelToken, JobId};
@@ -95,7 +96,7 @@ pub struct Job {
 }
 
 impl Job {
-    fn new(id: JobId, spec: JobSpec, cancel: CancelToken, state: JobState) -> Self {
+    fn new(id: JobId, spec: JobSpec, cancel: CancelToken, state: JobState, log: LogBuffer) -> Self {
         Job {
             id,
             kind: spec.kind,
@@ -105,7 +106,7 @@ impl Job {
             progress: JobProgress::default(),
             notes: Vec::new(),
             warnings: Vec::new(),
-            log: LogBuffer::default(),
+            log,
             cancel,
             stop: spec.stop,
             detail: None,
@@ -164,9 +165,18 @@ pub struct JobSpec {
 pub struct JobsModel {
     /// Newest last.
     pub jobs: Vec<Entity<Job>>,
+    /// Where long logs go that do not fit in memory, if anywhere.
+    log_folder: Option<PathBuf>,
 }
 
 impl JobsModel {
+    pub fn new(log_folder: PathBuf) -> Self {
+        Self {
+            jobs: Vec::new(),
+            log_folder: Some(log_folder),
+        }
+    }
+
     /// Start `work` on a thread of its own. `on_event` folds each event
     /// into the job; `on_done` turns the result into the final state (and
     /// may reload models).
@@ -197,18 +207,20 @@ impl JobsModel {
                 });
             jcx.emit(Msg::Done(result));
         });
+        let log = self.log_folder.clone();
+        let log = log.map(LogBuffer::new).unwrap_or_default();
         let (id, cancel, events) = match started {
             Ok(h) => (h.id, h.cancel, h.events),
             Err(e) => {
                 let failed =
                     JobState::Failed(Problem::new(format!("could not start a thread: {e}")));
-                let job = cx.new(|_| Job::new(JobId(0), spec, CancelToken::new(), failed));
+                let job = cx.new(|_| Job::new(JobId(0), spec, CancelToken::new(), failed, log));
                 self.jobs.push(job.clone());
                 cx.notify();
                 return job;
             }
         };
-        let job = cx.new(|_| Job::new(id, spec, cancel, JobState::Running));
+        let job = cx.new(|_| Job::new(id, spec, cancel, JobState::Running, log));
         let drain = cx.spawn({
             let job = job.clone();
             async move |this, cx| {
