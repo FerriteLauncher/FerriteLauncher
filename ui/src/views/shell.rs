@@ -659,6 +659,8 @@ impl Shell {
                     )
                     .child(
                         h_flex()
+                            .flex_wrap()
+                            .justify_center()
                             .gap_2()
                             .child(
                                 Button::new("empty-new")
