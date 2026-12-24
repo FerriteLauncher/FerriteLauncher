@@ -14,7 +14,7 @@ pipelines    ferrite-install  ferrite-loaders  ferrite-accounts
              ferrite-migrate
 features     ferrite-profile  ferrite-java  ferrite-process
              ferrite-launch-args  ferrite-multiplayer  ferrite-worlds
-             ferrite-skin  ferrite-git  ferrite-jar
+             ferrite-skin  ferrite-git  ferrite-jar  ferrite-notes
 transport    ferrite-net
 data         ferrite-meta  ferrite-paths  ferrite-sandbox  ferrite-nbt
 ```
@@ -31,6 +31,8 @@ have nothing else in common need it:
 
 - `ferrite-jar` is read by both the mods and the loaders, `ferrite-nbt` by
   both the worlds and the server list.
+- `ferrite-notes` reads and writes `.ferrite/` for every crate that keeps
+  something in a game or server directory.
 - `ferrite-sandbox` holds the levels and the policy that a profile names;
   `ferrite-confine`, which enforces them with each system's own calls, is
   needed only to start the game.
@@ -120,6 +122,7 @@ have nothing else in common need it:
 | `ferrite_multiplayer::address` | Addresses of multiplayer servers as the game reads them; refuses what could be taken for a command-line option | No |
 | `ferrite_multiplayer::list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |
 | `ferrite_multiplayer::status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
+| `ferrite-notes` | The folder `.ferrite/` of a game or server directory, where everything is that Ferrite keeps there for itself: read a file, replace it in one step, never through a link | Disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push, list commits, put files back as they were in one | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, moving from other launchers, git history, skin and cape, the search for the mods behind a problem, undoing an update of mods) | All |

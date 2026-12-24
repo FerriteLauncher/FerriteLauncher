@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
@@ -166,17 +166,12 @@ impl Seat {
     }
 }
 
-/// Whether the folder `dir` has a folder for Ferrite's notes. A link in its
-/// place could lead anywhere and counts as none.
-fn has_notes(dir: &Path) -> bool {
-    fs::symlink_metadata(dir.join(NOTES_DIR)).is_ok_and(|m| m.is_dir())
-}
-
 /// The ids in the id file of the folder `dir`. A link in its place, or
 /// anything that is not a small text file, counts as none.
 fn read_ids(dir: &Path) -> Vec<String> {
     let path = dir.join(PROFILE_ID_FILE);
-    let is_file = has_notes(dir) && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+    let is_file =
+        ferrite_notes::exist(dir) && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
     let mut text = String::new();
     if !is_file
         || fs::File::open(&path)
@@ -193,29 +188,19 @@ fn read_ids(dir: &Path) -> Vec<String> {
 }
 
 /// Write the id file of the folder `dir`, or remove it when there are no
-/// ids. It is replaced in one step, and a link in its place is replaced
-/// rather than followed.
+/// ids.
 fn write_ids(dir: &Path, ids: &[String]) -> io::Result<()> {
-    let path = dir.join(PROFILE_ID_FILE);
     if ids.is_empty() {
-        if has_notes(dir) {
-            fs::remove_file(path)?;
+        if ferrite_notes::exist(dir) {
+            fs::remove_file(dir.join(PROFILE_ID_FILE))?;
             // Fails when there are other notes.
             let _ = fs::remove_dir(dir.join(NOTES_DIR));
         }
         return Ok(());
     }
-    if !has_notes(dir) {
-        // Fails when something else has the name.
-        fs::create_dir(dir.join(NOTES_DIR))?;
-    }
-    let part = path.with_extension("ferrite-part");
-    // Left by a program that was stopped.
-    let _ = fs::remove_file(&part);
     let mut text = ids.join("\n");
     text.push('\n');
-    fs::File::create_new(&part)?.write_all(text.as_bytes())?;
-    fs::rename(&part, &path)
+    ferrite_notes::write(dir, PROFILE_ID_FILE, text.as_bytes())
 }
 
 /// What is at a path.
@@ -485,7 +470,7 @@ impl<'a> Folders<'a> {
             .filter(|seat| {
                 !others.contains(&seat.path)
                     && !self.is_of_another(id, seat)
-                    && !is_empty(&seat.path)
+                    && !ferrite_notes::only_id(&seat.path)
             })
             .collect()
     }
@@ -608,7 +593,7 @@ fn search(
     };
     Some(if !doubtful {
         Found::There(here)
-    } else if is_empty(expected) && (others.len() == 1 || original.is_some()) {
+    } else if ferrite_notes::only_id(expected) && (others.len() == 1 || original.is_some()) {
         Found::There(others.swap_remove(original.unwrap_or(0)))
     } else {
         others.push(here);
@@ -645,19 +630,9 @@ pub(crate) fn ids_in_use(layout: &Layout) -> Vec<String> {
         .collect()
 }
 
-/// Whether the folder `dir` holds nothing but Ferrite's own notes.
-pub(crate) fn is_empty(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .into_iter()
-            .all(|e| e.is_ok_and(|e| e.file_name() == NOTES_DIR))
-    })
-}
-
-/// Delete the folder `dir` if it holds nothing but its id file. Other notes
-/// keep it.
+/// Delete the folder `dir` if it holds nothing but its id file.
 pub(crate) fn remove_if_empty(dir: &Path) {
-    if is_empty(dir) {
+    if ferrite_notes::only_id(dir) {
         let _ = write_ids(dir, &[]);
         let _ = fs::remove_dir(dir);
     }

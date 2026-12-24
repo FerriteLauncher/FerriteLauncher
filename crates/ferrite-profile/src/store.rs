@@ -312,13 +312,12 @@ impl ProfileStore {
                     }
                     FolderChoice::Empty => {
                         let path = self.found(profile.clone()).game_dir_path(&self.layout);
-                        let ready =
-                            fs::create_dir_all(&path).and_then(
-                                |()| match crate::folders::is_empty(&path) {
-                                    true => Ok(()),
-                                    false => Err(io::ErrorKind::DirectoryNotEmpty.into()),
-                                },
-                            );
+                        let ready = fs::create_dir_all(&path).and_then(|()| {
+                            match ferrite_notes::only_id(&path) {
+                                true => Ok(()),
+                                false => Err(io::ErrorKind::DirectoryNotEmpty.into()),
+                            }
+                        });
                         (path, ready)
                     }
                 };

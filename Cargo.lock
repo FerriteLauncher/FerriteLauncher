@@ -963,6 +963,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-notes"
+version = "0.1.0"
+dependencies = [
+ "ferrite-paths",
+ "tempfile",
+]
+
+[[package]]
 name = "ferrite-packs"
 version = "0.1.0"
 dependencies = [
@@ -994,6 +1002,7 @@ dependencies = [
 name = "ferrite-profile"
 version = "0.1.0"
 dependencies = [
+ "ferrite-notes",
  "ferrite-paths",
  "ferrite-sandbox",
  "serde",

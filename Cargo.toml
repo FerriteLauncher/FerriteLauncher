@@ -15,6 +15,7 @@ rust-version = "1.85"
 [workspace.dependencies]
 # Internal crates
 ferrite-paths = { path = "crates/ferrite-paths" }
+ferrite-notes = { path = "crates/ferrite-notes" }
 ferrite-meta = { path = "crates/ferrite-meta" }
 ferrite-net = { path = "crates/ferrite-net" }
 ferrite-java = { path = "crates/ferrite-java" }

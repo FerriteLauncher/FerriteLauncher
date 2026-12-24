@@ -1,0 +1,13 @@
+[package]
+name = "ferrite-notes"
+description = "The folder in a game or server directory that holds everything Ferrite keeps there."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-paths.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
