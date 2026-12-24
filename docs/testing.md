@@ -105,8 +105,10 @@ CurseForge pack without an API key; imports the CurseForge pack with a
 file whose author forbids other launchers, checks the list of what to
 download by hand and the recommended memory, and fills the file in from a
 folder (once with a wrong file of the same name, once renamed by a
-browser); and imports the CurseForge zip as a local file with that file
-picked up from the Downloads folder right away.
+browser); imports the CurseForge zip as a local file with that file
+picked up from the Downloads folder right away; and runs `modpack fill
+--watch` while the file arrives in pieces under another name, as with a
+browser.
 
 `tests/e2e/modlist.sh` uses the same fake server. It exports a profile
 with mods from both sources and three jars added by hand as a Modrinth

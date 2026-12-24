@@ -46,6 +46,11 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   name. Click a group to fold it, which is remembered; its "…" menu renames
   or dissolves it, and dissolving keeps the profiles. A group is there as
   long as a profile is in it.
+- **Modpack files that must be downloaded by hand** go into place by
+  themselves: click "Open page" for each, download it with the browser, and
+  the list ticks it off. The list can be closed meanwhile; a note says what
+  arrived, and the Mods tab opens the list again while something is
+  missing. See [Usage](usage.md) for what is taken and what is not.
 - **When the game crashed**, the log has a panel with what went wrong:
   the mod and the reason, what to try, and buttons to the tabs where that
   is done. "In the crash" marks what the crash itself says and "A guess"

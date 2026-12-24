@@ -767,11 +767,24 @@ What was verified:
   real API's answers for packs, files and projects (and its class ids)
   are only known from its documentation and tested against the fake.
 
+- Watching the Downloads folder: unit tests with files that arrive in
+  pieces, under temporary names, with their final size from the start, with
+  old dates and with wrong contents, and the window by hand on Linux
+  (headless sway) with files copied in as Firefox and Chrome write them.
+  No real browser, no real CurseForge file, and neither Windows nor macOS
+  was tried; the look-up of the Windows folder was only compiled.
+
 Functional limits:
 
 - **Only Fabric and NeoForge packs.** Forge, Quilt and NeoForge for
   Minecraft 1.20.1 packs are refused with a message, also when most of
   their mods might run elsewhere.
+- **Only while Ferrite is open** does it watch the Downloads folder. What
+  arrives in the meantime is taken at the next start. macOS may ask once
+  whether Ferrite may read the folder; without that, the list says that it
+  cannot be read.
+- **Files put in place this way are listed as added by hand** in the Mods
+  tab, so `mod update` does not update them.
 - **A pack is imported once, into a new profile.** There is no update
   of an imported pack to a newer version of it, and no export of a
   profile as a full pack (Stage 1l exports and imports mod lists, which

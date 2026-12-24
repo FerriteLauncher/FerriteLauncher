@@ -733,6 +733,33 @@ you downloaded before importing are picked up at once. Until every file
 is there, the game most likely does not start, and the mods check before
 the launch names what is missing.
 
+```sh
+target/release/ferrite modpack fill --profile "My Pack" --watch
+```
+
+With `--watch` the command stays until nothing is missing and puts each
+file in place when its download is finished. The window does this by
+itself: while Ferrite is open and any profile misses such files, it looks
+into the Downloads folder every two seconds, whatever page it shows.
+
+- A download counts as finished when its SHA-1 is the published one, so
+  one that is still running is never taken. For the rare file without a
+  published SHA-1 the name and the size must be right and the file
+  unchanged between two looks; without a size either, only `modpack fill`
+  without `--watch` (in the window "Look in Downloads again") takes it.
+- Files are copied. Nothing in the Downloads folder is moved, changed or
+  deleted.
+- One download goes to every profile that misses it.
+- A file of yours at the place of a missing one is kept, and the list says
+  so; `modpack fill` or "Look in Downloads again" replaces it.
+- The window leaves a profile alone while its game or another job runs,
+  and puts the files in place afterwards.
+- The Downloads folder is the one the system names (on Linux
+  `XDG_DOWNLOAD_DIR` in `~/.config/user-dirs.dirs`, on Windows also when it
+  was moved to another drive). If your browser saves elsewhere, choose that
+  folder with "Look in another folder…"; it is watched too until Ferrite is
+  closed.
+
 Profile templates (a starting point for new profiles):
 
 ```sh
