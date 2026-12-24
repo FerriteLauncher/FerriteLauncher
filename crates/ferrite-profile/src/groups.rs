@@ -96,7 +96,7 @@ impl ProfileStore {
         let group = group.map(clean_group_name).transpose()?;
         let mut profiles = keys
             .iter()
-            .map(|k| self.find(k.as_ref()))
+            .map(|k| self.read(k.as_ref()))
             .collect::<Result<Vec<_>>>()?;
         for p in &mut profiles {
             let before = p.group.clone();

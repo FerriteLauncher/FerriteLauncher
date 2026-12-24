@@ -16,7 +16,9 @@
 //!   runtimes/<component>/<platform>/
 //!   profiles/<id>.json         (launch profiles)
 //!   profiles/_state.json       (selected profile)
-//!   instances/<id>/            (per-profile game directories)
+//!   profiles/_folders.json     (where each profile's game directory is)
+//!   instances/<id>/            (per-profile game directories; the user
+//!                              may give them other names)
 //!   repos/<id>.git/            (git history of a profile, when enabled)
 //!   culprit/<id>/              (search for the mods behind a problem)
 //!   tmp/                       (installer scratch space)
@@ -210,6 +212,11 @@ impl Layout {
         self.profiles_dir().join("_state.json")
     }
 
+    /// Where the game directory of each profile was seen the last time.
+    pub fn folders_file(&self) -> PathBuf {
+        self.profiles_dir().join("_folders.json")
+    }
+
     /// Directory holding one JSON file per profile template.
     pub fn templates_dir(&self) -> PathBuf {
         self.root.join("templates")
@@ -226,7 +233,8 @@ impl Layout {
         self.root.join("instances")
     }
 
-    /// Game directory of profile `id` when it does not share one.
+    /// Game directory of profile `id` when it does not share one, unless
+    /// its folder was given another name.
     pub fn instance_dir(&self, id: &str) -> PathBuf {
         self.instances_dir().join(id)
     }

@@ -21,6 +21,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 pub mod dep_override;
+mod folder;
+mod folders;
 pub mod groups;
 pub mod library_override;
 pub mod store;
@@ -28,6 +30,7 @@ pub mod store;
 pub use dep_override::{DependencyOverride, OverrideError, Overrides};
 use ferrite_paths::Layout;
 pub use ferrite_sandbox::SandboxLevel;
+pub use folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
 pub use library_override::{
     LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
     OverrideError as LibraryOverrideError,
@@ -156,7 +159,8 @@ pub struct LoaderSetting {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum GameDir {
-    /// A directory of its own: `<root>/instances/<id>`.
+    /// A directory of its own: `<root>/instances/<id>`, or what the user
+    /// renamed that to.
     #[default]
     Instance,
     /// The launcher-wide default game directory: `<root>/game`.
@@ -166,7 +170,8 @@ pub enum GameDir {
 }
 
 impl GameDir {
-    /// The directory a profile with id `id` uses.
+    /// The directory a profile with id `id` uses, unless its folder was
+    /// given another name; see [`Profile::game_dir_path`].
     pub fn resolve(&self, layout: &Layout, id: &str) -> PathBuf {
         match self {
             GameDir::Instance => layout.instance_dir(id),
@@ -622,6 +627,10 @@ pub struct Profile {
     /// Unix time (seconds) the profile was last launched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_played: Option<u64>,
+    /// Where the store found the game directory. Not saved with the
+    /// profile.
+    #[serde(skip)]
+    pub folder: Folder,
     /// Fields written by a newer launcher, kept as they are.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -656,6 +665,7 @@ impl Profile {
             server: None,
             created_at: 0,
             last_played: None,
+            folder: Folder::default(),
             extra: BTreeMap::new(),
         }
     }
@@ -807,9 +817,14 @@ impl Profile {
         old
     }
 
-    /// The game directory this profile uses.
+    /// The game directory this profile uses, where it was when the
+    /// profile was read. [`store::ProfileStore::game_dir_of`] looks again,
+    /// and fails when it is not known which folder it is.
     pub fn game_dir_path(&self, layout: &Layout) -> PathBuf {
-        self.game_dir.resolve(layout, &self.id)
+        match &self.folder.moved_to {
+            Some(path) => path.clone(),
+            None => self.game_dir.resolve(layout, &self.id),
+        }
     }
 
     /// Whether the version that starts can change between launches,
@@ -836,6 +851,7 @@ impl Profile {
                 .map(|s| ServerSetting { git: None, ..s }),
             created_at: 0,
             last_played: None,
+            folder: Folder::default(),
             ..self.clone()
         }
     }
@@ -995,6 +1011,9 @@ impl ProfileEdit {
             }
         }
         if let Some(d) = &self.game_dir {
+            if *d != p.game_dir {
+                p.folder = Folder::default();
+            }
             p.game_dir = d.clone();
         }
         if let Some(j) = &self.java {

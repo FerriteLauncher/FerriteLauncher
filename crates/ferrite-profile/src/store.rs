@@ -5,6 +5,14 @@
 //! selected is kept in `<root>/profiles/_state.json`. Files are written to
 //! a temporary file first and then renamed into place.
 //!
+//! Where the game directory of each profile was seen is kept in
+//! `<root>/profiles/_folders.json`, so that a folder which got another
+//! name is found again whenever a profile is read. When it is not certain
+//! which folder it is, [`ProfileStore::get`] and the like fail rather than
+//! let anything start in a wrong or empty one; [`ProfileStore::list`] and
+//! [`ProfileStore::read`] return such a profile with the problem in
+//! [`Profile::folder`], and [`ProfileStore::use_folder`] settles it.
+//!
 //! The store has no cache and no lock: every call reads the files again,
 //! and two programs saving the same profile at the same time keep the
 //! last write.
@@ -15,7 +23,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{Profile, ProfileEdit, ProfileError};
+use crate::folder::FolderProblem;
+use crate::folders::Folders;
+use crate::{GameDir, Profile, ProfileEdit, ProfileError};
 use ferrite_paths::Layout;
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +57,17 @@ pub enum ProfilesError {
     GroupTaken(String),
     #[error("no profile is selected")]
     NoneSelected,
+    #[error("{}", problem.message(name))]
+    UnknownFolder {
+        name: String,
+        problem: Box<FolderProblem>,
+    },
+    #[error(
+        "{0} cannot be the profile's folder: it is not a folder in {1}, or another profile uses it"
+    )]
+    NotAFolder(PathBuf, PathBuf),
+    #[error("the profile uses the shared game directory; it has no folder of its own")]
+    SharedFolder,
     #[error("the game directory of {id:?} was not deleted")]
     GameDir {
         id: String,
@@ -54,6 +75,16 @@ pub enum ProfilesError {
         #[source]
         source: io::Error,
     },
+}
+
+/// Which folder a profile is to use from now on; see
+/// [`ProfileStore::use_folder`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderChoice {
+    /// This one, as it is.
+    Existing(PathBuf),
+    /// A new, empty one.
+    Empty,
 }
 
 type Result<T, E = ProfilesError> = std::result::Result<T, E>;
@@ -116,8 +147,19 @@ impl ProfileStore {
         &self.layout
     }
 
-    /// Read every profile.
+    /// Read every profile and find its folder.
     pub fn list(&self) -> Result<ProfileList> {
+        let mut list = self.read_all()?;
+        let mut folders = Folders::open(&self.layout);
+        folders.drop_deleted();
+        for p in &mut list.profiles {
+            p.folder = folders.find(p);
+        }
+        folders.save();
+        Ok(list)
+    }
+
+    fn read_all(&self) -> Result<ProfileList> {
         let dir = self.layout.profiles_dir();
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
@@ -143,8 +185,21 @@ impl ProfileStore {
         Ok(list)
     }
 
-    /// The profile with this exact id.
+    /// The profile with this exact id. Fails when it is not known which
+    /// folder is its game directory.
     pub fn get(&self, id: &str) -> Result<Profile> {
+        known(self.found(self.load(id)?))
+    }
+
+    /// `profile` with its folder looked for.
+    fn found(&self, mut profile: Profile) -> Profile {
+        let mut folders = Folders::open(&self.layout);
+        profile.folder = folders.find(&profile);
+        folders.save();
+        profile
+    }
+
+    fn load(&self, id: &str) -> Result<Profile> {
         if !crate::is_valid_profile_id(id) {
             return Err(ProfilesError::NotFound(id.to_owned()));
         }
@@ -155,13 +210,24 @@ impl ProfileStore {
         read_profile(&path, id)
     }
 
-    /// Find a profile by id, or else by name (ignoring case).
+    /// Find a profile by id, or else by name (ignoring case). Fails when it
+    /// is not known which folder is its game directory.
     pub fn find(&self, key: &str) -> Result<Profile> {
-        match self.get(key) {
+        known(self.read(key)?)
+    }
+
+    /// Like [`ProfileStore::find`] for what does not touch the game
+    /// directory: also returns a profile whose folder is not known.
+    pub fn read(&self, key: &str) -> Result<Profile> {
+        Ok(self.found(self.load_by(key)?))
+    }
+
+    fn load_by(&self, key: &str) -> Result<Profile> {
+        match self.load(key) {
             Err(ProfilesError::NotFound(_)) => {}
             other => return other,
         }
-        self.list()?
+        self.read_all()?
             .profiles
             .into_iter()
             .find(|p| p.name.eq_ignore_ascii_case(key.trim()))
@@ -170,13 +236,95 @@ impl ProfileStore {
 
     /// `find(key)` when a key is given, otherwise the selected profile.
     pub fn resolve(&self, key: Option<&str>) -> Result<Profile> {
+        known(self.resolve_read(key)?)
+    }
+
+    /// `read(key)` when a key is given, otherwise the selected profile.
+    pub fn resolve_read(&self, key: Option<&str>) -> Result<Profile> {
         match key {
-            Some(k) => self.find(k),
+            Some(k) => self.read(k),
             None => {
                 let id = self.selected()?.ok_or(ProfilesError::NoneSelected)?;
-                self.get(&id)
+                self.read(&id)
             }
         }
+    }
+
+    /// The game directory of `profile` as it is now, also when `profile`
+    /// was read a while ago. Fails when it is not known which folder it
+    /// is, so that nothing is made in its place.
+    pub fn game_dir_of(&self, profile: &Profile) -> Result<PathBuf> {
+        if !self.layout.profile_file(&profile.id).exists() {
+            return Ok(profile.game_dir_path(&self.layout));
+        }
+        // Not saved: an older `profile` may have other settings.
+        let folder = Folders::open(&self.layout).find(profile);
+        Ok(known(Profile {
+            folder,
+            ..profile.clone()
+        })?
+        .game_dir_path(&self.layout))
+    }
+
+    /// Settle which folder the profile `key` uses. The folders themselves
+    /// stay as they are; [`FolderChoice::Empty`] makes a new one.
+    pub fn use_folder(&self, key: &str, choice: &FolderChoice) -> Result<Profile> {
+        let mut profile = self.load_by(key)?;
+        let id = profile.id.clone();
+        match (&profile.game_dir, choice) {
+            (GameDir::Shared, _) => return Err(ProfilesError::SharedFolder),
+            (GameDir::Instance, FolderChoice::Empty) => {
+                let mut folders = Folders::open(&self.layout);
+                folders
+                    .make_empty(&id)
+                    .map_err(|source| ProfilesError::Io {
+                        path: self.layout.instance_dir(&id),
+                        source,
+                    })?;
+                folders.save();
+            }
+            (GameDir::Instance, FolderChoice::Existing(path)) => {
+                let mut folders = Folders::open(&self.layout);
+                if !folders.can_take(&id, path) {
+                    return Err(ProfilesError::NotAFolder(
+                        path.clone(),
+                        self.layout.instances_dir(),
+                    ));
+                }
+                folders.take_own(&id, path);
+                folders.save();
+            }
+            (GameDir::Custom { .. }, choice) => {
+                let (path, ready) = match choice {
+                    FolderChoice::Existing(path) => {
+                        let ready = fs::metadata(path).and_then(|m| match m.is_dir() {
+                            true => Ok(()),
+                            false => Err(io::ErrorKind::NotADirectory.into()),
+                        });
+                        (path.clone(), ready)
+                    }
+                    FolderChoice::Empty => {
+                        let path = self.found(profile.clone()).game_dir_path(&self.layout);
+                        let ready = fs::create_dir_all(&path).and_then(|()| {
+                            match fs::read_dir(&path)?.next() {
+                                None => Ok(()),
+                                Some(_) => Err(io::ErrorKind::DirectoryNotEmpty.into()),
+                            }
+                        });
+                        (path, ready)
+                    }
+                };
+                if let Err(source) = ready {
+                    return Err(ProfilesError::Io { path, source });
+                }
+                let mut folders = Folders::open(&self.layout);
+                folders.forget_chosen(&id);
+                folders.save();
+                profile.game_dir = GameDir::Custom { path };
+                self.write(&profile)?;
+            }
+        }
+        known(self.found(profile))
     }
 
     /// Create a profile for `version` named `name`, with `settings`
@@ -194,7 +342,7 @@ impl ProfileStore {
     /// Store a copy of the profile `key` under a new name. The copy gets
     /// its own id; game files are not copied.
     pub fn duplicate(&self, key: &str, new_name: &str) -> Result<Profile> {
-        let source = self.find(key)?;
+        let source = self.load_by(key)?;
         let new_name = new_name.trim();
         crate::validate_name(new_name)?;
         self.insert(source.duplicate(self.free_id(new_name), new_name))
@@ -206,19 +354,19 @@ impl ProfileStore {
         if self.selected()?.is_none() {
             self.select(&profile.id)?;
         }
-        Ok(profile)
+        Ok(self.found(profile))
     }
 
     /// Apply `edit` to the profile `key` and save it. The id never
     /// changes, also when the name does.
     pub fn update(&self, key: &str, edit: &ProfileEdit) -> Result<Profile> {
-        let mut profile = self.find(key)?;
+        let mut profile = self.load_by(key)?;
         edit.apply(&mut profile)?;
         if edit.group.is_some() {
             self.adopt_group_spelling(&mut profile)?;
         }
         self.write(&profile)?;
-        Ok(profile)
+        Ok(self.found(profile))
     }
 
     /// Save a profile that the caller changed directly (a UI form). The
@@ -229,7 +377,7 @@ impl ProfileStore {
 
     fn write(&self, profile: &Profile) -> Result<()> {
         profile.validate()?;
-        let others = self.list()?;
+        let others = self.read_all()?;
         if others
             .profiles
             .iter()
@@ -238,32 +386,50 @@ impl ProfileStore {
             return Err(ProfilesError::NameTaken(profile.name.clone()));
         }
         let bytes = serde_json::to_vec_pretty(profile).expect("serializable");
-        write_atomic(&self.layout.profile_file(&profile.id), &bytes)
+        write_atomic(&self.layout.profile_file(&profile.id), &bytes)?;
+
+        let before = others.profiles.iter().find(|p| p.id == profile.id);
+        if before.is_none_or(|p| p.game_dir != profile.game_dir) {
+            let mut folders = Folders::open(&self.layout);
+            match &profile.game_dir {
+                // When it cannot be made now, the first launch tells why.
+                GameDir::Instance => {
+                    let _ = folders.make_own(&profile.id);
+                }
+                GameDir::Custom { .. } => folders.forget_chosen(&profile.id),
+                GameDir::Shared => {}
+            }
+            folders.save();
+        }
+        Ok(())
     }
 
     /// Delete the profile `key`. With `delete_game_dir`, its game
     /// directory is removed too, but only when the profile has a
-    /// directory of its own (`instances/<id>`); shared and custom
-    /// directories are never deleted. The git history of the game
+    /// directory of its own (in `instances`) and it is certain which one
+    /// that is; shared and custom directories are never deleted. Without
+    /// `delete_game_dir`, a directory that holds nothing goes all the same. The git history of the game
     /// directory (`repos/<id>.git`) goes with it: it is deleted only
     /// when the game directory is. So does the profile's server directory
     /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
     /// whatever game directory the profile uses. A search for the mods
     /// behind a problem (`culprit/<id>`) holds only copies and always goes.
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
-        let profile = self.find(key)?;
+        let profile = self.read(key)?;
+        // Which folder to delete is never guessed.
+        let own_dir = (profile.game_dir.is_owned() && profile.folder.problem.is_none())
+            .then(|| profile.game_dir_path(&self.layout));
         let was_selected = self.read_state()?.selected.as_deref() == Some(profile.id.as_str());
         let path = self.layout.profile_file(&profile.id);
         fs::remove_file(&path).map_err(|source| ProfilesError::Io { path, source })?;
         if was_selected {
-            let next = self.list()?.recent().first().map(|p| p.id.clone());
+            let next = self.read_all()?.recent().first().map(|p| p.id.clone());
             self.set_selected(next)?;
         }
         // What cannot be deleted keeps its id from being used again.
         let _ = fs::remove_dir_all(self.layout.culprit_dir(&profile.id));
         let mut removed = None;
-        if delete_game_dir && profile.game_dir.is_owned() {
-            let dir = self.layout.instance_dir(&profile.id);
+        if let Some(dir) = own_dir.clone().filter(|_| delete_game_dir) {
             match fs::remove_dir_all(&dir) {
                 Ok(()) => removed = Some(dir),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -276,8 +442,15 @@ impl ProfileStore {
                 }
             }
         }
+        if let Some(dir) = own_dir.as_ref().filter(|_| !delete_game_dir) {
+            // Fails when there is anything in it.
+            let _ = fs::remove_dir(dir);
+        }
+        let mut folders = Folders::open(&self.layout);
+        folders.forget(&profile.id);
+        folders.save();
         let mut repo = None;
-        if delete_game_dir && profile.game_dir.is_owned() {
+        if delete_game_dir && own_dir.is_some() {
             let dir = self.layout.profile_repo(&profile.id);
             match fs::remove_dir_all(&dir) {
                 Ok(()) => repo = Some(dir),
@@ -341,10 +514,10 @@ impl ProfileStore {
 
     /// Record that the profile `id` was launched at `when` (Unix seconds).
     pub fn mark_played(&self, id: &str, when: u64) -> Result<Profile> {
-        let mut profile = self.get(id)?;
+        let mut profile = self.load(id)?;
         profile.last_played = Some(when);
         self.write(&profile)?;
-        Ok(profile)
+        Ok(self.found(profile))
     }
 
     /// Id of the selected profile, if it still exists.
@@ -358,7 +531,7 @@ impl ProfileStore {
 
     /// Select the profile `key` and return it.
     pub fn select(&self, key: &str) -> Result<Profile> {
-        let profile = self.find(key)?;
+        let profile = self.read(key)?;
         self.set_selected(Some(profile.id.clone()))?;
         Ok(profile)
     }
@@ -402,6 +575,27 @@ pub fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// `profile`, unless it is not known which folder is its game directory.
+fn known(profile: Profile) -> Result<Profile> {
+    match profile.folder.problem {
+        Some(problem) => Err(ProfilesError::UnknownFolder {
+            name: profile.name,
+            problem,
+        }),
+        None => Ok(profile),
+    }
+}
+
+/// The ids of all profile files, readable or not.
+pub(crate) fn profile_ids(layout: &Layout) -> Vec<String> {
+    fs::read_dir(layout.profiles_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| profile_id_of(&e.path()))
+        .collect()
+}
+
 /// The profile id a file in the profiles directory stands for, if it is
 /// a profile file at all.
 fn profile_id_of(path: &Path) -> Option<String> {
@@ -432,7 +626,7 @@ fn read_profile(path: &Path, id: &str) -> Result<Profile> {
     Ok(profile)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let io_err = |source| ProfilesError::Io {
         path: path.to_path_buf(),
         source,
