@@ -187,11 +187,11 @@ profile's own folder in `instances`, and for a custom one that stays in
 the same parent folder. A folder put back there from a backup is found
 too. The profile keeps its name and id.
 
-Ferrite finds the folder by a small file in it, `.ferrite-profile-id`,
+Ferrite finds the folder by a small file in it, `.ferrite/profile_id`,
 with the profile's id and nothing else (one id on each line when several
 profiles chose the same custom folder). It is written when Ferrite reads
 the profile, and again when it is missing, also into custom folders. The
-git history leaves it out. A copy of a folder has the same id, so Ferrite
+git history leaves this one file out. A copy of a folder has the same id, so Ferrite
 also remembers in `profiles/_folders.json` where the folder was and the
 number the file system gives it, to tell it from its copies.
 

@@ -32,9 +32,11 @@ use std::path::{Path, PathBuf};
 /// Name of the directory used under the platform data directory.
 pub const DEFAULT_DIR_NAME: &str = "ferrite";
 
+/// Folder in a game directory for what Ferrite itself notes about it.
+pub const NOTES_DIR: &str = ".ferrite";
 /// File in a game directory with the ids of the profiles it belongs to,
-/// one on each line, and nothing else.
-pub const PROFILE_ID_FILE: &str = ".ferrite-profile-id";
+/// one on each line, and nothing else. It is in [`NOTES_DIR`].
+pub const PROFILE_ID_FILE: &str = ".ferrite/profile_id";
 
 /// Shared directory layout rooted at a single directory.
 #[derive(Debug, Clone, PartialEq, Eq)]

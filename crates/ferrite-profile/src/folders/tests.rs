@@ -468,6 +468,7 @@ fn the_id_file_holds_the_id_and_nothing_else() {
     let r = Root::new();
     r.create("Modded pack");
     assert_eq!(r.ids("modded-pack"), "modded-pack\n");
+    assert!(r.instance("modded-pack/.ferrite/profile_id").is_file());
 
     // Folders from before there was one get it, also after a rename.
     r.with_world("Old");
@@ -610,5 +611,19 @@ fn what_a_mod_wrote_there_is_only_a_hint() {
         r.store.get("bad").unwrap();
         assert_eq!(fs::read_to_string(&secret).unwrap(), "good\n");
         assert!(fs::symlink_metadata(&file).unwrap().is_file());
+
+        // A link in the place of the folder for notes is not followed.
+        let outside = r.store.layout().root().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("profile_id"), "good\n").unwrap();
+        fs::remove_dir_all(r.instance("bad").join(ferrite_paths::NOTES_DIR)).unwrap();
+        std::os::unix::fs::symlink(&outside, r.instance("bad").join(ferrite_paths::NOTES_DIR))
+            .unwrap();
+        assert_eq!(r.path(&r.store.get("bad").unwrap()), r.instance("bad"));
+        r.store.delete("bad", false).unwrap();
+        assert_eq!(
+            fs::read_to_string(outside.join("profile_id")).unwrap(),
+            "good\n"
+        );
     }
 }

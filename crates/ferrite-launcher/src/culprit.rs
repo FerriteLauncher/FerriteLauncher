@@ -202,10 +202,10 @@ impl From<MirrorError> for LauncherError {
 
 /// Things at the top of a game directory that a start does not need and
 /// that can be large: what it writes for the player, and what only the
-/// official launcher keeps there. The id would make the copy look like the
-/// profile's folder.
+/// official launcher keeps there. What Ferrite notes about the profile's
+/// folder is not true of the copy.
 const LEFT_OUT: [&str; 14] = [
-    ferrite_paths::PROFILE_ID_FILE,
+    ferrite_paths::NOTES_DIR,
     "assets",
     "backups",
     "bin",

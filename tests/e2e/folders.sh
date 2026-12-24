@@ -53,9 +53,9 @@ check "Nothing changed"
 gone modded
 
 echo "== its id is in it, and stays out of the history"
-[ "$(cat "$folders/My pack/.ferrite-profile-id")" = modded ] || { echo "FAILED: the id file" >&2; exit 1; }
+[ "$(cat "$folders/My pack/.ferrite/profile_id")" = modded ] || { echo "FAILED: the id file" >&2; exit 1; }
 run profile git run --profile modded -- ls-files
-if grep -q ferrite-profile-id <<<"$out"; then echo "FAILED: the id is in the history" >&2; exit 1; fi
+if grep -q profile_id <<<"$out"; then echo "FAILED: the id is in the history" >&2; exit 1; fi
 
 echo "== a copy is not taken for it, and nothing empty is started"
 cp -R "$folders/My pack" "$folders/Copy"

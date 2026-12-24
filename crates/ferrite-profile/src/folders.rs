@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
 
-use ferrite_paths::{Layout, PROFILE_ID_FILE};
+use ferrite_paths::{Layout, NOTES_DIR, PROFILE_ID_FILE};
 use serde::{Deserialize, Serialize};
 
 use crate::folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
@@ -166,11 +166,17 @@ impl Seat {
     }
 }
 
+/// Whether the folder `dir` has a folder for Ferrite's notes. A link in its
+/// place could lead anywhere and counts as none.
+fn has_notes(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join(NOTES_DIR)).is_ok_and(|m| m.is_dir())
+}
+
 /// The ids in the id file of the folder `dir`. A link in its place, or
 /// anything that is not a small text file, counts as none.
 fn read_ids(dir: &Path) -> Vec<String> {
     let path = dir.join(PROFILE_ID_FILE);
-    let is_file = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+    let is_file = has_notes(dir) && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
     let mut text = String::new();
     if !is_file
         || fs::File::open(&path)
@@ -192,9 +198,18 @@ fn read_ids(dir: &Path) -> Vec<String> {
 fn write_ids(dir: &Path, ids: &[String]) -> io::Result<()> {
     let path = dir.join(PROFILE_ID_FILE);
     if ids.is_empty() {
-        return fs::remove_file(path);
+        if has_notes(dir) {
+            fs::remove_file(path)?;
+            // Fails when there are other notes.
+            let _ = fs::remove_dir(dir.join(NOTES_DIR));
+        }
+        return Ok(());
     }
-    let part = dir.join(format!("{PROFILE_ID_FILE}.ferrite-part"));
+    if !has_notes(dir) {
+        // Fails when something else has the name.
+        fs::create_dir(dir.join(NOTES_DIR))?;
+    }
+    let part = path.with_extension("ferrite-part");
     // Left by a program that was stopped.
     let _ = fs::remove_file(&part);
     let mut text = ids.join("\n");
@@ -625,19 +640,20 @@ pub(crate) fn ids_in_use(layout: &Layout) -> Vec<String> {
         .collect()
 }
 
-/// Whether the folder `dir` holds nothing but its id file.
+/// Whether the folder `dir` holds nothing but Ferrite's own notes.
 pub(crate) fn is_empty(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|entries| {
         entries
             .into_iter()
-            .all(|e| e.is_ok_and(|e| e.file_name() == PROFILE_ID_FILE))
+            .all(|e| e.is_ok_and(|e| e.file_name() == NOTES_DIR))
     })
 }
 
-/// Delete the folder `dir` if it holds nothing but its id file.
+/// Delete the folder `dir` if it holds nothing but its id file. Other notes
+/// keep it.
 pub(crate) fn remove_if_empty(dir: &Path) {
     if is_empty(dir) {
-        let _ = fs::remove_file(dir.join(PROFILE_ID_FILE));
+        let _ = write_ids(dir, &[]);
         let _ = fs::remove_dir(dir);
     }
 }

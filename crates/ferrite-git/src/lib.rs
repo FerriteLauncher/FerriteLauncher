@@ -192,8 +192,8 @@ impl Repo {
         self
     }
 
-    /// Keep the file `name` at the top of the work tree out of the history,
-    /// whatever its `.gitignore` says. That is noted in the repository, so
+    /// Keep the file `name` (its path in the work tree, with `/`) out of the
+    /// history, whatever its `.gitignore` says. That is noted in the repository, so
     /// the user's own file stays as it is.
     pub fn without(mut self, name: &'static str) -> Self {
         self.unseen = Some(name);
