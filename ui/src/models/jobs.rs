@@ -79,6 +79,9 @@ pub struct Job {
     pub destination: Option<Destination>,
     /// Play jobs: the game crashed, and what is known about why.
     pub crash: Option<Box<ferrite_launcher::CrashExplanation>>,
+    /// Play jobs: the game failed after mods were updated, and going back
+    /// changes this.
+    pub undo: Option<Box<ferrite_launcher::UndoPlan>>,
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
@@ -107,6 +110,7 @@ impl Job {
             game_running: false,
             destination: None,
             crash: None,
+            undo: None,
             mod_check: None,
             server: None,
             culprit: None,

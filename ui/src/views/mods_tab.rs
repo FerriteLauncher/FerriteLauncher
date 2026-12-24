@@ -7,7 +7,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
 use ferrite_launcher::{
     CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModsError,
-    Profile, Severity, overrides_file_for,
+    Profile, Severity, UndoPlan, overrides_file_for,
 };
 use ferrite_net::download::Progress;
 use gpui::{
@@ -147,14 +147,16 @@ pub struct ModsTab {
     loading: bool,
     problem: Option<Problem>,
     updates: Option<InstallPlan>,
+    /// The last update, which can be undone or was.
+    last_update: Option<UndoPlan>,
     checking_updates: bool,
     report: Option<ModCheckReport>,
     checking_mods: bool,
     override_input: Entity<InputState>,
     override_error: Option<String>,
     saving_overrides: bool,
-    /// A mods job of this profile was running at the last look.
-    mods_job_running: bool,
+    /// A mods job or the game of this profile was running at the last look.
+    job_running: bool,
     culprit: Entity<CulpritPanel>,
 }
 
@@ -173,12 +175,14 @@ impl ModsTab {
         cx.observe(&jobs, |this, jobs, cx| {
             let running = jobs.read(cx).running(cx).any(|j| {
                 let j = j.read(cx);
-                j.kind == JobKind::Mods && j.profile.as_deref() == Some(this.id.as_str())
+                // A game that ran says how the last update went.
+                matches!(j.kind, JobKind::Mods | JobKind::Play)
+                    && j.profile.as_deref() == Some(this.id.as_str())
             });
-            if this.mods_job_running && !running {
+            if this.job_running && !running {
                 this.reload(cx);
             }
-            this.mods_job_running = running;
+            this.job_running = running;
             cx.notify();
         })
         .detach();
@@ -196,13 +200,14 @@ impl ModsTab {
             loading: false,
             problem: None,
             updates: None,
+            last_update: None,
             checking_updates: false,
             report: None,
             checking_mods: false,
             override_input,
             override_error: None,
             saving_overrides: false,
-            mods_job_running: false,
+            job_running: false,
             culprit,
         };
         this.reload(cx);
@@ -230,14 +235,21 @@ impl ModsTab {
             return;
         }
         let services = AppState::services(cx);
-        type Loaded = (InstalledMods, PathBuf, usize);
+        type Loaded = (InstalledMods, PathBuf, usize, Option<UndoPlan>);
         let work = background::run(move || -> Result<Loaded, LauncherError> {
             let launcher = services.launcher_for(&profile);
             let mods = launcher.mods(&profile)?;
             let missing = launcher
                 .modpack_record(&profile)?
                 .map_or(0, |r| r.blocked.len());
-            Ok((mods::installed(&mods)?, mods.mods_dir(), missing))
+            // The list does not depend on it; the dialog tells its problems.
+            let last_update = mods.plan_undo().ok().flatten();
+            Ok((
+                mods::installed(&mods)?,
+                mods.mods_dir(),
+                missing,
+                last_update,
+            ))
         });
         self.loading = true;
         cx.notify();
@@ -246,7 +258,8 @@ impl ModsTab {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok(Ok((list, dir, missing))) => {
+                    Ok(Ok((list, dir, missing, last_update))) => {
+                        this.last_update = last_update;
                         this.list = Some(list);
                         this.mods_dir = Some(dir);
                         this.missing_pack_files = missing;
@@ -885,6 +898,10 @@ impl Render for ModsTab {
                             })),
                     ),
             );
+        }
+        if let Some(plan) = &self.last_update {
+            let busy = self.busy(cx);
+            body = body.child(super::mod_undo::last_update(plan, &profile, busy, cx));
         }
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("mods", problem, Some(&profile), cx));

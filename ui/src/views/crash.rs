@@ -3,8 +3,9 @@
 
 use ferrite_launcher::{CrashBasis, CrashCause, CrashExplanation, FixPlace, Profile, ProfileTab};
 use gpui::{
-    App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -18,11 +19,13 @@ const MAX_CAUSES: usize = 8;
 
 pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+/// `way_back` is the offer to undo an update of mods, when there was one.
 /// `open` makes the button's action for a tab of the profile page, and
 /// `find` is the one of "Find problem mod".
 pub fn crash_panel(
     crash: &CrashExplanation,
     profile: &Profile,
+    way_back: Option<AnyElement>,
     open: impl Fn(ProfileTab) -> OnClick,
     find: OnClick,
     cx: &App,
@@ -36,6 +39,8 @@ pub fn crash_panel(
     };
     let more = crash.causes.len().saturating_sub(MAX_CAUSES);
     let searchable = profile.loader.is_some();
+    // One button stands out.
+    let offered = way_back.is_some();
 
     v_flex()
         .gap_2()
@@ -64,6 +69,7 @@ pub fn crash_panel(
                     .child(error),
             )
         })
+        .children(way_back)
         .child(
             h_flex()
                 .flex_wrap()
@@ -77,7 +83,7 @@ pub fn crash_panel(
                         .small()
                         .label(label)
                         .on_click(open(tab));
-                    if i == 0 && certain {
+                    if i == 0 && certain && !offered {
                         button.primary()
                     } else {
                         button.outline()
@@ -89,7 +95,7 @@ pub fn crash_panel(
                         .icon(Icon::new(IconName::Search))
                         .label(s::FIND_CULPRIT)
                         .on_click(find);
-                    d.child(if certain {
+                    d.child(if certain || offered {
                         button.outline()
                     } else {
                         button.primary()

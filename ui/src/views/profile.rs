@@ -30,6 +30,7 @@ use super::crash::{OnClick, crash_panel};
 use super::culprit::{Begin, open_setup};
 use super::folder::FolderView;
 use super::history_tab::HistoryTab;
+use super::mod_undo;
 use super::mods_tab::ModsTab;
 use super::multiplayer_tab::{Join, MultiplayerTab};
 use super::packs_tab::PacksTab;
@@ -470,7 +471,16 @@ impl ProfileView {
             return body.child(empty_console(cx)).into_any_element();
         };
         let crashed = job.clone();
+        // Not after the mods changed.
+        let mods_changed = AppState::get(cx).jobs.read(cx).jobs.iter().any(|j| {
+            let j = j.read(cx);
+            j.kind == JobKind::Mods
+                && j.profile.as_deref() == Some(self.id.as_str())
+                && j.id > job.read(cx).id
+        });
         let job = job.read(cx);
+        let way_back = job.undo.as_ref().filter(|_| !mods_changed);
+        let way_back = way_back.map(|plan| mod_undo::offer(plan, profile));
 
         if job.is_running() && !job.game_running {
             let p = &job.progress;
@@ -506,6 +516,7 @@ impl ProfileView {
                 Some(profile),
                 cx,
             ));
+            let mut way_back = way_back;
             if let Some(crash) = &job.crash {
                 let view = cx.weak_entity();
                 let open = |tab| -> OnClick {
@@ -521,7 +532,14 @@ impl ProfileView {
                 let find = cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.find_culprit(&crashed, window, cx)
                 });
-                body = body.child(crash_panel(crash, profile, open, Box::new(find), cx));
+                body = body.child(crash_panel(
+                    crash,
+                    profile,
+                    way_back.take(),
+                    open,
+                    Box::new(find),
+                    cx,
+                ));
             }
             // A search has its own way to go on, in the Mods tab. A game that
             // started has what the check found among the causes.
@@ -530,6 +548,7 @@ impl ProfileView {
                 && let Some(report) = &job.mod_check
             {
                 let (p, destination) = (profile.clone(), job.destination.clone());
+                let offered = way_back.is_some();
                 body =
                     body.child(
                         v_flex()
@@ -550,6 +569,7 @@ impl ProfileView {
                                         .child(line)
                                 },
                             ))
+                            .children(way_back.take())
                             .child(
                                 h_flex()
                                     .pt_1()
@@ -557,7 +577,10 @@ impl ProfileView {
                                     .child(
                                         Button::new("open-mods")
                                             .small()
-                                            .primary()
+                                            .map(|b| match offered {
+                                                true => b.outline(),
+                                                false => b.primary(),
+                                            })
                                             .label(s::OPEN_MODS)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.tab = ProfileTab::Mods;

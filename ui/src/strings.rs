@@ -479,6 +479,103 @@ pub const CRASH_SAID: &str = "In the crash";
 pub const CRASH_GUESS: &str = "A guess";
 pub const OPEN_CRASH_REPORT: &str = "Crash report";
 pub const GAME_HAD_ERROR: &str = "The game closed after an error.";
+pub const UNDO_UPDATE: &str = "Undo update";
+pub const REDO_UPDATE: &str = "Redo update";
+pub const UNDO_UPDATE_HELP: &str = "Goes back to the mods from before the update. Your worlds, settings and other mods stay as they are. You can redo the update later.";
+pub const REDO_UPDATE_HELP: &str =
+    "Makes the update again that you undid. Your worlds, settings and other mods stay as they are.";
+pub const NOTHING_TO_UNDO: &str = "The mods are already as they were before the update.";
+
+fn mods_were(n: usize) -> String {
+    match n {
+        1 => "1 mod was".into(),
+        n => format!("{n} mods were"),
+    }
+}
+
+pub fn last_update(n: usize, ago: &str) -> String {
+    format!("{} updated {ago}.", mods_were(n))
+}
+
+pub fn update_failed(n: usize, ago: &str) -> String {
+    format!("The game failed after {} updated {ago}.", mods_were(n))
+}
+
+pub fn update_undone(n: usize) -> String {
+    match n {
+        1 => "The last update, of 1 mod, is undone.".into(),
+        n => format!("The last update, of {n} mods, is undone."),
+    }
+}
+
+pub fn undo_changes(title: &str, from: &str, to: &str) -> String {
+    format!("{title} {from} → {to}")
+}
+
+pub fn updated_before_failure(n: usize) -> String {
+    format!("{} updated since the game last ran well.", mods_were(n))
+}
+
+pub fn job_undo(profile: &str, again: bool) -> String {
+    let what = if again { REDO_UPDATE } else { UNDO_UPDATE };
+    format!("{what} of {profile}")
+}
+
+pub fn undo_done(again: bool) -> &'static str {
+    if again {
+        "The update is made again."
+    } else {
+        "The mods are as they were before the update."
+    }
+}
+
+pub fn undo_comes_back(title: &str, version: &str) -> String {
+    format!("{title} {version} comes back")
+}
+
+pub fn undo_goes(title: &str, version: &str) -> String {
+    format!("{title} {version} is taken out")
+}
+
+pub fn undo_changed_by_hand(file: &str) -> String {
+    format!("{file} was changed by hand. It is kept only until the next update.")
+}
+
+pub fn undo_not_kept(title: &str) -> String {
+    format!("{title} stays updated: its old file was missing at the update.")
+}
+
+pub fn undo_other_target(target: &str) -> String {
+    format!("The old versions are for {target}, which this profile no longer uses.")
+}
+
+pub fn undo_problem(who: &str, problem: &str) -> String {
+    format!("After this, {who} {problem}.")
+}
+
+pub fn undo_worlds(worlds: &[String]) -> String {
+    format!(
+        "Opened since the update: {}. The older mods may lose things in them that only the newer ones know. Copy the worlds first if that matters.",
+        worlds.join(", ")
+    )
+}
+
+pub fn undo_still_needed(title: &str, by: &[String]) -> String {
+    if by.is_empty() {
+        format!("{title} stays: you added it yourself since")
+    } else {
+        format!("{title} stays, now needed by {}", by.join(", "))
+    }
+}
+
+pub fn undo_added_since(titles: &[String]) -> String {
+    format!("Added since, and stays: {}", titles.join(", "))
+}
+
+pub fn undo_removed_since(titles: &[String]) -> String {
+    format!("Removed since, and stays removed: {}", titles.join(", "))
+}
+
 pub const FIND_CULPRIT: &str = "Find problem mod";
 pub const FIND_CULPRIT_HELP: &str = "If you do not know which mod it is, Ferrite can find out.";
 pub const PAUSE_SEARCH: &str = "Pause search";

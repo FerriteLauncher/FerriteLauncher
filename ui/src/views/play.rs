@@ -224,6 +224,7 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
                 job.log.push(LogStream::Launcher, text);
             }
             PlayEvent::Crashed(crash) => job.crash = Some(crash),
+            PlayEvent::FailedAfterUpdate(plan) => job.undo = Some(plan),
         },
     }
 }

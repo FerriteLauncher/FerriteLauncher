@@ -12,6 +12,7 @@ pub mod history_tab;
 pub mod import_modpack;
 pub mod jobs;
 pub mod mod_list;
+pub mod mod_undo;
 pub mod mods_tab;
 pub mod multiplayer_tab;
 pub mod new_profile;
