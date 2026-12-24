@@ -535,9 +535,10 @@ place that shows its progress in full.
   density, in about 20 ms, and the 240 x 400 one in about a quarter of
   that, so it runs on the UI thread while dragging. A 2D front-and-back picture would not show
   the sides, the outer layer's depth or how a cape hangs.
-- **Settings:** data folder (read-only, with "Open"), Microsoft client id,
-  CurseForge API key (stored in the keychain), concurrency, theme, and a
-  collapsed "Mirrors" section for the endpoint URLs.
+- **Settings:** data folder (read-only, with "Open"), Microsoft client id
+  (empty for Ferrite's own), CurseForge API key (stored in the keychain),
+  concurrency, theme, and a collapsed "Mirrors" section for the endpoint
+  URLs.
 
 ## 7. Errors and confirmation-style flows
 
@@ -655,9 +656,9 @@ The owner chose the recommended answer to each question below.
 2. **UI language:** English only at first (recommended, with all text
    in one place so a Japanese translation can follow), or Japanese and
    English from the start.
-3. **Microsoft client id:** the CLI requires `--client-id`. The UI either
-   asks the user to enter one in Settings (works today), or ships one
-   once the project has its own approved Azure application.
+3. **Microsoft client id:** at first the CLI required `--client-id` and the
+   UI asked for one in Settings. Now that the project has its own approved
+   Azure application, both use its id unless another is given.
 4. **CurseForge API key:** stored in the keychain from Settings
    (recommended), or kept like the CLI (environment variable only).
 5. **Where the console lives:** a Log tab in the profile (recommended

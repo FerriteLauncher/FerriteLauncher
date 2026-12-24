@@ -53,19 +53,23 @@ What was verified and what was not:
   `api.minecraftservices.com`, `sessionserver.mojang.com` and
   `pc.realms.minecraft.net`; offline it logs errors for them and carries on.
 - The Microsoft sign-in chain is covered by tests against recorded-shape
-  responses only. It has not been run against the live Microsoft, Xbox Live
-  and Minecraft services.
+  responses, and one real account has signed in through the live Microsoft,
+  Xbox Live and Minecraft services (December 2026, with the client id that
+  is now built in). Renewing a real account's token later, and the errors
+  the live services give (an account without the game, a child account),
+  were not seen.
 - Windows and macOS code paths (path layout, `javaw.exe`,
   `-XstartOnFirstThread`, classpath separator) are written, but no game was
   started on either. The unit tests pass on both.
 
 Functional limits:
 
-- **Sign-in needs your own approved client id.** Mojang only lets
-  applications it has approved call the Minecraft services API, so no client
-  id is bundled. Without one nobody can sign in, and so nobody can start
-  the game, offline or not; installing versions, mods and everything else
-  works.
+- **Sign-in depends on Mojang's approval.** Mojang only lets applications
+  it has approved call the Minecraft services API. Ferrite's client id is
+  approved and built in; if Mojang withdrew that, nobody could sign in with
+  it, and new players could not start the game, offline or not. An approved
+  id of your own can be used instead (see
+  [Accounts and sign-in](accounts.md#signing-in)).
 - **Offline mode** works for singleplayer and offline-mode servers only,
   and only for owners (see
   [Accounts and sign-in](accounts.md#offline-play)).
@@ -884,8 +888,8 @@ What was verified:
 
 Not tried:
 
-- **The real Minecraft services.** No approved Azure client id was
-  available, so no real account could sign in; the calls (`GET
+- **The real Minecraft services.** This was built before a real account
+  could sign in, and has not been tried with one since; the calls (`GET
   /minecraft/profile`, `POST /minecraft/profile/skins` as
   multipart with `variant` and `file`, `DELETE
   /minecraft/profile/skins/active`, `PUT` and `DELETE
@@ -1060,8 +1064,8 @@ reaches only web pages. The look-up of DNS entries (SRV) was tried with a
 DNS server of the tests on Linux, and with no real entry on any system.
 
 **No real server was joined and the real game did not read a list written
-by Ferrite**, because nobody can sign in until Mojang approves the
-application.
+by Ferrite.** This was built before a real account could sign in, and has
+not been tried with one since.
 
 Functional limits:
 
@@ -1106,8 +1110,8 @@ What was verified:
   Worlds tab was tried by hand against the same fake game.
 
 **No world was opened in the real game and no `level.dat` of a real world
-was read**, because nobody can sign in until Mojang approves the
-application.
+was read.** This was built before a real account could sign in, and has not
+been tried with one since.
 
 Functional limits:
 
@@ -1142,9 +1146,9 @@ What was verified:
   the fake game (see [Testing](testing.md)). After each one in the script,
   every file of the profile's game directory was as before.
 
-**No whole search was done with the real game**, because nobody can sign
-in until Mojang approves the application. The real starts above were made
-by hand, not by Ferrite.
+**No whole search was done with the real game.** This was built before a
+real account could sign in, and has not been tried with one since. The real
+starts above were made by hand, not by Ferrite.
 
 Functional limits:
 
@@ -1248,9 +1252,9 @@ Not tried:
   the window never talked to the real Mojang, Modrinth or CurseForge
   servers. It uses the same `ferrite-app` flows as the command, which was
   tried against them (see the earlier stages).
-- **Microsoft sign-in from the window.** The test session had no keychain,
-  so sign-in stopped at the keychain check (as designed) before showing a
-  code.
+- **Finishing a Microsoft sign-in in the test session.** The window showed a
+  real code from Microsoft, with the built-in client id and with one set in
+  the settings, and nobody entered it there.
 - **GNOME and KDE.** Only sway was tried. Sway draws window borders
   itself, so the window's own title bar shows no close, minimize and
   maximize buttons there; on GNOME the window draws them.

@@ -26,10 +26,16 @@ OAuth 2.0 device code flow with the scopes `XboxLive.signin offline_access`:
 
 The code is in [`ferrite_accounts::auth`](../crates/ferrite-accounts/src/auth/microsoft.rs).
 
-An application (client) ID is needed for step 2. Mojang only lets
-applications it has approved call Minecraft services. Ferrite has no
-approved ID yet and ships none: `--client-id`, `FERRITE_CLIENT_ID` or the
-desktop app's settings take one.
+Step 2 names the application that asks, by its application (client) ID.
+Mojang only lets applications it has approved call Minecraft services;
+Ferrite's own ID is approved and built in, so there is nothing to set up.
+The ID is public, not a secret: this flow uses no client secret.
+
+To use an approved ID of your own instead, give the command `--client-id`
+or `FERRITE_CLIENT_ID`, or enter it in the desktop app's settings (the app
+does not read the variable, nor the command the settings). An account keeps
+the ID it signed in with, because its refresh token works only with that
+one; to change it, sign in again.
 
 ## Where the tokens are
 

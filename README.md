@@ -32,12 +32,10 @@ MOJANG OR MICROSOFT.**
 
 Ferrite is at an early stage, and there are no ready-made downloads yet.
 
-- **You cannot play with it yet unless you have an approved application
-  ID.** Mojang must approve an application before it can sign players in.
-  Ferrite has no approved ID yet, and without a sign-in it does not start
-  the game.
-- The sign-in is written and tested against simulated answers. It has not
-  been run against Microsoft's and Mojang's live services.
+- Mojang lets Ferrite sign players in, and a real account has signed in
+  with it (December 2026). This is no endorsement: Ferrite is not an
+  official Minecraft product. Changing skins and capes was only tested
+  against simulated answers.
 - Installing Minecraft, Fabric and NeoForge from the command line and
   starting them was tested with the real game on Linux, as far as the title
   screen. The desktop app was tested
@@ -95,10 +93,10 @@ a Vulkan driver and a few development packages, listed in
 cargo run --release --manifest-path ui/Cargo.toml
 ```
 
-Sign in with an application ID that Mojang has approved, then play:
+Sign in with a Microsoft account that owns the game, then play:
 
 ```sh
-target/release/ferrite login --client-id <application-id>
+target/release/ferrite login
 target/release/ferrite launch latest-release
 ```
 

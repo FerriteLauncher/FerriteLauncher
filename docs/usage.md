@@ -17,7 +17,7 @@ Starting the game needs a Microsoft account that owns Minecraft: Java
 Edition:
 
 ```sh
-target/release/ferrite login --client-id <azure-application-id>
+target/release/ferrite login
 target/release/ferrite accounts                 # list, add-offline, select, remove
 target/release/ferrite launch 1.21.1            # uses the selected account
 target/release/ferrite launch 1.21.1 --offline Steve   # without a network, under any name
@@ -90,8 +90,9 @@ library changes no account.
 
 `login` prints a URL and a code. You open the URL in a browser, enter the
 code and sign in there; the launcher never sees your password. The tokens
-go to the system keychain, and `accounts remove` deletes them. See
-[Accounts and sign-in](accounts.md).
+go to the system keychain, and `accounts remove` deletes them. `--client-id`
+(`FERRITE_CLIENT_ID`) signs in with an application ID of your own instead
+of Ferrite's. See [Accounts and sign-in](accounts.md#signing-in).
 
 Data goes to the platform data directory (`~/.local/share/ferrite`
 on Linux, `~/Library/Application Support/ferrite` on macOS,

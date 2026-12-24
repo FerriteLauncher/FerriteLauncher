@@ -46,8 +46,8 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   profile stays as it is; the mods that were found can be removed right
   there. See [Usage](usage.md) for how it works.
 - **Settings** (at the bottom of the sidebar) hold the theme, the
-  Microsoft client ID used for sign-in (see
-  [Accounts and sign-in](accounts.md)), the CurseForge API key (kept in the OS keychain), the number of
+  Microsoft client ID to sign in with instead of Ferrite's own (see
+  [Accounts and sign-in](accounts.md#signing-in)), the CurseForge API key (kept in the OS keychain), the number of
   parallel downloads and other download addresses. They are saved in
   `settings.json` in the data directory.
 - `FERRITE_ROOT` and the variables for other servers
