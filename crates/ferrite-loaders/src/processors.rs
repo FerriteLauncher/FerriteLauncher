@@ -232,6 +232,7 @@ mod tests {
     use std::sync::Mutex;
 
     use ferrite_net::download::bytes_sha1;
+    use ferrite_process::testing::write_script;
 
     use super::*;
 
@@ -250,16 +251,13 @@ mod tests {
 
     /// A fake `java` that writes "out" to the path after `--out`.
     fn fake_java(dir: &Path, exit: i32) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join(format!("java-{exit}"));
-        fs::write(
+        write_script(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"args: $*\"\necho warn >&2\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --out ]; then printf out > \"$2\"; fi\n  shift\ndone\nexit {exit}\n"
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         path
     }
 

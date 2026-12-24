@@ -37,14 +37,11 @@ fn tool_jar(dir: &Path) -> Vec<u8> {
 /// A `java` that checks `--patch` exists and writes "patched" to `--out`.
 #[cfg(unix)]
 fn fake_java(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join("java");
-    fs::write(
+    ferrite_process::testing::write_script(
         &path,
         "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --patch) cat \"$2\" >/dev/null || exit 9 ;;\n    --out) printf patched > \"$2\" ;;\n  esac\n  shift\ndone\necho processed\n",
-    )
-    .unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     path
 }
 
