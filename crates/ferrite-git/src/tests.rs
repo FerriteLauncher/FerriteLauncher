@@ -244,7 +244,7 @@ fn drops_git_variables_that_point_elsewhere() {
         assert!(removed.iter().any(|r| r == var), "{var}");
     }
     let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
-    assert_eq!(args, ["--git-dir=/r/p.git", "--work-tree=/w"]);
+    assert_eq!(args[..2], ["--git-dir=/r/p.git", "--work-tree=/w"]);
 }
 
 #[test]
@@ -262,4 +262,25 @@ fn redacts_credentials_in_urls() {
         "git@github.com:a/b.git"
     );
     assert_eq!(redact_url("ssh://git@host/path@x"), "ssh://***@host/path@x");
+}
+
+#[test]
+fn files_are_recorded_with_the_line_ends_they_have() {
+    let Some(f) = fixture() else { return };
+    // As Git for Windows is set up.
+    fs::write(
+        f.root.join("empty-gitconfig"),
+        "[core]\n\tautocrlf = true\n",
+    )
+    .unwrap();
+    f.repo.init().unwrap();
+    let file = f.repo.work_tree().join("options.txt");
+    for text in ["fov:70\r\nlang:en\r\n", "fov:70\nlang:en\n"] {
+        fs::write(&file, text).unwrap();
+        f.repo.commit_all("options").unwrap().expect("a commit");
+        fs::remove_file(&file).unwrap();
+        let out = f.repo.command().args(["checkout", "options.txt"]).output();
+        assert!(out.unwrap().status.success());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
 }

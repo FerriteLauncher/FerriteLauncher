@@ -352,10 +352,18 @@ impl Repo {
     /// A `git` command for this repository, for running any git command
     /// on it (`ferrite profile git run`). The caller adds the arguments.
     pub fn command(&self) -> Command {
+        let mut cmd = self.base();
+        cmd.current_dir(&self.work_tree);
+        cmd
+    }
+
+    fn base(&self) -> Command {
         let mut cmd = self.git.base();
         cmd.arg(prefixed("--git-dir=", &self.git_dir))
             .arg(prefixed("--work-tree=", &self.work_tree))
-            .current_dir(&self.work_tree);
+            // Git for Windows turns line ends into others by default. What
+            // comes back out of a history has to be what went in.
+            .args(["-c", "core.autocrlf=false"]);
         cmd
     }
 
@@ -393,10 +401,8 @@ impl Repo {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut cmd = self.git.base();
-        cmd.arg(prefixed("--git-dir=", &self.git_dir))
-            .arg(prefixed("--work-tree=", &self.work_tree))
-            .args(args);
+        let mut cmd = self.base();
+        cmd.args(args);
         if self.work_tree.is_dir() {
             cmd.current_dir(&self.work_tree);
         }
