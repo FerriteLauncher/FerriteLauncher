@@ -29,6 +29,7 @@ both front ends share one data directory and behave the same.
 | 1t | Problem mods: starting the game with parts of the mods, in a copy of the game directory, until the ones behind a problem are found | Done; what a crash and a finished start look like checked against the real game, no whole search done with it |
 | 1u | Crashes explained: the mod behind a crash and what to try, from the crash report, the log and the installed jars | Done; checked with the real game and 19 crashes made on purpose, not with crashes in a world |
 | 1x | Going back in a git history: a list of the commits with what each changed, and mods, packs, settings or single worlds put back as they were in one | Done (Linux, with the git command) |
+| 1y | Long logs: every line of a game's or a server's log can be read, copied and searched in the desktop app, and what does not fit in memory is on the disk while Ferrite runs | Done (Linux) |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
 
 ## Stage 1: core crates and CLI
@@ -1359,6 +1360,39 @@ Functional limits:
   commits when the profile pushes after each commit.
 - **When the disk is full,** going back stops, and Ferrite puts back what it
   changed as far as there is room. Everything is in the commit made before.
+
+## Stage 1y: long logs
+
+What was verified:
+
+- Unit tests on Linux: lines read back from the file; the file gone with the
+  log; a disk that cannot be written, or is almost full, and then can;
+  searching up and down across the whole log, and in lines that come
+  later.
+- gpui tests: the view stays where it is read while lines come, and going
+  from match to match, also to one that is far to the right.
+- The desktop app by hand on Linux with the fake game and 1,500,000 lines
+  (150 MB): Ferrite took 25 MB more memory than with 300 lines.
+- Counting a word in those 1,500,000 lines took up to a quarter of a
+  second in a release build.
+
+Not verified: Windows and macOS, a real game that logs that much.
+
+Functional limits:
+
+- **The log is there while Ferrite runs.** When Ferrite ends, it is gone;
+  the game's own `logs` folder keeps what the game writes there.
+- **The file with the older lines** (in `<root>/cache/logs`) has no name, so
+  the folder looks empty. It takes about as much room as the lines have
+  text. Only when a computer that runs Windows loses its power can it be
+  left behind, and the next long log removes it.
+- **When less than 256 MiB of the disk are free,** or the lines cannot be
+  written for another reason, 64 MiB of them wait in memory and the tab says
+  why. The oldest ones after that are lost; the tab counts them and shows
+  which they were. The game runs on.
+- **A line of more than 8 KiB goes on in the next row.** It is copied and
+  searched as one line, up to 1 MiB.
+- **The search looks for the words as they are typed,** with no patterns.
 
 ## Stage 2: gpui UI
 

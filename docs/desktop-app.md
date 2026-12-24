@@ -55,6 +55,17 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   the list ticks it off. The list can be closed meanwhile; a note says what
   arrived, and the Mods tab opens the list again while something is
   missing. See [Usage](usage.md) for what is taken and what is not.
+- **The log shows every line** of the running or last game, from the first
+  one on, however long it gets. It follows the newest line. Scroll up to
+  read, and it stays there; a button says how many lines came since and
+  goes back to them. Long lines are read by scrolling sideways (Shift and
+  the wheel, a touchpad, the arrow keys or the scrollbar). "Copy" takes all
+  of it, or the newest 256 MiB. The console in the Server tab is the same.
+- **Search the log** with "Search" or Ctrl+F (Cmd+F on macOS). All lines are
+  searched, not only those that show, and upper and lower case are the
+  same. Enter goes to the next match, Shift+Enter to the one before, and
+  Esc closes the search. The other lines stay, so what happened around a
+  match can be read.
 - **When the game crashed**, the log has a panel with what went wrong:
   the mod and the reason, what to try, and buttons to the tabs where that
   is done. "In the crash" marks what the crash itself says and "A guess"

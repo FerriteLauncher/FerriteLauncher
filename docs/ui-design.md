@@ -227,6 +227,7 @@ ui/                   its own workspace (see section 2), not under crates/
       add_dialog.rs   search and plan for mods, resource packs and shaders
       import_modpack.rs  import dialog and the missing-files dialog
       problem.rs      error dialog with the hint's button
+      console/        the output of a game or a server, and searching it
       settings.rs, accounts.rs, jobs.rs
     widgets.rs        small shared pieces on top of gpui-component
     theme.rs          Ferrite colours on top of gpui-component's theme
@@ -234,8 +235,18 @@ ui/                   its own workspace (see section 2), not under crates/
 ```
 
 Settings live in `AppState` rather than a model entity of their own, and
-there are no custom gpui actions or key bindings yet; the console is part
-of the Log tab.
+there are no custom gpui actions or key bindings yet (Ctrl+F for the log is
+an observer of all keys in the profile's page).
+
+The console of the Log tab and of the Server tab is one view,
+`views/console/`. A log is shown from its first line on, so a `uniform_list`
+would not do: it counts in `f32` pixels, which get too coarse at about a
+million rows. The console counts its position in rows (`viewport.rs`),
+lays out only the rows that show and paints them itself. The log lives in
+`ferrite_app::log`: chunks of 64 KiB, of which the newest 8 MiB are in
+memory and the others in a file. A search (`search.rs`) keeps no list of its
+matches, which may not fit in memory: it counts them
+per chunk on a thread, and looks for the next one from where it is.
 
 Icons of mods and packs (Mods tab, Resource packs and Shaders tabs, the
 add dialog) come from the address the source gave (Modrinth's `icon_url`,
