@@ -91,6 +91,18 @@ pub fn read(layout: &Layout, id: &str) -> PlayTime {
     }
 }
 
+/// Whether a launcher, this one or another, writes down a game of the
+/// profile `id` right now. In its first half minute a game is not noticed,
+/// and one whose launcher was killed counts for a minute more.
+pub fn is_running(layout: &Layout, id: &str) -> bool {
+    let entries = fs::read_dir(layout.play_time_dir(id)).into_iter();
+    entries.flatten().flatten().any(|entry| {
+        let written = entry.metadata().and_then(|m| m.modified());
+        entry.path().extension().is_some_and(|e| e == RUNNING)
+            && written.is_ok_and(|t| t.elapsed().unwrap_or_default() < SAVE_EVERY * 2)
+    })
+}
+
 /// Measures and records one game while it runs. Look at it often with
 /// [`GameClock::tick`], and end it with [`GameClock::finish`]; without
 /// that the time up to the last write stays recorded.
@@ -252,6 +264,7 @@ mod tests {
         }
         assert_eq!(total(&store), (107, 2));
         assert_eq!(store.list().unwrap().profiles[0].play_time.seconds, 107);
+        assert!(!is_running(store.layout(), "pvp"));
         // Only the list of games is left.
         let files = fs::read_dir(store.layout().play_time_dir("pvp")).unwrap();
         assert_eq!(files.count(), 1);
@@ -305,11 +318,17 @@ mod tests {
         let now = Instant::now();
         let mut clock = GameClock::start(store.layout(), "pvp", now);
         let end = play(&mut clock, now, 35);
+        assert!(is_running(store.layout(), "pvp"));
         let running = clock.running_file();
         let left = fs::read(&running).unwrap();
         clock.finish(end).unwrap();
         fs::write(&running, left).unwrap();
         assert_eq!(total(&store), (35, 1));
+        // Its launcher was killed a while ago.
+        let file = fs::File::options().write(true).open(&running).unwrap();
+        file.set_modified(SystemTime::now() - SAVE_EVERY * 3)
+            .unwrap();
+        assert!(!is_running(store.layout(), "pvp"));
     }
 
     #[test]
