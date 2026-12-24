@@ -117,8 +117,6 @@ impl Launcher {
             self.game_dir_of(profile)
                 .unwrap_or_else(|_| profile.game_dir_path(&self.layout)),
         )
-        // It says which folder this is, which is nothing to go back to.
-        .without(ferrite_paths::PROFILE_ID_FILE)
     }
 
     /// The git repository of `profile`'s server directory (which may not
@@ -598,6 +596,7 @@ mod tests {
         assert_eq!(
             tracked(&repo),
             [
+                ".ferrite/profile_id",
                 ".gitignore",
                 PROFILE_SNAPSHOT_FILE,
                 "mods/a.jar",
@@ -649,6 +648,7 @@ mod tests {
         assert_eq!(
             tracked(&repo),
             [
+                ".ferrite/profile_id",
                 ".gitignore",
                 PROFILE_SNAPSHOT_FILE,
                 "options.txt",
@@ -661,6 +661,141 @@ mod tests {
         fs::remove_dir_all(folder("renamed")).unwrap();
         assert!(launcher.commit_history(&profile, "Gone").is_err());
         assert!(!folder("modded").exists() && !folder("renamed").exists());
+    }
+
+    fn git(mut command: std::process::Command, args: &[&str]) {
+        let out = command.args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+
+    #[test]
+    fn going_back_in_the_history_keeps_the_folder_with_its_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        let store = launcher.profiles();
+        let folder = |name: &str| launcher.layout().instance_dir(name);
+        let id_of = |dir: &Path| fs::read_to_string(dir.join(".ferrite/profile_id")).unwrap();
+        store
+            .create("Modded", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        // A history from before folders had an id.
+        fs::remove_dir_all(folder("modded").join(".ferrite")).unwrap();
+        fs::write(folder("modded").join("options.txt"), "fov:70").unwrap();
+        let repo = launcher.profile_repo(&store.read("modded").unwrap());
+        fs::remove_dir_all(folder("modded").join(".ferrite")).unwrap();
+        repo.init().unwrap();
+        repo.commit_all("Before").unwrap().unwrap();
+        let before = repo.head().unwrap().unwrap().hash;
+
+        let start = launcher
+            .enable_history("Modded", GitSetting::default(), None)
+            .unwrap();
+        let after = start.commit.unwrap().hash;
+        assert!(tracked(&repo).contains(&".ferrite/profile_id".to_owned()));
+
+        git(repo.command(), &["checkout", "--quiet", &before]);
+        assert!(!folder("modded").join(".ferrite/profile_id").exists());
+        let p = store.get("modded").unwrap();
+        assert_eq!(p.game_dir_path(launcher.layout()), folder("modded"));
+        assert_eq!(id_of(&folder("modded")), "modded\n", "written again");
+
+        // And forward again, which finds the file there already.
+        git(repo.command(), &["checkout", "--quiet", "--force", &after]);
+        fs::rename(folder("modded"), folder("renamed")).unwrap();
+        let p = store.get("modded").unwrap();
+        assert_eq!(p.game_dir_path(launcher.layout()), folder("renamed"));
+        assert_eq!(launcher.commit_history(&p, "Same").unwrap(), None);
+    }
+
+    #[test]
+    fn a_clone_is_found_by_its_id_and_not_mixed_up_with_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        let store = launcher.profiles();
+        let folder = |name: &str| launcher.layout().instance_dir(name);
+        let place = |id: &str| store.get(id).unwrap().game_dir_path(launcher.layout());
+        store
+            .create("Modded", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        fs::write(folder("modded").join("options.txt"), "fov:70").unwrap();
+        launcher
+            .enable_history("Modded", GitSetting::default(), None)
+            .unwrap();
+        let from = launcher.layout().profile_repo("modded");
+        let clone = |to: &Path| {
+            let mut command = ferrite_process::command::command("git");
+            let out = command
+                .args(["clone", "--quiet"])
+                .args([&from, to])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+
+        // Beside the folder itself it is a copy, also after a rename.
+        clone(&folder("clone"));
+        assert!(folder("clone").join(".ferrite/profile_id").is_file());
+        assert_eq!(place("modded"), folder("modded"));
+        fs::rename(folder("modded"), folder("renamed")).unwrap();
+        assert_eq!(place("modded"), folder("renamed"));
+
+        // In the place of the renamed folder, only the user can say.
+        fs::rename(folder("clone"), folder("aside")).unwrap();
+        fs::rename(folder("renamed"), folder("modded")).unwrap();
+        assert_eq!(place("modded"), folder("modded"));
+        fs::rename(folder("modded"), folder("renamed")).unwrap();
+        fs::rename(folder("aside"), folder("modded")).unwrap();
+        assert!(store.get("modded").is_err());
+
+        // When it is all there is, it is the profile's.
+        fs::rename(folder("modded"), folder("clone")).unwrap();
+        fs::remove_dir_all(folder("renamed")).unwrap();
+        assert_eq!(place("modded"), folder("clone"));
+    }
+
+    #[test]
+    fn a_folder_that_several_profiles_chose_keeps_all_ids_through_its_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        let store = launcher.profiles();
+        let games = dir.path().join("games");
+        fs::create_dir_all(games.join("pack")).unwrap();
+        let edit = ProfileEdit {
+            game_dir: Some(GameDir::Custom {
+                path: games.join("pack"),
+            }),
+            ..ProfileEdit::default()
+        };
+        store.create("A", "1.21.1", &edit).unwrap();
+        let start = launcher
+            .enable_history("A", GitSetting::default(), None)
+            .unwrap();
+        let only_a = start.commit.unwrap().hash;
+        store.create("B", "1.21.1", &edit).unwrap();
+        launcher
+            .commit_history(&start.profile, "B uses it too")
+            .unwrap()
+            .expect("the id of B");
+
+        // Back to when only A used it: B still does.
+        let repo = launcher.profile_repo(&start.profile);
+        git(repo.command(), &["checkout", "--quiet", &only_a]);
+        store.list().unwrap();
+        fs::rename(games.join("pack"), games.join("renamed")).unwrap();
+        for id in ["a", "b"] {
+            let p = store.get(id).unwrap();
+            assert_eq!(p.game_dir_path(launcher.layout()), games.join("renamed"));
+        }
+        assert_eq!(
+            fs::read_to_string(games.join("renamed/.ferrite/profile_id")).unwrap(),
+            "a\nb\n"
+        );
     }
 
     #[test]

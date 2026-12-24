@@ -190,14 +190,16 @@ too. The profile keeps its name and id.
 Ferrite finds the folder by a small file in it, `.ferrite/profile_id`,
 with the profile's id and nothing else (one id on each line when several
 profiles chose the same custom folder). It is written when Ferrite reads
-the profile, and again when it is missing, also into custom folders. The
-git history leaves this one file out. A copy of a folder has the same id, so Ferrite
-also remembers in `profiles/_folders.json` where the folder was and the
-number the file system gives it, to tell it from its copies.
+the profile, and again when it is missing, also into custom folders. It
+is part of the git history, so a clone put into `instances` is found by it
+too. A copy or a clone of a folder has the same id, so Ferrite also
+remembers in `profiles/_folders.json` where the folder was and the number
+the file system gives it, to tell it from its copies. When the folder
+itself is gone and one copy is left in `instances`, that one is used.
 
 When it is not certain which folder it is, Ferrite asks instead of
 guessing: when the folder is gone (deleted, or moved elsewhere), when
-only copies of it are left, or when another folder was put in the place of
+several copies of it are left, or when another folder was put in the place of
 a renamed one. Until that is settled the profile does not start, and no
 folder is made, changed or deleted. The page of the profile shows the
 folders it could be, with their worlds and mods; on the command line:

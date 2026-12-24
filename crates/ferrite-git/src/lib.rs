@@ -171,7 +171,6 @@ pub struct Repo {
     git_dir: PathBuf,
     work_tree: PathBuf,
     gitignore: &'static str,
-    unseen: Option<&'static str>,
 }
 
 impl Repo {
@@ -181,7 +180,6 @@ impl Repo {
             git_dir: git_dir.into(),
             work_tree: work_tree.into(),
             gitignore: DEFAULT_GITIGNORE,
-            unseen: None,
         }
     }
 
@@ -190,39 +188,6 @@ impl Repo {
     pub fn with_gitignore(mut self, text: &'static str) -> Self {
         self.gitignore = text;
         self
-    }
-
-    /// Keep the file `name` (its path in the work tree, with `/`) out of the
-    /// history, whatever its `.gitignore` says. That is noted in the repository, so
-    /// the user's own file stays as it is.
-    pub fn without(mut self, name: &'static str) -> Self {
-        self.unseen = Some(name);
-        self
-    }
-
-    /// See [`Repo::without`].
-    fn write_exclude(&self) -> Result<()> {
-        let Some(name) = self.unseen else {
-            return Ok(());
-        };
-        let path = self.git_dir.join("info").join("exclude");
-        let line = format!("/{name}");
-        let mut text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(source) => return Err(GitError::Io { path, source }),
-        };
-        if text.lines().any(|l| l.trim_end() == line) {
-            return Ok(());
-        }
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&line);
-        text.push('\n');
-        fs::create_dir_all(self.git_dir.join("info"))
-            .and_then(|()| fs::write(&path, text))
-            .map_err(|source| GitError::Io { path, source })
     }
 
     pub fn git_dir(&self) -> &Path {
@@ -276,7 +241,6 @@ impl Repo {
     /// prints them.
     pub fn changes(&self) -> Result<Vec<String>> {
         self.require()?;
-        self.write_exclude()?;
         let out = self.run(["status", "--porcelain=v1", "--untracked-files=all"])?;
         Ok(String::from_utf8_lossy(&out.stdout)
             .lines()
@@ -290,7 +254,6 @@ impl Repo {
     /// nothing to commit.
     pub fn commit_all(&self, message: &str) -> Result<Option<CommitInfo>> {
         self.require()?;
-        self.write_exclude()?;
         self.run(["add", "--all"])?;
         let staged = self.run(["status", "--porcelain=v1", "--untracked-files=no"])?;
         if staged.stdout.iter().all(u8::is_ascii_whitespace) {
