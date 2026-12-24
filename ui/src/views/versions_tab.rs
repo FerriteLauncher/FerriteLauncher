@@ -37,6 +37,8 @@ enum JavaMode {
 pub struct VersionsTab {
     id: String,
     name: Entity<InputState>,
+    /// The profile's name when `name` was last filled in from it.
+    saved_name: String,
     fields: Entity<VersionFields>,
     java_mode: JavaMode,
     java_version: Entity<InputState>,
@@ -116,9 +118,15 @@ impl VersionsTab {
             this.sync_accounts(window, cx)
         })
         .detach();
+        let profiles = AppState::get(cx).profiles.clone();
+        cx.observe_in(&profiles, window, |this, _, window, cx| {
+            this.follow_name(window, cx)
+        })
+        .detach();
         let mut this = Self {
             id: profile.id.clone(),
             name: input(profile.name.clone(), "", window, cx),
+            saved_name: profile.name.clone(),
             fields,
             java_mode,
             java_version: input(java_version, "21", window, cx),
@@ -138,6 +146,23 @@ impl VersionsTab {
         };
         this.sync_accounts(window, cx);
         this
+    }
+
+    /// Show the new name of a profile that was renamed elsewhere, so that
+    /// Save does not bring the old one back. A name typed here stays.
+    fn follow_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let profiles = AppState::get(cx).profiles.read(cx);
+        let Some(now) = profiles.get(&self.id).map(|p| p.name.clone()) else {
+            return;
+        };
+        if now == self.saved_name {
+            return;
+        }
+        if self.name.read(cx).value().trim() == self.saved_name {
+            self.name
+                .update(cx, |i, cx| i.set_value(now.clone(), window, cx));
+        }
+        self.saved_name = now;
     }
 
     fn sync_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -503,5 +528,54 @@ impl Render for VersionsTab {
                         )
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::state::testing::window_with;
+
+    /// Rename the profile `id` somewhere else than on the tab.
+    fn rename(id: &str, name: &str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            let mut p = Profile::new(id, name, "1.21.1");
+            p.max_memory_mb = Some(2048);
+            let profiles = AppState::get(cx).profiles.clone();
+            profiles.update(cx, |m, cx| m.put(p, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_name_given_elsewhere_is_not_taken_back(cx: &mut TestAppContext) {
+        let (_dir, tab, mut cx) = window_with(&["Old"], cx, |window, cx| {
+            let p = AppState::get(cx).profiles.read(cx).get("old").cloned();
+            VersionsTab::new(&p.unwrap(), window, cx)
+        });
+        let cx = &mut cx;
+        // What Save would change: the name in the field, and the edit.
+        let form = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let p = AppState::get(cx).profiles.read(cx).get("old").cloned();
+                let tab = tab.read(cx);
+                let edit = tab.edit(&p.unwrap(), cx).unwrap();
+                (tab.name.read(cx).value().to_string(), edit.name)
+            })
+        };
+        rename("old", "New", cx);
+        assert_eq!(form(cx), ("New".into(), None));
+        rename("old", "Newer", cx);
+        assert_eq!(form(cx), ("Newer".into(), None));
+
+        // A name that was typed but not saved stays in the field.
+        cx.update(|window, cx| {
+            let name = tab.read(cx).name.clone();
+            name.update(cx, |i, cx| i.set_value("Typed", window, cx));
+        });
+        rename("old", "Newest", cx);
+        assert_eq!(form(cx), ("Typed".into(), Some("Typed".into())));
     }
 }

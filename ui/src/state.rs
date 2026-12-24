@@ -130,3 +130,66 @@ impl AppState {
         AppState::get(cx).catalog.clone()
     }
 }
+
+#[cfg(test)]
+pub mod testing {
+    use std::sync::Arc;
+
+    use ferrite_launcher::LauncherConfig;
+    use gpui::{TestAppContext, VisualTestContext};
+    use gpui_component::Root;
+
+    use super::*;
+
+    /// The app with these profiles in a folder of its own, and a window
+    /// around the view that `build` makes.
+    pub fn window_with<V: gpui::Render>(
+        profiles: &[&str],
+        cx: &mut TestAppContext,
+        build: impl FnOnce(&mut Window, &mut gpui::Context<V>) -> V,
+    ) -> (tempfile::TempDir, Entity<V>, VisualTestContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = LauncherConfig::new(dir.path());
+        // Nothing answers there.
+        config.endpoints.manifest_url = "http://127.0.0.1:9/manifest.json".into();
+        let services = Services::with_stores(
+            config,
+            ferrite_app::services::default_client(),
+            Arc::new(ferrite_accounts::MemoryStore::new()),
+            Arc::new(ferrite_app::MemorySecrets::new()),
+        );
+        for name in profiles {
+            let edit = Default::default();
+            services.profiles().create(name, "1.21.1", &edit).unwrap();
+        }
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            AppState::init(dir.path().into(), AppSettings::default(), services, cx);
+        });
+        wait_for(cx, |cx| {
+            let state = AppState::get(cx);
+            state.profiles.read(cx).loaded && state.accounts.read(cx).loaded
+        });
+        let mut view = None;
+        let window = cx.add_window(|window, cx| {
+            let v = cx.new(|cx| build(window, cx));
+            view = Some(v.clone());
+            Root::new(v, window, cx)
+        });
+        let cx = VisualTestContext::from_window(window.into(), cx);
+        (dir, view.unwrap(), cx)
+    }
+
+    /// Wait for work on other threads until `done`.
+    pub fn wait_for(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.update(|cx| done(cx)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("nothing happened");
+    }
+}
