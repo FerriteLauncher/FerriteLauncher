@@ -32,8 +32,6 @@
 //! [`ServerSetting`]: ferrite_profile::ServerSetting
 
 use std::error::Error;
-use std::fs;
-use std::path::Path;
 use std::thread::JoinHandle;
 
 use ferrite_git::{CommitInfo, GitError, Repo};
@@ -44,7 +42,7 @@ use crate::{LaunchEvent, Launcher, LauncherError};
 
 /// File in the game directory that holds the profile's settings, written
 /// before each commit. Ferrite only writes it; it never reads it back.
-pub const PROFILE_SNAPSHOT_FILE: &str = "ferrite-profile.json";
+pub const PROFILE_SNAPSHOT_FILE: &str = ".ferrite/profile.json";
 
 /// Which of a profile's two histories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -472,22 +470,12 @@ fn write_snapshot(
 ) -> Result<(), LauncherError> {
     let mut json = json.expect("settings always serialize");
     json.push(b'\n');
-    write_if_changed(&repo.work_tree().join(file), &json)
-}
-
-fn write_if_changed(path: &Path, json: &[u8]) -> Result<(), LauncherError> {
-    if fs::read(path).ok().as_deref() == Some(json) {
+    let dir = repo.work_tree();
+    if ferrite_notes::read(dir, file).ok().flatten().as_deref() == Some(&json[..]) {
         return Ok(());
     }
-    // Never write through a link the game (or server) may have put there.
-    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
-        fs::remove_file(path).map_err(|source| LauncherError::Snapshot {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    }
-    fs::write(path, json).map_err(|source| LauncherError::Snapshot {
-        path: path.to_path_buf(),
+    ferrite_notes::write(dir, file, &json).map_err(|source| LauncherError::Snapshot {
+        path: dir.join(file),
         source,
     })
 }
@@ -506,6 +494,7 @@ pub(crate) fn chain(e: &dyn Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
     use std::sync::Mutex;
 
@@ -596,9 +585,9 @@ mod tests {
         assert_eq!(
             tracked(&repo),
             [
+                PROFILE_SNAPSHOT_FILE,
                 ".ferrite/profile_id",
                 ".gitignore",
-                PROFILE_SNAPSHOT_FILE,
                 "mods/a.jar",
                 "options.txt"
             ]
@@ -648,9 +637,9 @@ mod tests {
         assert_eq!(
             tracked(&repo),
             [
+                PROFILE_SNAPSHOT_FILE,
                 ".ferrite/profile_id",
                 ".gitignore",
-                PROFILE_SNAPSHOT_FILE,
                 "options.txt",
                 "servers.dat"
             ]
@@ -1047,8 +1036,8 @@ mod tests {
         assert_eq!(
             tracked(&repo),
             [
-                ".gitignore",
                 SETTING_SNAPSHOT_FILE,
+                ".gitignore",
                 "ferrite-server.json",
                 "mods/a.jar",
                 "server.properties",

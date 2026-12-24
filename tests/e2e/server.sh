@@ -224,7 +224,7 @@ check "Pushes to origin"
 [ ! -e "$work/root/repos/vanilla.git" ] || { echo "FAILED: the profile got a history" >&2; exit 1; }
 tracked="$(git --git-dir="$history" ls-tree -r --name-only HEAD)"
 echo "$tracked"
-for f in .gitignore eula.txt ferrite-server.json ferrite-server-setting.json server.properties; do
+for f in .gitignore eula.txt ferrite-server.json .ferrite/server-setting.json server.properties; do
     grep -qx "$f" <<<"$tracked" || { echo "FAILED: $f is not in the server's history" >&2; exit 1; }
 done
 if grep -qE '^(server.jar|logs/)' <<<"$tracked"; then echo "FAILED: the history keeps server.jar or logs" >&2; exit 1; fi

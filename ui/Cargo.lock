@@ -1849,6 +1849,7 @@ dependencies = [
  "ferrite-mods",
  "ferrite-multiplayer",
  "ferrite-net",
+ "ferrite-notes",
  "ferrite-packs",
  "ferrite-paths",
  "ferrite-process",

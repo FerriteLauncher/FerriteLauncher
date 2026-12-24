@@ -647,7 +647,7 @@ Functional limits:
   committed at the next launch, together; nothing watches the directory.
 - **Of the settings copy only the version goes back.** Going back
   (stage 1x) takes the Minecraft version and the loader from
-  `ferrite-profile.json`, and nothing else; the profile keeps its own file
+  `.ferrite/profile.json`, and nothing else; the profile keeps its own file
   in `profiles/<id>.json`.
 - **Only the current branch is pushed,** to the branch of the same name.
   A push that the remote refuses (for example because it has other
@@ -668,7 +668,7 @@ Functional limits:
   directory is left alone and not used.
 - **Two profiles with the same custom game directory** each keep their
   own history of it, and each writes its settings to the same
-  `ferrite-profile.json`.
+  `.ferrite/profile.json`.
 - **The game can still change what is committed.** The game directory
   (with `.gitignore` and the settings copy) is writable by the game, so a
   mod could hide files from the history or change them before the commit
@@ -1349,7 +1349,7 @@ Functional limits:
 - **`latest-release` and a loader that is not pinned** go back as such, not
   to the version they meant then.
 - **What the profile's settings were** (memory, arguments, overrides) can be
-  seen in `ferrite-profile.json` of the commit, but does not go back.
+  seen in `.ferrite/profile.json` of the commit, but does not go back.
 - **Data of mods outside the usual folders** counts as other files, and
   stays unless it is chosen; mods can then find newer data than they know.
 - **Worlds are kept as whole files.** A world goes back completely or not at

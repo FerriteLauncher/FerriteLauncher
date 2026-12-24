@@ -263,7 +263,7 @@ echo "$out"
 check "^saves/World/level.dat$"
 check "^options.txt$"
 check "^mods/a.jar$"
-check "^ferrite-profile.json$"
+check "^.ferrite/profile.json$"
 check "^.gitignore$"
 if grep -q "^logs/" <<<"$out"; then echo "FAILED: logs were committed" >&2; exit 1; fi
 out="$("$ferrite" profile launch "E2E Git" --offline Steve 2>&1)"

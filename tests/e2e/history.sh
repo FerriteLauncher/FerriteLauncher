@@ -63,7 +63,7 @@ jars() { is "$(cd "$game/mods" && echo *)" "$*"; }
 git_of() { "$ferrite" profile git run -- "$@"; }
 head_of() { git_of rev-parse --short=10 HEAD; }
 # Everything in the game folder besides the copy of the settings.
-files() { (cd "$game" && find . -type f ! -name ferrite-profile.json | LC_ALL=C sort | xargs -I{} shasum "{}"); }
+files() { (cd "$game" && find . -type f ! -path ./.ferrite/profile.json | LC_ALL=C sort | xargs -I{} shasum "{}"); }
 
 run profile create Play 1.21.1 --loader fabric --loader-version 0.16.10 --select
 game="$work/root/instances/play"

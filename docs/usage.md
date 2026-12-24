@@ -970,7 +970,7 @@ profile). Its repository is `repos/servers/<id>.git`, outside the server
 folder, and it keeps the server folder: the world, `server.properties`,
 `eula.txt`, the player lists, the mods, `ferrite-server.json` (what was
 installed) and a copy of the server's settings
-(`ferrite-server-setting.json`). The `.gitignore` written when it is
+(`.ferrite/server-setting.json`). The `.gitignore` written when it is
 turned on leaves out logs, crash reports and caches, and the server jar
 and libraries, which the install downloads again. `server start` commits
 right before the server starts (`Before starting the server of <name>
@@ -1011,7 +1011,7 @@ right away; `commit` makes one by hand.
 
 What is kept is the whole game directory (`mods`, `config`, `saves`,
 `options.txt`, `resourcepacks`, `shaderpacks`, `screenshots`, ...) plus a
-copy of the profile's settings, written as `ferrite-profile.json` into the
+copy of the profile's settings, written as `.ferrite/profile.json` into the
 game directory before each commit (without the last-played time, which
 changes on every launch). `enable` writes a `.gitignore` when the
 directory has none, leaving out what changes on every start or what the

@@ -52,7 +52,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// File in the server directory that holds the profile's server setting,
 /// written before each commit of the server's history. Ferrite only
 /// writes it; it never reads it back.
-pub const SETTING_SNAPSHOT_FILE: &str = "ferrite-server-setting.json";
+pub const SETTING_SNAPSHOT_FILE: &str = ".ferrite/server-setting.json";
 
 /// `.gitignore` written into a server directory that has none when its
 /// history is turned on. It leaves out files that change on every start,
