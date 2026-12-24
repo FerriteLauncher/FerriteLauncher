@@ -473,6 +473,13 @@ impl ModManager {
             if now.map(|m| &m.version_id) == then.map(|m| &m.version_id) {
                 continue;
             }
+            // Without its record, a jar that is still there counts as added
+            // by hand: it stays, and the old one beside it would be a second
+            // copy of the mod.
+            let left = |m: &InstalledMod| mods_dir.join(&m.file_name).is_file();
+            if now.is_none() && change.after.as_ref().is_some_and(left) {
+                continue;
+            }
             let puts_in = match (then, &change.jar) {
                 (Some(then), Some(jar)) => Some((dir.join(jar), then.file_name.clone())),
                 (Some(then), None) => {

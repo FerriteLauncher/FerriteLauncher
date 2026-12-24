@@ -395,6 +395,20 @@ fn a_failure_on_the_way_back_leaves_all_as_it_was() {
 }
 
 #[test]
+fn a_jar_that_the_record_does_not_know_gets_no_second_version() {
+    let e = two_with_an_update();
+    e.update().unwrap();
+    let record = e.manager.manifest_path();
+    let text = fs::read(&record).unwrap();
+    fs::remove_file(&record).unwrap();
+    assert_eq!(e.manager.plan_undo().unwrap(), None);
+    // It can be undone again with the record.
+    fs::write(&record, text).unwrap();
+    e.undo();
+    assert_eq!(e.names(), ["A-A1.jar", "B-B1.jar"]);
+}
+
+#[test]
 fn versions_for_another_game_are_told() {
     let e = env();
     e.with("A", &[]);
