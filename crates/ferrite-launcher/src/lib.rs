@@ -129,6 +129,7 @@ pub use ferrite_packs::{
     AddRequest as PackAddRequest, LocalAdd, LocalPack, PackManager, PackPlan, PackUpdate,
     PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck, pick_pack_version,
 };
+pub use ferrite_profile::groups::{Group, Grouped, group_key, grouped};
 pub use ferrite_profile::store::{Deleted, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
 pub use ferrite_templates::{

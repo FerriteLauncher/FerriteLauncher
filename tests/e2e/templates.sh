@@ -132,7 +132,7 @@ run mod list --profile Old
 check "Fast Mod"
 
 echo "== the version the template was made for gets everything, packs switched on"
-run profile create New 1.21.1 --template "My Fabric" --select
+run profile create New 1.21.1 --template "My Fabric" --group "From templates" --select
 check "Installed 4 mods and 2 packs (2 switched on)"
 exists new/mods/fastmod-2.0.jar
 exists new/mods/fablib-1.0.jar
@@ -144,6 +144,7 @@ exists new/shaderpacks/Sky_v1.zip
 contains new/options.txt "file/Pixel Pack 2.0.zip"
 contains new/config/iris.properties "shaderPack=Sky_v1.zip"
 run profile list
+check "From templates:"
 check "\\* New"
 
 echo "== a newer Minecraft with only the resource pack"

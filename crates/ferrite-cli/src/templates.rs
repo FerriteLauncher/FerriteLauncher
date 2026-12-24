@@ -5,8 +5,8 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use ferrite_app::flows::templates::{self as flow, Fit, TemplatePlan};
 use ferrite_launcher::{
-    Channel, GameDir, Launcher, LauncherConfig, ModCheck, ModSource, SandboxLevel, Template,
-    TemplateItemKind,
+    Channel, GameDir, Launcher, LauncherConfig, ModCheck, ModSource, ProfileEdit, SandboxLevel,
+    Template, TemplateItemKind,
 };
 use ferrite_net::download::CancelToken;
 
@@ -441,13 +441,15 @@ pub fn create_profile(
     template: &str,
     name: &str,
     version: &str,
-    game_dir: GameDir,
+    place: &ProfileEdit,
     force: bool,
     dry_run: bool,
 ) -> Result<Option<ferrite_launcher::Profile>> {
     let template = launcher.templates().find(template)?;
     let cancel = CancelToken::new();
-    let plan = flow::plan(launcher, &template, name, version, game_dir, force, &cancel)?;
+    let game_dir = place.game_dir.clone().unwrap_or(GameDir::Instance);
+    let mut plan = flow::plan(launcher, &template, name, version, game_dir, force, &cancel)?;
+    plan.profile.group = place.group.clone().flatten();
     print_plan(&template, &plan);
     if !plan.check.is_ok() && !force {
         bail!("nothing was saved; change the versions, or pass --force to save anyway");

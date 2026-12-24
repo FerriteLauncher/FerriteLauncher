@@ -480,7 +480,10 @@ pub fn create(
         return Err(SaveError::VersionCheckFailed(plan.check).into());
     }
     let planned = &plan.profile;
-    let edit = profile_edit(template, planned.game_dir.clone());
+    let edit = ProfileEdit {
+        group: Some(planned.group.clone()),
+        ..profile_edit(template, planned.game_dir.clone())
+    };
     let profile = launcher
         .profiles()
         .create(&planned.name, &planned.version, &edit)

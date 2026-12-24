@@ -138,6 +138,11 @@ target/release/ferrite profile edit pvp --loader neoforge --loader-version 21.1.
 target/release/ferrite profile copy pvp "PvP test"   # settings only, not game files
 target/release/ferrite profile edit pvp --open-tab multiplayer      # in the desktop app; `last` for the tab left last
 target/release/ferrite profile edit pvp --no-log-on-play            # stay on that tab when the game starts there
+target/release/ferrite profile group add "Friends server" "Modded 1.21" pvp   # sort the list into groups
+target/release/ferrite profile edit pvp --no-group              # or --group NAME; `create` takes it too
+target/release/ferrite profile group rename "Friends server" Friends
+target/release/ferrite profile group dissolve Friends           # its profiles are kept
+target/release/ferrite profile list --group Friends
 target/release/ferrite profile select pvp
 target/release/ferrite profile launch --offline Steve          # the selected profile
 target/release/ferrite profile launch "Modded 1.21" --dry-run
@@ -157,6 +162,14 @@ flags given change; `default` resets a value (`--memory default`,
 `--account default`), `--loader none` removes the loader and
 `--loader-version latest` unpins it. Profiles are found by id or by name
 (ignoring case).
+
+Groups only sort the profile list, in the window's sidebar and in
+`ferrite profile list`: a profile runs the same in any group. A profile is
+in one group or in none. A group needs no setting up: it begins with the
+first profile put into it and is gone when the last one leaves. Names that
+differ only in case are the same group. The group is kept in the profile's
+own file, and a copy of a profile starts in the same group. Renaming a
+group to the name of another one is refused.
 
 Each profile is a file `profiles/<id>.json` under the data directory, and
 the selected profile is kept in `profiles/_state.json`. The id comes from

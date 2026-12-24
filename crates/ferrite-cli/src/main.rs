@@ -4,6 +4,7 @@
 mod check;
 mod crash;
 mod culprit;
+mod groups;
 mod history;
 mod libraries;
 mod modpacks;
@@ -435,7 +436,10 @@ fn run() -> Result<()> {
         ),
         Command::Profile { action } => profile::run(
             cfg,
-            action.unwrap_or(profile::ProfileAction::List { json: false }),
+            action.unwrap_or(profile::ProfileAction::List {
+                json: false,
+                group: None,
+            }),
         ),
         Command::Template { action } => templates::run(
             cfg,

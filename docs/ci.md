@@ -10,7 +10,7 @@ request. It can also be started by hand from the Actions page.
 | Unit tests | `nix flake check` | `nix flake check`, in the same job as the app | `cargo test` for both workspaces |
 | App | `nix build .#portable`, packed as a tar | the same, made into `Ferrite.app` by `packaging/macos/bundle.sh` | `packaging\windows\package.ps1` (the zip and the installer) |
 | The window opens | in sway without a screen, with Mesa's software Vulkan | on the runner's desktop | on the runner's desktop |
-| End-to-end tests | all | those that start no game: `mods`, `modlist`, `modpack`, `packs`, `templates`, `server` | none; the scripts need a UNIX system |
+| End-to-end tests | all | those that start no game: `mods`, `modlist`, `modpack`, `packs`, `templates`, `groups`, `server` | none; the scripts need a UNIX system |
 
 The window and end-to-end tests run what was packaged, not a separate
 build. `tests/smoke/window.sh` and `window.ps1` start the app with an

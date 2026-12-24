@@ -9,16 +9,22 @@ use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::{
     GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader, Profile,
-    ProfileEdit, ProfileTab, QuickPlay, Resolution, SandboxLevel, VersionCheck,
+    ProfileEdit, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel, VersionCheck,
+    group_key, grouped,
 };
 use ferrite_net::download::CancelToken;
 
+use crate::groups::GroupAction;
 use crate::{prepare, progress, resolve_session, start};
 
 #[derive(Subcommand)]
 pub enum ProfileAction {
-    /// List profiles (default). `*` marks the selected one.
+    /// List profiles (default), group by group when there are groups.
+    /// `*` marks the selected one.
     List {
+        /// Only the profiles of this group.
+        #[arg(long)]
+        group: Option<String>,
         /// Print the profiles as JSON.
         #[arg(long)]
         json: bool,
@@ -48,7 +54,8 @@ pub enum ProfileAction {
         force: bool,
         /// Start from this template: its loader, settings, and the
         /// versions of its mods and packs that fit VERSION (see
-        /// `ferrite template`). Only --game-dir of the settings applies.
+        /// `ferrite template`). Only --game-dir and --group of the settings
+        /// apply.
         #[arg(long)]
         template: Option<String>,
         /// With --template: only show what the profile would get.
@@ -99,6 +106,11 @@ pub enum ProfileAction {
         #[command(subcommand)]
         action: crate::libraries::LibraryAction,
     },
+    /// Sort the profile list into groups.
+    Group {
+        #[command(subcommand)]
+        action: Option<GroupAction>,
+    },
     /// Keep the profile's game directory in git (commits before each
     /// launch and after the game exits, optional push).
     Git {
@@ -111,6 +123,12 @@ pub enum ProfileAction {
 /// `edit`, only the flags given change anything.
 #[derive(Args, Default)]
 pub struct SettingArgs {
+    /// Put the profile into this group (see `ferrite profile group`).
+    #[arg(long, conflicts_with = "no_group")]
+    group: Option<String>,
+    /// Take the profile out of its group.
+    #[arg(long)]
+    no_group: bool,
     /// `fabric`, `neoforge` or `none`.
     #[arg(long, value_parser = parse_loader)]
     loader: Option<LoaderChoice>,
@@ -327,6 +345,11 @@ impl SettingArgs {
             (clear || !values.is_empty()).then(|| values.clone())
         };
         ProfileEdit {
+            group: if self.no_group {
+                Some(None)
+            } else {
+                self.group.clone().map(Some)
+            },
             loader: self.loader.map(|l| match l {
                 LoaderChoice::None => None,
                 LoaderChoice::Some(kind) => Some(kind),
@@ -369,10 +392,19 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
     let launcher = Launcher::new(cfg.clone());
     let store = launcher.profiles();
     match action {
-        ProfileAction::List { json } => {
-            let list = store.list()?;
+        ProfileAction::List { json, group } => {
+            let mut list = store.list()?;
             for (path, problem) in &list.problems {
                 eprintln!("warning: skipped {}: {problem:#}", path.display());
+            }
+            if let Some(name) = &group {
+                let key = group_key(name);
+                list.profiles
+                    .retain(|p| p.group.as_deref().is_some_and(|g| group_key(g) == key));
+                if list.profiles.is_empty() {
+                    return Err(ProfilesError::NoGroup(name.clone()))
+                        .context("see `ferrite profile group`");
+                }
             }
             if json {
                 println!("{}", serde_json::to_string_pretty(&list.profiles)?);
@@ -382,7 +414,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 println!("No profiles. Create one with `ferrite profile create <name> <version>`.");
             }
             let selected = store.selected()?;
-            for p in &list.profiles {
+            let print = |p: &Profile| {
                 let mark = if selected.as_deref() == Some(p.id.as_str()) {
                     "*"
                 } else {
@@ -395,6 +427,12 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                     p.loader_label(),
                     p.id
                 );
+            };
+            let grouped = grouped(&list.profiles);
+            grouped.ungrouped.iter().for_each(|p| print(p));
+            for g in &grouped.groups {
+                println!("{}:", g.name);
+                g.profiles.iter().for_each(|p| print(p));
             }
         }
         ProfileAction::Show { profile, json } => {
@@ -415,18 +453,19 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             dry_run,
         } => {
             if let Some(template) = template {
+                let place = settings.edit();
                 let others = ProfileEdit {
                     game_dir: None,
-                    ..settings.edit()
+                    group: None,
+                    ..place.clone()
                 };
                 if !others.is_empty() {
                     bail!(
-                        "with --template only --game-dir applies; change other settings afterwards with `ferrite profile edit`"
+                        "with --template only --game-dir and --group apply; change other settings afterwards with `ferrite profile edit`"
                     );
                 }
-                let game_dir = settings.game_dir.clone().unwrap_or(GameDir::Instance);
                 let made = crate::templates::create_profile(
-                    &launcher, &template, &name, &version, game_dir, force, dry_run,
+                    &launcher, &template, &name, &version, &place, force, dry_run,
                 )?;
                 if let (Some(p), true) = (made, select) {
                     store.select(&p.id)?;
@@ -505,6 +544,9 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 ),
                 None => {}
             }
+        }
+        ProfileAction::Group { action } => {
+            return crate::groups::run(&launcher, action.unwrap_or(GroupAction::List));
         }
         ProfileAction::Git { action } => return crate::history::run(&launcher, action),
         ProfileAction::Library { action } => return crate::libraries::run(&launcher, action),
@@ -695,6 +737,10 @@ fn show(launcher: &Launcher, p: &Profile) {
     let rows = [
         ("Name", p.name.clone()),
         ("Id", p.id.clone()),
+        (
+            "Group",
+            p.group.clone().unwrap_or_else(|| "none".to_owned()),
+        ),
         ("Version", p.version.clone()),
         ("Loader", p.loader_label()),
         (
