@@ -8,9 +8,9 @@ use ferrite_app::flows;
 use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::{
-    GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader, Profile,
-    ProfileEdit, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel, VersionCheck,
-    group_key, grouped,
+    FolderChoice, GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader,
+    Profile, ProfileEdit, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel,
+    VersionCheck, group_key, grouped,
 };
 use ferrite_net::download::CancelToken;
 
@@ -91,6 +91,19 @@ pub enum ProfileAction {
         /// game directories are never deleted.
         #[arg(long)]
         delete_game_dir: bool,
+    },
+    /// Show which folder is a profile's game directory (default: the
+    /// selected profile). A folder that got another name is found by
+    /// itself; --use and --new are for when that is not certain.
+    Folder {
+        profile: Option<String>,
+        /// Use this folder: its name in `instances`, or a path for a
+        /// profile with a custom game directory.
+        #[arg(long = "use", value_name = "FOLDER", conflicts_with = "new")]
+        existing: Option<PathBuf>,
+        /// Start with a new, empty folder. The others stay as they are.
+        #[arg(long)]
+        new: bool,
     },
     /// Make a profile the default for `ferrite profile launch`.
     Select { profile: String },
@@ -406,6 +419,15 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                         .context("see `ferrite profile group`");
                 }
             }
+            for p in &list.profiles {
+                if let Some(problem) = &p.folder.problem {
+                    eprintln!(
+                        "warning: {}; see `ferrite profile folder {}`",
+                        problem.message(&p.name),
+                        p.id
+                    );
+                }
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&list.profiles)?);
                 return Ok(());
@@ -436,7 +458,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             }
         }
         ProfileAction::Show { profile, json } => {
-            let p = store.resolve(profile.as_deref())?;
+            let p = store.resolve_read(profile.as_deref())?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&p)?);
             } else {
@@ -514,9 +536,17 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             let deleted = store.delete(&profile, delete_game_dir)?;
             println!("Deleted profile {:?}", deleted.profile.name);
             let dir = deleted.profile.game_dir_path(launcher.layout());
+            if deleted.profile.folder.problem.is_some() {
+                println!(
+                    "No game files were deleted: it is not certain which folder is its game directory"
+                );
+            }
             match deleted.game_dir {
                 Some(dir) => println!("Deleted its game directory {}", dir.display()),
-                None if deleted.profile.game_dir.is_owned() && dir.exists() => {
+                None if deleted.profile.game_dir.is_owned()
+                    && deleted.profile.folder.problem.is_none()
+                    && dir.exists() =>
+                {
                     println!("Its game directory was kept: {}", dir.display())
                 }
                 None => {}
@@ -550,6 +580,26 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
         }
         ProfileAction::Git { action } => return crate::history::run(&launcher, action),
         ProfileAction::Library { action } => return crate::libraries::run(&launcher, action),
+        ProfileAction::Folder {
+            profile,
+            existing,
+            new,
+        } => {
+            let mut p = store.resolve_read(profile.as_deref())?;
+            let choice = match existing {
+                Some(folder) => Some(FolderChoice::Existing(if p.game_dir.is_owned() {
+                    // A path stays as it is when it is absolute.
+                    launcher.layout().instances_dir().join(folder)
+                } else {
+                    std::path::absolute(folder)?
+                })),
+                None => new.then_some(FolderChoice::Empty),
+            };
+            if let Some(choice) = choice {
+                p = store.use_folder(&p.id, &choice)?;
+            }
+            print_folder(&launcher, &p);
+        }
         ProfileAction::Select { profile } => {
             let p = store.select(&profile)?;
             println!("Selected profile {:?}", p.name);
@@ -713,6 +763,39 @@ fn print_notes(p: &Profile, notes: &[Note]) {
     }
 }
 
+/// Where the game directory of `p` is, or what it could be.
+fn print_folder(launcher: &Launcher, p: &Profile) {
+    let Some(problem) = &p.folder.problem else {
+        println!("{}", p.game_dir_path(launcher.layout()).display());
+        return;
+    };
+    println!("{}.", capitalized(&problem.message(&p.name)));
+    for c in &problem.candidates {
+        println!(
+            "  {:<32} {} mod(s), {} world(s){}",
+            format!("{:?}", c.name()),
+            c.mods,
+            c.worlds,
+            if c.used_before {
+                "; the one it used before"
+            } else {
+                ""
+            }
+        );
+    }
+    let id = &p.id;
+    println!("Use one with `ferrite profile folder {id} --use <folder>`.");
+    println!("Start with an empty one with `ferrite profile folder {id} --new`.");
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 fn warn_unknown_account(launcher: &Launcher, account: Option<&str>) {
     let Some(account) = account.filter(|a| *a != "default") else {
         return;
@@ -746,8 +829,13 @@ fn show(launcher: &Launcher, p: &Profile) {
         (
             "Game dir",
             format!(
-                "{} ({game_dir})",
-                p.game_dir_path(launcher.layout()).display()
+                "{} ({game_dir}{})",
+                p.game_dir_path(launcher.layout()).display(),
+                if p.folder.problem.is_some() {
+                    format!("; not certain, see `ferrite profile folder {}`", p.id)
+                } else {
+                    String::new()
+                }
             ),
         ),
         (

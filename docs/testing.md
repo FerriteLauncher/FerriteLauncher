@@ -13,6 +13,7 @@ bash tests/e2e/kept_skin.sh   # a kept skin and cape put back before launches of
 bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft services
 bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
 bash tests/e2e/groups.sh      # sorting the profile list into groups
+bash tests/e2e/folders.sh     # game folders that got another name
 bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs
 bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at start, with the fake game
 bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the fake game

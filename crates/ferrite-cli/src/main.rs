@@ -339,6 +339,7 @@ fn cli_hint(hint: &Hint) -> Option<&'static str> {
         Hint::ChooseJava { .. } => " (install one, pass --java, or allow runtime downloads)",
         Hint::InstallFirst => "; install it with `ferrite profile install`",
         Hint::AddRemote { .. } => "; give one with --remote",
+        Hint::ChooseFolder => "; see `ferrite profile folder`",
         Hint::AgreeToEula => "; read it, then agree with `ferrite server eula --agree`",
         _ => return None,
     })
