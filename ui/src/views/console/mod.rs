@@ -2,7 +2,8 @@
 //! the Server tab.
 //!
 //! It follows the newest line until the person scrolls up. From then on it
-//! stays where they read, and a button brings them back.
+//! stays where they read, and a button brings them back. Long lines are not
+//! wrapped, but scrolled sideways.
 
 mod viewport;
 
@@ -28,6 +29,8 @@ use crate::strings as s;
 
 /// The space left of the lines.
 const MARGIN: Pixels = px(12.);
+/// How far the arrow keys scroll a long line.
+const SIDE_STEP: Pixels = px(60.);
 
 pub struct Console {
     job: Option<Entity<Job>>,
@@ -89,35 +92,44 @@ impl Console {
         let theme = cx.theme();
         let style = window.text_style();
         let size = style.font_size.to_pixels(window.rem_size());
-        visible
-            .enumerate()
-            .filter_map(|(i, row)| {
-                let LogLine { stream, text } = log.get((row - first) as usize)?;
-                let mut run = style.to_run(text.len());
-                run.color = match stream {
-                    LogStream::Stdout => theme.foreground,
-                    LogStream::Stderr => theme.warning,
-                    LogStream::Launcher => theme.primary,
-                };
-                // Some of the launcher's own lines have more than one.
-                let text = SharedString::from(text.replace('\n', " "));
-                let line = window.text_system().shape_line(text, size, &[run], None);
-                let down = ROW * i as f32 - above;
-                Some(Row {
-                    line,
-                    at: bounds.origin + point(MARGIN, down),
-                })
-            })
-            .collect()
+        let mut shown = Vec::new();
+        for (i, row) in visible.enumerate() {
+            let Some(LogLine { stream, text }) = log.get((row - first) as usize) else {
+                continue;
+            };
+            let mut run = style.to_run(text.len());
+            run.color = match stream {
+                LogStream::Stdout => theme.foreground,
+                LogStream::Stderr => theme.warning,
+                LogStream::Launcher => theme.primary,
+            };
+            // Some of the launcher's own lines have more than one.
+            let text = SharedString::from(text.replace('\n', " "));
+            let line = window.text_system().shape_line(text, size, &[run], None);
+            view.show_row(line.width() + MARGIN * 2.);
+            let at = bounds.origin + point(MARGIN, ROW * i as f32 - above);
+            shown.push(Row { line, at });
+        }
+        view.scroll_aside(px(0.));
+        for row in &mut shown {
+            row.at.x -= view.aside();
+        }
+        shown
     }
 
     fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(ROW);
-        let moved = self
-            .scroll
-            .0
-            .borrow_mut()
-            .scroll_by(-f64::from(delta.y / ROW));
+        let mut delta = event.delta.pixel_delta(ROW);
+        if event.modifiers.shift && delta.x == px(0.) {
+            delta = point(delta.y, px(0.));
+        }
+        let mut view = self.scroll.0.borrow_mut();
+        // One way at a time, as nobody moves two fingers quite straight.
+        let moved = if delta.x.abs() > delta.y.abs() {
+            view.scroll_aside(-delta.x)
+        } else {
+            view.scroll_by(-f64::from(delta.y / ROW))
+        };
+        drop(view);
         // At its end the console leaves the wheel to the page around it.
         if moved {
             cx.stop_propagation();
@@ -134,6 +146,8 @@ impl Console {
         match event.keystroke.key.as_str() {
             "up" => drop(view.scroll_by(-1.)),
             "down" => drop(view.scroll_by(1.)),
+            "left" => drop(view.scroll_aside(-SIDE_STEP)),
+            "right" => drop(view.scroll_aside(SIDE_STEP)),
             "pageup" => drop(view.scroll_by(-page)),
             "pagedown" => drop(view.scroll_by(page)),
             "home" => view.go_to_first(),
@@ -226,12 +240,7 @@ impl Render for Console {
                 .on_scroll(cx.listener(Self::on_wheel))
                 .on_key_down(cx.listener(Self::on_key))
                 .child(rows.size_full())
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(Scrollbar::vertical(&scroll)),
-                )
+                .child(div().absolute().inset_0().child(Scrollbar::new(&scroll)))
                 .when_some(behind, |d, new| {
                     d.child(
                         div()

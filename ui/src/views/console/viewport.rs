@@ -29,6 +29,11 @@ pub struct Viewport {
     behind: bool,
     /// The end of the rows when it was left behind.
     left_at: u64,
+    /// How far it is scrolled to the right.
+    aside: Pixels,
+    /// The width of the widest row that has shown. The width of the others
+    /// is not known, and they are not needed to read what shows.
+    widest: Pixels,
 }
 
 impl Viewport {
@@ -52,6 +57,29 @@ impl Viewport {
             self.top = self.lowest();
             self.left_at = self.rows.end;
         }
+        self.scroll_aside_to(self.aside);
+    }
+
+    /// Take in the width of a row that shows, with the space around it.
+    pub fn show_row(&mut self, width: Pixels) {
+        self.widest = self.widest.max(width);
+    }
+
+    /// How far the rows are moved to the left.
+    pub fn aside(&self) -> Pixels {
+        self.aside
+    }
+
+    pub fn scroll_aside_to(&mut self, aside: Pixels) {
+        let most = (self.widest - self.bounds.size.width).max(px(0.));
+        self.aside = aside.clamp(px(0.), most);
+    }
+
+    /// Scroll to the right by `by`; whether that moved anything.
+    pub fn scroll_aside(&mut self, by: Pixels) -> bool {
+        let before = self.aside;
+        self.scroll_aside_to(before + by);
+        self.aside != before
     }
 
     /// The rows that show, and where the first of them is above the upper
@@ -123,20 +151,26 @@ impl ScrollbarHandle for Scroll {
         let start = view.rows.start as f64;
         let range = view.lowest() - start;
         if range <= 0. {
-            return point(px(0.), px(0.));
+            return point(-view.aside, px(0.));
         }
         let (_, hidden) = Self::heights(&view);
         let y = (view.top - start) / range * hidden;
-        point(px(0.), px(-y as f32))
+        point(-view.aside, px(-y as f32))
     }
 
     fn set_offset(&self, offset: Point<Pixels>) {
+        // The bar that goes sideways gives the height back as it was.
+        let sideways = offset.y == self.offset().y;
         let mut view = self.0.borrow_mut();
+        view.scroll_aside_to(-offset.x);
         let (_, hidden) = Self::heights(&view);
-        if hidden > 0. {
+        let down = -f64::from(offset.y);
+        if sideways || hidden <= 0. {
+        } else if down > hidden - 0.5 {
+            view.go_to_newest();
+        } else {
             let start = view.rows.start as f64;
-            let part = -f64::from(offset.y) / hidden;
-            let top = start + part * (view.lowest() - start);
+            let top = start + down / hidden * (view.lowest() - start);
             view.scroll_to(top);
         }
     }
@@ -144,7 +178,7 @@ impl ScrollbarHandle for Scroll {
     fn content_size(&self) -> Size<Pixels> {
         let view = self.0.borrow();
         let (height, _) = Self::heights(&view);
-        size(view.bounds.size.width, px(height as f32))
+        size(view.bounds.size.width.max(view.widest), px(height as f32))
     }
 }
 
@@ -202,6 +236,34 @@ mod tests {
         v.settle(small, 0..50);
         assert_eq!(v.visible(), (45..50, ROW * 0.5));
         assert_eq!(v.behind(), None);
+    }
+
+    #[test]
+    fn long_rows_are_read_to_their_end() {
+        let scroll = Scroll::default();
+        let mut v = scroll.0.borrow_mut();
+        v.settle(bounds(), 0..50);
+        assert!(!v.scroll_aside(px(10.)));
+        v.show_row(px(800.));
+        v.show_row(px(100.));
+        assert!(v.scroll_aside(px(1000.)));
+        assert_eq!(v.aside(), px(300.));
+        // New lines and other rows do not change that.
+        v.settle(bounds(), 0..100);
+        assert_eq!(v.aside(), px(300.));
+        assert_eq!(v.behind(), None);
+        let mut wide = bounds();
+        wide.size.width = px(700.);
+        v.settle(wide, 0..100);
+        assert_eq!(v.aside(), px(100.));
+        drop(v);
+
+        assert_eq!(scroll.content_size().width, px(800.));
+        assert_eq!(scroll.offset().x, px(-100.));
+        let down = scroll.offset().y;
+        scroll.set_offset(point(px(-40.), down));
+        assert_eq!(scroll.0.borrow().aside(), px(40.));
+        assert_eq!(scroll.0.borrow().behind(), None);
     }
 
     #[test]
