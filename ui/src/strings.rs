@@ -1073,12 +1073,15 @@ pub const IMPORT_FAILED: &str = "The import failed; nothing was left behind.";
 pub const IMPORTED_ALL: &str = "Everything is in place.";
 pub const OPEN_PROFILE: &str = "Open profile";
 pub const MISSING_FILES_TITLE: &str = "Files to download by hand";
-pub const MISSING_FILES_HELP: &str = "The authors of these files only allow downloads from CurseForge itself. Download each one from its page and keep the name the site gives it; Ferrite then finds it in your Downloads folder and puts it in place. The game may not start without them.";
+pub const MISSING_FILES_HELP: &str = "The authors of these files only allow downloads from CurseForge itself. Download each one from its page: Ferrite puts it in place by itself when the download is finished, and leaves the downloaded file where it is. The game may not start without them.";
 pub const LOOK_AGAIN: &str = "Look in Downloads again";
 pub const LOOK_IN_FOLDER: &str = "Look in another folder…";
 pub const NO_DOWNLOADS_FOLDER: &str =
-    "No Downloads folder was found; choose the folder with the files.";
+    "No Downloads folder was found; choose the folder your browser saves to.";
 pub const ALL_FILES_IN_PLACE: &str = "All files are in place.";
+pub const FILE_IN_PLACE: &str = "In place";
+pub const FILES_HELD: &str =
+    "This profile is in use. Files that arrive now are put in place once that ended.";
 pub const SHOW: &str = "Show";
 
 pub fn pack_by(author: &str) -> String {
@@ -1132,12 +1135,37 @@ pub fn missing_files(n: usize) -> String {
     format!("{n} file(s) of the modpack are still missing.")
 }
 
-pub fn searched_in(dirs: &str) -> String {
-    format!("Looked in: {dirs}")
+pub fn watching(dirs: &str) -> String {
+    format!("While Ferrite is open, it watches {dirs}")
 }
 
-pub fn placed_files(n: usize) -> String {
-    format!("{n} file(s) put in place.")
+pub fn unreadable_folder(dir: &str, why: &str) -> String {
+    format!("{dir} cannot be read: {why}")
+}
+
+pub fn files_placed(files: &[String], left: usize) -> String {
+    let what = match files {
+        [one] => format!("{one} was put in place."),
+        many => format!("{} files were put in place.", many.len()),
+    };
+    match left {
+        0 => format!("{what} Nothing is missing any more."),
+        n => format!("{what} {n} file(s) are still missing."),
+    }
+}
+
+pub fn nothing_found(dirs: &str) -> String {
+    format!("None of the missing files is in {dirs}")
+}
+
+pub fn occupied_file(path: &str) -> String {
+    format!(
+        "{path} was downloaded, but another file is in its place. “{LOOK_AGAIN}” replaces that one."
+    )
+}
+
+pub fn failed_file(path: &str, why: &str) -> String {
+    format!("{path} was downloaded, but could not be put in place: {why}")
 }
 
 pub fn mismatched_file(path: &str, found: &str) -> String {

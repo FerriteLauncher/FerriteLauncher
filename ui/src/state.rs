@@ -7,8 +7,8 @@ use ferrite_app::{AppSettings, Mirrors, Services};
 use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window};
 
 use crate::models::{
-    accounts::AccountsModel, catalog::CatalogModel, icons::IconsModel, jobs::JobsModel,
-    profiles::ProfilesModel, servers::ServersModel, templates::TemplatesModel,
+    accounts::AccountsModel, catalog::CatalogModel, downloads::DownloadsModel, icons::IconsModel,
+    jobs::JobsModel, profiles::ProfilesModel, servers::ServersModel, templates::TemplatesModel,
 };
 use crate::views::shell::{Route, Shell};
 
@@ -25,6 +25,8 @@ pub struct AppState {
     pub catalog: Entity<CatalogModel>,
     pub icons: Entity<IconsModel>,
     pub servers: Entity<ServersModel>,
+    /// The files of modpacks that are downloaded by hand.
+    pub downloads: Entity<DownloadsModel>,
     /// The main window's layout, for navigation from anywhere.
     pub shell: Option<WeakEntity<Shell>>,
 }
@@ -42,6 +44,7 @@ impl AppState {
         let servers = cx.new(|_| ServersModel::new(icon_cache.clone()));
         let client = services.client().clone();
         let icons = cx.new(|cx| IconsModel::new(client, icon_cache, cx));
+        let downloads = cx.new(|cx| DownloadsModel::new(&profiles, cx));
         cx.set_global(AppState {
             root,
             services,
@@ -54,6 +57,7 @@ impl AppState {
             catalog,
             icons,
             servers,
+            downloads,
             shell: None,
         });
         profiles.update(cx, |m, cx| m.reload(cx));
@@ -87,6 +91,10 @@ impl AppState {
     pub fn shows_profile(id: &str, cx: &App) -> bool {
         let shell = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade());
         shell.is_some_and(|s| s.read(cx).shows_profile(id, cx))
+    }
+
+    pub fn downloads(cx: &App) -> Entity<DownloadsModel> {
+        AppState::get(cx).downloads.clone()
     }
 
     pub fn jobs(cx: &App) -> Entity<JobsModel> {

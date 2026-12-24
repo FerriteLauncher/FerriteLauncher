@@ -29,6 +29,7 @@ use super::play::report_lines;
 use super::problem::problem_panel;
 use crate::background;
 use crate::icons::IconRequest;
+use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -185,6 +186,16 @@ impl ModsTab {
             this.job_running = running;
             cx.notify();
         })
+        .detach();
+        // Files of the profile's modpack may arrive at any time.
+        cx.subscribe(
+            &AppState::downloads(cx),
+            |this, _, placed: &FilesPlaced, cx| {
+                if placed.profile == this.id {
+                    this.reload(cx);
+                }
+            },
+        )
         .detach();
         let override_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(s::OVERRIDE_PLACEHOLDER));
@@ -884,18 +895,9 @@ impl Render for ModsTab {
                             .small()
                             .outline()
                             .label(s::SHOW)
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                // The dialog may put files in place.
-                                let tab = cx.entity().downgrade();
-                                super::import_modpack::open_missing(
-                                    &p,
-                                    move |cx| {
-                                        tab.update(cx, |t, cx| t.reload(cx)).ok();
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            })),
+                            .on_click(move |_, window, cx| {
+                                super::import_modpack::open_missing(&p, window, cx);
+                            }),
                     ),
             );
         }

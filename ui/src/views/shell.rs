@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::ContextMenuExt as _;
+use gpui_component::notification::Notification;
 use gpui_component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
 };
@@ -26,6 +27,7 @@ use super::settings::SettingsView;
 use super::template_edit::TemplateView;
 use super::templates::TemplatesPage;
 use crate::assets;
+use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::JobsModel;
 use crate::state::AppState;
 use crate::strings as s;
@@ -60,6 +62,19 @@ pub struct Shell {
     appearance_view: Option<Entity<AppearanceView>>,
     templates_page: Option<Entity<TemplatesPage>>,
     template_views: HashMap<String, Entity<TemplateView>>,
+    /// The last word about each profile whose modpack got files while the
+    /// window was not in use.
+    placed_while_away: HashMap<String, FilesPlaced>,
+}
+
+/// Say that files of a modpack arrived. The user is likely looking at
+/// their browser, so it stays until they are back.
+fn tell_placed(placed: &FilesPlaced, window: &mut Window, cx: &mut App) {
+    let note = Notification::success(s::files_placed(&placed.files, placed.left))
+        .id1::<FilesPlaced>(SharedString::from(placed.profile.clone()))
+        .title(placed.name.clone())
+        .autohide(window.is_window_active());
+    window.push_notification(note, cx);
 }
 
 impl Shell {
@@ -90,11 +105,30 @@ impl Shell {
         .detach();
         cx.observe(&accounts, |_, _, cx| cx.notify()).detach();
         cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(
+            &AppState::downloads(cx),
+            window,
+            |this, downloads, placed: &FilesPlaced, window, cx| {
+                if downloads.read(cx).is_shown(&placed.profile) {
+                    return;
+                }
+                tell_placed(placed, window, cx);
+                if !window.is_window_active() {
+                    this.placed_while_away
+                        .insert(placed.profile.clone(), placed.clone());
+                }
+            },
+        )
+        .detach();
         // Changes made with the `ferrite` command meanwhile show up when
         // the window is used again.
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 AppState::reload_from_disk(cx);
+                // From now on these go away by themselves.
+                for (_, placed) in this.placed_while_away.drain() {
+                    tell_placed(&placed, window, cx);
+                }
             }
         })
         .detach();
@@ -112,6 +146,7 @@ impl Shell {
             appearance_view: None,
             templates_page: None,
             template_views: HashMap::new(),
+            placed_while_away: HashMap::new(),
         }
     }
 

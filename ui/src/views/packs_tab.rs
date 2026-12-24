@@ -27,6 +27,7 @@ use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
 use crate::background;
 use crate::icons::IconRequest;
+use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -160,6 +161,16 @@ impl PacksTab {
             this.job_running = running;
             cx.notify();
         })
+        .detach();
+        // Files of the profile's modpack may arrive at any time.
+        cx.subscribe(
+            &AppState::downloads(cx),
+            |this, _, placed: &FilesPlaced, cx| {
+                if placed.profile == this.id {
+                    this.reload(cx);
+                }
+            },
+        )
         .detach();
         let mut this = Self {
             id: profile.id.clone(),

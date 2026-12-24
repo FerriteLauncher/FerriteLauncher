@@ -3,17 +3,16 @@
 //! and finish with the files that have to be downloaded by hand.
 
 use std::path::PathBuf;
+use std::sync::PoisonError;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::{self, Imported, Prepared};
 use ferrite_app::jobs::CancelToken;
-use ferrite_launcher::{
-    BlockedFile, ImportEvent, LauncherError, LeftOutReason, PackSide, PackSource, Profile,
-};
+use ferrite_launcher::{ImportEvent, LauncherError, LeftOutReason, PackSide, PackSource, Profile};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -21,7 +20,7 @@ use gpui_component::notification::Notification;
 use gpui_component::progress::Progress;
 use gpui_component::switch::Switch;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, Theme,
     WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -30,6 +29,7 @@ use super::new_profile::check_panel;
 use super::problem::problem_panel;
 use super::shell::Route;
 use crate::background;
+use crate::models::downloads::{DownloadsModel, HandFile};
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -206,6 +206,7 @@ impl ImportView {
         let name = (!typed.is_empty() && typed != prepared.profile.name).then_some(typed);
         let services = AppState::services(cx);
         let view = cx.entity().downgrade();
+        let downloads = AppState::downloads(cx).read(cx).lock();
         let spec = JobSpec {
             kind: JobKind::Import,
             title: s::job_import(&prepared.plan.info.title()),
@@ -216,15 +217,21 @@ impl ImportView {
             jobs.start(
                 spec,
                 move |r: &Reporter<ImportEvent>| -> Result<Imported, LauncherError> {
-                    modpack::import(
-                        &services.launcher(),
+                    let launcher = services.launcher();
+                    let mut imported = modpack::import(
+                        &launcher,
                         &mut prepared.pack,
                         &prepared.plan,
                         name.as_deref(),
-                        &modpack::default_downloads(),
+                        &[],
                         &r.cancel,
                         &|e| r.emit(e),
-                    )
+                    )?;
+                    // Not while the watch does the same. What cannot be
+                    // looked for stays missing, and the watch tells why.
+                    let _one = downloads.lock().unwrap_or_else(PoisonError::into_inner);
+                    imported.fill(&launcher, &modpack::default_downloads());
+                    Ok(imported)
                 },
                 |job, e| match e {
                     ImportEvent::Download(p) => {
@@ -505,12 +512,7 @@ impl ImportView {
             )
     }
 
-    fn render_job(
-        &mut self,
-        job: &Entity<Job>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn render_job(&mut self, job: &Entity<Job>, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.theme().clone();
         match &self.done {
             None => {
@@ -558,7 +560,7 @@ impl ImportView {
             Some(Done::Imported { profile, missing }) => {
                 let p = (**profile).clone();
                 if *missing > 0 && self.missing.is_none() {
-                    let view = cx.new(|cx| MissingFilesView::new(&p, window, cx));
+                    let view = cx.new(|cx| MissingFilesView::new(&p, cx));
                     self.missing = Some(view);
                 }
                 let id = p.id.clone();
@@ -591,7 +593,7 @@ impl ImportView {
 }
 
 impl Render for ImportView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = v_flex().id("import-drop").gap_3().on_drop(cx.listener(
             |this, paths: &ExternalPaths, window, cx| {
                 if this.job.is_none()
@@ -602,7 +604,7 @@ impl Render for ImportView {
             },
         ));
         if let Some(job) = self.job.clone() {
-            body = body.child(self.render_job(&job, window, cx));
+            body = body.child(self.render_job(&job, cx));
         } else if let Some(prepared) = self.prepared.take() {
             body = body.child(self.render_preview(&prepared, cx));
             self.prepared = Some(prepared);
@@ -618,17 +620,8 @@ impl Render for ImportView {
 
 /// Open the files of `profile`'s modpack that still have to be
 /// downloaded by hand.
-pub fn open_missing(
-    profile: &Profile,
-    on_change: impl Fn(&mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let view = cx.new(|cx| {
-        let mut v = MissingFilesView::new(profile, window, cx);
-        v.on_change = Some(Box::new(on_change));
-        v
-    });
+pub fn open_missing(profile: &Profile, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| MissingFilesView::new(profile, cx));
     window.open_dialog(cx, move |d, _, _| {
         d.title(s::MISSING_FILES_TITLE)
             .w(px(620.))
@@ -636,94 +629,37 @@ pub fn open_missing(
     });
 }
 
-type OnChange = Box<dyn Fn(&mut App)>;
-
 /// The files of a modpack its authors keep on CurseForge, with their
-/// pages, and the look in the Downloads folder (or another) for them.
+/// pages, and which of them have arrived. The folders are watched by the
+/// [`DownloadsModel`], also when this does not show.
 pub struct MissingFilesView {
     profile: Profile,
-    missing: Vec<BlockedFile>,
-    searched: Vec<PathBuf>,
-    messages: Vec<String>,
-    busy: bool,
-    /// Called after files were put in place.
-    on_change: Option<OnChange>,
+    downloads: Entity<DownloadsModel>,
 }
 
 impl MissingFilesView {
-    fn new(profile: &Profile, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut this = Self {
-            profile: profile.clone(),
-            missing: Vec::new(),
-            searched: Vec::new(),
-            messages: Vec::new(),
-            busy: false,
-            on_change: None,
-        };
-        this.load(cx);
-        this
-    }
-
-    fn load(&mut self, cx: &mut Context<Self>) {
-        let (services, profile) = (AppState::services(cx), self.profile.clone());
-        let work =
-            background::run(move || services.launcher_for(&profile).modpack_record(&profile));
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(Ok(Some(record))) => this.missing = record.blocked,
-                    Ok(Ok(None)) => this.missing.clear(),
-                    Ok(Err(e)) => this.messages = vec![Problem::from_error(&e).full_text()],
-                    Err(e) => this.messages = vec![e],
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn fill(&mut self, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if dirs.is_empty() {
-            self.messages = vec![s::NO_DOWNLOADS_FOLDER.to_owned()];
-            cx.notify();
-            return;
-        }
-        let (services, profile) = (AppState::services(cx), self.profile.clone());
-        let searched = dirs.clone();
-        let work = background::run(move || {
-            services
-                .launcher_for(&profile)
-                .fill_modpack(&profile, &dirs)
+    fn new(profile: &Profile, cx: &mut Context<Self>) -> Self {
+        let downloads = AppState::downloads(cx);
+        downloads.update(cx, |d, cx| {
+            d.set_shown(&profile.id, true);
+            d.watch(cx);
         });
-        self.busy = true;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                this.searched = searched;
-                match result {
-                    Ok(Ok(report)) => {
-                        let mut messages = vec![s::placed_files(report.placed.len())];
-                        messages.extend(report.mismatched.iter().map(|(path, found)| {
-                            s::mismatched_file(path.as_str(), &found.display().to_string())
-                        }));
-                        this.messages = messages;
-                        this.missing = report.missing;
-                        if let Some(f) = &this.on_change {
-                            f(cx);
-                        }
-                    }
-                    Ok(Err(e)) => this.messages = vec![Problem::from_error(&e).full_text()],
-                    Err(e) => this.messages = vec![e],
-                }
-                cx.notify();
-            })
-            .ok();
+        cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
+        cx.on_release(|this, cx| {
+            let id = this.profile.id.clone();
+            this.downloads.update(cx, |d, _| d.set_shown(&id, false));
         })
         .detach();
+        Self {
+            profile: profile.clone(),
+            downloads,
+        }
+    }
+
+    fn ask(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        let profile = self.profile.clone();
+        self.downloads
+            .update(cx, |d, cx| d.ask(&profile, folder, cx));
     }
 
     fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -736,7 +672,7 @@ impl MissingFilesView {
         cx.spawn_in(window, async move |this, cx| {
             let picked = paths.await;
             this.update_in(cx, |this, window, cx| match picked {
-                Ok(Ok(Some(paths))) => this.fill(paths, cx),
+                Ok(Ok(Some(paths))) => this.ask(paths.into_iter().next(), cx),
                 Ok(Err(e)) => window.push_notification(
                     Notification::error(s::file_picker_failed(&e.to_string())),
                     cx,
@@ -749,74 +685,111 @@ impl MissingFilesView {
     }
 }
 
+fn file_row(i: usize, file: &HandFile, theme: &Theme) -> gpui::Div {
+    let row = h_flex()
+        .gap_3()
+        .py_1p5()
+        // As high with buttons as without.
+        .min_h(px(54.))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_sm().font_medium().child(file.title.clone()))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(file.file_name.clone()),
+                ),
+        );
+    if file.in_place {
+        return row.child(
+            h_flex()
+                .gap_1p5()
+                .text_sm()
+                .text_color(theme.success)
+                .child(Icon::new(IconName::CircleCheck).small())
+                .child(s::FILE_IN_PLACE),
+        );
+    }
+    let name = file.file_name.clone();
+    row.child(
+        Button::new(("copy-name", i))
+            .xsmall()
+            .ghost()
+            .icon(Icon::new(IconName::Copy))
+            .tooltip(s::COPY)
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(name.clone()))
+            }),
+    )
+    .when_some(file.page.clone(), |d, url| {
+        d.child(
+            Button::new(("open-page", i))
+                .small()
+                .outline()
+                .icon(Icon::new(IconName::ExternalLink))
+                .label(s::HINT_OPEN_PAGE)
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        )
+    })
+}
+
 impl Render for MissingFilesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        if self.missing.is_empty() {
-            return v_flex()
-                .gap_2()
-                .text_sm()
-                .children(self.messages.iter().map(|m| help(m.clone(), cx)))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(Icon::new(IconName::CircleCheck).text_color(theme.success))
-                        .child(s::ALL_FILES_IN_PLACE),
-                )
-                .into_any_element();
-        }
-        let rows: Vec<_> = self
-            .missing
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                let title = b.title.clone().unwrap_or_else(|| b.file_name().to_owned());
-                let (page, name) = (b.page_url.clone(), b.file_name().to_owned());
-                h_flex()
-                    .gap_3()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_sm().font_medium().child(title))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(name.clone()),
-                            ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("copy-name-{i}")))
-                            .xsmall()
-                            .ghost()
-                            .icon(Icon::new(IconName::Copy))
-                            .tooltip(s::COPY)
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(name.clone()))
-                            }),
-                    )
-                    .when_some(page, |d, url| {
-                        d.child(
-                            Button::new(SharedString::from(format!("open-page-{i}")))
-                                .small()
-                                .outline()
-                                .icon(Icon::new(IconName::ExternalLink))
-                                .label(s::HINT_OPEN_PAGE)
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
-                    })
-            })
-            .collect();
-        let searched = self
-            .searched
+        let model = self.downloads.read(cx);
+        let Some(files) = model.files(&self.profile.id).cloned() else {
+            return help(s::LOADING, cx).into_any_element();
+        };
+        let asking = model.asking.is_some();
+        let watched = model
+            .watched
             .iter()
             .map(|d| d.display().to_string())
             .collect::<Vec<_>>()
             .join(", ");
+        let mut warnings: Vec<String> = model
+            .unreadable
+            .iter()
+            .map(|(dir, why)| s::unreadable_folder(&dir.display().to_string(), why))
+            .collect();
+        if watched.is_empty() {
+            warnings.push(s::NO_DOWNLOADS_FOLDER.to_owned());
+        }
+        if files.held {
+            warnings.push(s::FILES_HELD.to_owned());
+        }
+        warnings.extend(files.problems.iter().cloned());
+
+        let rows = v_flex()
+            .id("hand-downloads")
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .children(
+                files
+                    .files
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| file_row(i, f, &theme)),
+            );
+        let missing = files.missing();
+        if missing == 0 {
+            return v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .child(Icon::new(IconName::CircleCheck).text_color(theme.success))
+                        .child(s::ALL_FILES_IN_PLACE),
+                )
+                .child(rows)
+                .into_any_element();
+        }
         v_flex()
             .gap_3()
             .child(
@@ -824,28 +797,38 @@ impl Render for MissingFilesView {
                     .text_sm()
                     .font_medium()
                     .text_color(theme.warning)
-                    .child(s::missing_files(self.missing.len())),
+                    .child(s::missing_files(missing)),
             )
             .child(help(s::MISSING_FILES_HELP, cx))
-            .child(v_flex().children(rows))
-            .children(self.messages.iter().map(|m| help(m.clone(), cx)))
-            .when(!searched.is_empty(), |d| {
-                d.child(help(s::searched_in(&searched), cx))
+            .child(rows)
+            .children(warnings.into_iter().map(|w| {
+                h_flex()
+                    .gap_2()
+                    .items_start()
+                    .text_xs()
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .xsmall()
+                            .text_color(theme.warning),
+                    )
+                    .child(div().flex_1().min_w_0().child(w))
+            }))
+            .when_some(files.note, |d, note| d.child(help(note, cx)))
+            .when(!watched.is_empty(), |d| {
+                d.child(help(s::watching(&watched), cx))
             })
             .child(
                 h_flex()
                     .gap_2()
                     .child(
                         Button::new("look-again")
-                            .primary()
                             .small()
+                            .outline()
                             .icon(Icon::new(IconName::RefreshCw))
                             .label(s::LOOK_AGAIN)
-                            .loading(self.busy)
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.fill(modpack::default_downloads(), cx)
-                            })),
+                            .loading(asking)
+                            .disabled(asking || files.held)
+                            .on_click(cx.listener(|this, _, _, cx| this.ask(None, cx))),
                     )
                     .child(
                         Button::new("look-folder")
@@ -853,7 +836,7 @@ impl Render for MissingFilesView {
                             .outline()
                             .icon(Icon::new(IconName::FolderOpen))
                             .label(s::LOOK_IN_FOLDER)
-                            .disabled(self.busy)
+                            .disabled(asking || files.held)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
                             ),
