@@ -52,13 +52,23 @@ run profile git commit modded
 check "Nothing changed"
 gone modded
 
+echo "== its id is in it, and stays out of the history"
+[ "$(cat "$folders/My pack/.ferrite-profile-id")" = modded ] || { echo "FAILED: the id file" >&2; exit 1; }
+run profile git run --profile modded -- ls-files
+if grep -q ferrite-profile-id <<<"$out"; then echo "FAILED: the id is in the history" >&2; exit 1; fi
+
 echo "== a copy is not taken for it, and nothing empty is started"
 cp -R "$folders/My pack" "$folders/Copy"
+cp -R "$folders/My pack" "$folders/Copy 2"
+mv "$folders/My pack" "$folders/My modpack"
+run profile folder modded
+check "$folders/My modpack"
+mv "$folders/My modpack" "$folders/My pack"
 run profile folder modded
 check "$folders/My pack"
 rm -r "${folders:?}/My pack"
 run profile list
-check 'the game folder of "Modded" was not found'
+check 'it is not certain which folder is the game folder of "Modded"'
 for command in "install" "launch"; do
     fails profile "$command" modded
     check "ferrite profile folder"
@@ -88,6 +98,22 @@ run profile delete modded --delete-game-dir
 check "No game files were deleted"
 there "Old/saves/World/level.dat"
 there "Renamed copy"
+
+echo "== a folder put back from a backup, or moved elsewhere"
+run profile create "Third" 1.21.1 --force
+mkdir "$folders/third/saves"
+cp -R "$folders/third" "$work/backup"
+rm -r "${folders:?}/third"
+fails profile install third
+check 'the game folder of "Third" was not found'
+cp -R "$work/backup" "$folders/From the backup"
+run profile folder third
+check "$folders/From the backup"
+mv "$folders/From the backup" "$work/moved"
+run profile folder third --use "$work/moved"
+check "$work/moved"
+run profile delete third --delete-game-dir
+[ -d "$work/moved/saves" ] || { echo "FAILED: a custom folder was deleted" >&2; exit 1; }
 
 echo "== a new, empty folder when the old one was deleted"
 rm -r "${folders:?}/other"

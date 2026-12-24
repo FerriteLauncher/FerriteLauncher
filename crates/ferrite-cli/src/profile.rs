@@ -97,8 +97,8 @@ pub enum ProfileAction {
     /// itself; --use and --new are for when that is not certain.
     Folder {
         profile: Option<String>,
-        /// Use this folder: its name in `instances`, or a path for a
-        /// profile with a custom game directory.
+        /// Use this folder: its name in `instances`, or the path of one
+        /// that is elsewhere, which becomes a custom game directory.
         #[arg(long = "use", value_name = "FOLDER", conflicts_with = "new")]
         existing: Option<PathBuf>,
         /// Start with a new, empty folder. The others stay as they are.
