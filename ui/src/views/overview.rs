@@ -9,11 +9,15 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit_assets::IconName;
 
 use super::groups::{self, DraggedProfile};
+use super::play::{stop_button, stop_or_cancel};
 use super::shell::{Route, SIDEBAR_WIDTH, drop_target, profile_subtitle};
+use crate::models::jobs::{Job, JobState};
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::picture_tile;
@@ -31,7 +35,9 @@ pub struct Overview {
 impl Overview {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let profiles = AppState::get(cx).profiles.clone();
+        let jobs = AppState::jobs(cx);
         cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
+        cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(s::FILTER_PROFILES));
         cx.subscribe(&filter, |_, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
@@ -49,9 +55,13 @@ impl Overview {
             id: p.id.clone(),
             name: p.name.clone().into(),
         };
-        let played = match p.last_played {
-            Some(t) => s::last_played(&s::ago(t, ferrite_accounts::auth::now_unix())),
-            None => s::NEVER_PLAYED.to_owned(),
+        let jobs = AppState::get(cx).jobs.read(cx);
+        let launch = jobs.newest_launch(&p.id, cx);
+        let (status, color) = match status(p, launch.as_ref().map(|j| j.read(cx))) {
+            Status::Idle(text) => (text, theme.muted_foreground),
+            Status::Busy(text) => (text, theme.link),
+            Status::Failed => (s::LAST_START_FAILED.to_owned(), theme.danger),
+            Status::NoFolder => (s::FOLDER_SIDEBAR.to_owned(), theme.warning),
         };
         let muted = theme.muted_foreground;
         v_flex()
@@ -88,7 +98,20 @@ impl Overview {
                             ),
                     ),
             )
-            .child(div().text_xs().text_color(muted).truncate().child(played))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(color)
+                            .truncate()
+                            .child(status),
+                    )
+                    .child(play_button(p, launch, cx)),
+            )
             .on_click(move |_, _, cx| AppState::navigate(Route::Profile(id.clone()), cx))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .context_menu(move |menu, _, cx| groups::group_menu(&for_menu, menu, cx))
@@ -115,6 +138,68 @@ impl Overview {
             })
             .child(div().grid().grid_cols(columns).gap(px(GAP)).children(cards));
         drop_target(section, group.map(str::to_owned), cx).into_any_element()
+    }
+}
+
+/// What a card says below the profile's name.
+#[derive(Debug, PartialEq, Eq)]
+enum Status {
+    /// When it was last played.
+    Idle(String),
+    /// What its launch, install or search for problem mods does now.
+    Busy(String),
+    Failed,
+    /// Its page has to be told which folder is its game folder first.
+    NoFolder,
+}
+
+fn status(p: &Profile, launch: Option<&Job>) -> Status {
+    match launch {
+        Some(job) if job.is_running() => {
+            let stage = match job.progress.stage.as_str() {
+                "" => s::PREPARING.to_owned(),
+                stage => stage.to_owned(),
+            };
+            // The number first: a card may have no room for all of the stage.
+            Status::Busy(match job.progress.fraction() {
+                Some(f) if !job.game_running => format!("{:.0}% · {stage}", f * 100.0),
+                _ => stage,
+            })
+        }
+        _ if p.folder.problem.is_some() => Status::NoFolder,
+        Some(job) if matches!(job.state, JobState::Failed(_)) => Status::Failed,
+        _ => Status::Idle(match p.last_played {
+            Some(t) => s::last_played(&s::ago(t, ferrite_accounts::auth::now_unix())),
+            None => s::NEVER_PLAYED.to_owned(),
+        }),
+    }
+}
+
+/// Play, or while a launch runs what ends it.
+fn play_button(p: &Profile, launch: Option<Entity<Job>>, cx: &App) -> Button {
+    let button = Button::new(SharedString::from(format!("play-{}", p.id))).small();
+    let id = p.id.clone();
+    match launch.filter(|j| j.read(cx).is_running()) {
+        Some(job) => {
+            let (icon, label, ends_game) = stop_button(job.read(cx));
+            button
+                .map(|b| if ends_game { b.danger() } else { b.outline() })
+                .icon(Icon::new(icon))
+                .label(label)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    stop_or_cancel(&job, cx)
+                })
+        }
+        None => button
+            .outline()
+            .icon(Icon::new(IconName::Play))
+            .label(s::PLAY)
+            .disabled(p.folder.problem.is_some())
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                AppState::play(&id, window, cx)
+            }),
     }
 }
 
@@ -253,9 +338,66 @@ fn matches(p: &Profile, query: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use ferrite_app::Problem;
+    use ferrite_app::jobs::CancelToken;
     use ferrite_launcher::{LoaderSetting, ModLoader};
+    use gpui::TestAppContext;
 
     use super::*;
+    use crate::models::jobs::{JobKind, JobSpec, JobsModel, Reporter};
+
+    #[gpui::test]
+    fn a_card_tells_what_the_newest_launch_does(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let mut p = Profile::new("p", "P", "1.21.1");
+        assert_eq!(status(&p, None), Status::Idle(s::NEVER_PLAYED.into()));
+        p.last_played = Some(1);
+        assert!(matches!(status(&p, None), Status::Idle(t) if t.starts_with("Last played")));
+
+        let jobs = cx.new(|_| JobsModel::default());
+        let mut start = |kind, profile: &str| {
+            let spec = JobSpec {
+                kind,
+                title: "test".into(),
+                profile: Some(profile.into()),
+                stop: Some(CancelToken::new()),
+            };
+            jobs.update(cx, |m, cx| {
+                m.start(
+                    spec,
+                    |_: &Reporter<()>| (),
+                    |_, _| {},
+                    |_, _, _| JobState::Succeeded,
+                    cx,
+                )
+            })
+        };
+        let launch = start(JobKind::Play, "p");
+        start(JobKind::Server, "p");
+        start(JobKind::Play, "other");
+        let newest = jobs.read_with(cx, |m, cx| m.newest_launch("p", cx));
+        assert_eq!(newest, Some(launch.clone()));
+
+        launch.update(cx, |job, _| {
+            let busy = |job: &Job| match status(&p, Some(job)) {
+                Status::Busy(text) => text,
+                other => panic!("{other:?}"),
+            };
+            job.state = JobState::Running;
+            assert_eq!(busy(job), s::PREPARING);
+            assert_eq!(stop_button(job).1, s::CANCEL);
+            job.progress.stage("Downloading");
+            (job.progress.done, job.progress.total) = (1, 4);
+            assert_eq!(busy(job), "25% · Downloading");
+            job.game_running = true;
+            assert_eq!(busy(job), "Downloading");
+            assert_eq!(stop_button(job).1, s::STOP);
+            job.state = JobState::Failed(Problem::new("no"));
+            assert_eq!(status(&p, Some(job)), Status::Failed);
+            job.state = JobState::Succeeded;
+            assert!(matches!(status(&p, Some(job)), Status::Idle(_)));
+        });
+    }
 
     #[test]
     fn every_word_has_to_match() {

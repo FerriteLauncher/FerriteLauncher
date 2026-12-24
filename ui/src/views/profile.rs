@@ -235,7 +235,7 @@ impl ProfileView {
 
     /// Start the game, and go straight to `destination` in it if there is
     /// one. The Log tab shows, unless the profile says to stay on the tab.
-    fn play(
+    pub fn play(
         &mut self,
         destination: Option<Destination>,
         window: &mut Window,
@@ -256,8 +256,8 @@ impl ProfileView {
         cx.notify();
     }
 
-    /// When a launch from another tab has failed, say why: only the Play
-    /// tab shows it otherwise.
+    /// When a launch that did not go to the Log tab has failed, say why:
+    /// only that tab shows it otherwise.
     fn tell_failure(&mut self, job: Entity<Job>, window: &mut Window, cx: &mut Context<Self>) {
         let job = job.read(cx);
         if job.is_running() {
@@ -267,7 +267,7 @@ impl ProfileView {
         let JobState::Failed(problem) = &job.state else {
             return;
         };
-        if self.tab == ProfileTab::Log {
+        if self.tab == ProfileTab::Log && AppState::shows_profile(&self.id, cx) {
             return;
         }
         let mut text = problem.full_text();

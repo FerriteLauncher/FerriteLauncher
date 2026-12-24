@@ -134,6 +134,29 @@ impl Shell {
         cx.notify();
     }
 
+    /// Start the profile `id`, as Play on its page does: its page shows,
+    /// unless the profile says not to go to the Log tab.
+    pub fn play(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shows_log) = AppState::get(cx)
+            .profiles
+            .read(cx)
+            .get(id)
+            .map(|p| p.log_on_play)
+        else {
+            return;
+        };
+        let view = self.profile_view(id, window, cx);
+        view.update(cx, |v, cx| v.play(None, window, cx));
+        if shows_log {
+            self.navigate(Route::Profile(id.to_owned()), cx);
+        }
+    }
+
+    /// Whether the main area shows the page of the profile `id`.
+    pub fn shows_profile(&self, id: &str, cx: &App) -> bool {
+        self.current_profile(cx).is_some_and(|p| p.id == id)
+    }
+
     /// Set the route, and tell a profile's page when that opens it. (A
     /// page that was not built yet starts opened.)
     fn show(&mut self, route: Route, cx: &mut Context<Self>) {

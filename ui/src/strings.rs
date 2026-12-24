@@ -53,6 +53,9 @@ pub fn shown_of(shown: usize, all: usize) -> String {
     }
 }
 
+/// The newest launch of a profile failed; its Log tab says why.
+pub const LAST_START_FAILED: &str = "The last start failed";
+
 pub fn no_profile_matches(query: &str) -> String {
     format!("No profile matches \u{201c}{query}\u{201d}.")
 }

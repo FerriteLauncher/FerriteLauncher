@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use ferrite_app::{AppSettings, Mirrors, Services};
-use gpui::{App, AppContext as _, Entity, Global, WeakEntity};
+use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window};
 
 use crate::models::{
     accounts::AccountsModel, catalog::CatalogModel, icons::IconsModel, jobs::JobsModel,
@@ -74,6 +74,19 @@ impl AppState {
         if let Some(shell) = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade()) {
             shell.update(cx, |shell, cx| shell.navigate(route, cx));
         }
+    }
+
+    /// Start the profile `id` from outside its page.
+    pub fn play(id: &str, window: &mut Window, cx: &mut App) {
+        if let Some(shell) = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade()) {
+            shell.update(cx, |shell, cx| shell.play(id, window, cx));
+        }
+    }
+
+    /// Whether the main window shows the page of the profile `id`.
+    pub fn shows_profile(id: &str, cx: &App) -> bool {
+        let shell = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade());
+        shell.is_some_and(|s| s.read(cx).shows_profile(id, cx))
     }
 
     pub fn jobs(cx: &App) -> Entity<JobsModel> {
