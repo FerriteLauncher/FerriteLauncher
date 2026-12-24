@@ -99,7 +99,7 @@ pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, FolderCandidate, FolderProblem, FolderProblemKind,
     GameDir, GitSetting, JavaSetting, LibraryChange, LibraryKey, LibraryOverride,
     LibraryOverrideError, LibraryOverrides, LibrarySource, LoaderSetting, ModCheck, ModLoader,
-    OverrideError, Overrides, Profile, ProfileEdit, ProfileError, ProfileTab, Resolution,
+    OverrideError, Overrides, PlayTime, Profile, ProfileEdit, ProfileError, ProfileTab, Resolution,
     ServerSetting, shared_mod_key,
 };
 
@@ -135,6 +135,7 @@ pub use ferrite_packs::{
     PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck, pick_pack_version,
 };
 pub use ferrite_profile::groups::{Group, Grouped, group_key, grouped};
+pub use ferrite_profile::play_time::GameClock;
 pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
 pub use ferrite_templates::{

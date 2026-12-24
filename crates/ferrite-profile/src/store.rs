@@ -25,7 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::folder::FolderProblem;
 use crate::folders::Folders;
-use crate::{GameDir, Profile, ProfileEdit, ProfileError};
+use crate::{GameDir, Profile, ProfileEdit, ProfileError, play_time};
 use ferrite_paths::Layout;
 use serde::{Deserialize, Serialize};
 
@@ -154,6 +154,7 @@ impl ProfileStore {
         folders.drop_deleted();
         for p in &mut list.profiles {
             p.folder = folders.find(p);
+            p.play_time = play_time::read(&self.layout, &p.id);
         }
         folders.save();
         Ok(list)
@@ -191,11 +192,12 @@ impl ProfileStore {
         known(self.found(self.load(id)?))
     }
 
-    /// `profile` with its folder looked for.
+    /// `profile` with its folder looked for and its play time read.
     fn found(&self, mut profile: Profile) -> Profile {
         let mut folders = Folders::open(&self.layout);
         profile.folder = folders.find(&profile);
         folders.save();
+        profile.play_time = play_time::read(&self.layout, &profile.id);
         profile
     }
 
@@ -420,7 +422,8 @@ impl ProfileStore {
     /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
     /// whatever game directory the profile uses. A search for the mods
     /// behind a problem (`culprit/<id>`) holds only copies and always goes,
-    /// and so do the jars kept to undo an update (`mod-updates/<id>`).
+    /// and so do the jars kept to undo an update (`mod-updates/<id>`) and
+    /// the play time (`play-time/<id>`).
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
         let profile = self.read(key)?;
         // Which folder to delete is never guessed.
@@ -436,6 +439,7 @@ impl ProfileStore {
         // What cannot be deleted keeps its id from being used again.
         let _ = fs::remove_dir_all(self.layout.culprit_dir(&profile.id));
         let _ = fs::remove_dir_all(self.layout.mod_update_dir(&profile.id));
+        let _ = fs::remove_dir_all(self.layout.play_time_dir(&profile.id));
         let mut removed = None;
         if let Some(dir) = own_dir.clone().filter(|_| delete_game_dir) {
             match fs::remove_dir_all(&dir) {
@@ -574,6 +578,7 @@ impl ProfileStore {
                 || self.layout.server_repo(id).exists()
                 || self.layout.culprit_dir(id).exists()
                 || self.layout.mod_update_dir(id).exists()
+                || self.layout.play_time_dir(id).exists()
         })
     }
 }

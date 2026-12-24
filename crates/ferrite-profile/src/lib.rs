@@ -25,6 +25,7 @@ mod folder;
 mod folders;
 pub mod groups;
 pub mod library_override;
+pub mod play_time;
 pub mod store;
 
 pub use dep_override::{DependencyOverride, OverrideError, Overrides};
@@ -35,6 +36,7 @@ pub use library_override::{
     LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
     OverrideError as LibraryOverrideError,
 };
+pub use play_time::PlayTime;
 use serde::{Deserialize, Serialize};
 
 /// Version of the profile file format written by this crate.
@@ -631,6 +633,10 @@ pub struct Profile {
     /// profile.
     #[serde(skip)]
     pub folder: Folder,
+    /// How long it was played, as the store read it. Not saved with the
+    /// profile.
+    #[serde(skip)]
+    pub play_time: PlayTime,
     /// Fields written by a newer launcher, kept as they are.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -666,6 +672,7 @@ impl Profile {
             created_at: 0,
             last_played: None,
             folder: Folder::default(),
+            play_time: PlayTime::default(),
             extra: BTreeMap::new(),
         }
     }
@@ -759,10 +766,12 @@ impl Profile {
     }
 
     /// The profile as it is written into its git history: without the
-    /// time of the last launch, which changes on every launch.
+    /// time of the last launch and the play time, which change on every
+    /// launch.
     pub fn history_snapshot(&self) -> Profile {
         Profile {
             last_played: None,
+            play_time: PlayTime::default(),
             ..self.clone()
         }
     }
@@ -852,6 +861,7 @@ impl Profile {
             created_at: 0,
             last_played: None,
             folder: Folder::default(),
+            play_time: PlayTime::default(),
             ..self.clone()
         }
     }

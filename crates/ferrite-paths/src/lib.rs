@@ -22,6 +22,7 @@
 //!   repos/<id>.git/            (git history of a profile, when enabled)
 //!   culprit/<id>/              (search for the mods behind a problem)
 //!   mod-updates/<id>/          (what the last update of mods replaced)
+//!   play-time/<id>/            (how long a profile was played)
 //!   tmp/                       (installer scratch space)
 //! ```
 //!
@@ -267,6 +268,16 @@ impl Layout {
     /// game may write to and the git history holds.
     pub fn mod_update_dir(&self, id: &str) -> PathBuf {
         self.root.join("mod-updates").join(id)
+    }
+
+    /// Directory of the games of profile `id` and how long each took.
+    pub fn play_time_dir(&self, id: &str) -> PathBuf {
+        self.root.join("play-time").join(id)
+    }
+
+    /// The games of profile `id` that ended, one on each line.
+    pub fn play_time_file(&self, id: &str) -> PathBuf {
+        self.play_time_dir(id).join("games.jsonl")
     }
 
     /// Directory holding the dedicated servers of profiles.
