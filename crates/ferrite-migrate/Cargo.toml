@@ -1,0 +1,13 @@
+[package]
+name = "ferrite-migrate"
+description = "Moving from other launchers: find their instances, read what they are made of, and copy the game files, without changing anything of theirs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
