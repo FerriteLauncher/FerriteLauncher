@@ -225,6 +225,26 @@ target/release/ferrite profile folder "Modded 1.21" --use /games/modded  # moved
 target/release/ferrite profile folder "Modded 1.21" --new                # a new, empty one; the others stay
 ```
 
+Everything that Ferrite keeps in a profile's folder for itself is in
+`.ferrite/` there; all else in the folder belongs to the game, its mods and
+you. Which of these exist depends on what the profile uses:
+
+| In `.ferrite/` | What it is |
+|---|---|
+| `profile_id` | The id of the profile, to find a renamed folder |
+| `mods.json`, `packs.json` | The mods, resource packs and shaders Ferrite installed. Without them, those files count as added by hand |
+| `modpack.json` | The modpack the profile came from, and its files that are still missing |
+| `dependency-overrides.json` | What Ferrite wrote into the loader's own file for overrides |
+| `profile.json` | A copy of the profile's settings, for the git history |
+| `sandbox/` | The home, temp and library folders of a sandboxed game |
+
+A server's folder has a `.ferrite/` too, with `server.json` (what is
+installed), `server-setting.json` (a copy of its settings, for its git
+history) and the `mods.json` of the server's own mods. A file that is being
+written is called `*.ferrite-part` for that moment and lies beside the file
+it becomes, which can be on another disk. The `.gitignore` of a git history
+is at the top of the folder, because git reads it there.
+
 Changing what an existing profile runs:
 
 ```sh

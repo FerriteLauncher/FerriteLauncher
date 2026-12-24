@@ -394,4 +394,5 @@ check "FAKE-FABRIC started"
 check "--username Alex"
 check "Game exited with exit status: 0"
 
+only_own_folder "$work/root/instances"/*
 echo "== OK"

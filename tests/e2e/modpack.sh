@@ -214,5 +214,6 @@ check "Put mods/locked-1.0.jar in place from $watched/locked-1.0 (2).jar"
 check "All files are in place"
 cmp "$work/whole.jar" "$instances/watched/mods/locked-1.0.jar"
 cmp "$work/whole.jar" "$watched/locked-1.0 (2).jar"
+only_own_folder "$instances"/*
 
 echo "modpack e2e: OK"

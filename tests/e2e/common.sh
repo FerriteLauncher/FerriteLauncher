@@ -10,6 +10,14 @@ wait_for_server() {
     fi
 }
 
+# only_own_folder DIR...: in these game or server directories, everything
+# of Ferrite's is in .ferrite/.
+only_own_folder() {
+    local found
+    found="$(find "$@" -mindepth 1 -name .ferrite -prune -o -iname '*ferrite*' -print)"
+    [ -z "$found" ] || { echo "FAILED: files outside .ferrite: $found" >&2; exit 1; }
+}
+
 # show_failure STATUS: called first when a test ends. If it failed, print
 # what `ferrite` said last (a command that fails ends the test before its
 # output is shown) and the end of the logs in $work.

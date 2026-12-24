@@ -233,5 +233,6 @@ if ! diff <(grep -v "Some Pack" "$work/before") <(grep -v "Some Pack" "$work/aft
 fi
 if grep -rl SECRET "$work/root"; then echo "FAILED: a sign-in was copied" >&2; exit 1; fi
 if ls -d "$instances"/.importing-* 2>/dev/null; then echo "FAILED: a half copy is left" >&2; exit 1; fi
+only_own_folder "$instances"/*
 
 echo "OK"

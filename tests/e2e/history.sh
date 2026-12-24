@@ -166,4 +166,5 @@ echo "== a commit that is not there"
 fails profile git restore 0123456789
 check 'there is no commit "0123456789" in the history'
 
+only_own_folder "$game"
 echo "OK"

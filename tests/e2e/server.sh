@@ -274,6 +274,8 @@ absent vanilla
 fails server show --profile vanilla
 check "has no server"
 
+only_own_folder "$servers"/* "$work/root/instances"/*
+
 echo "== deleting a profile with its files takes its server"
 run profile delete Neo --delete-game-dir
 check "Deleted its server"

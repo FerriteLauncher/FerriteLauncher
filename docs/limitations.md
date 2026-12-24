@@ -1470,6 +1470,34 @@ Functional limits:
 - **Changing the instances' folder of CurseForge** is found when the app's
   settings name the folder in one of their values, whose name is a guess.
 
+## Stage 1aa: one folder for Ferrite's files
+
+What was verified:
+
+- Unit tests on Linux: the records in `.ferrite/`, links in the place of the
+  folder, its files and the sandbox's directories, records that go back
+  with their mods and packs while `profile_id` stays, the sandbox left out
+  of histories whose `.gitignore` does not name it.
+- All end-to-end tests; some look for files of Ferrite's outside
+  `.ferrite/`.
+- By hand on Linux: a profile and a server made by the version before, with
+  mods, an update, an override, the sandbox and histories, opened by this
+  one. Worlds, mods and settings of the game stayed as they were.
+
+Not verified: a real game, macOS and Windows.
+
+Functional limits:
+
+- **Files that earlier versions kept beside the game's are not read and not
+  deleted** (`ferrite-*.json`, `.ferrite-sandbox/`). Mods and packs they
+  recorded count as added by hand, a server counts as not installed, and
+  which mods it leaves out is not matched to them. The contents did not
+  change: moved into `.ferrite/` without the `ferrite-` of their names (and
+  `.ferrite-sandbox` as `sandbox`), they are read again.
+- **A commit from before has its records in the old places.** Going back to
+  it brings the mods and packs back as files added by hand, and not the
+  Minecraft version and the loader.
+
 ## Stage 2: gpui UI
 
 The design (crates, state, jobs, screens, steps) is in
