@@ -89,6 +89,7 @@ pub use ferrite_mods::overrides::{
     STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
     file_for as overrides_file_for,
 };
+pub use ferrite_mods::undo::{UndoPlan, UndoStep, UpdateRun};
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,
     ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError, Removed, SearchPage,
@@ -109,6 +110,7 @@ mod libraries;
 mod mirror;
 mod mod_check;
 mod mod_list;
+mod mod_undo;
 mod modpack;
 mod overrides;
 mod packs;
@@ -149,6 +151,7 @@ pub use mod_list::{
     ModListError, ModListExport, ModListFormat, ModListImport, ModListKept, ModListManual,
     ModListOtherVersion,
 };
+pub use mod_undo::ModUndo;
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
     PackFormat, PackInfo, PackLoader, PackSide, PackSource,
@@ -1092,7 +1095,8 @@ impl Launcher {
     }
 
     /// Mods of `profile`: its game directory's `mods` folder, for its
-    /// Minecraft version and loader. Fails for profiles without a loader.
+    /// Minecraft version and loader. The jars that an update replaces are
+    /// kept, to undo it. Fails for profiles without a loader.
     pub fn mods(&self, profile: &Profile) -> Result<ModManager, LauncherError> {
         let target = self.mod_target(profile)?;
         let game_dir = self.game_dir_of(profile)?;
@@ -1102,7 +1106,8 @@ impl Launcher {
             self.mod_providers(),
             Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
         )
-        .with_cache_dir(self.layout.mod_cache_dir()))
+        .with_cache_dir(self.layout.mod_cache_dir())
+        .with_update_dir(self.layout.mod_update_dir(&profile.id)))
     }
 
     // ---- accounts ----------------------------------------------------

@@ -21,6 +21,7 @@
 //!                              may give them other names)
 //!   repos/<id>.git/            (git history of a profile, when enabled)
 //!   culprit/<id>/              (search for the mods behind a problem)
+//!   mod-updates/<id>/          (what the last update of mods replaced)
 //!   tmp/                       (installer scratch space)
 //! ```
 //!
@@ -253,6 +254,13 @@ impl Layout {
     /// The game directory of that search.
     pub fn culprit_game_dir(&self, id: &str) -> PathBuf {
         self.culprit_dir(id).join("game")
+    }
+
+    /// Directory of the jars that the last update of the mods of profile
+    /// `id` replaced. Kept outside its game directory, which a sandboxed
+    /// game may write to and the git history holds.
+    pub fn mod_update_dir(&self, id: &str) -> PathBuf {
+        self.root.join("mod-updates").join(id)
     }
 
     /// Directory holding the dedicated servers of profiles.

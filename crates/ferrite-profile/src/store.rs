@@ -413,7 +413,8 @@ impl ProfileStore {
     /// when the game directory is. So does the profile's server directory
     /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
     /// whatever game directory the profile uses. A search for the mods
-    /// behind a problem (`culprit/<id>`) holds only copies and always goes.
+    /// behind a problem (`culprit/<id>`) holds only copies and always goes,
+    /// and so do the jars kept to undo an update (`mod-updates/<id>`).
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
         let profile = self.read(key)?;
         // Which folder to delete is never guessed.
@@ -428,6 +429,7 @@ impl ProfileStore {
         }
         // What cannot be deleted keeps its id from being used again.
         let _ = fs::remove_dir_all(self.layout.culprit_dir(&profile.id));
+        let _ = fs::remove_dir_all(self.layout.mod_update_dir(&profile.id));
         let mut removed = None;
         if let Some(dir) = own_dir.clone().filter(|_| delete_game_dir) {
             match fs::remove_dir_all(&dir) {
@@ -563,6 +565,7 @@ impl ProfileStore {
                 || self.layout.server_dir(id).exists()
                 || self.layout.server_repo(id).exists()
                 || self.layout.culprit_dir(id).exists()
+                || self.layout.mod_update_dir(id).exists()
         })
     }
 }
@@ -752,9 +755,11 @@ mod tests {
         fs::create_dir_all(a_dir.join("saves")).unwrap();
         let a_search = s.layout().culprit_game_dir(&a.id);
         fs::create_dir_all(&a_search).unwrap();
+        let a_update = s.layout().mod_update_dir(&a.id);
+        fs::create_dir_all(&a_update).unwrap();
 
         let gone = s.delete("A", false).unwrap();
-        assert!(!a_search.exists());
+        assert!(!a_search.exists() && !a_update.exists());
         assert_eq!(gone.game_dir, None);
         assert!(a_dir.exists());
         // The selection moves to a remaining profile.
