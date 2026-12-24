@@ -1292,6 +1292,8 @@ mod tests {
     use ferrite_accounts::auth::microsoft::{
         MC_LOGIN_URL, MC_PROFILE_URL, SERVICES_URL, TOKEN_URL, XBL_URL, XSTS_URL,
     };
+    #[cfg(unix)]
+    use ferrite_process::testing::write_script;
 
     #[test]
     fn a_sandbox_without_network_cannot_join_a_server() {
@@ -1392,17 +1394,14 @@ mod tests {
     /// A Mojang runtime in `root` whose `java` reports `version`.
     #[cfg(unix)]
     fn fake_runtime(root: &Path, component: &str, version: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let platform = ferrite_java::jre::platform_key().unwrap();
         let home = Layout::new(root).runtime_dir(component, platform);
         std::fs::create_dir_all(home.join("bin")).unwrap();
         let exe = home.join("bin/java");
-        std::fs::write(
+        write_script(
             &exe,
-            format!("#!/bin/sh\necho '    java.version = {version}' >&2\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\necho '    java.version = {version}' >&2\n"),
+        );
         std::fs::write(home.join(".ferrite-runtime"), "fake").unwrap();
         exe
     }
@@ -1459,14 +1458,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let exe = fake_runtime(dir.path(), "java-runtime-delta", "21.0.3");
         let ran = dir.path().join("ran");
-        std::fs::write(
+        write_script(
             &exe,
-            format!(
+            &format!(
                 "#!/bin/sh\ntouch '{}'\necho '    java.version = 21.0.3' >&2\n",
                 ran.display()
             ),
-        )
-        .unwrap();
+        );
         let launcher = Launcher::new(LauncherConfig::new(dir.path()));
         for choice in [
             JavaChoice::Auto,
@@ -1515,7 +1513,7 @@ mod tests {
                 .lines()
                 .count()
         };
-        std::fs::write(&exe, answer("21.0.3")).unwrap();
+        write_script(&exe, &answer("21.0.3"));
         // Each launch of the command line is a new launcher.
         let version = || {
             Launcher::new(LauncherConfig::new(dir.path()))
@@ -1531,11 +1529,11 @@ mod tests {
         };
         assert_eq!((version(), runs()), ("21.0.3".into(), 1));
         assert_eq!((version(), runs()), ("21.0.3".into(), 1));
-        std::fs::write(&exe, answer("21.0.10")).unwrap();
+        write_script(&exe, &answer("21.0.10"));
         assert_eq!((version(), runs()), ("21.0.10".into(), 2));
         assert_eq!((version(), runs()), ("21.0.10".into(), 2));
         // Read ahead of the launch, as the desktop app does.
-        std::fs::write(&exe, answer("21.0.11")).unwrap();
+        write_script(&exe, &answer("21.0.11"));
         Launcher::new(LauncherConfig::new(dir.path())).remember_javas();
         assert_eq!(runs(), 3);
         assert_eq!((version(), runs()), ("21.0.11".into(), 3));
