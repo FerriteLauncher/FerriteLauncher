@@ -393,11 +393,10 @@ keeps the same assumption for anything that writes:
   Profiles can be dragged onto a group, or onto the "Profiles" title to
   take them out. Folded groups are kept in `settings.json`, groups
   themselves only in the profiles (`ferrite_profile::groups`). Below:
-  "New profile", "Import modpack", "Templates", the account switcher,
-  Settings.
+  "New profile", "Templates", the account switcher, Settings.
 - **Main area:** the selected profile, also when Ferrite starts. With no
-  profiles, the main area shows an empty state with "New profile" and
-  "Import modpack".
+  profiles, the main area shows an empty state with "New profile" and,
+  smaller, a link to its "From another launcher" tab.
 - **All profiles** (`views/overview.rs`, opened from the top of the
   sidebar): every profile as a card in as many columns as fit, those
   without a group first and then each group with its "…" menu. Groups are
@@ -448,7 +447,12 @@ place that shows its progress in full.
 
 ### 6.3 Dialogs
 
-- **New profile:** template (none by default), name, group (only when
+- **New profile** (`views/add_profile.rs`) is the one entry for a
+  new profile. Its tabs are "New", "From a modpack" and "From another
+  launcher"; each keeps what was entered while another is on show, and a
+  dropped file or folder goes to the tab it is for. The tabs are gone once
+  an import runs, and when the dialog is opened for a template.
+- **New profile, New:** template (none by default), name, group (only when
   there are groups), version (releases
   by default, a switch for snapshots and old versions), loader and its
   version, game directory (own / shared / folder). Version problems show
@@ -475,11 +479,16 @@ place that shows its progress in full.
   the template was made from; and the settings new profiles get (memory,
   JVM arguments, sandbox, mods check, each "Default" when unset). Changes
   stay a draft until Save; Discard drops them.
-- **Import modpack:** source (file picker or dropped file, or search
-  Modrinth / CurseForge modpacks), then a preview of the plan (Minecraft
+- **New profile, From a modpack:** source (file picker or dropped file, or
+  search Modrinth / CurseForge modpacks), then a preview of the plan (Minecraft
   and loader version, file count and size, optional files with switches),
   the profile name, Import, and at the end the blocked-files step
   (section 7).
+- **New profile, From another launcher** (`views/migrate.rs`): the
+  profiles found in other launchers with a tick each, and "Choose
+  folder…"; then for each chosen one its name, version, size and what is
+  not copied, with one set of ticks for the parts to copy; then Copy as
+  one job and a line for each on how it went.
 - **Add mods / packs:** search with source filter and a results list where
   each result can be selected; the selection stays while the search text
   or the source changes, and a bar under the results names it. Next shows

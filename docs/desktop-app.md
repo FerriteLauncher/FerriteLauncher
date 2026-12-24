@@ -50,13 +50,17 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   name. Click a group to fold it, which is remembered; its "…" menu renames
   or dissolves it, and dissolving keeps the profiles. A group is there as
   long as a profile is in it.
-- **Import from launcher** (in the sidebar, and on the first page while
-  there are no profiles) shows what other launchers on this computer have.
-  Tick what to copy, and the next page says for each what becomes of it, what
-  is not copied, and how much space it takes; the ticks below choose parts
-  such as worlds or mods for all of them. "Choose folder…" looks anywhere
-  else, and a folder can be dropped on the dialog. The other launcher keeps
-  everything. See [Usage](usage.md) for which launchers and what is copied.
+- **New profile** starts from nothing (or a template), from a modpack or
+  from another launcher; the tabs at the top of the dialog choose which.
+  Looking at another tab keeps what was entered. A modpack file or a
+  launcher's folder dropped on the dialog opens in its tab.
+- **From another launcher** (a tab of New profile, and a link on the first
+  page while there are no profiles) shows what other launchers on this
+  computer have. Tick what to copy, and the next page says for each what
+  becomes of it, what is not copied, and how much space it takes; the ticks
+  below choose parts such as worlds or mods for all of them. "Choose
+  folder…" looks anywhere else. The other launcher keeps everything. See
+  [Usage](usage.md) for which launchers and what is copied.
 - **Modpack files that must be downloaded by hand** go into place by
   themselves: click "Open page" for each, download it with the browser, and
   the list ticks it off. The list can be closed meanwhile; a note says what
