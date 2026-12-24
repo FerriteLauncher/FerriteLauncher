@@ -48,6 +48,7 @@ fn setup() -> (tempfile::TempDir, Launcher, Profile, PathBuf) {
     write(&game.join("screenshots/1.png"), "png");
     write(&game.join(".ferrite/profile_id"), "p\n");
     write(&game.join(".ferrite/mods.json"), "{}");
+    write(&game.join(".ferrite/sandbox/home/x"), "the profile's");
     for world in ["One", "Two"] {
         write(&game.join("saves").join(world).join("level.dat"), world);
         write(&game.join("saves").join(world).join("session.lock"), "x");
@@ -130,7 +131,13 @@ fn a_whole_search_reads_the_game_directory_only() {
         assert_eq!(there, expected);
         assert!(!there.contains("c.jar") || there.contains("a.jar"));
         assert!(!copy.join("saves/One").exists());
-        assert_eq!(names(&copy.join(".ferrite")), ["mods.json"]);
+        assert_eq!(
+            names(&copy.join(".ferrite")),
+            match purposes.len() {
+                1 => vec!["mods.json"],
+                _ => vec!["mods.json", "sandbox/home/own"],
+            }
+        );
         assert_eq!(
             fs::read_to_string(copy.join("config/a.json")).unwrap(),
             "{}"
@@ -138,6 +145,7 @@ fn a_whole_search_reads_the_game_directory_only() {
 
         // The game changes and deletes what it likes.
         write(&copy.join("config/a.json"), "broken");
+        write(&copy.join(".ferrite/sandbox/home/own"), "the copy's");
         write(&copy.join("saves/New/level.dat"), "x");
         for jar in &attempt.mods {
             fs::remove_file(copy.join("mods").join(jar)).unwrap();

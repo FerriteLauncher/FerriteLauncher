@@ -223,10 +223,9 @@ const LEFT_OUT: [&str; 13] = [
 /// Things at the top of a game directory that the copy keeps for itself:
 /// logs, which are read after a crash, and caches, which cost time to
 /// build again.
-const OWN: [&str; 7] = [
+const OWN: [&str; 6] = [
     ".cache",
     ".fabric",
-    ".ferrite-sandbox",
     ".git",
     ".mixin.out",
     "crash-reports",
@@ -259,7 +258,7 @@ fn rule(path: &Path, jars: &BTreeSet<&str>, mods: &BTreeSet<String>, world: Opti
         ("saves", Some(_), Some(file)) if file == "session.lock" => Rule::LeaveOut,
         // The copy is not the folder of the profile.
         (NOTES_DIR, Some(_), None) if path == Path::new(PROFILE_ID_FILE) => Rule::LeaveOut,
-        (NOTES_DIR, Some("mod-cache"), None) => Rule::Ignore,
+        (NOTES_DIR, Some(ferrite_sandbox::PRIVATE_DIR | "mod-cache"), None) => Rule::Ignore,
         _ => Rule::Copy,
     }
 }

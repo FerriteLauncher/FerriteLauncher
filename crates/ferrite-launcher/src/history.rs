@@ -553,6 +553,39 @@ mod tests {
     }
 
     #[test]
+    fn the_home_of_a_sandboxed_game_is_in_no_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(launcher) = launcher(dir.path()) else {
+            return;
+        };
+        let profile = launcher
+            .profiles()
+            .create("Modded", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        let game = launcher.game_dir_of(&profile).unwrap();
+        // The user's own, or one from before the sandbox was there.
+        fs::write(game.join(".gitignore"), "/logs/\n").unwrap();
+        let home = ferrite_sandbox::PrivateDirs::new(&game).home;
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("token"), "secret").unwrap();
+        launcher
+            .enable_history("Modded", GitSetting::default(), None)
+            .unwrap();
+        let repo = launcher.profile_repo(&profile);
+        let kept = [PROFILE_SNAPSHOT_FILE, ".ferrite/profile_id", ".gitignore"];
+        assert_eq!(tracked(&repo), kept);
+
+        // Neither is it in one that was turned on by an earlier version.
+        fs::write(repo.git_dir().join("info/exclude"), "/mine").unwrap();
+        fs::write(home.join("more"), "x").unwrap();
+        fs::write(game.join("mine"), "x").unwrap();
+        assert_eq!(repo.changes().unwrap(), [""; 0]);
+        let head = repo.head().unwrap().unwrap().hash;
+        assert_eq!(repo.way_back(&head).unwrap(), Default::default());
+        assert_eq!(repo.commit_all("nothing").unwrap(), None);
+    }
+
+    #[test]
     fn enabling_commits_the_game_directory_and_the_settings() {
         let dir = tempfile::tempdir().unwrap();
         let Some(launcher) = launcher(dir.path()) else {

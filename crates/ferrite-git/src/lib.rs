@@ -37,13 +37,23 @@ pub const DEFAULT_GITIGNORE: &str = "\
 /.cache/
 /usercache.json
 /usernamecache.json
-/.ferrite-sandbox/
+/.ferrite/sandbox/
 session.lock
 *.tmp
 *.ferrite-part
 .DS_Store
 Thumbs.db
 ";
+
+/// What Ferrite keeps in the directory for itself and no history holds, also
+/// where a `.gitignore` that was there before does not name it. The home
+/// directory of a sandboxed game can hold anything, and commits may be
+/// pushed.
+const NEVER_KEPT: &[&str] = &[
+    "/.ferrite/sandbox/",
+    "/.ferrite/mod-cache/",
+    "/.ferrite/*.ferrite-part",
+];
 
 /// Identity used for commits when git has no `user.name` / `user.email`
 /// configured.
@@ -247,10 +257,41 @@ impl Repo {
         Ok(true)
     }
 
+    /// Name [`NEVER_KEPT`] in the repository's own list of what git leaves
+    /// out, which the user may have added to.
+    fn leave_out_own(&self) -> Result<()> {
+        self.require()?;
+        let path = self.git_dir.join("info").join("exclude");
+        let error = |source| GitError::Io {
+            path: path.clone(),
+            source,
+        };
+        let mut text = match fs::read(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(error(e)),
+        };
+        let missing: Vec<&str> = NEVER_KEPT
+            .iter()
+            .copied()
+            .filter(|own| !text.split(|b| *b == b'\n').any(|l| l == own.as_bytes()))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if !text.is_empty() && !text.ends_with(b"\n") {
+            text.push(b'\n');
+        }
+        text.extend(missing.join("\n").bytes());
+        text.push(b'\n');
+        fs::create_dir_all(self.git_dir.join("info")).map_err(error)?;
+        fs::write(&path, text).map_err(error)
+    }
+
     /// Paths that differ from the last commit, as `git status --short`
     /// prints them.
     pub fn changes(&self) -> Result<Vec<String>> {
-        self.require()?;
+        self.leave_out_own()?;
         let out = self.run(["status", "--porcelain=v1", "--untracked-files=all"])?;
         Ok(String::from_utf8_lossy(&out.stdout)
             .lines()
@@ -263,7 +304,7 @@ impl Repo {
     /// anything changed. Returns the new commit, or `None` when there was
     /// nothing to commit.
     pub fn commit_all(&self, message: &str) -> Result<Option<CommitInfo>> {
-        self.require()?;
+        self.leave_out_own()?;
         self.run(["add", "--all"])?;
         let staged = self.run(["status", "--porcelain=v1", "--untracked-files=no"])?;
         if staged.stdout.iter().all(u8::is_ascii_whitespace) {

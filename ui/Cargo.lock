@@ -2028,6 +2028,7 @@ dependencies = [
 name = "ferrite-sandbox"
 version = "0.1.0"
 dependencies = [
+ "ferrite-paths",
  "serde",
 ]
 

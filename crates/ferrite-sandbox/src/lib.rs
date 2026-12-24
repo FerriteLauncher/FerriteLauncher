@@ -15,11 +15,13 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use ferrite_paths::NOTES_DIR;
 use serde::{Deserialize, Serialize};
 
-/// Name of the directory inside the game directory that holds the
-/// sandbox's private temporary, home and native library directories.
-pub const PRIVATE_DIR: &str = ".ferrite-sandbox";
+/// Name of the directory inside [`NOTES_DIR`] of the game directory that
+/// holds the sandbox's private temporary, home and native library
+/// directories.
+pub const PRIVATE_DIR: &str = "sandbox";
 
 /// How strongly a game is isolated from the rest of the system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -381,7 +383,7 @@ pub struct PrivateDirs {
 
 impl PrivateDirs {
     pub fn new(game_dir: &Path) -> Self {
-        let root = game_dir.join(PRIVATE_DIR);
+        let root = game_dir.join(NOTES_DIR).join(PRIVATE_DIR);
         PrivateDirs {
             tmp: root.join("tmp"),
             home: root.join("home"),
@@ -740,10 +742,10 @@ mod tests {
         assert_eq!(get("GITHUB_TOKEN"), None);
         assert_eq!(get("SSH_AUTH_SOCK"), None);
         assert_eq!(get("DBUS_SESSION_BUS_ADDRESS"), None);
-        assert_eq!(get("HOME"), Some("/data/instances/p/.ferrite-sandbox/home"));
+        assert_eq!(get("HOME"), Some("/data/instances/p/.ferrite/sandbox/home"));
         assert_eq!(
             get("TMPDIR"),
-            Some("/data/instances/p/.ferrite-sandbox/tmp")
+            Some("/data/instances/p/.ferrite/sandbox/tmp")
         );
         assert_eq!(get("XAUTHORITY"), Some("/home/u/.Xauthority"));
         assert_eq!(p.env.iter().filter(|(k, _)| k == "HOME").count(), 1);
@@ -755,10 +757,10 @@ mod tests {
         let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
         assert!(
             p.jvm_args
-                .contains(&"-Djava.io.tmpdir=/data/instances/p/.ferrite-sandbox/tmp".to_owned())
+                .contains(&"-Djava.io.tmpdir=/data/instances/p/.ferrite/sandbox/tmp".to_owned())
         );
         assert!(p.jvm_args.iter().any(|a| a
-            == "-Dorg.lwjgl.system.SharedLibraryExtractPath=/data/instances/p/.ferrite-sandbox/natives"));
+            == "-Dorg.lwjgl.system.SharedLibraryExtractPath=/data/instances/p/.ferrite/sandbox/natives"));
         assert_eq!(p.private_dirs.len(), 3);
         assert!(
             p.private_dirs
@@ -799,11 +801,11 @@ mod tests {
         assert_eq!(get("TMPDIR"), None);
         assert_eq!(
             get("USERPROFILE").map(Path::new),
-            Some(Path::new("/data/instances/p/.ferrite-sandbox/home"))
+            Some(Path::new("/data/instances/p/.ferrite/sandbox/home"))
         );
         assert_eq!(
             get("APPDATA").map(Path::new),
-            Some(Path::new("/data/instances/p/.ferrite-sandbox/appdata"))
+            Some(Path::new("/data/instances/p/.ferrite/sandbox/appdata"))
         );
         assert_eq!(get("TEMP"), get("TMP"));
         assert_eq!(p.env.iter().filter(|(k, _)| k == "USERPROFILE").count(), 1);

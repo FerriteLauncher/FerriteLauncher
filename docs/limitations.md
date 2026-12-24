@@ -377,7 +377,7 @@ Windows (AppContainer + job object):
 - Processes the game starts stay in the same container and job.
 - Paths the JVM reads at start-up for itself (for example the user's
   profile folder) are not reachable; `user.home`, `TEMP`, `APPDATA` and
-  `LOCALAPPDATA` point into `<game dir>\.ferrite-sandbox\`. The Java
+  `LOCALAPPDATA` point into `<game dir>\.ferrite\sandbox\`. The Java
   preferences store in the registry cannot be written, which Java reports
   as a warning.
 - Needs Windows 8 or later.

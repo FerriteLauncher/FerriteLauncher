@@ -182,7 +182,7 @@ impl Sandbox {
 /// Create the sandbox's private directories and prepare the backend.
 pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
     for dir in &policy.private_dirs {
-        create_private_dir(dir).map_err(|source| SandboxError::PrivateDir {
+        create_private_dir(&policy.game_dir, dir).map_err(|source| SandboxError::PrivateDir {
             path: dir.clone(),
             source,
         })?;
@@ -190,17 +190,22 @@ pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
     imp::prepare(policy)
 }
 
-/// Create `<game>/<private>/<name>` such that neither of the last two
-/// components is a symlink. The game can write to its game directory, so
-/// it could have replaced them with links to elsewhere; the launcher,
-/// which is not sandboxed, must not create or use directories through
-/// such links.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let parent = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let game = parent.parent().ok_or(io::ErrorKind::InvalidInput)?;
+/// Create `dir`, which is inside the game directory `game`, such that no
+/// directory between them is a symlink. The game can write to its game
+/// directory, so it could have replaced them with links to elsewhere; the
+/// launcher, which is not sandboxed, must not create or use directories
+/// through such links.
+fn create_private_dir(game: &Path, dir: &Path) -> io::Result<()> {
+    let inside = dir
+        .strip_prefix(game)
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(game)?;
-    real_dir(parent)?;
-    real_dir(dir)
+    let mut path = game.to_owned();
+    for name in inside {
+        path.push(name);
+        real_dir(&path)?;
+    }
+    Ok(())
 }
 
 fn real_dir(path: &Path) -> io::Result<()> {
@@ -438,22 +443,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let game = dir.path().join("game");
         let outside = dir.path().join("outside");
-        std::fs::create_dir_all(game.join(".ferrite-sandbox")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        std::os::unix::fs::symlink(&outside, game.join(".ferrite-sandbox/tmp")).unwrap();
-        create_private_dir(&game.join(".ferrite-sandbox/tmp")).unwrap();
-        let m = game
-            .join(".ferrite-sandbox/tmp")
-            .symlink_metadata()
-            .unwrap();
-        assert!(m.is_dir() && !m.file_type().is_symlink());
-        assert!(outside.exists());
-
-        std::fs::remove_dir_all(game.join(".ferrite-sandbox")).unwrap();
-        std::os::unix::fs::symlink(&outside, game.join(".ferrite-sandbox")).unwrap();
-        create_private_dir(&game.join(".ferrite-sandbox/home")).unwrap();
-        assert!(game.join(".ferrite-sandbox/home").is_dir());
-        assert!(!outside.join("home").exists());
+        create_private_dir(&game, &game.join(".ferrite/sandbox/tmp")).unwrap();
+        std::fs::write(game.join(".ferrite/mods.json"), "{}").unwrap();
+        for link in [".ferrite/sandbox/tmp", ".ferrite/sandbox", ".ferrite"] {
+            let link = game.join(link);
+            let records = game.join(".ferrite/mods.json").exists();
+            std::fs::remove_dir_all(&link).unwrap();
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            create_private_dir(&game, &game.join(".ferrite/sandbox/tmp")).unwrap();
+            let m = link.symlink_metadata().unwrap();
+            assert!(m.is_dir() && !m.file_type().is_symlink());
+            assert!(game.join(".ferrite/sandbox/tmp").is_dir());
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+            assert!(records, "what is beside the sandbox stays");
+        }
+        assert!(create_private_dir(&game, &outside.join("x")).is_err());
     }
 
     #[test]

@@ -196,7 +196,7 @@ impl Repo {
     /// committed yet. Changes nothing, and reads only the files that git
     /// does not know to be unchanged.
     pub fn way_back(&self, commit: &str) -> Result<Way> {
-        self.require()?;
+        self.leave_out_own()?;
         let out = self.run([
             "diff",
             "--raw",

@@ -230,7 +230,7 @@ for level in off filesystem strict; do
     check "probe.librariesWrite=denied"
     check "probe.librariesRead=true"
     check "probe.env.secret=null"
-    check "probe.tmpdir=$work/root/instances/sandbox-$level/.ferrite-sandbox/tmp"
+    check "probe.tmpdir=$work/root/instances/sandbox-$level/.ferrite/sandbox/tmp"
     if [ "$level" = strict ]; then check "probe.tcp=denied"; else check "probe.tcp=ok"; fi
 done
 unset FERRITE_E2E_SECRET

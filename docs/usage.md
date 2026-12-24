@@ -323,7 +323,7 @@ Levels:
   other profiles, `accounts.json` and other programs' data are out of
   reach. It gets a clean environment (no tokens or keys from your shell)
   and private `HOME`, temp and native-library directories under
-  `<game dir>/.ferrite-sandbox/`.
+  `<game dir>/.ferrite/sandbox/`.
 - `strict`: `filesystem`, and the game cannot open network connections
   (IPv4, IPv6 and other non-local sockets). Singleplayer works; online
   servers, LAN worlds, skins and Realms do not.
@@ -1018,8 +1018,10 @@ directory has none, leaving out what changes on every start or what the
 game rebuilds: `logs/`, `crash-reports/`, `debug/`, Fabric's `.fabric/`
 cache, `.mixin.out/`, `.cache/`, `usercache.json`,
 `usernamecache.json`, worlds' `session.lock`, the sandbox's
-`.ferrite-sandbox/` and unfinished downloads. Edit that file to keep more
-or less (for example add `saves/` to keep worlds out of the history).
+`.ferrite/sandbox/` and unfinished downloads. Edit that file to keep more
+or less (for example add `saves/` to keep worlds out of the history). The
+sandbox's folder is left out even when a `.gitignore` of your own does not
+name it.
 
 The git directory is `repos/<id>.git` under the data directory, not
 `.git` in the game directory. The game may write to its game directory
