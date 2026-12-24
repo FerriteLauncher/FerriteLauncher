@@ -695,6 +695,9 @@ fn start(
         PlayEvent::RecordFailed(problem) => {
             output::note!("warning: could not record the launch: {problem}")
         }
+        PlayEvent::TimeNotRecorded(problem) => {
+            output::note!("warning: could not record how long you played: {problem}")
+        }
         PlayEvent::Exited(exit) => output::note!("Game exited with {}", exit.status),
         PlayEvent::Crashed(crash) => crash::print(&crash, profile_id.is_some()),
         PlayEvent::FailedAfterUpdate(plan) => undo::offer(&plan),

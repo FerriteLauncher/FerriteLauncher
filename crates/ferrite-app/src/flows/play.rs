@@ -2,7 +2,8 @@
 //! after it exits, in the one order that works: the account is resolved
 //! before any download (a bad account fails fast), the mods are checked
 //! before the game starts, a kept skin and cape are put back just before
-//! it, the launch is recorded once the process exists,
+//! it, the launch is recorded once the process exists and the play time
+//! while it runs,
 //! a crash is explained, a way back is offered when mods were updated
 //! since the game last ran well, and the git history is committed after it exits,
 //! also after a stop.
@@ -13,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use ferrite_accounts::auth::Session;
 use ferrite_launcher::{
-    CrashExplanation, LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport,
-    Prepared, Severity, UndoPlan, UpdateRun,
+    CrashExplanation, GameClock, LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck,
+    ModCheckReport, Prepared, Severity, UndoPlan, UpdateRun,
 };
 use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
@@ -50,6 +51,9 @@ pub enum PlayEvent {
     LookNotPutBack(String),
     /// The launch could not be recorded on the profile (not fatal).
     RecordFailed(String),
+    /// The play time of the game could not be recorded on the profile, or
+    /// not all of it (not fatal). Sent before [`PlayEvent::Exited`].
+    TimeNotRecorded(String),
     /// The game exited. Sent before the history is committed.
     Exited(Exit),
     /// It had crashed, and what is known about why. Sent after
@@ -66,6 +70,8 @@ pub struct Running {
     game: GameProcess,
     watch: CrashWatch,
     profile_id: Option<String>,
+    /// Measures how long the profile is played.
+    clock: Option<GameClock>,
 }
 
 /// How the game ended.
@@ -103,7 +109,7 @@ pub struct PlayTarget {
     /// Minecraft version (or `latest-release` / `latest-snapshot`).
     pub version: String,
     pub loader: Option<(LoaderKind, Option<String>)>,
-    /// The profile to record the launch on.
+    /// The profile to record the launch and the play time on.
     pub profile_id: Option<String>,
 }
 
@@ -205,6 +211,7 @@ pub fn start(
         &|e| on_event(PlayEvent::Launch(e)),
         watch.following(on_line),
     )?;
+    let clock = profile_id.map(|id| GameClock::start(launcher.layout(), id, Instant::now()));
     on_event(PlayEvent::Started {
         pid: game.id(),
         version: prepared.installed.version.id.clone(),
@@ -221,11 +228,12 @@ pub fn start(
         game,
         watch,
         profile_id: profile_id.map(str::to_owned),
+        clock,
     })
 }
 
-/// Wait for the game to exit, killing it when `stop` is set, explain its
-/// crash if it had one, then commit the history
+/// Wait for the game to exit, killing it when `stop` is set, record how
+/// long it was played, explain its crash if it had one, then commit the history
 /// ([`Launcher::after_exit`]).
 pub fn wait(
     launcher: &Launcher,
@@ -238,6 +246,7 @@ pub fn wait(
         mut game,
         watch,
         profile_id,
+        mut clock,
     } = running;
     let profile_id = profile_id.as_deref();
     let pid = game.id();
@@ -253,7 +262,16 @@ pub fn wait(
             settled = watch.log().settled(Instant::now());
             game.kill()?;
         }
+        if let Some(clock) = &mut clock {
+            // One that fails is made up for by the next, or by the end.
+            let _ = clock.tick(Instant::now());
+        }
         std::thread::sleep(POLL);
+    }
+    if let Some(Err(e)) = clock.map(|c| c.finish(Instant::now())) {
+        on_event(PlayEvent::TimeNotRecorded(
+            crate::Problem::from_error(&e).full_text(),
+        ));
     }
     // Collects the status again and drains the output readers.
     let status = game.wait()?;

@@ -1450,6 +1450,10 @@ pub fn look_put_back(skin: bool, cape: bool) -> String {
     format!("Put back your kept {what} before starting")
 }
 
+pub fn play_time_not_recorded(problem: &str) -> String {
+    format!("How long you played could not be recorded: {problem}")
+}
+
 pub fn look_not_put_back(problem: &str) -> String {
     format!("Your kept skin and cape were not put back: {problem}")
 }

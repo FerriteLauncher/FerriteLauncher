@@ -85,7 +85,7 @@ pub fn start_play(
             },
             fold_play,
             |job, result, cx| {
-                // The launch was recorded on the profile.
+                // The launch and the play time were recorded on the profile.
                 let profiles = AppState::get(cx).profiles.clone();
                 profiles.update(cx, |m, cx| m.reload(cx));
                 job.game_running = false;
@@ -214,6 +214,9 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
                 job.warnings.push(text);
             }
             PlayEvent::RecordFailed(problem) => job.warnings.push(problem),
+            PlayEvent::TimeNotRecorded(problem) => {
+                job.warnings.push(s::play_time_not_recorded(&problem))
+            }
             PlayEvent::Exited(exit) => {
                 job.game_running = false;
                 let text = if exit.stopped {
