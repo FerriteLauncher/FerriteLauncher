@@ -193,14 +193,14 @@ check "FAKE-GAME started"
 overrides_file="$work/root/instances/e2e-fabric/config/fabric_loader_dependencies.json"
 head -c 30 "$overrides_file" | grep -q '"version": 1' || { echo "FAILED: version is not the first key" >&2; exit 1; }
 grep -q '"missing_lib": "\*"' "$overrides_file" || { cat "$overrides_file"; echo "FAILED: override not written" >&2; exit 1; }
-[ -f "$work/root/instances/e2e-fabric/ferrite-dependency-overrides.json" ] || { echo "FAILED: no state file" >&2; exit 1; }
+[ -f "$work/root/instances/e2e-fabric/.ferrite/dependency-overrides.json" ] || { echo "FAILED: no state file" >&2; exit 1; }
 [ "$(sha256sum "$pmods/strict.jar")" = "$jar_sum" ] || { echo "FAILED: the mod jar changed" >&2; exit 1; }
 "$ferrite" mod override remove strict_mod:missing_lib --profile e2e-fabric
 out="$("$ferrite" profile launch --offline Steve --skip-mod-check 2>&1)"
 echo "$out"
 check "FAKE-GAME started"
 if grep -q "missing_lib" "$overrides_file"; then cat "$overrides_file"; echo "FAILED: override was not removed" >&2; exit 1; fi
-if [ -e "$work/root/instances/e2e-fabric/ferrite-dependency-overrides.json" ]; then echo "FAILED: state file left" >&2; exit 1; fi
+if [ -e "$work/root/instances/e2e-fabric/.ferrite/dependency-overrides.json" ]; then echo "FAILED: state file left" >&2; exit 1; fi
 rm -r "$pmods" "$work/root/instances/e2e-fabric/config"
 
 echo "== launching sandboxed profiles"

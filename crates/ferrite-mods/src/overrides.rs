@@ -36,7 +36,7 @@ pub mod plan;
 pub use plan::{Declared, Plan, plan};
 
 /// What the launcher wrote, relative to the game directory.
-pub const STATE_FILE: &str = "ferrite-dependency-overrides.json";
+pub const STATE_FILE: &str = ".ferrite/dependency-overrides.json";
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileError {
@@ -148,7 +148,7 @@ pub struct SyncReport {
 /// mod loader, which removes everything the launcher wrote.
 pub fn sync(game_dir: &Path, loader: Option<ModLoader>, plan: &Plan) -> Result<SyncReport> {
     let state_path = game_dir.join(STATE_FILE);
-    let old = read_state(&state_path)?;
+    let old = read_state(game_dir)?;
     let new = match loader {
         Some(l) => {
             let (fabric, neoforge) = plan.for_loader(l);
@@ -200,11 +200,12 @@ pub fn sync(game_dir: &Path, loader: Option<ModLoader>, plan: &Plan) -> Result<S
 
 /// The entries the launcher last wrote in `game_dir`.
 pub fn read_written(game_dir: &Path) -> Result<Plan> {
-    read_state(&game_dir.join(STATE_FILE))
+    read_state(game_dir)
 }
 
-fn read_state(path: &Path) -> Result<Plan> {
-    let Some(text) = read_regular(path)? else {
+fn read_state(game_dir: &Path) -> Result<Plan> {
+    let path = &game_dir.join(STATE_FILE);
+    let Some(text) = read_text(game_dir, path)? else {
         return Ok(Plan::default());
     };
     let err = |source| SyncError::State {

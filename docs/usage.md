@@ -582,7 +582,7 @@ both loaders support for exactly this purpose:
 
 The jars in `mods/` stay as they were downloaded. Entries written by hand
 in those files are kept; what the launcher wrote is recorded in
-`<game dir>/ferrite-dependency-overrides.json` and taken out again at the
+`<game dir>/.ferrite/dependency-overrides.json` and taken out again at the
 next launch when the override is removed, when the profile switches loader,
 or when another profile (or a vanilla launch) uses the same game directory.
 The launch prints `Dependency overrides: ...`, and warns when the installed

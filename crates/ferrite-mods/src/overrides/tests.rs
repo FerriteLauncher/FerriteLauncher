@@ -129,6 +129,7 @@ fn reads_the_first_state_format() {
         "[dependencyOverrides]\na = [\"-b\"]\n",
     )
     .unwrap();
+    fs::create_dir_all(g.join(".ferrite")).unwrap();
     fs::write(
         g.join(STATE_FILE),
         r#"{"neoforge": [{"mod": "a", "dependency": "b"}]}"#,
