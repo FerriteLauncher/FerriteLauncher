@@ -216,7 +216,7 @@ pub fn survey(instance: &Instance, options: &Options, cancel: &CancelToken) -> i
 }
 
 /// The folders in `saves` of worlds that a game has open.
-pub(crate) fn open_worlds(game_dir: &Path) -> Vec<String> {
+pub fn open_worlds(game_dir: &Path) -> Vec<String> {
     let mut out: Vec<String> = fs::read_dir(game_dir.join(ferrite_worlds::SAVES_DIR))
         .into_iter()
         .flatten()

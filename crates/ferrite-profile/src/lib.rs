@@ -545,6 +545,16 @@ fn is_off(l: &SandboxLevel) -> bool {
     !l.is_enabled()
 }
 
+/// Where a profile was moved from, to notice when the same is about to be
+/// moved again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedFrom {
+    /// The other launcher, by its key (`prism`, ...).
+    pub launcher: String,
+    /// Tells its instances apart. A checksum, as paths have names in them.
+    pub id: String,
+}
+
 /// A named set of launch settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -623,6 +633,9 @@ pub struct Profile {
     /// The profile's dedicated server; `None` when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerSetting>,
+    /// The instance of another launcher that it was copied from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<MovedFrom>,
     /// Unix time (seconds) the profile was created.
     #[serde(default)]
     pub created_at: u64,
@@ -669,6 +682,7 @@ impl Profile {
             library_overrides: Vec::new(),
             git: None,
             server: None,
+            moved_from: None,
             created_at: 0,
             last_played: None,
             folder: Folder::default(),
@@ -858,6 +872,8 @@ impl Profile {
                 .server
                 .clone()
                 .map(|s| ServerSetting { git: None, ..s }),
+            // The copy has none of the files.
+            moved_from: None,
             created_at: 0,
             last_played: None,
             folder: Folder::default(),

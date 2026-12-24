@@ -347,6 +347,29 @@ impl ProfileStore {
         self.insert(profile)
     }
 
+    /// Create `profile`, which has a folder of its own, with `files` as that
+    /// folder: a folder in `instances` that nothing else uses. It gets a
+    /// new name with that, and the profile an id. When this fails, `files`
+    /// is still there.
+    pub fn create_with_files(&self, mut profile: Profile, files: &Path) -> Result<Profile> {
+        profile.game_dir = GameDir::Instance;
+        profile.id = self.free_id(&profile.name);
+        self.adopt_group_spelling(&mut profile)?;
+        // So that a name that is taken is noticed before.
+        self.check(&profile)?;
+        let dir = self.layout.instance_dir(&profile.id);
+        let io = |source| ProfilesError::Io {
+            path: dir.clone(),
+            source,
+        };
+        rename(files, &dir).map_err(io)?;
+        let file = self.layout.profile_file(&profile.id);
+        self.insert(profile).inspect_err(|_| {
+            let _ = fs::remove_file(file);
+            let _ = rename(&dir, files);
+        })
+    }
+
     /// Store a copy of the profile `key` under a new name. The copy gets
     /// its own id; game files are not copied.
     pub fn duplicate(&self, key: &str, new_name: &str) -> Result<Profile> {
@@ -383,7 +406,8 @@ impl ProfileStore {
         self.write(profile)
     }
 
-    fn write(&self, profile: &Profile) -> Result<()> {
+    /// The profiles there are, when `profile` can be saved beside them.
+    fn check(&self, profile: &Profile) -> Result<ProfileList> {
         profile.validate()?;
         let others = self.read_all()?;
         if others
@@ -393,6 +417,11 @@ impl ProfileStore {
         {
             return Err(ProfilesError::NameTaken(profile.name.clone()));
         }
+        Ok(others)
+    }
+
+    fn write(&self, profile: &Profile) -> Result<()> {
+        let others = self.check(profile)?;
         let bytes = serde_json::to_vec_pretty(profile).expect("serializable");
         write_atomic(&self.layout.profile_file(&profile.id), &bytes)?;
 
@@ -583,6 +612,25 @@ impl ProfileStore {
     }
 }
 
+/// Give the folder `from` the name `to`. On Windows a virus scanner or an
+/// indexer can have a new file in it open for a moment.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let mut wait = std::time::Duration::from_millis(50);
+    loop {
+        match fs::rename(from, to) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == io::ErrorKind::PermissionDenied
+                    && wait.as_secs() < 4 =>
+            {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            result => return result,
+        }
+    }
+}
+
 /// The current time in Unix seconds.
 pub fn now_unix() -> u64 {
     SystemTime::now()
@@ -673,6 +721,37 @@ mod tests {
             max_memory_mb: Some(Some(4096)),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn create_with_files_that_are_there() {
+        let (_d, s) = store();
+        let files = s.layout().instances_dir().join(".importing-1/game");
+        fs::create_dir_all(files.join("saves")).unwrap();
+        fs::write(files.join("saves/x"), "world").unwrap();
+        let mut profile = Profile::new("new", "My Pack", "1.21.1");
+        profile.last_played = Some(5);
+        profile.moved_from = Some(crate::MovedFrom {
+            launcher: "prism".into(),
+            id: "x".into(),
+        });
+        let made = s.create_with_files(profile.clone(), &files).unwrap();
+        assert_eq!(made.id, "my-pack");
+        let dir = made.game_dir_path(s.layout());
+        assert_eq!(fs::read(dir.join("saves/x")).unwrap(), b"world");
+        assert!(!files.exists());
+        let read = s.get("my-pack").unwrap();
+        assert_eq!(read.last_played, Some(5));
+        assert_eq!(read.moved_from, profile.moved_from);
+        assert!(read.folder.problem.is_none());
+        assert_eq!(s.duplicate("my-pack", "Copy").unwrap().moved_from, None);
+
+        // The files stay where they are when the name is taken.
+        fs::create_dir_all(&files).unwrap();
+        let taken = s.create_with_files(profile, &files);
+        assert!(matches!(taken, Err(ProfilesError::NameTaken(_))));
+        assert!(files.exists());
+        assert_eq!(s.list().unwrap().profiles.len(), 2);
     }
 
     #[test]

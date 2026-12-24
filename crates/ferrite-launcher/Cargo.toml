@@ -25,6 +25,7 @@ ferrite-mods.workspace = true
 ferrite-packs.workspace = true
 ferrite-sources.workspace = true
 ferrite-git.workspace = true
+ferrite-migrate.workspace = true
 ferrite-modpack.workspace = true
 ferrite-server.workspace = true
 ferrite-multiplayer.workspace = true

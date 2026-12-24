@@ -823,6 +823,7 @@ dependencies = [
  "ferrite-launch-args",
  "ferrite-loaders",
  "ferrite-meta",
+ "ferrite-migrate",
  "ferrite-modpack",
  "ferrite-mods",
  "ferrite-multiplayer",

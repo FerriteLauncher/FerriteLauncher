@@ -109,6 +109,7 @@ mod culprit;
 mod going_back;
 mod history;
 mod libraries;
+mod migrate;
 mod mirror;
 mod mod_check;
 mod mod_list;
@@ -154,6 +155,9 @@ pub use history::{
     SETTING_SNAPSHOT_FILE,
 };
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
+pub use migrate::{
+    MigrateChoice, MigrateError, MigrateEvent, MigratePlan, Migrated, ModsChoice, Recognised,
+};
 pub use mirror::Copied;
 pub use mod_list::{
     ExportLeftOut, ExportLeftOutReason, ExportListed, ExportReference, ModListApplied,
@@ -457,6 +461,9 @@ pub enum LauncherError {
     },
     #[error("modpack")]
     Modpack(#[from] ModpackError),
+    /// Moving from another launcher.
+    #[error(transparent)]
+    Migrate(#[from] MigrateError),
     #[error("mod list")]
     ModList(#[from] ModListError),
     #[error("could not find which {loader} version runs Minecraft {minecraft}: {message}")]
