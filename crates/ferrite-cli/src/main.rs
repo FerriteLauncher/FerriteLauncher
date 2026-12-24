@@ -30,6 +30,7 @@ use ferrite_accounts::auth::Session;
 use ferrite_app::Hint;
 use ferrite_app::flows::play::{self, PlayEvent, PlayTarget};
 use ferrite_app::flows::session::{self, SessionError};
+use ferrite_app::settings::client_id_or_default;
 use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launcher::{
     JavaChoice, JavaSetting, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
@@ -115,9 +116,10 @@ enum Command {
     Launch(Box<LaunchArgs>),
     /// Sign in with a Microsoft account (device code flow).
     Login {
-        /// Azure application (client) id approved for the Minecraft API.
+        /// Azure application (client) id to use instead of Ferrite's own;
+        /// it must be approved for the Minecraft API.
         #[arg(long, env = "FERRITE_CLIENT_ID")]
-        client_id: String,
+        client_id: Option<String>,
     },
     /// Manage stored accounts.
     Accounts {
@@ -417,7 +419,10 @@ fn run() -> Result<()> {
             launch(Launcher::new(cfg), *args)
         }
         Command::Loader { action } => loader(&Launcher::new(cfg), action),
-        Command::Login { client_id } => login(&Launcher::new(cfg), &client_id),
+        Command::Login { client_id } => login(
+            &Launcher::new(cfg),
+            client_id_or_default(client_id.as_deref()),
+        ),
         Command::Accounts { action } => {
             accounts(&Launcher::new(cfg), action.unwrap_or(AccountsAction::List))
         }
@@ -806,4 +811,23 @@ fn accounts(launcher: &Launcher, action: AccountsAction) -> Result<()> {
     }
     launcher.save_accounts(&accounts)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_takes_a_client_id_but_needs_none() {
+        let given = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Command::Login { client_id } => client_id,
+            _ => panic!("expected login"),
+        };
+        let own = given(&["ferrite", "login", "--client-id", "my-own"]);
+        assert_eq!(client_id_or_default(own.as_deref()), "my-own");
+        // Only when the variable is not set; tests do not set it.
+        if std::env::var_os("FERRITE_CLIENT_ID").is_none() {
+            assert_eq!(given(&["ferrite", "login"]), None);
+        }
+    }
 }
