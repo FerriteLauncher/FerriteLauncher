@@ -19,6 +19,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod past;
+
+pub use past::{Change, LogEntry, Object, RepoPath, Way};
+
 /// `.gitignore` written into a game directory that has none when its
 /// history is turned on. It leaves out files that change on every start
 /// and caches the game or the loader rebuild.
@@ -149,14 +153,20 @@ impl Git {
     }
 }
 
-/// The last commit.
+/// A commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitInfo {
     pub hash: String,
     pub subject: String,
     /// Unix time (seconds) of the commit.
     pub time: u64,
+    /// The same on this computer's clock: `2026-12-24 20:15`.
+    pub date: String,
 }
+
+/// How git is asked for a commit: hash, both times and the subject.
+const COMMIT_FORMAT: &str = "%H%x00%ct%x00%cd%x00%s";
+const DATE_FORMAT: &str = "--date=format-local:%Y-%m-%d %H:%M";
 
 impl CommitInfo {
     pub fn short_hash(&self) -> &str {
@@ -274,23 +284,39 @@ impl Repo {
 
     /// The last commit, if there is one.
     pub fn head(&self) -> Result<Option<CommitInfo>> {
+        self.commit_info("HEAD")
+    }
+
+    /// The commit `rev`; `None` when it does not exist.
+    fn commit_info(&self, rev: &str) -> Result<Option<CommitInfo>> {
         self.require()?;
-        let out = self.git_command(["log", "-1", "--format=%H%x00%ct%x00%s"]);
-        let out = output(out, &self.git.program)?;
+        let format = format!("--format={COMMIT_FORMAT}");
+        let cmd = self.git_command([
+            "log",
+            "-1",
+            "--no-show-signature",
+            DATE_FORMAT,
+            &format,
+            rev,
+            "--",
+        ]);
+        let out = output(cmd, &self.git.program)?;
         if !out.status.success() {
             // An unborn branch has no log.
             return Ok(None);
         }
         let text = String::from_utf8_lossy(&out.stdout);
-        let mut parts = text.trim_end_matches('\n').splitn(3, '\0');
-        let (Some(hash), Some(time), Some(subject)) = (parts.next(), parts.next(), parts.next())
+        let mut parts = text.trim_end_matches('\n').splitn(4, '\0');
+        let mut part = || parts.next().map(str::to_owned);
+        let (Some(hash), Some(time), Some(date), Some(subject)) = (part(), part(), part(), part())
         else {
             return Ok(None);
         };
         Ok(Some(CommitInfo {
-            hash: hash.to_owned(),
-            subject: subject.to_owned(),
+            hash,
+            subject,
             time: time.parse().unwrap_or(0),
+            date,
         }))
     }
 

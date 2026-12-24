@@ -19,13 +19,13 @@ fn git(home: &Path) -> Option<Git> {
     }
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
-    root: PathBuf,
-    repo: Repo,
+    pub(crate) root: PathBuf,
+    pub(crate) repo: Repo,
 }
 
-fn fixture() -> Option<Fixture> {
+pub(crate) fn fixture() -> Option<Fixture> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let git = git(&root)?;
