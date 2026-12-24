@@ -93,7 +93,8 @@ fn official_installations() {
     assert_eq!(install.unreadable[0].0, "c");
 
     let fabric = &install.instances[0];
-    assert_eq!(fabric.game_dir, Path::new("/games/fabric"));
+    // On Windows such a folder is on the drive of the launcher.
+    assert_eq!(fabric.game_dir, root.join(Path::new("/games/fabric")));
     assert_eq!(fabric.minecraft.as_deref(), Some("1.21.1"));
     assert_eq!(fabric.loader.as_ref().unwrap().to_string(), "Fabric 0.16.9");
     assert_eq!(fabric.java.max_memory_mb, Some(4096));
