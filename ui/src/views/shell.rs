@@ -380,6 +380,17 @@ impl Shell {
                     )
                     .child(
                         nav_item(
+                            "move-profiles",
+                            IconName::FolderInput,
+                            s::FROM_LAUNCHER,
+                            false,
+                            false,
+                            cx,
+                        )
+                        .on_click(|_, window, cx| super::migrate::open(window, cx)),
+                    )
+                    .child(
+                        nav_item(
                             "templates",
                             IconName::LayoutTemplate,
                             s::TEMPLATES,
@@ -664,6 +675,13 @@ impl Shell {
                                     .on_click(|_, window, cx| {
                                         super::import_modpack::open(window, cx)
                                     }),
+                            )
+                            .child(
+                                Button::new("empty-move")
+                                    .outline()
+                                    .icon(Icon::new(IconName::FolderInput))
+                                    .label(s::FROM_ANOTHER_LAUNCHER)
+                                    .on_click(|_, window, cx| super::migrate::open(window, cx)),
                             ),
                     )
             })

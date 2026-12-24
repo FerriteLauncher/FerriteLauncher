@@ -2,6 +2,7 @@
 //! this module. Texts with values are functions.
 
 use ferrite_app::flows::history::{HistoryKind, HistoryPart, ItemChange, PartChange};
+use ferrite_launcher::Part;
 
 pub const APP_NAME: &str = "Ferrite";
 
@@ -13,6 +14,8 @@ pub const NEEDS_WAYLAND: &str =
 pub const PROFILES: &str = "Profiles";
 pub const NEW_PROFILE: &str = "New profile";
 pub const IMPORT_MODPACK: &str = "Import modpack";
+pub const FROM_LAUNCHER: &str = "Import from launcher";
+pub const FROM_ANOTHER_LAUNCHER: &str = "Import from another launcher";
 pub const SETTINGS: &str = "Settings";
 pub const ACCOUNTS: &str = "Accounts";
 pub const NO_ACCOUNT: &str = "No account";
@@ -1121,6 +1124,119 @@ fn with_commas(n: i64) -> String {
 
 pub fn ping(time: std::time::Duration) -> String {
     format!("{} ms", time.as_millis())
+}
+
+// Import from another launcher
+pub const LOOKING_FOR_LAUNCHERS: &str = "Looking for other launchers…";
+pub const MOVE_HELP: &str = "Choose what Ferrite copies. The other launcher keeps everything as it is. Accounts are not copied: sign in to Ferrite once.";
+pub const NO_LAUNCHERS: &str = "No other launcher was found in the usual places.";
+pub const NO_LAUNCHERS_HELP: &str = "Choose the folder of a launcher, of one of its profiles, or any game folder such as .minecraft.";
+pub const CHOOSE_FOLDER_MENU: &str = "Choose folder…";
+pub const NOTHING_IN_LAUNCHER: &str = "It has no profiles.";
+pub const NEEDS_VERSION: &str = "Which Minecraft version it runs is not known; you will be asked.";
+pub const READING_PROFILES: &str = "Looking at what there is to copy…";
+pub const WHAT_TO_COPY: &str = "What to copy";
+pub const COPY_LINKED: &str = "Also copy folders and files that links lead to elsewhere";
+pub const MOVE_NAME: &str = "Name";
+pub const MOVE_VERSION: &str = "Minecraft version";
+pub const MOVE_VERSION_PLACEHOLDER: &str = "For example 1.21.1";
+pub const WITHOUT_MODS: &str = "Without mods";
+pub const WITH_FABRIC: &str = "With Fabric instead";
+pub const WITH_FABRIC_HELP: &str =
+    "Most Quilt mods are Fabric mods and work. Mods made only for Quilt do not.";
+pub const SHOW_NOT_TAKEN: &str = "What is not copied";
+pub const COPY_PROFILES: &str = "Copy";
+pub const COPY_ANYWAY: &str = "Copy anyway";
+pub const VERSION_MISSING: &str = "Say which Minecraft version it is.";
+pub const NOT_ENOUGH_SPACE: &str = "There is not enough space on the disk. Leave something out.";
+pub const MOVE_JOB: &str = "Importing from another launcher";
+pub const MOVE_CANCELLED: &str = "Cancelled. Nothing half copied is left.";
+pub const DONE: &str = "Done";
+pub const UPDATES_BY_FERRITE: &str =
+    "Mods and packs that Modrinth or CurseForge knows can be updated in Ferrite.";
+
+pub fn copied_before(profile: &str) -> String {
+    format!("Copied before, as {profile}")
+}
+
+pub fn loader_not_supported(loader: &str, is_quilt: bool) -> String {
+    match is_quilt {
+        true => format!(
+            "Ferrite does not support {loader}. It can be copied with Fabric or without mods."
+        ),
+        false => format!("Ferrite does not support {loader}. It can be copied without its mods."),
+    }
+}
+
+pub fn shares_folder(others: usize) -> String {
+    match others {
+        1 => "Uses one folder together with another profile; each gets a copy of it".to_owned(),
+        n => format!("Uses one folder together with {n} others; each gets a copy of it"),
+    }
+}
+
+pub fn cannot_be_read(name: &str, why: &str) -> String {
+    format!("{name} cannot be read: {why}")
+}
+
+pub fn memory_of(mib: u32) -> String {
+    format!("{mib} MiB of memory")
+}
+
+pub fn continue_with(n: usize) -> String {
+    match n {
+        0 | 1 => CONTINUE.to_owned(),
+        n => format!("Continue with {n}"),
+    }
+}
+
+pub fn copied_part(part: Part) -> &'static str {
+    match part {
+        Part::Worlds => "Worlds",
+        Part::Mods => "Mods and their settings",
+        Part::Packs => "Resource packs and shaders",
+        Part::Settings => "Game settings and servers",
+        Part::Screenshots => "Screenshots",
+        Part::Other => "Other files",
+    }
+}
+
+pub fn part_with_size(part: Part, size: &str) -> String {
+    format!("{} ({size})", copied_part(part))
+}
+
+pub fn space_needed(needed: &str, free: Option<&str>) -> String {
+    match free {
+        Some(free) => format!("Needs {needed}; {free} are free"),
+        None => format!("Needs {needed}"),
+    }
+}
+
+pub fn close_world(world: &str) -> String {
+    format!("The world {world} is open in a game. Close the game first.")
+}
+
+pub fn copied_as(name: &str, files: u64, size: &str) -> String {
+    format!("{name} is copied ({files} file(s), {size})")
+}
+
+pub fn not_copied(name: &str) -> String {
+    format!("{name} was not copied")
+}
+
+pub fn unreadable_files(n: usize, first: &str) -> String {
+    match n {
+        1 => format!("{first} could not be read"),
+        n => format!("{first} and {} more could not be read", n - 1),
+    }
+}
+
+pub fn unknown_mods(names: &[String]) -> String {
+    let shown = names[..names.len().min(5)].join(", ");
+    match names.len().saturating_sub(5) {
+        0 => format!("Not known where these are from: {shown}"),
+        n => format!("Not known where these are from: {shown} and {n} more"),
+    }
 }
 
 // Import modpack

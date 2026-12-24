@@ -26,7 +26,7 @@ pub enum JobKind {
     Mods,
     /// Downloading resource packs or shader packs into a profile.
     Packs,
-    /// Importing a modpack as a new profile.
+    /// Making new profiles of a modpack or of another launcher's.
     Import,
     /// Installing and running a profile's server.
     Server,

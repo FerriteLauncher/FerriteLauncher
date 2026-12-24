@@ -1763,7 +1763,6 @@ dependencies = [
  "ferrite-profile",
  "ferrite-server",
  "ferrite-skin",
- "libc",
  "regex",
  "serde",
  "serde_json",
@@ -1845,6 +1844,7 @@ dependencies = [
  "ferrite-launch-args",
  "ferrite-loaders",
  "ferrite-meta",
+ "ferrite-migrate",
  "ferrite-modpack",
  "ferrite-mods",
  "ferrite-multiplayer",
@@ -1886,6 +1886,26 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ferrite-migrate"
+version = "0.1.0"
+dependencies = [
+ "ferrite-loaders",
+ "ferrite-mods",
+ "ferrite-net",
+ "ferrite-paths",
+ "ferrite-profile",
+ "ferrite-worlds",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1944,11 +1964,13 @@ dependencies = [
 name = "ferrite-net"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha1_smol",
  "thiserror 2.0.21",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
