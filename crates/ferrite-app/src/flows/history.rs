@@ -3,8 +3,11 @@
 
 use std::path::PathBuf;
 
-pub use ferrite_launcher::HistoryKind;
 use ferrite_launcher::{CommitInfo, GitSetting, Launcher, LauncherError, Profile, redact_url};
+pub use ferrite_launcher::{
+    GoingBack, HistoryCommit, HistoryKind, HistoryPart, ItemChange, PartChange, WentBack,
+    WorldChange,
+};
 
 /// Where a history of a profile stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,4 +68,37 @@ pub fn status_of(
         out.changes = repo.changes()?;
     }
     Ok(out)
+}
+
+/// How many commits a list shows at first, and more each time.
+pub const LOG_PAGE: usize = 30;
+
+/// The parts that go back when nobody chooses.
+pub fn default_parts(plan: &GoingBack) -> Vec<HistoryPart> {
+    let parts = plan.parts.iter();
+    parts
+        .filter(|p| p.part.goes_by_default() && p.can_go())
+        .map(|p| p.part.clone())
+        .collect()
+}
+
+/// Names of the worlds that were played since then and stay as they are
+/// when `chosen` goes back, with older mods or an older Minecraft than they
+/// were played with last.
+pub fn worlds_at_risk<'a>(plan: &'a GoingBack, chosen: &[HistoryPart]) -> Vec<&'a str> {
+    let mods = |p: &&PartChange| p.part == HistoryPart::Mods;
+    let mods_change = plan.version.is_some()
+        || plan
+            .parts
+            .iter()
+            .find(mods)
+            .is_some_and(|p| !p.items.is_empty());
+    if !mods_change || !chosen.contains(&HistoryPart::Mods) {
+        return Vec::new();
+    }
+    plan.played_since
+        .iter()
+        .filter(|(folder, _)| !chosen.contains(&HistoryPart::World(folder.clone())))
+        .map(|(_, name)| name.as_str())
+        .collect()
 }
