@@ -9,7 +9,7 @@
 //! only then updates the record.
 //!
 //! The record of installed packs ([`PackManifest`]) is kept in
-//! `<game dir>/ferrite-packs.json`. Other `.zip` files and folders in the
+//! `<game dir>/.ferrite/packs.json`. Other `.zip` files and folders in the
 //! pack folders are the user's own (added by hand, by
 //! [`PackManager::add_local`], or by a modpack): they are listed but never
 //! changed, and only removed when the user names one exactly.
@@ -36,7 +36,7 @@ pub use model::{
 };
 
 /// File name of the installed-packs record inside the game directory.
-pub const MANIFEST_FILE: &str = "ferrite-packs.json";
+pub const MANIFEST_FILE: &str = ".ferrite/packs.json";
 
 #[derive(Debug, thiserror::Error)]
 pub enum PacksError {
@@ -734,10 +734,8 @@ fn remove_file(path: &Path) -> Result<()> {
 /// none yet), checked before use.
 pub fn read_manifest(game_dir: &Path) -> Result<PackManifest> {
     let path = game_dir.join(MANIFEST_FILE);
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(PackManifest::default()),
-        Err(e) => return Err(io_err(&path)(e)),
+    let Some(bytes) = ferrite_notes::read(game_dir, MANIFEST_FILE).map_err(io_err(&path))? else {
+        return Ok(PackManifest::default());
     };
     let manifest: PackManifest =
         serde_json::from_slice(&bytes).map_err(|e| PacksError::BadManifest {
@@ -750,15 +748,12 @@ pub fn read_manifest(game_dir: &Path) -> Result<PackManifest> {
     Ok(manifest)
 }
 
-/// Write the record of installed packs (through a temporary file).
+/// Write the record of installed packs.
 pub fn write_manifest(game_dir: &Path, manifest: &PackManifest) -> Result<()> {
-    let path = game_dir.join(MANIFEST_FILE);
     let mut bytes = serde_json::to_vec_pretty(manifest).expect("manifest serializes");
     bytes.push(b'\n');
-    fs::create_dir_all(game_dir).map_err(io_err(game_dir))?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, &bytes).map_err(io_err(&tmp))?;
-    fs::rename(&tmp, &path).map_err(io_err(&path))
+    ferrite_notes::write(game_dir, MANIFEST_FILE, &bytes)
+        .map_err(io_err(&game_dir.join(MANIFEST_FILE)))
 }
 
 fn now_unix() -> u64 {

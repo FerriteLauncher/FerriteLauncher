@@ -13,7 +13,7 @@
 //! 2. [`apply`] downloads the files with checksum checks into an empty
 //!    game directory, copies the overrides on top, and writes the
 //!    installed-mods record (`.ferrite/mods.json`), the installed-packs
-//!    record for resource packs and shaders (`ferrite-packs.json`) and the
+//!    record for resource packs and shaders (`.ferrite/packs.json`) and the
 //!    pack record
 //!    ([`RECORD_FILE`]). When something fails, the game directory is left
 //!    as empty as it was.
@@ -604,10 +604,7 @@ fn install(
         }
     }
     if !packs.packs.is_empty() {
-        write_json(
-            &game_dir.join(ferrite_packs::MANIFEST_FILE),
-            &serde_json::to_value(&packs).expect("manifest serializes"),
-        )?;
+        write_note(game_dir, ferrite_packs::MANIFEST_FILE, &packs)?;
     }
 
     let mut record = PackRecord::new(&plan.info, plan.loader.clone());

@@ -622,7 +622,7 @@ target/release/ferrite shader disable                               # shaders of
 options as `mod`: `search`, `versions`, `add`, `list`, `update`, `remove`,
 plus `enable` and `disable`. Packs go into the profile's game directory,
 `resourcepacks/` or `shaderpacks/`; the ones Ferrite downloaded are
-recorded in `ferrite-packs.json` there, so `update` and `remove` know
+recorded in `.ferrite/packs.json` there, so `update` and `remove` know
 them. Defaults:
 
 - **Only versions for the profile's Minecraft version** are searched and
@@ -752,7 +752,7 @@ Defaults the import picks:
   packs they are found by their SHA-1; when Modrinth cannot be asked, the
   pack is installed anyway and the mods count as added by hand.
 - Resource packs and shaders that Modrinth or CurseForge knows are
-  written to `ferrite-packs.json` the same way (for Modrinth packs found
+  written to `.ferrite/packs.json` the same way (for Modrinth packs found
   by their SHA-1), so `ferrite resourcepack` and `ferrite shader` list
   and update them. Which of them are on is left to the pack's own
   `options.txt` and shader settings.

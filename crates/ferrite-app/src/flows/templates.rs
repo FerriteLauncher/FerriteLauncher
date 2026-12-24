@@ -637,7 +637,7 @@ mod tests {
         .unwrap();
         std::fs::write(mods.join("own.jar"), b"").unwrap();
         std::fs::write(
-            game.join("ferrite-packs.json"),
+            game.join(".ferrite/packs.json"),
             serde_json::json!({
                 "schema": 1,
                 "packs": [

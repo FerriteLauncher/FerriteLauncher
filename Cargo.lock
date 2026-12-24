@@ -979,6 +979,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-mods",
  "ferrite-net",
+ "ferrite-notes",
  "serde",
  "serde_json",
  "tempfile",
