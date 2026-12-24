@@ -149,22 +149,39 @@ pub struct WentBack {
     pub not_committed: Option<String>,
 }
 
-/// Whether a file at the top of the directory stays whatever goes back:
-/// the id of the profile, copies of settings that are kept elsewhere, and
-/// what says how the history is kept.
-fn stays(kind: HistoryKind, name: &str) -> bool {
-    let always = [".ferrite", ".gitignore", ".gitattributes"];
-    always.contains(&name)
+/// Whether everything in `top`, a file or folder at the top of the
+/// directory, stays whatever goes back: Ferrite's own files besides those of
+/// [`own_file`], and what says how the history is kept.
+fn stays(kind: HistoryKind, top: &str) -> bool {
+    let always = [ferrite_paths::NOTES_DIR, ".gitignore", ".gitattributes"];
+    always.contains(&top)
         || kind == HistoryKind::Server
             // The install puts these in, for the mods the profile has.
-            && (["mods", "eula.txt", ferrite_mods::MANIFEST_FILE].contains(&name)
-                || name == ferrite_server::RECORD_FILE
-                || name.ends_with(".jar"))
+            && (["mods", "eula.txt", ferrite_mods::MANIFEST_FILE].contains(&top)
+                || top == ferrite_server::RECORD_FILE
+                || top.ends_with(".jar"))
+}
+
+/// The part that a file of Ferrite's own belongs to: a record goes back
+/// together with what it is about.
+fn own_file(kind: HistoryKind, path: &str) -> Option<HistoryPart> {
+    match (kind, path) {
+        (_, PROFILE_SNAPSHOT_FILE | SETTING_SNAPSHOT_FILE) => Some(HistoryPart::Profile),
+        (HistoryKind::Game, ferrite_mods::MANIFEST_FILE | crate::MODPACK_RECORD_FILE) => {
+            Some(HistoryPart::Mods)
+        }
+        (HistoryKind::Game, ferrite_packs::MANIFEST_FILE) => Some(HistoryPart::Packs),
+        (HistoryKind::Game, ferrite_mods::overrides::STATE_FILE) => Some(HistoryPart::Settings),
+        _ => None,
+    }
 }
 
 /// The part that `path` belongs to; `None` when it always stays. `worlds`
 /// are the worlds of a server directory.
 fn part_of(kind: HistoryKind, path: &str, worlds: &BTreeSet<String>) -> Option<HistoryPart> {
+    if let Some(part) = own_file(kind, path) {
+        return Some(part);
+    }
     let (top, rest) = match path.split_once('/') {
         Some((top, rest)) => (top, Some(rest)),
         None => (path, None),
@@ -174,18 +191,16 @@ fn part_of(kind: HistoryKind, path: &str, worlds: &BTreeSet<String>) -> Option<H
     }
     let is_file = rest.is_none();
     let settings = if is_file {
-        top == ferrite_mods::overrides::STATE_FILE
-            || match kind {
-                HistoryKind::Game => top.starts_with("options") && top.ends_with(".txt"),
-                HistoryKind::Server => [".properties", ".json", ".yml"]
-                    .iter()
-                    .any(|e| top.ends_with(e)),
-            }
+        match kind {
+            HistoryKind::Game => top.starts_with("options") && top.ends_with(".txt"),
+            HistoryKind::Server => [".properties", ".json", ".yml"]
+                .iter()
+                .any(|e| top.ends_with(e)),
+        }
     } else {
         SETTINGS_DIRS.contains(&top)
     };
     Some(match kind {
-        _ if [PROFILE_SNAPSHOT_FILE, SETTING_SNAPSHOT_FILE].contains(&top) => HistoryPart::Profile,
         _ if settings => HistoryPart::Settings,
         HistoryKind::Server => match worlds.contains(top) {
             true => HistoryPart::World(top.to_owned()),
@@ -193,8 +208,6 @@ fn part_of(kind: HistoryKind, path: &str, worlds: &BTreeSet<String>) -> Option<H
         },
         HistoryKind::Game => match (top, rest) {
             ("mods", Some(_)) => HistoryPart::Mods,
-            (ferrite_mods::MANIFEST_FILE | crate::MODPACK_RECORD_FILE, None) => HistoryPart::Mods,
-            (ferrite_packs::MANIFEST_FILE, None) => HistoryPart::Packs,
             (dir, Some(_)) if PackKind::ALL.iter().any(|k| k.folder() == dir) => HistoryPart::Packs,
             (SAVES_DIR, Some(rest)) => match rest.split_once('/') {
                 // A name that is not Unicode cannot be named to go back.
