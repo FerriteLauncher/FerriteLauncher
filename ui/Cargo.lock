@@ -2076,6 +2076,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-nbt",
  "flate2",
+ "libc",
  "thiserror 2.0.21",
 ]
 

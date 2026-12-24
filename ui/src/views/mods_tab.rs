@@ -177,7 +177,7 @@ impl ModsTab {
             let running = jobs.read(cx).running(cx).any(|j| {
                 let j = j.read(cx);
                 // A game that ran says how the last update went.
-                matches!(j.kind, JobKind::Mods | JobKind::Play)
+                matches!(j.kind, JobKind::Mods | JobKind::Play | JobKind::History)
                     && j.profile.as_deref() == Some(this.id.as_str())
             });
             if this.job_running && !running {

@@ -7,6 +7,7 @@ pub mod appearance;
 pub mod crash;
 pub mod culprit;
 pub mod folder;
+pub mod going_back;
 pub mod groups;
 pub mod history_tab;
 pub mod import_modpack;

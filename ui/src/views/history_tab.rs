@@ -1,5 +1,6 @@
 //! The History tab: the git history of the profile's game folder,
-//! its remote, and committing or pushing by hand. The Server tab shows the
+//! its remote, committing or pushing by hand, and the commits, to go back
+//! to one (see [`super::going_back`]). The Server tab shows the
 //! same view for the server's own history ([`HistoryKind::Server`]).
 
 use ferrite_app::Problem;
@@ -19,6 +20,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::going_back::CommitList;
 use super::problem::problem_panel;
 use super::version_fields::label_row;
 use crate::background;
@@ -30,6 +32,7 @@ pub struct HistoryTab {
     id: String,
     kind: HistoryKind,
     status: Option<HistoryStatus>,
+    commits: Entity<CommitList>,
     remote_url: Entity<InputState>,
     message: Entity<InputState>,
     busy: bool,
@@ -40,7 +43,7 @@ pub struct HistoryTab {
 }
 
 /// What a running job of the profile (or its server) is filed under.
-fn busy_key(id: &str, kind: HistoryKind) -> String {
+pub fn busy_key(id: &str, kind: HistoryKind) -> String {
     match kind {
         HistoryKind::Game => id.to_owned(),
         HistoryKind::Server => super::server_tab::server_key(id),
@@ -77,6 +80,7 @@ impl HistoryTab {
             id: profile.id.clone(),
             kind,
             status: None,
+            commits: cx.new(|cx| CommitList::new(profile.id.clone(), kind, cx)),
             remote_url: input(s::REMOTE_URL_PLACEHOLDER, window, cx),
             message: input(s::COMMIT_MESSAGE_PLACEHOLDER, window, cx),
             busy: false,
@@ -85,6 +89,11 @@ impl HistoryTab {
         };
         this.reload(cx);
         this
+    }
+
+    #[cfg(test)]
+    pub fn commits(&self) -> &Entity<CommitList> {
+        &self.commits
     }
 
     fn profile(&self, cx: &App) -> Option<Profile> {
@@ -101,7 +110,12 @@ impl HistoryTab {
             let result = work.await;
             this.update(cx, |this, cx| {
                 match result {
-                    Ok(Ok(st)) => this.status = Some(st),
+                    Ok(Ok(st)) => {
+                        if st.repository.is_some() {
+                            this.commits.update(cx, |c, cx| c.reload(cx));
+                        }
+                        this.status = Some(st);
+                    }
                     Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
                     Err(e) => this.problem = Some(Problem::new(e)),
                 }
@@ -344,20 +358,9 @@ impl Render for HistoryTab {
                     );
             }
             if st.repository.is_some() {
-                let now = ferrite_accounts::auth::now_unix();
                 body = body.child(
                     v_flex()
                         .gap_1()
-                        .child(div().text_sm().font_medium().child(match &st.last {
-                            Some(_) => s::commits_count(st.commits),
-                            None => s::NO_COMMITS.to_owned(),
-                        }))
-                        .when_some(st.last.as_ref(), |d, c| {
-                            d.child(help(
-                                s::last_commit(c.short_hash(), &c.subject, &s::ago(c.time, now)),
-                                cx,
-                            ))
-                        })
                         .child(div().text_sm().child(if st.changes.is_empty() {
                             s::NO_CHANGES.to_owned()
                         } else {
@@ -369,6 +372,15 @@ impl Render for HistoryTab {
                                 .text_color(theme.muted_foreground)
                                 .child(line.clone())
                         })),
+                );
+                body = body.child(div().h(px(1.)).bg(theme.border)).child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_sm().font_medium().child(match &st.last {
+                            Some(_) => s::commits_count(st.commits),
+                            None => s::NO_COMMITS.to_owned(),
+                        }))
+                        .child(self.commits.clone()),
                 );
             }
         }

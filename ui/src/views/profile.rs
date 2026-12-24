@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use ferrite_app::LogStream;
 use ferrite_app::flows::history::HistoryKind;
+use ferrite_app::jobs::JobId;
 use ferrite_launcher::{
     CrashBasis, CulpritProblem, ModCheck, PackKind, Profile, ProfileTab, Severity,
 };
@@ -42,7 +43,7 @@ use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
 use super::worlds_tab::{OpenWorld, WorldsTab};
 use crate::background;
-use crate::models::jobs::{Destination, Job, JobKind, JobState};
+use crate::models::jobs::{Destination, Job, JobKind, JobState, JobsModel};
 use crate::state::AppState;
 use crate::strings as s;
 
@@ -111,6 +112,8 @@ pub struct ProfileView {
     /// Watches a launch that did not go to the Log tab, to tell when it
     /// failed.
     unseen_launch: Option<Subscription>,
+    /// The last job that put files of the profile back, once it is done.
+    went_back: Option<JobId>,
 }
 
 impl ProfileView {
@@ -124,7 +127,11 @@ impl ProfileView {
         })
         .detach();
         let shown_folder = game_folder(&id, cx);
-        cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&jobs, |this, jobs, cx| {
+            this.follow_going_back(&jobs, cx);
+            cx.notify();
+        })
+        .detach();
         Self {
             id,
             tab: chosen.unwrap_or(ProfileTab::Log),
@@ -142,6 +149,28 @@ impl ProfileView {
             console: UniformListScrollHandle::new(),
             console_shown: (0, false),
             unseen_launch: None,
+            went_back: None,
+        }
+    }
+
+    /// The version may have gone back with the mods: a form that still has
+    /// the one from before would save it again.
+    fn follow_going_back(&mut self, jobs: &Entity<JobsModel>, cx: &App) {
+        let newest = jobs
+            .read(cx)
+            .jobs
+            .iter()
+            .rev()
+            .map(|j| j.read(cx))
+            .find(|j| {
+                j.kind == JobKind::History
+                    && j.state == JobState::Succeeded
+                    && j.profile.as_deref() == Some(self.id.as_str())
+            });
+        let newest = newest.map(|j| j.id);
+        if newest != self.went_back {
+            self.went_back = newest;
+            self.versions = None;
         }
     }
 
@@ -458,7 +487,7 @@ impl ProfileView {
         // Not after the mods changed.
         let mods_changed = AppState::get(cx).jobs.read(cx).jobs.iter().any(|j| {
             let j = j.read(cx);
-            j.kind == JobKind::Mods
+            matches!(j.kind, JobKind::Mods | JobKind::History)
                 && j.profile.as_deref() == Some(self.id.as_str())
                 && j.id > job.read(cx).id
         });

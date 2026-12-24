@@ -32,6 +32,8 @@ pub enum JobKind {
     /// Starting the game with parts of the mods, to find the ones behind a
     /// problem.
     Culprit,
+    /// Putting files back as they were in a commit of a history.
+    History,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

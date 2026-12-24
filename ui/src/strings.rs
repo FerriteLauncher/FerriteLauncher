@@ -1,6 +1,8 @@
 //! Every text the UI shows, in one place, so a translation can replace
 //! this module. Texts with values are functions.
 
+use ferrite_app::flows::history::{HistoryKind, HistoryPart, ItemChange, PartChange};
+
 pub const APP_NAME: &str = "Ferrite";
 
 #[cfg(target_os = "linux")]
@@ -1229,7 +1231,7 @@ pub fn libraries_of(version: &str, n: usize) -> String {
 
 // History tab
 pub const HISTORY_SWITCH: &str = "Keep a git history of the game folder";
-pub const HISTORY_HELP: &str = "Ferrite commits the game folder before each launch and after the game exits, so you can go back to an earlier state with git.";
+pub const HISTORY_HELP: &str = "Ferrite commits the game folder before each launch and after the game exits, so you can go back to an earlier state.";
 pub const HISTORY_OFF_KEPT: &str =
     "The history is off. Turning it on again continues the same history.";
 pub const REMOTE_URL: &str = "Remote";
@@ -1258,8 +1260,149 @@ pub fn commits_count(n: u64) -> String {
     }
 }
 
-pub fn last_commit(hash: &str, subject: &str, when: &str) -> String {
-    format!("Last: {hash} {subject} ({when})")
+// The commits, and going back to one
+pub const COMMITS_HELP: &str = "Click a commit to see what it changed.";
+pub const OLDER_COMMITS: &str = "Show older";
+pub const GO_BACK_TO: &str = "Go back…";
+pub const GO_BACK: &str = "Go back";
+pub const GO_BACK_HELP: &str = "What you tick goes back to how it was then. Ferrite commits everything as it is now first, so you can return to now from the list of commits.";
+pub const SERVER_MODS_STAY: &str =
+    "The server's mods stay. Installing the server puts in the ones that the profile has.";
+pub const NOTHING_TO_GO_BACK: &str = "Everything is already as it was then.";
+
+fn part_name(part: &HistoryPart) -> String {
+    match part {
+        HistoryPart::Mods => "mods".into(),
+        HistoryPart::Packs => "packs".into(),
+        HistoryPart::Settings => "settings".into(),
+        HistoryPart::World(folder) => format!("world “{folder}”"),
+        HistoryPart::Other => "other files".into(),
+        HistoryPart::Profile => "profile settings".into(),
+    }
+}
+
+/// The second line of a commit: when, which, and what it changed.
+pub fn commit_line(ago: &str, hash: &str, parts: &[(HistoryPart, usize)]) -> String {
+    let names: Vec<String> = parts.iter().map(|(p, _)| part_name(p)).collect();
+    let mut out = format!("{ago} · {hash}");
+    if !names.is_empty() {
+        out.push_str(" · ");
+        out.push_str(&names.join(", "));
+    }
+    out
+}
+
+/// The heading of a part that a commit changed.
+pub fn part_title(part: &PartChange) -> String {
+    match (&part.part, &part.world) {
+        (HistoryPart::Mods, _) => "Mods".into(),
+        (HistoryPart::Packs, _) => "Resource packs and shaders".into(),
+        (HistoryPart::Settings, _) => "Settings".into(),
+        (_, Some(w)) => format!("World “{}”", w.name),
+        (HistoryPart::Profile, _) => "Profile settings".into(),
+        _ => "Other files".into(),
+    }
+}
+
+fn item_line(i: &ItemChange) -> String {
+    let name = &i.name;
+    match (i.from.as_deref(), i.to.as_deref()) {
+        (Some(""), Some("")) => format!("{name} changed"),
+        (Some(from), Some(to)) => format!("{name} {from} → {to}"),
+        (None, Some(to)) => format!("+ {name} {to}").trim_end().to_owned(),
+        (Some(from), None) => format!("− {name} {from}").trim_end().to_owned(),
+        (None, None) => name.clone(),
+    }
+}
+
+fn item_lines(items: &[ItemChange], most: usize) -> Vec<String> {
+    let mut out: Vec<String> = items.iter().take(most).map(item_line).collect();
+    if items.len() > most {
+        out.push(format!("and {} more", items.len() - most));
+    }
+    out
+}
+
+/// What a commit changed in a part, at most `most` lines and one more.
+pub fn part_lines(part: &PartChange, most: usize) -> Vec<String> {
+    match &part.world {
+        Some(w) if !w.existed => vec!["New".into()],
+        Some(w) if !w.exists => vec!["Deleted".into()],
+        Some(_) => vec!["Changed".into()],
+        None => item_lines(&part.items, most),
+    }
+}
+
+/// The label of a part that can go back.
+pub fn going_back_title(part: &PartChange, version: bool) -> String {
+    match part.part {
+        HistoryPart::Mods if version => "Mods and the Minecraft version".into(),
+        HistoryPart::Other => "Other files, such as screenshots and maps".into(),
+        _ => part_title(part),
+    }
+}
+
+/// What going back does to a part.
+pub fn going_back_lines(part: &PartChange, most: usize, now: u64) -> Vec<String> {
+    if !part.can_go() {
+        return vec![
+            "Cannot go back: .gitignore leaves files of this world out of the history.".into(),
+        ];
+    }
+    let mut out = match &part.world {
+        Some(w) if !w.existed => vec!["Comes back. It was deleted since.".into()],
+        Some(w) => {
+            let mut out = Vec::new();
+            if let (Some(is), Some(was)) = (w.played_before, w.played_after) {
+                out.push(if was > is {
+                    // Forward again, after going back.
+                    format!("Last played {}; then {}.", ago(is, now), ago(was, now))
+                } else {
+                    format!(
+                        "Last played {}; goes back to when that was {}.",
+                        ago(is, now),
+                        ago(was, now)
+                    )
+                });
+            }
+            out.push("What was played since stays only in the history.".into());
+            out
+        }
+        None => item_lines(&part.items, most),
+    };
+    out.extend(part.left_out.iter().take(most).map(|f| file_left_out(f)));
+    out
+}
+
+pub fn file_left_out(file: &str) -> String {
+    format!("{file} stays as it is, because .gitignore leaves it out of the history.")
+}
+
+pub fn worlds_made_since(worlds: &[String]) -> String {
+    format!("Made since then, and stays: {}", worlds.join(", "))
+}
+
+pub fn worlds_at_risk(worlds: &[&str]) -> String {
+    format!(
+        "Played since then: {}. With older mods or an older Minecraft they may lose things, or not open. Copy them first, or tick the ones above to take them back too.",
+        worlds.join(", ")
+    )
+}
+
+pub fn job_go_back(profile: &str, kind: HistoryKind) -> String {
+    match kind {
+        HistoryKind::Game => format!("Going back with {profile}"),
+        HistoryKind::Server => format!("Going back with the server of {profile}"),
+    }
+}
+
+/// `before` is the commit that holds how it was.
+pub fn went_back(before: &str) -> String {
+    format!("Done. How it was before is in commit {before}.")
+}
+
+pub fn went_back_not_committed(problem: &str) -> String {
+    format!("It is done, but could not be committed: {problem}")
 }
 
 pub fn changes_count(n: usize) -> String {
@@ -1814,6 +1957,88 @@ mod tests {
         assert_eq!(players(3, 20), "3/20");
         assert_eq!(players(48213, 1_000_000), "48,213/1,000,000");
         assert_eq!(players(-1234, 0), "-1,234/0");
+    }
+
+    fn part(part: HistoryPart, items: &[(&str, Option<&str>, Option<&str>)]) -> PartChange {
+        PartChange {
+            part,
+            files: items.len(),
+            items: items
+                .iter()
+                .map(|(name, from, to)| ItemChange {
+                    name: (*name).into(),
+                    from: from.map(str::to_owned),
+                    to: to.map(str::to_owned),
+                })
+                .collect(),
+            world: None,
+            left_out: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn what_a_commit_changed_in_words() {
+        let parts = [
+            (HistoryPart::Mods, 3),
+            (HistoryPart::World("a b".into()), 1),
+        ];
+        assert_eq!(
+            commit_line("1 day ago", "0123456789", &parts),
+            "1 day ago · 0123456789 · mods, world “a b”"
+        );
+        assert_eq!(commit_line("just now", "0123", &[]), "just now · 0123");
+        let mods = part(
+            HistoryPart::Mods,
+            &[
+                ("Iris", Some("1.7"), None),
+                ("Lithium", None, Some("0.1")),
+                ("Sodium", Some("0.5"), Some("0.6")),
+                ("by-hand.jar", Some(""), Some("")),
+                ("new.jar", None, Some("")),
+            ],
+        );
+        let all = [
+            "− Iris 1.7",
+            "+ Lithium 0.1",
+            "Sodium 0.5 → 0.6",
+            "by-hand.jar changed",
+        ];
+        assert_eq!(part_lines(&mods, 5)[..4], all);
+        assert_eq!(part_lines(&mods, 5)[4], "+ new.jar");
+        assert_eq!(part_lines(&mods, 4)[4], "and 1 more");
+    }
+
+    #[test]
+    fn a_world_that_goes_back_says_what_happens_to_it() {
+        let world = |existed, before, after| PartChange {
+            world: Some(ferrite_app::flows::history::WorldChange {
+                name: "Base".into(),
+                existed,
+                exists: true,
+                played_before: before,
+                played_after: after,
+            }),
+            ..part(HistoryPart::World("Base".into()), &[])
+        };
+        let lines = |p: &PartChange| going_back_lines(p, 6, 7200 * 2);
+        assert_eq!(
+            lines(&world(true, Some(7200), Some(0)))[0],
+            "Last played 2 hours ago; goes back to when that was 4 hours ago."
+        );
+        assert_eq!(
+            lines(&world(true, Some(0), Some(7200)))[0],
+            "Last played 4 hours ago; then 2 hours ago."
+        );
+        assert_eq!(lines(&world(true, None, None)).len(), 1);
+        assert_eq!(
+            lines(&world(false, None, Some(1))),
+            ["Comes back. It was deleted since."]
+        );
+        let mut kept_in_part = world(true, None, None);
+        kept_in_part
+            .left_out
+            .push("saves/Base/region/r.0.0.mca".into());
+        assert!(lines(&kept_in_part)[0].starts_with("Cannot go back"));
     }
 
     #[test]

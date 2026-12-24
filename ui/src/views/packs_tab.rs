@@ -152,7 +152,7 @@ impl PacksTab {
         cx.observe(&jobs, |this, jobs, cx| {
             let running = jobs.read(cx).running(cx).any(|j| {
                 let j = j.read(cx);
-                matches!(j.kind, JobKind::Packs | JobKind::Mods)
+                matches!(j.kind, JobKind::Packs | JobKind::Mods | JobKind::History)
                     && j.profile.as_deref() == Some(this.id.as_str())
             });
             if this.job_running && !running {

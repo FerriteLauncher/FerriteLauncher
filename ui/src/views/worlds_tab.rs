@@ -58,9 +58,11 @@ impl WorldsTab {
         cx.observe(&jobs, |this, jobs, cx| {
             let playing = jobs.read(cx).running(cx).any(|j| {
                 let j = j.read(cx);
-                j.kind == JobKind::Play && j.profile.as_deref() == Some(this.id.as_str())
+                matches!(j.kind, JobKind::Play | JobKind::History)
+                    && j.profile.as_deref() == Some(this.id.as_str())
             });
-            // The game may have made a world, or played one.
+            // The game may have made a world, or played one, and one may
+            // have gone back to an earlier time.
             if this.playing && !playing {
                 this.reload(cx);
             }
