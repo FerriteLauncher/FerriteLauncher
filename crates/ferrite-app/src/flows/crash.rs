@@ -123,7 +123,7 @@ pub fn last(
     launcher: &Launcher,
     profile: &Profile,
 ) -> Result<Option<CrashExplanation>, LauncherError> {
-    let dir = profile.game_dir_path(launcher.layout());
+    let dir = launcher.game_dir_of(profile)?;
     match last_record(&dir) {
         Some(record) => launcher.explain_profile_crash(profile, record).map(Some),
         None => Ok(None),

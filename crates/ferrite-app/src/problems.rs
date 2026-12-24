@@ -8,7 +8,9 @@
 use std::error::Error;
 
 use ferrite_accounts::auth::AuthError;
-use ferrite_launcher::{LauncherError, ModListError, ModsError, PacksError, ProviderError};
+use ferrite_launcher::{
+    LauncherError, ModListError, ModsError, PacksError, ProfilesError, ProviderError,
+};
 
 /// What the user can do about a problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +36,8 @@ pub enum Hint {
     AddAccount,
     /// Playing needs a sign-in that shows the game is owned.
     ConfirmOwnership,
+    /// It is not known which folder is the profile's game directory.
+    ChooseFolder,
     /// A server only starts once the user agreed to the Minecraft EULA.
     AgreeToEula,
 }
@@ -66,10 +70,14 @@ fn hint_of_one(e: &(dyn Error + 'static)) -> Option<Hint> {
                 ..
             } => Some(Hint::OpenPage { url: url.clone() }),
             // Transparent: the chain skips the inner error itself.
+            LauncherError::Profiles(p) => hint_of_one(p),
             LauncherError::Mods(m) => hint_of_one(m),
             LauncherError::Packs(p) => hint_of_one(p),
             _ => None,
         };
+    }
+    if let Some(ProfilesError::UnknownFolder { .. }) = e.downcast_ref::<ProfilesError>() {
+        return Some(Hint::ChooseFolder);
     }
     match e.downcast_ref::<crate::flows::session::SessionError>() {
         Some(crate::flows::session::SessionError::NoAccount) => return Some(Hint::AddAccount),

@@ -237,6 +237,7 @@ pub fn hint_remote(remote: &str) -> String {
 }
 
 pub const HINT_LOADER: &str = "Choose Fabric or NeoForge for the profile in Versions & Java.";
+pub const HINT_FOLDER: &str = "The profile's page asks which folder it is.";
 pub const HINT_FIX_MODS: &str = "Fix the mods, or start anyway for this launch.";
 pub const INSTALL_TOOLTIP: &str = "Download everything the profile needs without starting it";
 

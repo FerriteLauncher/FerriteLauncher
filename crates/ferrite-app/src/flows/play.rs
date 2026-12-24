@@ -117,13 +117,17 @@ pub struct PlayControl {
     pub stop: CancelToken,
 }
 
-/// Install what `target` needs and choose Java.
+/// Install what `target` needs and choose Java. Fails first when it is not
+/// known which folder the profile's game directory is.
 pub fn prepare(
     launcher: &Launcher,
     target: &PlayTarget,
     cancel: &CancelToken,
     on_event: &(dyn Fn(PlayEvent) + Sync),
 ) -> Result<Prepared, LauncherError> {
+    if let Some(id) = &target.profile_id {
+        launcher.check_folder(id)?;
+    }
     let prepared =
         launcher.prepare_with_loader(&target.version, target.loader.clone(), cancel, &|e| {
             on_event(PlayEvent::Launch(e))
@@ -163,6 +167,11 @@ pub fn start(
     on_line: Arc<LineHandler>,
     on_event: &(dyn Fn(PlayEvent) + Sync),
 ) -> Result<Running, LauncherError> {
+    // The folder may have been renamed during the downloads. The game
+    // would make an empty one in its place.
+    if let Some(id) = profile_id {
+        launcher.check_folder(id)?;
+    }
     // Before the game starts, so it reads the kept look from the start.
     match kept_look::put_back(launcher, session) {
         Ok(Some(done)) if done.any() => on_event(PlayEvent::LookPutBack(done)),

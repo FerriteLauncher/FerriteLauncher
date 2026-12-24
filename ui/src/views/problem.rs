@@ -70,6 +70,7 @@ pub fn problem_panel(
         Some(Hint::ChooseJava { major }) => advice = Some(s::hint_java(*major)),
         Some(Hint::AddRemote { remote }) => advice = Some(s::hint_remote(remote)),
         Some(Hint::ChooseLoader) => advice = Some(s::HINT_LOADER.to_owned()),
+        Some(Hint::ChooseFolder) => advice = Some(s::HINT_FOLDER.to_owned()),
         Some(Hint::FixMods) => advice = Some(s::HINT_FIX_MODS.to_owned()),
         Some(Hint::AgreeToEula) => {
             if let Some(p) = profile.cloned() {

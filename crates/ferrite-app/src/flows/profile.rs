@@ -86,7 +86,7 @@ pub fn update(
     force: bool,
 ) -> Result<Saved, SaveError> {
     let store = launcher.profiles();
-    let before = store.find(key)?;
+    let before = store.read(key)?;
     let mut after = before.clone();
     edit.apply(&mut after)?;
     let versions_changed = before.version != after.version || before.loader != after.loader;

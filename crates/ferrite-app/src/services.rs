@@ -135,6 +135,10 @@ impl Services {
         let mut config = self.inner.base.clone();
         config.apply_profile(profile);
         config.quick_play = quick_play;
+        // `profile` may have been read before its folder was renamed.
+        if let Ok(dir) = self.profiles().game_dir_of(profile) {
+            config.game_dir = Some(dir);
+        }
         self.launcher_with(config)
     }
 
@@ -184,6 +188,51 @@ mod tests {
         assert_eq!(l.config().max_memory_mb, Some(3072));
         assert_eq!(services.launcher().config().max_memory_mb, None);
         assert_eq!(services.root(), dir.path());
+    }
+
+    #[test]
+    fn a_launch_goes_to_the_renamed_folder_or_not_at_all() {
+        use crate::flows::play::{PlayTarget, prepare};
+        use ferrite_launcher::{LauncherError, ProfileEdit, ProfilesError};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = LauncherConfig::new(dir.path());
+        config.endpoints.manifest_url = "http://127.0.0.1:9/manifest.json".into();
+        let services = Services::with_stores(
+            config,
+            default_client(),
+            Arc::new(MemoryStore::new()),
+            Arc::new(MemorySecrets::new()),
+        );
+        let store = services.profiles();
+        // Read before the folder is renamed, as by a window left open.
+        let p = store
+            .create("P", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        let folder = |name: &str| dir.path().join("instances").join(name);
+        std::fs::create_dir(folder("p").join("saves")).unwrap();
+        let early = services.launcher_for(&p);
+        std::fs::rename(folder("p"), folder("renamed")).unwrap();
+        assert_eq!(services.launcher_for(&p).game_dir(), folder("renamed"));
+
+        let prepare = |launcher: &Launcher| {
+            prepare(
+                launcher,
+                &PlayTarget::profile(&p),
+                &Default::default(),
+                &|_| {},
+            )
+            .unwrap_err()
+        };
+        assert!(matches!(prepare(&early), LauncherError::FolderRenamed(_)));
+        std::fs::remove_dir_all(folder("renamed")).unwrap();
+        let e = prepare(&services.launcher_for(&p));
+        assert!(matches!(
+            e,
+            LauncherError::Profiles(ProfilesError::UnknownFolder { .. })
+        ));
+        assert_eq!(crate::Hint::of(&e), Some(crate::Hint::ChooseFolder));
+        assert!(!folder("p").exists(), "no empty folder is made");
     }
 
     #[test]
