@@ -37,7 +37,7 @@ check() {
 # The first column of `profile list`, without the mark, on one line.
 order() {
     local now
-    now="$("$ferrite" profile list "${@:2}" | sed -E 's/^[* ] ([^ ]+) .*/\1/' | paste -sd' ')"
+    now="$("$ferrite" profile list "${@:2}" | sed -E 's/^[* ] ([^ ]+) .*/\1/' | paste -sd' ' -)"
     if [ "$now" != "$1" ]; then
         echo "FAILED: expected the list '$1', got '$now'" >&2
         exit 1
