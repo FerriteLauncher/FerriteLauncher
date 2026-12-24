@@ -130,7 +130,8 @@ impl Overview {
         let muted = theme.muted_foreground;
         v_flex()
             .id(SharedString::from(format!("card-{}", p.id)))
-            .w_full()
+            .size_full()
+            .justify_between()
             .p_3()
             .gap_3()
             .rounded(theme.radius)
@@ -160,13 +161,19 @@ impl Overview {
                 h_flex()
                     .gap_2()
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .text_color(color)
-                            .truncate()
-                            .child(status),
+                            .child(div().text_color(color).truncate().child(status))
+                            .when(p.play_time.games > 0, |d| {
+                                d.child(
+                                    div()
+                                        .text_color(muted)
+                                        .truncate()
+                                        .child(s::time_played(&p.play_time.to_string())),
+                                )
+                            }),
                     )
                     .child(play_button(p, launch, cx)),
             )

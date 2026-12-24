@@ -93,6 +93,11 @@ pub fn last_played(when: &str) -> String {
     format!("Last played {when}")
 }
 
+/// How long a profile was played, "12 h 5 min" for example.
+pub fn time_played(time: &str) -> String {
+    format!("{time} played")
+}
+
 pub fn skipped_profiles(n: usize) -> String {
     format!("{n} profile file(s) could not be read")
 }
