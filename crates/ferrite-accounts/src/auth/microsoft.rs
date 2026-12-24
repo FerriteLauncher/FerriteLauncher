@@ -67,9 +67,9 @@ pub enum AuthError {
     #[error("this account does not own Minecraft: Java Edition")]
     NotOwned,
     #[error(
-        "Minecraft services rejected this application; the client id may not be approved for the Minecraft API"
+        "Minecraft services rejected this application (client id {0}); an id of your own must first be approved for the Minecraft API"
     )]
-    AppNotApproved,
+    AppNotApproved(String),
 }
 
 /// Information to show to the player during device code sign-in.
@@ -273,7 +273,7 @@ impl MicrosoftAuth {
             json!({ "identityToken": format!("XBL3.0 x={uhs};{xsts_token}") }),
         )?;
         if mc.status == 403 {
-            return Err(AuthError::AppNotApproved);
+            return Err(AuthError::AppNotApproved(self.client_id.clone()));
         }
         let mc = expect_ok("Minecraft login", mc)?;
         let access_token = str_field(&mc, "access_token", "Minecraft login")?.to_owned();
@@ -502,6 +502,12 @@ mod tests {
         route_xbox_chain(&t);
         t.route(MC_PROFILE_URL, 404, b"{}".to_vec());
         assert!(matches!(a.login_minecraft(&msa), Err(AuthError::NotOwned)));
+
+        // An application Mojang has not approved.
+        t.route(MC_LOGIN_URL, 403, b"{}".to_vec());
+        let e = a.login_minecraft(&msa).unwrap_err();
+        assert!(matches!(e, AuthError::AppNotApproved(_)));
+        assert!(e.to_string().contains("client id client-id"), "{e}");
 
         t.route(TOKEN_URL, 400, br#"{"error":"expired_token"}"#.to_vec());
         let code = DeviceCode {
