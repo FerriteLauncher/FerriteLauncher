@@ -472,7 +472,7 @@ impl Shell {
                 cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),
             )
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-            .context_menu(move |menu, _, cx| groups::group_menu(&for_menu, menu, cx))
+            .context_menu(move |menu, _, cx| groups::profile_menu(&for_menu, menu, cx))
             .into_any_element()
     }
 

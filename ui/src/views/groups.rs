@@ -133,6 +133,23 @@ fn take(profiles: Vec<Profile>, cx: &mut App) {
     });
 }
 
+/// The right-click menu of the profile `id`: its name, and its group.
+pub fn profile_menu(id: &str, menu: PopupMenu, cx: &App) -> PopupMenu {
+    let Some(profile) = AppState::get(cx).profiles.read(cx).get(id).cloned() else {
+        return menu;
+    };
+    let menu = menu
+        .item(
+            PopupMenuItem::new(s::RENAME_MENU)
+                .icon(Icon::new(IconName::Pencil))
+                .on_click(move |_, window, cx| {
+                    super::profile_actions::open_rename(&profile, window, cx)
+                }),
+        )
+        .separator();
+    group_menu(id, menu, cx)
+}
+
 /// The menu that puts the profile `id` into a group: every group, none,
 /// and a new one.
 pub fn group_menu(id: &str, menu: PopupMenu, cx: &App) -> PopupMenu {
@@ -174,7 +191,7 @@ pub fn group_menu(id: &str, menu: PopupMenu, cx: &App) -> PopupMenu {
 pub fn manage_menu(name: &str, menu: PopupMenu) -> PopupMenu {
     let (rename, dissolve) = (name.to_owned(), name.to_owned());
     menu.item(
-        PopupMenuItem::new(s::RENAME_GROUP_MENU)
+        PopupMenuItem::new(s::RENAME_MENU)
             .icon(Icon::new(IconName::Pencil))
             .on_click(move |_, window, cx| open_rename(&rename, window, cx)),
     )

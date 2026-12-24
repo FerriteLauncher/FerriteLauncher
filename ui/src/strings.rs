@@ -21,7 +21,7 @@ pub const NEW_GROUP: &str = "New group";
 pub const NEW_GROUP_MENU: &str = "New group…";
 pub const RENAME: &str = "Rename";
 pub const RENAME_GROUP: &str = "Rename group";
-pub const RENAME_GROUP_MENU: &str = "Rename…";
+pub const RENAME_MENU: &str = "Rename…";
 pub const DISSOLVE_GROUP: &str = "Dissolve group";
 pub const DISSOLVE_GROUP_MENU: &str = "Dissolve…";
 pub const DISSOLVE: &str = "Dissolve";
@@ -348,6 +348,8 @@ pub const VERSIONS_CANNOT_WORK: &str = "These versions cannot be used as given."
 pub const COPY_PROFILE: &str = "Copy profile";
 pub const COPY_NAME_HELP: &str =
     "The copy gets the same settings and a game folder of its own; game files are not copied.";
+pub const RENAME_PROFILE: &str = "Rename profile";
+pub const RENAME_PROFILE_HELP: &str = "The game folder keeps its name.";
 pub const DELETE_PROFILE: &str = "Delete profile";
 pub const DELETE: &str = "Delete";
 pub const DELETE_FOLDER_UNKNOWN: &str =
