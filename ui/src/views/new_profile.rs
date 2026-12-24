@@ -48,7 +48,10 @@ pub fn open_with_template(template: Option<&str>, window: &mut Window, cx: &mut 
     let template = template.map(str::to_owned);
     let view = cx.new(|cx| NewProfileView::new(template, window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::NEW_PROFILE).w(px(620.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(s::NEW_PROFILE)
+            .w(px(620.))
+            .child(view.clone())
     });
 }
 
@@ -99,6 +102,14 @@ impl NewProfileView {
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(s::PROFILE_NAME_PLACEHOLDER));
         name.update(cx, |n, cx| n.focus(window, cx));
+        let folder = cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/folder"));
+        for field in [&name, &folder] {
+            crate::widgets::on_enter(field, window, cx, |this, window, cx| {
+                if this.can_create() {
+                    this.create(false, window, cx)
+                }
+            });
+        }
         let groups = group_names(cx);
         let mut names = vec![SharedString::from(s::NO_GROUP)];
         names.extend(groups.iter().map(|g| SharedString::from(g.clone())));
@@ -129,7 +140,7 @@ impl NewProfileView {
             group_select,
             fields,
             dir: DirChoice::Own,
-            folder: cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/folder")),
+            folder,
             failed_check: None,
             problem: None,
             saving: false,
@@ -421,6 +432,16 @@ impl NewProfileView {
         )
     }
 
+    /// Whether Create can be used: "Create anyway" is for what failed the
+    /// version check, and a template is planned first.
+    fn can_create(&self) -> bool {
+        let template_fits = match &self.fit {
+            Some(TemplateFit::Ready(plan)) => plan.check.is_ok(),
+            _ => self.template.is_none(),
+        };
+        !self.saving && self.failed_check.is_none() && template_fits
+    }
+
     fn create(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.template.is_some() {
             self.create_from_template(force, window, cx);
@@ -502,8 +523,6 @@ impl Render for NewProfileView {
             &self.fit,
             Some(TemplateFit::Ready(p)) if !p.check.is_ok()
         );
-        let template_waiting =
-            self.template.is_some() && !matches!(&self.fit, Some(TemplateFit::Ready(_)));
         let fit = self.render_fit(cx);
         v_flex()
             .gap_3()
@@ -589,12 +608,7 @@ impl Render for NewProfileView {
                             .primary()
                             .label(s::CREATE)
                             .loading(self.saving)
-                            .disabled(
-                                self.saving
-                                    || self.failed_check.is_some()
-                                    || template_failed
-                                    || template_waiting,
-                            )
+                            .disabled(!self.can_create())
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.create(false, window, cx)),
                             ),

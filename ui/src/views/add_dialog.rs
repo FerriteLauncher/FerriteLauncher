@@ -81,7 +81,10 @@ impl Plan {
 pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| AddView::new(profile, what, None, Vec::new(), window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(what.title()).w(px(680.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(what.title())
+            .w(px(680.))
+            .child(view.clone())
     });
 }
 
@@ -103,7 +106,10 @@ pub fn open_collect(
 ) {
     let view = cx.new(|cx| AddView::new(sample, what, Some(collect), present, window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(what.title()).w(px(680.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(what.title())
+            .w(px(680.))
+            .child(view.clone())
     });
 }
 

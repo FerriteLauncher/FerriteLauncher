@@ -38,7 +38,10 @@ use crate::widgets::help;
 pub fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| ImportView::new(window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::IMPORT_MODPACK).w(px(620.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(s::IMPORT_MODPACK)
+            .w(px(620.))
+            .child(view.clone())
     });
 }
 
@@ -81,7 +84,8 @@ impl ImportView {
         let path = input(s::PACK_FILE_PLACEHOLDER, window, cx);
         path.update(cx, |p, cx| p.focus(window, cx));
         let project = input(s::PACK_PROJECT_PLACEHOLDER, window, cx);
-        for i in [&path, &project] {
+        let version = input(s::PACK_VERSION_PLACEHOLDER, window, cx);
+        for i in [&path, &project, &version] {
             // Read pack is enabled once something is typed; Enter reads.
             cx.subscribe_in(i, window, |this, _, e: &InputEvent, window, cx| match e {
                 InputEvent::PressEnter { .. } => this.read(window, cx),
@@ -89,16 +93,24 @@ impl ImportView {
             })
             .detach();
         }
+        let name = input(s::IMPORT_PROFILE_NAME, window, cx);
+        crate::widgets::on_enter(&name, window, cx, |this, _, cx| {
+            // "Import anyway" takes a click.
+            let fits = this.prepared.as_ref().is_some_and(|p| p.check.is_ok());
+            if fits && !this.replanning {
+                this.import(cx)
+            }
+        });
         Self {
             from: From::File,
             path,
             project,
-            version: input(s::PACK_VERSION_PLACEHOLDER, window, cx),
+            version,
             reading: false,
             prepared: None,
             optional: true,
             replanning: false,
-            name: input(s::IMPORT_PROFILE_NAME, window, cx),
+            name,
             problem: None,
             job: None,
             done: None,

@@ -207,7 +207,10 @@ pub fn open_new(profile: Option<&Profile>, window: &mut Window, cx: &mut App) {
         s::NEW_TEMPLATE
     };
     window.open_dialog(cx, move |d, _, _| {
-        d.title(title).w(px(560.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(title)
+            .w(px(560.))
+            .child(view.clone())
     });
 }
 
@@ -257,6 +260,11 @@ impl NewTemplateView {
                 .default_value(default_name)
         });
         name.update(cx, |n, cx| n.focus(window, cx));
+        crate::widgets::on_enter(&name, window, cx, |this, window, cx| {
+            if this.can_create() {
+                this.create(window, cx)
+            }
+        });
         let mut this = Self {
             name,
             start: if profile.is_some() {
@@ -309,6 +317,16 @@ impl NewTemplateView {
             .ok();
         })
         .detach();
+    }
+
+    /// Whether the template can be made: nothing is being saved, and a
+    /// profile to start from has been read.
+    fn can_create(&self) -> bool {
+        let ready = match self.start {
+            Start::Empty => true,
+            Start::Profile => matches!(self.preview, Some(Ok(_))),
+        };
+        !self.saving && ready
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -398,10 +416,6 @@ impl Render for NewTemplateView {
             (Some(ModLoader::Fabric), "Fabric"),
             (Some(ModLoader::NeoForge), "NeoForge"),
         ];
-        let ready = match self.start {
-            Start::Empty => true,
-            Start::Profile => matches!(self.preview, Some(Ok(_))),
-        };
         v_flex()
             .gap_3()
             .child(label_row(
@@ -474,7 +488,7 @@ impl Render for NewTemplateView {
                         .primary()
                         .label(s::CREATE_TEMPLATE)
                         .loading(self.saving)
-                        .disabled(self.saving || !ready)
+                        .disabled(!self.can_create())
                         .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
                 ),
             )

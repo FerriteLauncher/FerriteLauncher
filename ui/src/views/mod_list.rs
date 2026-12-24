@@ -42,14 +42,20 @@ use crate::widgets::help;
 pub fn open_export(profile: &Profile, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| ExportView::new(profile.clone(), window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::EXPORT_MOD_LIST).w(px(560.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(s::EXPORT_MOD_LIST)
+            .w(px(560.))
+            .child(view.clone())
     });
 }
 
 pub fn open_import(profile: &Profile, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| ImportView::new(profile.clone(), window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::IMPORT_MOD_LIST).w(px(560.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(s::IMPORT_MOD_LIST)
+            .w(px(560.))
+            .child(view.clone())
     });
 }
 
@@ -117,6 +123,11 @@ impl ExportView {
         let path = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&path, window, |_, _, _: &InputEvent, _, cx| cx.notify())
             .detach();
+        crate::widgets::on_enter(&path, window, cx, |this, window, cx| {
+            if this.can_save(cx) {
+                this.save(window, cx)
+            }
+        });
         let mut this = Self {
             profile,
             format: ModListFormat::Modrinth,
@@ -199,6 +210,13 @@ impl ExportView {
             .ok();
         })
         .detach();
+    }
+
+    fn can_save(&self, cx: &App) -> bool {
+        !self.planning
+            && !self.saving
+            && self.plan.as_ref().is_some_and(|p| !p.listed.is_empty())
+            && !self.path.read(cx).value().trim().is_empty()
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -293,10 +311,7 @@ impl ExportView {
 impl Render for ExportView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let format = self.format;
-        let can_save = !self.planning
-            && !self.saving
-            && self.plan.as_ref().is_some_and(|p| !p.listed.is_empty())
-            && !self.path.read(cx).value().trim().is_empty();
+        let can_save = self.can_save(cx);
         v_flex()
             .gap_3()
             .child(help(s::EXPORT_LIST_HELP, cx))

@@ -849,7 +849,10 @@ pub fn open_setup(id: &str, begin: Begin, window: &mut Window, cx: &mut App) {
     };
     let view = cx.new(|cx| SetupView::new(profile, begin, window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::FIND_CULPRIT).w(px(560.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(s::FIND_CULPRIT)
+            .w(px(560.))
+            .child(view.clone())
     });
 }
 
@@ -886,6 +889,9 @@ impl SetupView {
         let world = cx.new(|cx| SelectState::new(none, Some(IndexPath::new(0)), window, cx));
         let needs_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(s::CULPRIT_NEEDS_PLACEHOLDER));
+        crate::widgets::on_enter(&needs_input, window, cx, |this, window, cx| {
+            this.add_needs(window, cx);
+        });
         cx.observe(&world, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             profile,
