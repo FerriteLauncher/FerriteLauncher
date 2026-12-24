@@ -127,6 +127,11 @@ pub use culprit::{
     AnsweredBy, CulpritError, CulpritOptions, CulpritProblem, CulpritSearch, CulpritStart,
     ModsChange, SearchedJar,
 };
+pub use ferrite_migrate::copy::{
+    CopyError, Progress as CopyProgress, RESERVE_BYTES, size as size_text,
+};
+pub use ferrite_migrate::launchers::{Install, Instance, Kind as LauncherKind, NotTaken};
+pub use ferrite_migrate::survey::{Amount, LeftOut as NotCopied, Part, Reason as NotCopiedReason};
 pub use ferrite_modpack::import::{
     Downloads, FillReport, Filling, ImportEvent, ImportPlan, PackRecord,
 };

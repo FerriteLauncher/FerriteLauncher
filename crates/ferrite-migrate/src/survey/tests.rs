@@ -90,7 +90,7 @@ fn parts_and_what_stays() {
             ("ferrite-mods.json", &Reason::Launchers),
             ("hs_err_pid12.log", &Reason::MadeAnew),
             ("launcher_accounts.json", &Reason::Accounts),
-            ("launcher_profiles.json", &Reason::Accounts),
+            ("launcher_profiles.json", &Reason::Launchers),
             ("logs", &Reason::MadeAnew),
             ("mods/.index", &Reason::Launchers),
             ("saves/New World/session.lock", &Reason::MadeAnew),

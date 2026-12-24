@@ -7,7 +7,7 @@
 //! own (Java chosen, sandbox, warnings).
 
 use ferrite_install::{InstallEvent, Stage};
-use ferrite_launcher::{HistoryEvent, LaunchEvent};
+use ferrite_launcher::{CopyProgress, HistoryEvent, LaunchEvent};
 use ferrite_loaders::LoaderEvent;
 use ferrite_loaders::installer::LoaderInstallEvent;
 use ferrite_loaders::processors::ProcessorEvent;
@@ -49,6 +49,15 @@ impl JobProgress {
         self.done = p.finished_files as u64;
         self.total = p.total_files as u64;
         self.bytes_done = p.downloaded_bytes;
+        self.bytes_total = p.total_bytes;
+    }
+
+    /// The newest numbers of copying files on this computer.
+    pub fn copying(&mut self, stage: impl Into<String>, p: &CopyProgress) {
+        self.stage = stage.into();
+        self.done = p.files;
+        self.total = p.total_files;
+        self.bytes_done = p.bytes;
         self.bytes_total = p.total_bytes;
     }
 

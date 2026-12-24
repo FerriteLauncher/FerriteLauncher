@@ -287,7 +287,9 @@ impl Walk<'_> {
                 return Ok(());
             };
             let name = target.file_name().unwrap_or_default().to_string_lossy();
-            if is_sign_in(&name.to_lowercase()) {
+            let name = name.to_lowercase();
+            // Older ones of these have sign-ins in them too.
+            if is_sign_in(&name) || name.starts_with("launcher_profiles") {
                 self.leave(at.to_owned(), part, Reason::Accounts);
                 return Ok(());
             }
@@ -469,8 +471,6 @@ fn is_sign_in(name: &str) -> bool {
             | "ias.json"
             | "ias_v3.json"
             | ".sl_password"
-            | "launcher_profiles.json"
-            | "launcher_profiles_microsoft_store.json"
     ) || name.starts_with("launcher_accounts")
         || name.starts_with("launcher_msa_credentials")
         || name.starts_with(".ias")

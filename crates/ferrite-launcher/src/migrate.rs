@@ -12,7 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ferrite_migrate::copy::{self, Copied, CopyError, Hashes, Progress, Staging};
-use ferrite_migrate::launchers::{self, Hash, Install, Instance, Origin};
+use ferrite_migrate::launchers::{self, FindError, Hash, Install, Instance, Origin};
 use ferrite_migrate::places::Places;
 use ferrite_migrate::survey::{self, Entry, LeftOut, Part, Survey};
 use ferrite_migrate::version::Loader;
@@ -30,7 +30,7 @@ use crate::{Launcher, LauncherError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {
-    #[error("it is not known which Minecraft version {0:?} runs; choose one")]
+    #[error("it is not known which Minecraft version {0:?} runs")]
     NoVersion(String),
     #[error("Ferrite does not support {loader}, which {name:?} uses")]
     Unsupported { name: String, loader: String },
@@ -40,6 +40,8 @@ pub enum MigrateError {
         #[source]
         source: io::Error,
     },
+    #[error(transparent)]
+    Find(#[from] FindError),
     #[error(transparent)]
     Copy(#[from] CopyError),
     #[error("a folder for the copy cannot be made in {path}")]
@@ -233,6 +235,12 @@ impl Launcher {
         Places::of_user()
             .map(|p| launchers::find(&p))
             .unwrap_or_default()
+    }
+
+    /// What is to move in the folder `path`: that of a launcher, of one of
+    /// its instances, or any game directory.
+    pub fn look_for_instances(&self, path: &Path) -> Result<Install, LauncherError> {
+        Ok(launchers::look_in(path).map_err(MigrateError::from)?)
     }
 
     /// The names of the profiles that `instances` were moved to already,
@@ -460,48 +468,51 @@ impl Launcher {
             });
             let version = o.version.clone().unwrap_or_else(|| o.version_id.clone());
             match (PackKind::from_folder(folder), &target) {
-                (Some(kind), _) if is_safe_pack_name(name) => {
-                    if packs.get(kind, o.source, &o.project_id).is_none() {
-                        packs.upsert(InstalledPack {
-                            kind,
-                            source: o.source,
-                            project_id: o.project_id.clone(),
-                            slug: None,
-                            title,
-                            version_id: o.version_id.clone(),
-                            version_number: version,
-                            channel: o.channel,
-                            file_name: name.to_owned(),
-                            sha1: Some(hashes.sha1.clone()),
-                            game_version: self.minecraft_version(&plan.profile).ok(),
-                            icon_url: None,
-                            installed_at: now,
-                            extra: BTreeMap::new(),
-                        });
-                    }
+                (Some(kind), _)
+                    if is_safe_pack_name(name)
+                        && packs.get(kind, o.source, &o.project_id).is_none() =>
+                {
+                    packs.upsert(InstalledPack {
+                        kind,
+                        source: o.source,
+                        project_id: o.project_id.clone(),
+                        slug: None,
+                        title,
+                        version_id: o.version_id.clone(),
+                        version_number: version,
+                        channel: o.channel,
+                        file_name: name.to_owned(),
+                        sha1: Some(hashes.sha1.clone()),
+                        game_version: self.minecraft_version(&plan.profile).ok(),
+                        icon_url: None,
+                        installed_at: now,
+                        extra: BTreeMap::new(),
+                    });
                 }
-                (None, Some(target)) if folder == "mods" && is_safe_jar_name(name) => {
-                    if mods.get(o.source, &o.project_id).is_none() {
-                        mods.upsert(InstalledMod {
-                            source: o.source,
-                            project_id: o.project_id.clone(),
-                            slug: None,
-                            title,
-                            version_id: o.version_id.clone(),
-                            version_number: version,
-                            channel: o.channel,
-                            file_name: name.to_owned(),
-                            sha1: Some(hashes.sha1.clone()),
-                            target: target.clone(),
-                            explicit: true,
-                            requires: Vec::new(),
-                            needs: Vec::new(),
-                            icon_url: None,
-                            server: None,
-                            installed_at: now,
-                            extra: BTreeMap::new(),
-                        });
-                    }
+                (None, Some(target))
+                    if folder == "mods"
+                        && is_safe_jar_name(name)
+                        && mods.get(o.source, &o.project_id).is_none() =>
+                {
+                    mods.upsert(InstalledMod {
+                        source: o.source,
+                        project_id: o.project_id.clone(),
+                        slug: None,
+                        title,
+                        version_id: o.version_id.clone(),
+                        version_number: version,
+                        channel: o.channel,
+                        file_name: name.to_owned(),
+                        sha1: Some(hashes.sha1.clone()),
+                        target: target.clone(),
+                        explicit: true,
+                        requires: Vec::new(),
+                        needs: Vec::new(),
+                        icon_url: None,
+                        server: None,
+                        installed_at: now,
+                        extra: BTreeMap::new(),
+                    });
                 }
                 _ => {}
             }
