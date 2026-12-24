@@ -19,10 +19,12 @@
 //!   turn into words or a button.
 //! - [`log`]: a bounded buffer of game output lines.
 //! - [`catalog`]: Minecraft and loader versions for pickers.
+//! - [`downloads_folder`]: where browsers put downloads.
 //! - [`flows`]: sign-in, account session, play, profile saving, mods, packs, modpack import
 //!   and the git history.
 
 pub mod catalog;
+mod downloads_folder;
 pub mod flows;
 pub mod jobs;
 pub mod log;
@@ -32,6 +34,7 @@ pub mod secrets;
 pub mod services;
 pub mod settings;
 
+pub use downloads_folder::downloads_folder;
 pub use jobs::{JobContext, JobHandle, JobId, KeyedLocks};
 pub use log::{LogBuffer, LogLine, LogStream};
 pub use problems::{Hint, Problem};

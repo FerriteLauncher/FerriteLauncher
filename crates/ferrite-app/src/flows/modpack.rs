@@ -14,11 +14,7 @@ use ferrite_net::download::{CancelToken, Progress};
 /// The user's Downloads folder, where browsers put the files downloaded
 /// by hand (none when there is no such folder).
 pub fn default_downloads() -> Vec<PathBuf> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    home.map(|h| PathBuf::from(h).join("Downloads"))
-        .filter(|d| d.is_dir())
-        .into_iter()
-        .collect()
+    crate::downloads_folder().into_iter().collect()
 }
 
 /// A pack read and planned, with the profile it would become.
