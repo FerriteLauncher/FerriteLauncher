@@ -770,15 +770,13 @@ fn save_records(
     packs: &PackManifest,
 ) -> Result<(), LauncherError> {
     if !mods.mods.is_empty() {
-        let path = game_dir.join(ferrite_mods::MANIFEST_FILE);
+        let file = ferrite_mods::MANIFEST_FILE;
         let mut bytes = serde_json::to_vec_pretty(mods).expect("manifest serializes");
         bytes.push(b'\n');
-        let tmp = path.with_extension("json.tmp");
-        path.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&tmp, &bytes))
-            .and_then(|()| fs::rename(&tmp, &path))
-            .map_err(|source| MigrateError::Records { path, source })?;
+        ferrite_notes::write(game_dir, file, &bytes).map_err(|source| MigrateError::Records {
+            path: game_dir.join(file),
+            source,
+        })?;
     }
     if !packs.packs.is_empty() {
         ferrite_packs::write_manifest(game_dir, packs)?;
