@@ -1,5 +1,5 @@
-//! The settings page: sign-in client id, CurseForge key (kept in the
-//! keychain), downloads, appearance and mirrors.
+//! The settings page: a sign-in client id of one's own, CurseForge key
+//! (kept in the keychain), downloads, appearance and mirrors.
 
 use ferrite_app::secrets::CURSEFORGE_API_KEY;
 use ferrite_app::{AppSettings, MemorySecrets, SecretStore as _, Services, ThemeSetting};
@@ -80,8 +80,8 @@ impl SettingsView {
             })
         };
         let client_id = text(
-            settings.client_id(),
-            "00000000-0000-0000-0000-000000000000",
+            settings.microsoft_client_id.as_deref(),
+            s::CLIENT_ID_PLACEHOLDER,
             window,
             cx,
         );

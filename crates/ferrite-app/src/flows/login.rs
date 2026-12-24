@@ -95,7 +95,49 @@ fn sleep_unless_cancelled(total: Duration, cancel: &CancelToken) -> Result<(), L
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use ferrite_accounts::MemoryStore;
+    use ferrite_accounts::auth::microsoft::DEVICE_CODE_URL;
+    use ferrite_launcher::LauncherConfig;
+    use ferrite_net::memory::MemoryTransport;
+    use ferrite_net::{Body, Client};
+
     use super::*;
+    use crate::settings::{AppSettings, DEFAULT_CLIENT_ID};
+
+    /// The client id Microsoft is asked for a code with.
+    fn asked_with(settings: &AppSettings) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let t = Arc::new(MemoryTransport::new());
+        t.route(
+            DEVICE_CODE_URL,
+            200,
+            br#"{"user_code":"ABCD","device_code":"dc","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":5}"#.to_vec(),
+        );
+        let launcher =
+            Launcher::with_client(LauncherConfig::new(dir.path()), Client::new(t.clone()))
+                .with_token_store(Arc::new(MemoryStore::new()));
+        let login = start(&launcher, settings.client_id()).unwrap();
+        // The account is stored with the same id, to refresh its token.
+        assert_eq!(login.client_id, settings.client_id());
+        let requests = t.requests();
+        let Body::Form(form) = &requests[0].body else {
+            panic!("expected a form");
+        };
+        let (_, id) = form.iter().find(|(k, _)| k == "client_id").unwrap();
+        id.clone()
+    }
+
+    #[test]
+    fn asks_with_ferrites_client_id_unless_another_is_set() {
+        assert_eq!(asked_with(&AppSettings::default()), DEFAULT_CLIENT_ID);
+        let own = AppSettings {
+            microsoft_client_id: Some("my-own".into()),
+            ..Default::default()
+        };
+        assert_eq!(asked_with(&own), "my-own");
+    }
 
     #[test]
     fn cancel_interrupts_the_wait() {

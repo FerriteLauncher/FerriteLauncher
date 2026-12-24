@@ -202,13 +202,26 @@ pub struct WindowSize {
     pub height: u32,
 }
 
+/// Ferrite's own Azure application (client) id, which Mojang has approved
+/// for the Minecraft API. It is no secret: the device code flow uses it
+/// without one, and Microsoft shows whose application it is at the sign-in.
+pub const DEFAULT_CLIENT_ID: &str = "bba63a85-1b3e-4e7e-b401-6e5b65b279a3";
+
+/// The client id to sign in with: `own` without surrounding blanks, or
+/// [`DEFAULT_CLIENT_ID`] when there is none.
+pub fn client_id_or_default(own: Option<&str>) -> &str {
+    own.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_CLIENT_ID)
+}
+
 /// Everything in `settings.json`. Unknown and missing fields are
 /// tolerated, so older and newer versions can share the file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
-    /// Azure application (client) id used for Microsoft sign-in. The
-    /// launcher ships none.
+    /// An Azure application (client) id to sign in with instead of
+    /// [`DEFAULT_CLIENT_ID`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub microsoft_client_id: Option<String>,
     /// Parallel downloads; `None` for the default (16).
@@ -280,12 +293,9 @@ impl AppSettings {
         self.concurrency.filter(|c| *c > 0).unwrap_or(16)
     }
 
-    /// The client id with surrounding blanks removed, `None` when empty.
-    pub fn client_id(&self) -> Option<&str> {
-        self.microsoft_client_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+    /// The client id to sign in with: the one set here, or Ferrite's own.
+    pub fn client_id(&self) -> &str {
+        client_id_or_default(self.microsoft_client_id.as_deref())
     }
 
     /// Apply the mirrors (with `env` taking precedence) and the
@@ -416,11 +426,15 @@ mod tests {
     }
 
     #[test]
-    fn blank_client_id_counts_as_none() {
-        let s = AppSettings {
-            microsoft_client_id: Some("  ".into()),
+    fn the_client_id_is_the_one_set_or_ferrites_own() {
+        let with = |id: Option<&str>| AppSettings {
+            microsoft_client_id: id.map(str::to_owned),
             ..Default::default()
         };
-        assert_eq!(s.client_id(), None);
+        assert_eq!(with(None).client_id(), DEFAULT_CLIENT_ID);
+        assert_eq!(with(Some("  ")).client_id(), DEFAULT_CLIENT_ID);
+        assert_eq!(with(Some(" my-own ")).client_id(), "my-own");
+        // Setting Ferrite's own by hand is the same as setting none.
+        assert_eq!(with(Some(DEFAULT_CLIENT_ID)).client_id(), DEFAULT_CLIENT_ID);
     }
 }

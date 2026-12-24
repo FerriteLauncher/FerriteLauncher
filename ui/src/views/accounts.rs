@@ -225,34 +225,14 @@ impl Render for AccountsView {
             );
         }
 
-        let client_id = AppState::get(cx).settings.client_id().map(str::to_owned);
-        let microsoft = match client_id {
-            Some(client_id) => h_flex()
-                .child(
-                    Button::new("microsoft-sign-in")
-                        .primary()
-                        .icon(Icon::new(IconName::LogIn))
-                        .label(s::SIGN_IN_MICROSOFT)
-                        .on_click(move |_, window, cx| open_sign_in(client_id.clone(), window, cx)),
-                )
-                .into_any_element(),
-            None => h_flex()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(s::NEEDS_CLIENT_ID),
-                )
-                .child(
-                    Button::new("to-settings")
-                        .small()
-                        .outline()
-                        .label(s::HINT_SETTINGS)
-                        .on_click(|_, _, cx| AppState::navigate(Route::Settings, cx)),
-                )
-                .into_any_element(),
-        };
+        let client_id = AppState::get(cx).settings.client_id().to_owned();
+        let microsoft = h_flex().child(
+            Button::new("microsoft-sign-in")
+                .primary()
+                .icon(Icon::new(IconName::LogIn))
+                .label(s::SIGN_IN_MICROSOFT)
+                .on_click(move |_, window, cx| open_sign_in(client_id.clone(), window, cx)),
+        );
 
         v_flex()
             .max_w(px(640.))
