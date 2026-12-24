@@ -483,6 +483,15 @@ place that shows its progress in full.
   primary one when the crash itself tells the cause; otherwise "Find
   problem mod" is. A launch from another tab has the first cause in its
   notification when it is certain.
+- **Undo update** (Mods tab, and the Log tab after a failed launch): the
+  Mods tab has a line with how many mods the last update changed and when,
+  in the warning colour once the game failed with it, and its button. The
+  panels of a crash and of the mods check have the same button, as the
+  primary one, when mods were updated since the game last ran well. It
+  never happens without the dialog, which lists each mod with both
+  versions, then what the player should know (worlds opened since, jars
+  changed by hand, mods that would miss something), then what stays. After
+  it, the line offers "Redo update".
 - **Find problem mod** (Mods tab, and the Log tab after a crash): what goes
   wrong (a crash at start, or something the player sees), the world to
   open, and under "More options" the mods that stay in and requirements

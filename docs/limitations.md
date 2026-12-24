@@ -481,7 +481,7 @@ Functional limits:
   "newest".
 - **Updates replace without asking per mod.** `update` takes every listed
   update; there is no pinning to keep one mod at a version (use
-  `update <mod>` to limit it). Updates do not remove dependencies that the
+  `update <mod>` to limit it, and `undo` to go back, stage 1v). Updates do not remove dependencies that the
   new version no longer needs (`remove` does).
 - **No data packs.** Resource packs and shaders have their own commands
   (stage 1k); modpacks are imported with `ferrite modpack` (stage 1j).
@@ -645,7 +645,8 @@ Functional limits:
 - **No restore command.** Going back is done with git through
   `ferrite profile git run -- ...`. The settings copy
   (`ferrite-profile.json`) is only written; restoring it does not change
-  the profile, which keeps its own file in `profiles/<id>.json`.
+  the profile, which keeps its own file in `profiles/<id>.json`. An update
+  of mods can be undone without git (stage 1v).
 - **Only the current branch is pushed,** to the branch of the same name.
   A push that the remote refuses (for example because it has other
   commits) is reported and not retried or forced.
@@ -1235,6 +1236,46 @@ Functional limits:
   out) is only told as a guess, and not at all on Windows.
 - `ferrite crash` for an older crash uses the mods that are installed now.
 - The texts are in English, except what Fabric says itself.
+
+## Stage 1v: updates undone
+
+What was verified:
+
+- Unit tests with an in-memory Modrinth: going back and forward again,
+  several updates in a row, mods added, removed and replaced by hand
+  since, a library that another mod needs now, updates and ways back that
+  fail half way, and jars with the same or swapped names.
+- `tests/e2e/undo.sh` with the fake game (see [Testing](testing.md)).
+- By hand in the window on Linux (headless sway, light theme), with the
+  same fake services and game: update, crash, undo from the Log tab, redo
+  from the Mods tab, and an update that the mods check stops.
+
+Not tried:
+
+- **A real update that breaks the real game.**
+- **Windows and macOS.** There, too, a jar cannot be replaced while the
+  game holds it open; the window does not offer it while a game runs, and
+  the command stops and leaves the mods as they were.
+
+Functional limits:
+
+- **One update is kept**, not a list of them. Going back further needs the
+  git history.
+- **All of the update or nothing.** To keep one old version among the new
+  ones, undo the update and update the other mods with `update <mod>`.
+  The window has only "Update all", and offers the same update again
+  after going back.
+- **Only mods.** Settings that a newer mod rewrote stay as they are, and
+  an older version may not read them. Resource packs, shaders, the mods a
+  server has alone and the profile's Minecraft or loader version are not
+  taken back. When the old versions are for another Minecraft version than
+  the profile has now, that is said, and a crash does not offer it.
+- **Whether the game "ran well"** is told from its end: closed without a
+  crash, or stopped in Ferrite after its title screen had come. A problem
+  that is no crash does not make the log offer it; the Mods tab always
+  does.
+- **Updates made before this was there** cannot be undone.
+- **The old jars take space** until the next update.
 
 ## Stage 2: gpui UI
 

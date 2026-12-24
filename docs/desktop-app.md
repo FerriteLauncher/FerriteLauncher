@@ -44,6 +44,10 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   is done. "In the crash" marks what the crash itself says and "A guess"
   what only looks likely. When it does not say which mod it was, "Find
   problem mod" is the way on. See [Usage](usage.md) for what it can tell.
+- **Undo update** (in the Mods tab, and in the log when the game failed
+  after mods were updated) goes back to the mods from before the update.
+  A dialog lists what changes first, with the worlds opened since. "Redo
+  update" makes it again. Worlds and settings stay as they are.
 - **Find problem mod** (in the Mods tab, and in the log after the game
   crashed) starts the game again and again with parts of the mods. It
   asks what goes wrong: for a crash while the game starts nobody has to

@@ -18,6 +18,8 @@ MOJANG OR MICROSOFT.**
   check for missing or incompatible mods before the game starts.
 - **Crashes explained:** when the game crashes, see which mod it was, why,
   and what to try, as far as the crash tells; what is only a guess says so.
+- **Updates undone:** when the game fails after an update of mods, go back to
+  the mods from before with one button. Worlds and settings stay as they are.
 - **Problem mods:** when the game crashes or something is wrong, start it
   with parts of the mods until the ones behind it are found. This happens in
   a copy of the game folder.

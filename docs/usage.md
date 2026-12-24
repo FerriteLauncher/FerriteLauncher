@@ -325,6 +325,7 @@ target/release/ferrite mod add curseforge:jei --channel beta
 target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
+target/release/ferrite mod undo                             # back to the mods from before the update (see below)
 target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
 target/release/ferrite mod check                            # requirements of every jar in mods/
 target/release/ferrite mod check --profile "Modded 1.21" --json
@@ -389,6 +390,34 @@ keeps the mods that only the removed one still needed and names them;
 `--with-unused` removes those too. `update` moves every mod to the
 newest version in its own channel, also after the profile's Minecraft
 version changed.
+
+An update can be undone when the game fails with it:
+
+```sh
+target/release/ferrite mod undo --check   # only shows what would change
+target/release/ferrite mod undo
+target/release/ferrite mod redo           # makes the update again
+```
+
+- **Undoing** puts the old jars back and takes out the mods that came with
+  the update. Nothing is downloaded, because `update` keeps the jars it
+  replaces, and no git history is needed. Worlds, settings, resource
+  packs and mods added since stay as they are.
+- **Where it leads back to:** to before the last update. When the game did
+  not run well after that one and you updated more mods, to before the
+  first of them, so that you get the mods that worked.
+- **It is never done by itself.** When the game crashes, or the mods check
+  does not let it start, and mods were updated since it last ran well, the
+  launch says so, and so does `ferrite crash`.
+- **What changed since the update** is listed first: a mod you removed
+  comes back if the update had changed it; one you added stays; a mod that
+  came with the update stays when another one needs it now. A jar you
+  replaced by hand is named and set aside: `mod redo` brings it back.
+- **Warnings** name the worlds opened since the update (older mods may
+  drop from them what only the newer ones know; copy such a world first),
+  and mods that would then miss something.
+- The replaced jars are in `<root>/mod-updates/<profile>` until the next
+  update, or until the profile is deleted.
 
 `mod check` reads every jar in the profile's `mods` folder, also ones
 added by hand, and checks what each mod (and each mod bundled inside it)

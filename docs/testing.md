@@ -19,6 +19,7 @@ bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at 
 bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the fake game
 bash tests/e2e/culprit.sh     # finding the mods behind a problem, with the fake game
 bash tests/e2e/crash.sh       # what Ferrite says about a crash, with the fake game
+bash tests/e2e/undo.sh        # undoing an update of mods, with the fake game and the fake Modrinth
 bash tests/e2e/all.sh         # all of the end-to-end tests, or the ones named after it
 ```
 
@@ -180,6 +181,15 @@ JSON: a mod that does not fit another one, a guess with the way to the
 search for the problem mod, a crash without a report, games that end with
 exit code 0 after an error, a crash that tells nothing, a file from
 elsewhere, and a game that ends well.
+
+`tests/e2e/undo.sh` uses the same fake game and keyring, with the fake
+Modrinth of `mods.sh`. It updates a mod, lets the game crash and checks
+that the launch and `ferrite crash` name the way back, that `--check`
+changes nothing, that going back works with Modrinth stopped and leaves
+worlds and settings as they were, that the update can be made again, that
+an update which worked is not blamed for a later crash, that the mods
+check stopping the launch counts as failing too, and that deleting the
+profile deletes the kept jars.
 
 `tests/e2e/skins.sh` runs against `tests/e2e/fake_services.py`, a fake
 of the Minecraft services profile calls with one player, a skin and two

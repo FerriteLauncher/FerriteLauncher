@@ -88,6 +88,8 @@ have nothing else in common need it:
 | `ferrite_mods::scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
 | `ferrite_mods::check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
 | `ferrite_mods::culprit` | Decide with which mods to start the game next to find the ones behind a problem: starts that hold what their mods require, mods that cause it together, starts that tell nothing | No |
+| `ferrite_mods::undo` | Keep the jars that the last update replaced, outside the game directory; plan going back (what was added, removed or changed by hand since), do it, and forward again | Disk |
+| `ferrite_launcher::mod_undo` | What to know before going back: the worlds opened since, and what the mods check would find then | Disk |
 | `ferrite_process::crash` | Read what a crash left, a crash report, a log or the file Java writes: the mods it names, the kind of error, whose code was running, whether two crashes have a cause in common | No |
 | `ferrite_launcher::crash_cause` | Explain a crash: look up its names and classes in the installed jars, add what the mods check finds, tell what the record says from guesses, and what to try | Disk |
 | `ferrite_mods::overrides` | Write dependency overrides into Fabric's `config/fabric_loader_dependencies.json` and NeoForge's `config/fml.toml`, keep entries written by hand, remove what no longer applies, refuse symbolic links | Disk |
@@ -112,6 +114,6 @@ have nothing else in common need it:
 | `ferrite_multiplayer::status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
-| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape, the search for the mods behind a problem) | All |
+| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape, the search for the mods behind a problem, undoing an update of mods) | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 | `ferrite-ui` | The desktop window, built with gpui and gpui-component; views and view state only | All |
