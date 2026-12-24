@@ -18,6 +18,7 @@ mod progress;
 mod server;
 mod skins;
 mod templates;
+mod undo;
 mod worlds;
 
 use std::io::Write;
@@ -606,7 +607,7 @@ fn launch(launcher: Launcher, args: LaunchArgs) -> Result<()> {
         profile_id: None,
     };
     let prepared = prepare(&launcher, &target)?;
-    check::before_launch(&launcher, &prepared, launcher.config().mod_check)?;
+    check::before_launch(&launcher, &prepared, launcher.config().mod_check, None)?;
     start(
         &launcher,
         &prepared,
@@ -696,6 +697,7 @@ fn start(
         }
         PlayEvent::Exited(exit) => output::note!("Game exited with {}", exit.status),
         PlayEvent::Crashed(crash) => crash::print(&crash, profile_id.is_some()),
+        PlayEvent::FailedAfterUpdate(plan) => undo::offer(&plan),
         PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) => {}
     };
     let game = play::start(

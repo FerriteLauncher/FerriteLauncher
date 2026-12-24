@@ -667,7 +667,12 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 profile.loader_label()
             );
             let prepared = prepare(&launcher, &PlayTarget::profile(&profile))?;
-            crate::check::before_launch(&launcher, &prepared, launcher.config().mod_check)?;
+            crate::check::before_launch(
+                &launcher,
+                &prepared,
+                launcher.config().mod_check,
+                Some(&profile.id),
+            )?;
             start(
                 &launcher,
                 &prepared,

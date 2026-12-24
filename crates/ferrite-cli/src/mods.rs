@@ -81,6 +81,12 @@ pub enum ModAction {
         #[arg(long)]
         check: bool,
     },
+    /// Go back to the mods from before the last update, without a
+    /// download. Worlds, settings and mods added since stay as they are.
+    /// Updates made before the game ran well again are undone together.
+    Undo(crate::undo::UndoArgs),
+    /// Make the update again that `undo` took back.
+    Redo(crate::undo::UndoArgs),
     /// Check that every mod in the profile's mods folder has what it
     /// requires (other mods, Minecraft, the loader, Java) in a fitting
     /// version, and that no incompatible mods are installed. Installs
@@ -252,6 +258,8 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             profile,
             check,
         } => update(&launcher, profile.as_deref(), &names, check),
+        ModAction::Undo(args) => crate::undo::run(&launcher, &args, false),
+        ModAction::Redo(args) => crate::undo::run(&launcher, &args, true),
         ModAction::Check {
             profile,
             verbose,
@@ -551,6 +559,10 @@ fn update(launcher: &Launcher, profile: Option<&str>, names: &[String], check: b
     let n = apply(&mods, &plan, check)?;
     if !check {
         println!("{n} mod(s) updated or added in {}.", profile.name);
+        let another = |m| matches!(flows::mods::action(m), PlanAction::Update { .. });
+        if plan.mods.iter().any(another) {
+            println!("If the game fails with them, `ferrite mod undo` brings the old ones back.");
+        }
     }
     Ok(())
 }

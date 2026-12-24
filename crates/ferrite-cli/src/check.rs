@@ -131,8 +131,13 @@ pub fn print(report: &ModCheckReport, verbose: bool) {
 }
 
 /// The check before a launch: print what it found, and stop in strict
-/// mode when there are errors.
-pub fn before_launch(launcher: &Launcher, prepared: &Prepared, mode: ModCheck) -> Result<()> {
+/// mode when there are errors. `profile_id` is the profile that is started.
+pub fn before_launch(
+    launcher: &Launcher,
+    prepared: &Prepared,
+    mode: ModCheck,
+    profile_id: Option<&str>,
+) -> Result<()> {
     let on_event = |e: PlayEvent| {
         if let PlayEvent::ModCheck(report) = e {
             eprintln!("Mods check:");
@@ -144,6 +149,11 @@ pub fn before_launch(launcher: &Launcher, prepared: &Prepared, mode: ModCheck) -
         Err(PlayError::ModCheckFailed(report)) => {
             eprintln!("Mods check:");
             print(&report, false);
+            play::failed(launcher, profile_id, &|e| {
+                if let PlayEvent::FailedAfterUpdate(plan) = e {
+                    crate::undo::offer(&plan);
+                }
+            });
             bail!(
                 "the mods check found {}; the game was not started (fix the mods, pass \
                  --skip-mod-check for this launch, or set `--mod-check warn` on the profile)",

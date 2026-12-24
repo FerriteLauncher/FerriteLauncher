@@ -122,11 +122,13 @@ MR_VERSIONS = [
     mr_version("v0", "P1", "0.9", "2023-06-01T00:00:00Z", "fastmod-0.9.jar", games=("1.20.1",),
                body=fabric_jar("fastmod", "0.9"),
                deps=[{"project_id": "P2", "version_id": None, "dependency_type": "required"}]),
-    mr_version("v1", "P1", "1.0", "2024-01-01T00:00:00Z", "fastmod-1.0.jar",
+    # Also for the fake game, which undo.sh starts.
+    mr_version("v1", "P1", "1.0", "2024-01-01T00:00:00Z", "fastmod-1.0.jar", games=("1.21.1", "e2e-1.0"),
                deps=[{"project_id": "P2", "version_id": None, "dependency_type": "required"}]),
-    mr_version("v2", "P1", "2.0", "2024-02-01T00:00:00Z", "fastmod-2.0.jar",
+    mr_version("v2", "P1", "2.0", "2024-02-01T00:00:00Z", "fastmod-2.0.jar", games=("1.21.1", "e2e-1.0"),
+               body=fabric_jar("fastmod", "2.0"),
                deps=[{"project_id": "P2", "version_id": None, "dependency_type": "required"}]),
-    mr_version("l1", "P2", "1.0", "2024-01-01T00:00:00Z", "fablib-1.0.jar"),
+    mr_version("l1", "P2", "1.0", "2024-01-01T00:00:00Z", "fablib-1.0.jar", games=("1.21.1", "e2e-1.0")),
     # For the older Minecraft, so Fast Mod 0.9 can be installed there.
     mr_version("l0", "P2", "0.9", "2023-06-01T00:00:00Z", "fablib-0.9.jar", games=("1.20.1",)),
     mr_version("b1", "P3", "1.0", "2024-01-01T00:00:00Z", "badhash-1.0.jar", sha1="0" * 40),

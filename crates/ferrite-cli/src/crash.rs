@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use ferrite_app::flows::crash;
+use ferrite_app::flows::{crash, undo};
 use ferrite_launcher::{CrashBasis, CrashExplanation, Launcher};
 
 use crate::output::note;
@@ -39,6 +39,9 @@ pub fn run(launcher: &Launcher, args: &CrashArgs) -> Result<()> {
             }
             if profile.loader.is_some() && !found.is_certain() {
                 println!("{}", find_hint());
+            }
+            if let Some(plan) = undo::offer(&launcher, &profile).filter(|_| args.file.is_none()) {
+                crate::undo::offer(&plan);
             }
         }
         None => println!("No crash of {:?} was found.", profile.name),
