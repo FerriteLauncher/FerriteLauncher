@@ -41,6 +41,10 @@ pub enum ProfilesError {
     NotFound(String),
     #[error("a profile named {0:?} already exists")]
     NameTaken(String),
+    #[error("no group {0:?}")]
+    NoGroup(String),
+    #[error("a group named {0:?} already exists")]
+    GroupTaken(String),
     #[error("no profile is selected")]
     NoneSelected,
     #[error("the game directory of {id:?} was not deleted")]
@@ -183,6 +187,7 @@ impl ProfileStore {
         crate::validate_name(name)?;
         let mut profile = Profile::new(self.free_id(name), name, version);
         settings.apply(&mut profile)?;
+        self.adopt_group_spelling(&mut profile)?;
         self.insert(profile)
     }
 
@@ -209,6 +214,9 @@ impl ProfileStore {
     pub fn update(&self, key: &str, edit: &ProfileEdit) -> Result<Profile> {
         let mut profile = self.find(key)?;
         edit.apply(&mut profile)?;
+        if edit.group.is_some() {
+            self.adopt_group_spelling(&mut profile)?;
+        }
         self.write(&profile)?;
         Ok(profile)
     }

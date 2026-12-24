@@ -8,7 +8,8 @@
 //! directly, and do no I/O: [`store`] keeps profiles on disk, and turning
 //! one into a launch is `ferrite-launcher`'s job. The two kinds of
 //! overrides a profile can hold are in [`dep_override`] and
-//! [`library_override`].
+//! [`library_override`], the groups that sort the profile list in
+//! [`groups`].
 //!
 //! A profile is stored as JSON. Fields this version does not know are
 //! kept in [`Profile::extra`] and written back unchanged, so a profile
@@ -20,6 +21,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 pub mod dep_override;
+pub mod groups;
 pub mod library_override;
 pub mod store;
 
@@ -78,6 +80,8 @@ pub enum ProfileError {
     InvalidJavaVersion(u32),
     #[error("account must not be empty")]
     EmptyAccount,
+    #[error("group name must have 1 to {MAX_NAME_LEN} characters and no control characters")]
+    InvalidGroup,
     #[error("profile file format {0} is newer than this launcher supports ({SCHEMA_VERSION})")]
     UnsupportedSchema(u32),
     #[error("dependency override: {0}")]
@@ -544,6 +548,13 @@ pub struct Profile {
     pub id: String,
     /// Display name, unique among profiles (ignoring case).
     pub name: String,
+    /// The group the profile is in, if any (see [`groups`]).
+    #[serde(
+        default,
+        deserialize_with = "groups::known_group",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub group: Option<String>,
     /// Minecraft version id, or `latest-release` / `latest-snapshot`.
     pub version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -623,6 +634,7 @@ impl Profile {
             schema: SCHEMA_VERSION,
             id: id.into(),
             name: name.into(),
+            group: None,
             version: version.into(),
             loader: None,
             game_dir: GameDir::default(),
@@ -657,6 +669,9 @@ impl Profile {
             return Err(ProfileError::InvalidId(self.id.clone()));
         }
         validate_name(&self.name)?;
+        if let Some(group) = &self.group {
+            groups::clean_group_name(group)?;
+        }
         if !ferrite_paths::is_valid_version_id(&self.version) {
             return Err(ProfileError::InvalidVersion(self.version.clone()));
         }
@@ -911,6 +926,8 @@ pub fn unique_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileEdit {
     pub name: Option<String>,
+    /// `Some(None)` takes the profile out of its group.
+    pub group: Option<Option<String>>,
     pub version: Option<String>,
     /// `Some(None)` removes the mod loader (vanilla).
     pub loader: Option<Option<ModLoader>>,
@@ -946,6 +963,9 @@ impl ProfileEdit {
         let mut p = profile.clone();
         if let Some(name) = &self.name {
             p.name = name.trim().to_owned();
+        }
+        if let Some(group) = &self.group {
+            p.group = group.as_deref().map(groups::clean_group_name).transpose()?;
         }
         if let Some(v) = &self.version {
             if *v != p.version {
