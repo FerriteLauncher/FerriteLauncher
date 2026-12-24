@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod add_dialog;
 pub mod advanced_tab;
 pub mod appearance;
+pub mod console;
 pub mod crash;
 pub mod culprit;
 pub mod folder;

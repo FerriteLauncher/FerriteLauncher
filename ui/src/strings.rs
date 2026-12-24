@@ -253,6 +253,15 @@ pub fn lines_dropped(n: u64) -> String {
     format!("{n} older line(s) are not kept")
 }
 
+/// The button back to the newest line, with the `n` lines that came since.
+pub fn newest_lines(n: u64) -> String {
+    match n {
+        0 => "Newest line".to_owned(),
+        1 => "1 new line".to_owned(),
+        n => format!("{n} new lines"),
+    }
+}
+
 // Problems and their fixes
 pub const HINT_SIGN_IN: &str = "Sign in again";
 pub const HINT_CONFIRM_OWNERSHIP: &str = "Go to Accounts";

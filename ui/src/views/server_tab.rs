@@ -17,9 +17,8 @@ use ferrite_launcher::{
 };
 use ferrite_server::mods::{Basis, SharedMod};
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollStrategy, SharedString, Styled as _, UniformListScrollHandle,
-    Window, div, prelude::FluentBuilder as _, px, uniform_list,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -33,6 +32,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding};
+use super::console::Console;
 use super::history_tab::HistoryTab;
 use super::play::report_lines;
 use super::problem::problem_panel;
@@ -320,8 +320,7 @@ pub struct ServerTab {
     motd: Entity<InputState>,
     max_players: Entity<InputState>,
     command: Entity<InputState>,
-    console: UniformListScrollHandle,
-    console_len: usize,
+    console: Entity<Console>,
     /// A server or server-mods job ran at the last look.
     job_running: bool,
     /// A server process ran at the last look.
@@ -383,8 +382,7 @@ impl ServerTab {
             motd: input("A Minecraft Server", window, cx),
             max_players: input("20", window, cx),
             command,
-            console: UniformListScrollHandle::new(),
-            console_len: 0,
+            console: cx.new(Console::new),
             job_running: false,
             server_up: false,
             settings_error: None,
@@ -537,7 +535,6 @@ impl ServerTab {
             return;
         };
         let agreed = self.loaded.as_ref().is_some_and(|l| l.state.eula);
-        self.console_len = 0;
         if agreed {
             start_server(&profile, None, cx);
         } else {
@@ -1030,8 +1027,7 @@ impl ServerTab {
                                         .small()
                                         .outline()
                                         .label(s::START_ANYWAY)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.console_len = 0;
+                                        .on_click(cx.listener(move |_, _, _, cx| {
                                             start_server(&p, Some(ModCheck::Off), cx);
                                         })),
                                 ),
@@ -1060,58 +1056,17 @@ impl ServerTab {
                     })),
             );
         }
-        let len = j.log.len();
         let game = j.game_running;
-        if len != self.console_len && len > 0 {
-            self.console.scroll_to_item(len - 1, ScrollStrategy::Bottom);
-            self.console_len = len;
-        }
-        let list = uniform_list(
-            "server-console",
-            len,
-            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                let theme = cx.theme().clone();
-                let Some(job) = this.job(cx) else {
-                    return Vec::new();
-                };
-                let job = job.read(cx);
-                range
-                    .filter_map(|i| job.log.get(i).map(|l| (i, l.clone())))
-                    .map(|(i, line)| {
-                        let color = match line.stream {
-                            LogStream::Stdout => theme.foreground,
-                            LogStream::Stderr => theme.warning,
-                            LogStream::Launcher => theme.primary,
-                        };
-                        div()
-                            .id(i)
-                            .px_3()
-                            .h(px(18.))
-                            .whitespace_nowrap()
-                            .text_color(color)
-                            .child(SharedString::from(line.text))
-                    })
-                    .collect()
-            }),
-        )
-        .track_scroll(&self.console)
-        .size_full();
+        self.console
+            .update(cx, |console, _| console.show(&job, None));
         body.child(
             v_flex()
-                .h(px(300.))
+                .h(px(330.))
                 .rounded(theme.radius)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.muted.opacity(0.4))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_h_0()
-                        .py_1()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_xs()
-                        .child(list),
-                )
+                .child(div().flex_1().min_h_0().child(self.console.clone()))
                 .child(
                     h_flex()
                         .p_2()

@@ -2,7 +2,6 @@
 
 use std::time::Instant;
 
-use ferrite_app::LogStream;
 use ferrite_app::flows::history::HistoryKind;
 use ferrite_app::jobs::JobId;
 use ferrite_launcher::{
@@ -10,10 +9,9 @@ use ferrite_launcher::{
 };
 use ferrite_process::crash::StartLog;
 use gpui::{
-    App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
-    div, prelude::FluentBuilder as _, px, uniform_list,
+    App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::DropdownMenu as _;
@@ -27,6 +25,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::advanced_tab::AdvancedTab;
+use super::console::Console;
 use super::crash::{OnClick, crash_panel};
 use super::culprit::{Begin, open_setup};
 use super::folder::FolderView;
@@ -105,10 +104,7 @@ pub struct ProfileView {
     folder: Option<Entity<FolderView>>,
     /// The game folder the tabs were made for, and whether it was known.
     shown_folder: Option<(std::path::PathBuf, bool)>,
-    console: UniformListScrollHandle,
-    /// Lines shown at the last render, to follow new output, and whether
-    /// what is known about a crash took some of their space.
-    console_shown: (usize, bool),
+    console: Entity<Console>,
     /// Watches a launch that did not go to the Log tab, to tell when it
     /// failed.
     unseen_launch: Option<Subscription>,
@@ -146,8 +142,7 @@ impl ProfileView {
             server: None,
             folder: None,
             shown_folder,
-            console: UniformListScrollHandle::new(),
-            console_shown: (0, false),
+            console: cx.new(Console::new),
             unseen_launch: None,
             went_back: None,
         }
@@ -273,7 +268,6 @@ impl ProfileView {
         let Some(p) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
             return;
         };
-        self.console_shown = (0, false);
         self.unseen_launch = None;
         window.remove_notification1::<UnseenFailure>(SharedString::from(self.id.clone()), cx);
         let job = start_play(&p, None, destination, cx);
@@ -483,7 +477,7 @@ impl ProfileView {
         let Some(job) = job else {
             return body.child(empty_console(cx)).into_any_element();
         };
-        let crashed = job.clone();
+        let (crashed, shown) = (job.clone(), job.clone());
         // Not after the mods changed.
         let mods_changed = AppState::get(cx).jobs.read(cx).jobs.iter().any(|j| {
             let j = j.read(cx);
@@ -605,8 +599,7 @@ impl ProfileView {
                                             .small()
                                             .outline()
                                             .label(s::START_ANYWAY)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.console_shown = (0, false);
+                                            .on_click(cx.listener(move |_, _, _, cx| {
                                                 start_play(
                                                     &p,
                                                     Some(ModCheck::Off),
@@ -640,114 +633,21 @@ impl ProfileView {
                     })),
             );
         }
-        let len = job.log.len();
-        let dropped = job.log.dropped();
-        let text = job.log.text();
-        let has_crash = job.crash.is_some();
-        let game_dir =
+        let folder =
             profile.game_dir_path(&ferrite_paths::Layout::new(AppState::get(cx).root.clone()));
-        body = body.child(self.render_console(len, dropped, text, game_dir, has_crash, cx));
-        body.into_any_element()
-    }
-
-    fn render_console(
-        &mut self,
-        len: usize,
-        dropped: u64,
-        text: String,
-        game_dir: std::path::PathBuf,
-        crashed: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let theme = cx.theme().clone();
-        let shown = (len, crashed);
-        if shown != self.console_shown && len > 0 {
-            self.console.scroll_to_item(len - 1, ScrollStrategy::Bottom);
-            self.console_shown = shown;
-        }
-        let id = self.id.clone();
-        let list = uniform_list(
-            "console",
-            len,
-            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                let theme = cx.theme().clone();
-                let Some(job) = this.current_job(cx) else {
-                    return Vec::new();
-                };
-                let job = job.read(cx);
-                let _ = &id;
-                range
-                    .filter_map(|i| job.log.get(i).map(|l| (i, l.clone())))
-                    .map(|(i, line)| {
-                        let color = match line.stream {
-                            LogStream::Stdout => theme.foreground,
-                            LogStream::Stderr => theme.warning,
-                            LogStream::Launcher => theme.primary,
-                        };
-                        div()
-                            .id(i)
-                            .px_3()
-                            .h(px(18.))
-                            .whitespace_nowrap()
-                            .text_color(color)
-                            .child(SharedString::from(line.text))
-                    })
-                    .collect()
-            }),
+        self.console
+            .update(cx, |console, _| console.show(&shown, Some(folder)));
+        body.child(
+            div()
+                .flex_1()
+                .min_h(px(150.))
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted.opacity(0.4))
+                .child(self.console.clone()),
         )
-        .track_scroll(&self.console)
-        .size_full();
-
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.muted.opacity(0.4))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_1()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(
-                        div()
-                            .flex_1()
-                            .when(dropped > 0, |d| d.child(s::lines_dropped(dropped))),
-                    )
-                    .child(
-                        Button::new("console-folder")
-                            .xsmall()
-                            .ghost()
-                            .icon(Icon::new(IconName::FolderOpen))
-                            .label(s::OPEN_GAME_FOLDER)
-                            .on_click(move |_, _, cx| cx.open_with_system(&game_dir)),
-                    )
-                    .child(
-                        Button::new("console-copy")
-                            .xsmall()
-                            .ghost()
-                            .icon(Icon::new(IconName::Copy))
-                            .label(s::COPY)
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                            }),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h(px(120.))
-                    .py_1()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_xs()
-                    .child(list),
-            )
-            .into_any_element()
+        .into_any_element()
     }
 }
 
