@@ -173,6 +173,7 @@ mod tests {
             ],
         });
         std::fs::create_dir_all(mods.mods_dir()).unwrap();
+        std::fs::create_dir_all(mods.manifest_path().parent().unwrap()).unwrap();
         std::fs::write(mods.manifest_path(), manifest.to_string()).unwrap();
         std::fs::write(mods.mods_dir().join("app.jar"), b"").unwrap();
         std::fs::write(mods.mods_dir().join("handmade.jar"), b"").unwrap();

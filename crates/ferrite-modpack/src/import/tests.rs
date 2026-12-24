@@ -260,7 +260,7 @@ fn imports_a_modrinth_pack() {
     assert_eq!(record.files.len(), 3);
     assert_eq!(read_record(&game).unwrap().unwrap(), record);
     let manifest: ModManifest =
-        serde_json::from_slice(&fs::read(game.join("ferrite-mods.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(game.join(".ferrite/mods.json")).unwrap()).unwrap();
     assert_eq!(manifest.mods.len(), 1);
     assert_eq!(manifest.mods[0].source, ModSource::Modrinth);
     assert!(manifest.mods[0].explicit);
@@ -303,7 +303,7 @@ fn records_nothing_when_modrinth_cannot_be_asked() {
         plan.notes
     );
     env.import(&pack, &plan).unwrap();
-    assert!(!env.game().join("ferrite-mods.json").exists());
+    assert!(!env.game().join(".ferrite/mods.json").exists());
 }
 
 #[test]

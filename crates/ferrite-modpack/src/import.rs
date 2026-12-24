@@ -12,7 +12,7 @@
 //!    ([`ImportPlan::left_out`]).
 //! 2. [`apply`] downloads the files with checksum checks into an empty
 //!    game directory, copies the overrides on top, and writes the
-//!    installed-mods record (`ferrite-mods.json`), the installed-packs
+//!    installed-mods record (`.ferrite/mods.json`), the installed-packs
 //!    record for resource packs and shaders (`ferrite-packs.json`) and the
 //!    pack record
 //!    ([`RECORD_FILE`]). When something fails, the game directory is left
@@ -42,12 +42,12 @@ use ferrite_mods::model::{
 };
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_packs::model::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
-use ferrite_paths::NOTES_DIR;
 use ferrite_sources::curseforge::{
     CurseForge, MODS_CLASS_ID, RESOURCE_PACKS_CLASS_ID, SHADERS_CLASS_ID,
 };
 use ferrite_sources::modrinth::Modrinth;
 pub use fill::{Downloads, FillReport, Filling, fill_blocked};
+use serde::Serialize;
 
 /// File name of the pack record inside the game directory.
 pub const RECORD_FILE: &str = "ferrite-modpack.json";
@@ -536,13 +536,11 @@ pub fn apply(
     on_event: &(dyn Fn(ImportEvent) + Sync),
 ) -> Result<PackRecord, ImportError> {
     let existed = match fs::read_dir(game_dir) {
-        Ok(mut entries) => {
-            // A profile's own folder has the profile's id from the start.
-            if entries.any(|e| e.map_or(true, |e| e.file_name() != NOTES_DIR)) {
-                return Err(ImportError::NotEmpty(game_dir.to_owned()));
-            }
-            true
+        // A profile's own folder has the profile's id from the start.
+        Ok(_) if !ferrite_notes::only_id(game_dir) => {
+            return Err(ImportError::NotEmpty(game_dir.to_owned()));
         }
+        Ok(_) => true,
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => return Err(io_err(game_dir)(e)),
     };
@@ -587,10 +585,7 @@ fn install(
         }
     }
     if !manifest.mods.is_empty() {
-        write_json(
-            &game_dir.join(ferrite_mods::MANIFEST_FILE),
-            &serde_json::to_value(&manifest).expect("manifest serializes"),
-        )?;
+        write_note(game_dir, ferrite_mods::MANIFEST_FILE, &manifest)?;
     }
 
     let mut packs = PackManifest::default();
@@ -678,6 +673,13 @@ fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), ImportError>
     let tmp = archive::part_path(path);
     fs::write(&tmp, &bytes).map_err(io_err(&tmp))?;
     archive::replace(&tmp, path)
+}
+
+/// Write a record of Ferrite's own into the game directory.
+fn write_note(game_dir: &Path, file: &str, value: &impl Serialize) -> Result<(), ImportError> {
+    let mut bytes = serde_json::to_vec_pretty(value).expect("records serialize");
+    bytes.push(b'\n');
+    ferrite_notes::write(game_dir, file, &bytes).map_err(io_err(&game_dir.join(file)))
 }
 
 /// The pack record of a game directory, `None` when nothing was imported

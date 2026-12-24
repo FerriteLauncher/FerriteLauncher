@@ -625,8 +625,9 @@ mod tests {
         let game = profile.game_dir_path(launcher.layout());
         let mods = game.join("mods");
         std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(game.join(".ferrite")).unwrap();
         std::fs::write(
-            game.join("ferrite-mods.json"),
+            game.join(".ferrite/mods.json"),
             serde_json::json!({
                 "schema": 1,
                 "mods": [entry("iris", true), entry("sodium", false)],

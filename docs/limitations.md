@@ -800,7 +800,7 @@ Functional limits:
 - **CurseForge files of other kinds than mods, resource packs and
   shaders** (worlds, data packs, customization) are not installed, and a
   CurseForge file that CurseForge no longer has is only warned about.
-- **Hand-downloaded files are not recorded** in `ferrite-mods.json`; they
+- **Hand-downloaded files are not recorded** in `.ferrite/mods.json`; they
   count as mods added by hand (`mod list` shows them as such, `mod update`
   does not update them).
 - **Limits on the zip**: at most 200,000 entries, 2 GiB per override file

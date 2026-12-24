@@ -1,6 +1,6 @@
 //! The profile mods a server shares.
 //!
-//! Every mod of the profile (recorded in its `ferrite-mods.json`, or a
+//! Every mod of the profile (recorded in its `.ferrite/mods.json`, or a
 //! jar added to its `mods` folder by hand) is looked at once:
 //!
 //! 1. Whether it works on a server: what its source says (Modrinth's

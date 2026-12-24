@@ -46,6 +46,8 @@ fn setup() -> (tempfile::TempDir, Launcher, Profile, PathBuf) {
     write(&game.join("config/a.json"), "{}");
     write(&game.join("logs/latest.log"), "log");
     write(&game.join("screenshots/1.png"), "png");
+    write(&game.join(".ferrite/profile_id"), "p\n");
+    write(&game.join(".ferrite/mods.json"), "{}");
     for world in ["One", "Two"] {
         write(&game.join("saves").join(world).join("level.dat"), world);
         write(&game.join("saves").join(world).join("session.lock"), "x");
@@ -128,6 +130,7 @@ fn a_whole_search_reads_the_game_directory_only() {
         assert_eq!(there, expected);
         assert!(!there.contains("c.jar") || there.contains("a.jar"));
         assert!(!copy.join("saves/One").exists());
+        assert_eq!(names(&copy.join(".ferrite")), ["mods.json"]);
         assert_eq!(
             fs::read_to_string(copy.join("config/a.json")).unwrap(),
             "{}"
@@ -207,6 +210,7 @@ fn the_world_of_the_search_is_copied_afresh() {
         assert_eq!(
             names(&copy),
             [
+                ".ferrite/mods.json",
                 "config/a.json",
                 "mods/a.jar",
                 "mods/notes.txt",

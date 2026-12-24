@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-net.workspace = true
+ferrite-notes.workspace = true
+ferrite-paths.workspace = true
 ferrite-profile.workspace = true
 ferrite-jar.workspace = true
 serde_json.workspace = true

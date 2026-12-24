@@ -91,7 +91,7 @@ impl Fixture {
             })
             .collect();
         let record = serde_json::json!({"schema": 1, "mods": entries});
-        self.write("ferrite-mods.json", &record.to_string());
+        self.write(ferrite_mods::MANIFEST_FILE, &record.to_string());
     }
 
     fn commit(&self, message: &str) -> String {

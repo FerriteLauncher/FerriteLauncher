@@ -399,7 +399,7 @@ as with `mod add`, and mods with no fitting version or that CurseForge
 keeps to its own site are named. A list's overrides (configs and files
 it carries) are not copied; `modpack import` does that for a new profile.
 
-The launcher records what it installed in `<game dir>/ferrite-mods.json`
+The launcher records what it installed in `<game dir>/.ferrite/mods.json`
 (source, project, version, file, checksum, target, and whether it was
 asked for or pulled in as a dependency). `list` also shows jar files in
 `mods/` that it did not install; those are never changed or removed, and
@@ -747,7 +747,7 @@ Defaults the import picks:
   another kind (a world, a data pack) is not installed and is named in a
   warning.
 - Mods that Modrinth or CurseForge knows are written to
-  `ferrite-mods.json`, so `ferrite mod list`, `update` and `remove` work
+  `.ferrite/mods.json`, so `ferrite mod list`, `update` and `remove` work
   on them like on mods added with `ferrite mod add`. For Modrinth
   packs they are found by their SHA-1; when Modrinth cannot be asked, the
   pack is installed anyway and the mods count as added by hand.
@@ -954,7 +954,7 @@ whose requirements only a left-out mod provides. Before each start the
 shared jars are copied into the server's `mods` folder and the ones no
 longer shared are taken out; files the server has of its own (mods added
 with `server mod add`, recorded in the server folder's
-`ferrite-mods.json`, and jars put there by hand) are never touched. The
+`.ferrite/mods.json`, and jars put there by hand) are never touched. The
 mods check runs on the server's folder as the server loads mods
 (relations declared for the client only are skipped), with the profile's
 mods check setting; `--force` starts anyway. Typed lines go to the

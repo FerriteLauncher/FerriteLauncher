@@ -564,6 +564,7 @@ fn rejects_a_tampered_manifest() {
     );
     entry.file_name = "../../options.txt".into();
     manifest.mods.push(entry);
+    fs::create_dir_all(e.manager.manifest_path().parent().unwrap()).unwrap();
     fs::write(
         e.manager.manifest_path(),
         serde_json::to_vec(&manifest).unwrap(),

@@ -1914,6 +1914,7 @@ version = "0.1.0"
 dependencies = [
  "ferrite-mods",
  "ferrite-net",
+ "ferrite-notes",
  "ferrite-packs",
  "ferrite-paths",
  "ferrite-profile",
@@ -1932,6 +1933,8 @@ version = "0.1.0"
 dependencies = [
  "ferrite-jar",
  "ferrite-net",
+ "ferrite-notes",
+ "ferrite-paths",
  "ferrite-profile",
  "memchr",
  "serde",

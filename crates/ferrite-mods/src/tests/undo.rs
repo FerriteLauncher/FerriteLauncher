@@ -378,7 +378,10 @@ fn a_failure_on_the_way_back_leaves_all_as_it_was() {
     e.update().unwrap();
     let (before, record) = (e.jars(), e.manager.manifest().unwrap());
     // The record cannot be written: a folder has the name of its draft.
-    let draft = e.manager.manifest_path().with_extension("json.tmp");
+    let draft = e
+        .manager
+        .manifest_path()
+        .with_extension("json.ferrite-part");
     fs::create_dir(&draft).unwrap();
     assert!(matches!(
         e.manager.undo(&e.plan()),
@@ -440,7 +443,7 @@ fn a_damaged_record_of_the_update_is_told_and_replaced() {
 #[test]
 fn mods_from_another_time_have_no_update_to_undo() {
     let e = two_with_an_update();
-    let record = e.game.join("ferrite-mods.json");
+    let record = e.game.join(MANIFEST_FILE);
     // What a git history puts back.
     let put_back = |text: &[u8]| {
         fs::write(&record, text).unwrap();

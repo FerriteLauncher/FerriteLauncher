@@ -136,7 +136,9 @@ mod tests {
             serde_json::json!({"lib": ">=2"}),
         );
         let manifest = serde_json::json!({"schema": 1, "mods": [entry("2")]});
-        fs::write(game.join("ferrite-mods.json"), manifest.to_string()).unwrap();
+        let record = game.join(ferrite_mods::MANIFEST_FILE);
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(record, manifest.to_string()).unwrap();
         let last = launcher.layout().mod_update_dir("p").join("last");
         write_mod(&last.join("0.jar"), "lib", "1", serde_json::json!({}));
         let kept = serde_json::json!({

@@ -21,6 +21,7 @@ use std::time::UNIX_EPOCH;
 use ferrite_mods::culprit::{Next, Outcome, Rules, Suspects, Trial, Verdict};
 use ferrite_mods::scan::{ModIndex, is_mod_file_name, scan_dir};
 use ferrite_net::download::CancelToken;
+use ferrite_paths::{NOTES_DIR, PROFILE_ID_FILE};
 use ferrite_process::crash::Crash;
 use ferrite_profile::{ModLoader, Profile};
 use serde::{Deserialize, Serialize};
@@ -202,10 +203,8 @@ impl From<MirrorError> for LauncherError {
 
 /// Things at the top of a game directory that a start does not need and
 /// that can be large: what it writes for the player, and what only the
-/// official launcher keeps there. What Ferrite notes about the profile's
-/// folder is not true of the copy.
-const LEFT_OUT: [&str; 14] = [
-    ferrite_paths::NOTES_DIR,
+/// official launcher keeps there.
+const LEFT_OUT: [&str; 13] = [
     "assets",
     "backups",
     "bin",
@@ -224,10 +223,9 @@ const LEFT_OUT: [&str; 14] = [
 /// Things at the top of a game directory that the copy keeps for itself:
 /// logs, which are read after a crash, and caches, which cost time to
 /// build again.
-const OWN: [&str; 8] = [
+const OWN: [&str; 7] = [
     ".cache",
     ".fabric",
-    ".ferrite-mod-cache",
     ".ferrite-sandbox",
     ".git",
     ".mixin.out",
@@ -259,6 +257,9 @@ fn rule(path: &Path, jars: &BTreeSet<&str>, mods: &BTreeSet<String>, world: Opti
         ("saves", Some(folder), None) if world != Some(folder) => Rule::LeaveOut,
         // Held by a game that has the world open.
         ("saves", Some(_), Some(file)) if file == "session.lock" => Rule::LeaveOut,
+        // The copy is not the folder of the profile.
+        (NOTES_DIR, Some(_), None) if path == Path::new(PROFILE_ID_FILE) => Rule::LeaveOut,
+        (NOTES_DIR, Some("mod-cache"), None) => Rule::Ignore,
         _ => Rule::Copy,
     }
 }

@@ -17,7 +17,7 @@
 //!    the record.
 //!
 //! The record of installed mods ([`ModManifest`]) is kept in
-//! `<game dir>/ferrite-mods.json`. Jar files in `mods/` that the record
+//! `<game dir>/.ferrite/mods.json`. Jar files in `mods/` that the record
 //! does not list are the user's own and are never changed or deleted, but
 //! the mods inside them count as installed: a dependency that such a jar
 //! already provides is not installed again.
@@ -55,6 +55,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
+use ferrite_paths::NOTES_DIR;
 pub use model::{
     Channel, Dependency, DependencyKind, InstalledMod, ManifestError, ModFile, ModLoader,
     ModManifest, ModProvider, ModRef, ModSource, ModVersion, Project, ProviderError, SearchPage,
@@ -62,7 +63,7 @@ pub use model::{
 };
 
 /// File name of the installed-mods record inside the game directory.
-pub const MANIFEST_FILE: &str = "ferrite-mods.json";
+pub const MANIFEST_FILE: &str = ".ferrite/mods.json";
 /// Most mods one plan may contain (guards against dependency loops); a
 /// plan of many requests may hold half as many again as it asks for.
 pub const MAX_PLAN: usize = 128;
@@ -293,7 +294,7 @@ impl ModManager {
     ) -> Self {
         let game_dir = game_dir.into();
         Self {
-            cache_dir: game_dir.join(".ferrite-mod-cache"),
+            cache_dir: game_dir.join(NOTES_DIR).join("mod-cache"),
             update_dir: None,
             game_dir,
             target,
@@ -303,7 +304,7 @@ impl ModManager {
     }
 
     /// Where planning keeps the files it downloads to read their
-    /// metadata (default: `.ferrite-mod-cache` in the game directory).
+    /// metadata (default: `.ferrite/mod-cache` in the game directory).
     /// Installing takes the files from there instead of downloading them
     /// again, and removes them.
     pub fn with_cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
@@ -391,10 +392,10 @@ impl ModManager {
     /// The record of installed mods (empty when there is none yet).
     pub fn manifest(&self) -> Result<ModManifest> {
         let path = self.manifest_path();
-        let bytes = match fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(ModManifest::default()),
-            Err(e) => return Err(io_err(&path)(e)),
+        let Some(bytes) =
+            ferrite_notes::read(&self.game_dir, MANIFEST_FILE).map_err(io_err(&path))?
+        else {
+            return Ok(ModManifest::default());
         };
         let manifest: ModManifest =
             serde_json::from_slice(&bytes).map_err(|e| ModsError::BadManifest {
@@ -411,10 +412,7 @@ impl ModManager {
         let path = self.manifest_path();
         let mut bytes = serde_json::to_vec_pretty(manifest).expect("manifest serializes");
         bytes.push(b'\n');
-        fs::create_dir_all(&self.game_dir).map_err(io_err(&self.game_dir))?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, &bytes).map_err(io_err(&tmp))?;
-        fs::rename(&tmp, &path).map_err(io_err(&path))
+        ferrite_notes::write(&self.game_dir, MANIFEST_FILE, &bytes).map_err(io_err(&path))
     }
 
     /// Record what the source says about servers for installed mods

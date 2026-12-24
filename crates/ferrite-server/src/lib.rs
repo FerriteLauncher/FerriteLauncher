@@ -13,7 +13,7 @@
 //!   that work on a server, minus those the user left out, plus those the
 //!   user kept), copying them into the server's `mods` folder and taking
 //!   out the ones no longer shared. Mods added to the server alone are
-//!   recorded in the server directory's own `ferrite-mods.json` by
+//!   recorded in the server directory's own `.ferrite/mods.json` by
 //!   `ferrite-mods`, which sees the shared jars as files it must not
 //!   touch.
 //! - [`eula`]: whether the user agreed to the Minecraft EULA. Ferrite
