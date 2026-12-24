@@ -252,6 +252,17 @@ impl JobsModel {
         self.jobs.iter().filter(|j| j.read(cx).is_running())
     }
 
+    /// The jobs of the games that are played now.
+    pub fn playing(&self, cx: &App) -> Vec<Entity<Job>> {
+        self.running(cx)
+            .filter(|j| {
+                let j = j.read(cx);
+                j.kind == JobKind::Play && j.game_running
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Whether a job that works on `profile` runs (a game, an install,
     /// mods), so its files must not be changed now.
     pub fn profile_busy(&self, profile: &str, cx: &App) -> bool {
@@ -303,6 +314,37 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("the job did not finish");
+    }
+
+    #[gpui::test]
+    fn only_games_that_are_played_keep_ferrite_going(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let jobs = cx.new(|_| JobsModel::default());
+        let mut start = |kind| {
+            let spec = JobSpec { kind, ..spec() };
+            jobs.update(cx, |m, cx| {
+                m.start(
+                    spec,
+                    |_: &Reporter<()>| (),
+                    |_, _| {},
+                    |_, _, _| JobState::Succeeded,
+                    cx,
+                )
+            })
+        };
+        let game = start(JobKind::Play);
+        let search = start(JobKind::Culprit);
+        for job in [&game, &search] {
+            wait_for(job, cx);
+            job.update(cx, |j, _| j.state = JobState::Running);
+        }
+        let playing = |cx: &mut TestAppContext| jobs.read_with(cx, |m, cx| m.playing(cx));
+        // Still downloading.
+        assert!(playing(cx).is_empty());
+        for job in [&game, &search] {
+            job.update(cx, |j, _| j.game_running = true);
+        }
+        assert_eq!(playing(cx), [game]);
     }
 
     #[gpui::test]

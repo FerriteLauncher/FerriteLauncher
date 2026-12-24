@@ -20,7 +20,8 @@ use std::path::PathBuf;
 
 use ferrite_app::{AppSettings, MemorySecrets, Mirrors, Services};
 use gpui::{
-    App, AppContext as _, Bounds, Size, WindowBounds, WindowDecorations, WindowOptions, px, size,
+    App, AppContext as _, Bounds, QuitMode, Size, WindowBounds, WindowDecorations, WindowOptions,
+    px, size,
 };
 use gpui_component::{Root, TitleBar};
 
@@ -68,8 +69,36 @@ fn main() {
                 .unwrap_or(size(px(1100.), px(720.)));
             AppState::init(root.clone(), settings.clone(), services, cx);
             views::settings::load_curseforge_key(cx);
+            stay_while_playing(cx);
             open_main_window(window_size, cx);
         });
+}
+
+/// Without its window Ferrite goes on until the games that are played
+/// have ended, because it measures how long that is and commits the
+/// history after them. Other work ends with the window. (On macOS an app
+/// goes on without a window anyway.)
+fn stay_while_playing(cx: &mut App) {
+    cx.on_window_closed(|cx, _| {
+        let jobs = AppState::jobs(cx);
+        let playing = jobs.read(cx).playing(cx);
+        if cfg!(target_os = "macos") || playing.is_empty() {
+            return;
+        }
+        cx.set_quit_mode(QuitMode::Explicit);
+        for job in jobs.read(cx).running(cx) {
+            if !playing.contains(job) {
+                job.read(cx).cancel.cancel();
+            }
+        }
+        cx.observe(&jobs, move |_, cx| {
+            if !playing.iter().any(|j| j.read(cx).is_running()) {
+                cx.quit();
+            }
+        })
+        .detach();
+    })
+    .detach();
 }
 
 /// Whether a Wayland compositor can be reached, checked before gpui
