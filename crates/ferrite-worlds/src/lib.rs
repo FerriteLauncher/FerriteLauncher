@@ -19,6 +19,8 @@ use flate2::read::GzDecoder;
 pub const SAVES_DIR: &str = "saves";
 /// What makes a folder a world: its data, or the version before.
 const LEVEL_FILES: [&str; 2] = ["level.dat", "level.dat_old"];
+/// The game holds a lock on it while the world is open.
+const LOCK_FILE: &str = "session.lock";
 const ICON_FILE: &str = "icon.png";
 /// Most data read from a `level.dat`, unpacked. A usual one has some
 /// kilobytes; mods can make it a few megabytes.
@@ -56,6 +58,15 @@ pub struct World {
     pub icon: Option<Vec<u8>>,
     /// Its `level.dat` cannot be read. The game may offer to repair it.
     pub damaged: bool,
+}
+
+/// What a `level.dat` tells about its world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelData {
+    /// The world's name in the game, without formatting codes.
+    pub name: Option<String>,
+    /// When it was last played, in seconds since 1970.
+    pub last_played: Option<u64>,
 }
 
 /// The worlds of `game_dir`, the last played one first, as in the game.
@@ -131,6 +142,49 @@ pub fn find(game_dir: &Path, text: &str) -> Result<World, WorldsError> {
     })
 }
 
+/// Whether a game or a server has the world in the folder `world` open.
+/// Since Minecraft 1.16 it holds a lock on the world's `session.lock`
+/// until it closes the world; older ones are not noticed.
+pub fn is_open(world: &Path) -> bool {
+    let Some(mut file) = open_file(&world.join(LOCK_FILE)) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd as _;
+        let _ = &mut file;
+        // SAFETY: all zeros is a valid `flock`: the whole file.
+        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+        lock.l_type = libc::F_RDLCK as _;
+        lock.l_whence = libc::SEEK_SET as _;
+        // SAFETY: the descriptor is open, and `lock` lives long enough.
+        let asked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
+        asked == 0 && lock.l_type != libc::F_UNLCK as libc::c_short
+    }
+    #[cfg(windows)]
+    {
+        const ERROR_LOCK_VIOLATION: i32 = 33;
+        // There nobody else can read what is locked.
+        let read = file.read(&mut [0; 1]);
+        read.is_err_and(|e| e.raw_os_error() == Some(ERROR_LOCK_VIOLATION))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = &mut file;
+        false
+    }
+}
+
+/// The name and the time of the last game that the `level.dat` in `bytes`
+/// tells; `None` when it cannot be read.
+pub fn read_level_data(bytes: &[u8]) -> Option<LevelData> {
+    let level = parse_level(bytes)?;
+    Some(LevelData {
+        name: level.name,
+        last_played: level.last_played,
+    })
+}
+
 fn is_world(dir: &Path) -> bool {
     LEVEL_FILES.iter().any(|f| dir.join(f).is_file())
 }
@@ -161,9 +215,12 @@ struct Level {
 
 /// What a `level.dat` says, or `None` when it cannot be read.
 fn read_level(path: &Path) -> Option<Level> {
-    let packed = open_file(path)?;
+    parse_level(io::BufReader::new(open_file(path)?))
+}
+
+fn parse_level(packed: impl io::Read) -> Option<Level> {
     let mut bytes = Vec::new();
-    GzDecoder::new(io::BufReader::new(packed))
+    GzDecoder::new(packed)
         .take(MAX_LEVEL_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;

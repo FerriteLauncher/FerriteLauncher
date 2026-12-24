@@ -197,3 +197,25 @@ fn a_linked_world_counts_and_a_pipe_is_not_read() {
     std::os::unix::fs::symlink("/dev/zero", game.dir().join("saves/dev/level.dat")).unwrap();
     assert_eq!(game.folders(), ["link", "dev"]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_world_is_open_while_its_lock_is_held() {
+    use std::os::fd::AsRawFd as _;
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!is_open(dir.path()), "no lock file");
+    let path = dir.path().join("session.lock");
+    fs::write(&path, "\u{2603}").unwrap();
+    assert!(!is_open(dir.path()), "left behind by a game that ended");
+
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    // One of the same process that behaves like one of another, as Java's.
+    // SAFETY: all zeros is a valid `flock`, and the descriptor is open.
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK as _;
+    let locked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &lock) };
+    assert_eq!(locked, 0);
+    assert!(is_open(dir.path()));
+    drop(file);
+    assert!(!is_open(dir.path()));
+}
