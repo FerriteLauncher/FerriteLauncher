@@ -9,18 +9,19 @@ use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::{
     FolderChoice, GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader,
-    Profile, ProfileEdit, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel,
+    PlayTime, Profile, ProfileEdit, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel,
     VersionCheck, group_key, grouped,
 };
 use ferrite_net::download::CancelToken;
+use serde::Serialize;
 
 use crate::groups::GroupAction;
 use crate::{prepare, progress, resolve_session, start};
 
 #[derive(Subcommand)]
 pub enum ProfileAction {
-    /// List profiles (default), group by group when there are groups.
-    /// `*` marks the selected one.
+    /// List profiles (default) with how long each was played, group by
+    /// group when there are groups. `*` marks the selected one.
     List {
         /// Only the profiles of this group.
         #[arg(long)]
@@ -429,7 +430,8 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 }
             }
             if json {
-                println!("{}", serde_json::to_string_pretty(&list.profiles)?);
+                let list: Vec<_> = list.profiles.iter().map(ProfileJson::new).collect();
+                println!("{}", serde_json::to_string_pretty(&list)?);
                 return Ok(());
             }
             if list.profiles.is_empty() {
@@ -443,10 +445,15 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                     " "
                 };
                 println!(
-                    "{mark} {:<24} {:<16} {:<20} {}",
+                    "{mark} {:<24} {:<16} {:<20} {:<12} {}",
                     p.name,
                     p.version,
                     p.loader_label(),
+                    if p.play_time.games == 0 {
+                        "-".to_owned()
+                    } else {
+                        p.play_time.to_string()
+                    },
                     p.id
                 );
             };
@@ -460,7 +467,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
         ProfileAction::Show { profile, json } => {
             let p = store.resolve_read(profile.as_deref())?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&p)?);
+                println!("{}", serde_json::to_string_pretty(&ProfileJson::new(&p))?);
             } else {
                 show(&launcher, &p);
             }
@@ -814,6 +821,23 @@ fn warn_unknown_account(launcher: &Launcher, account: Option<&str>) {
     }
 }
 
+/// A profile as JSON: its file, and how long it was played.
+#[derive(Serialize)]
+struct ProfileJson<'a> {
+    #[serde(flatten)]
+    profile: &'a Profile,
+    play_time: PlayTime,
+}
+
+impl<'a> ProfileJson<'a> {
+    fn new(profile: &'a Profile) -> Self {
+        Self {
+            profile,
+            play_time: profile.play_time,
+        }
+    }
+}
+
 fn show(launcher: &Launcher, p: &Profile) {
     let or_default = |v: Option<String>| v.unwrap_or_else(|| "default".to_owned());
     let game_dir = match &p.game_dir {
@@ -926,6 +950,14 @@ fn show(launcher: &Launcher, p: &Profile) {
             p.last_played
                 .map(|t| format!("{t} (Unix time)"))
                 .unwrap_or_else(|| "never".to_owned()),
+        ),
+        (
+            "Play time",
+            match p.play_time.games {
+                0 => "none recorded".to_owned(),
+                1 => format!("{} in 1 game", p.play_time),
+                n => format!("{} in {n} games", p.play_time),
+            },
         ),
     ];
     for (key, value) in rows {

@@ -23,6 +23,7 @@ ferrite-process.workspace = true
 ferrite-server.workspace = true
 ferrite-multiplayer.workspace = true
 ferrite-loaders.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
