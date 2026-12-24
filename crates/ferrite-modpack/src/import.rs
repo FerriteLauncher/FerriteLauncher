@@ -20,11 +20,13 @@
 //!
 //! Files that may not be downloaded are kept in the pack record.
 //! [`fill_blocked`] puts them in place once the user downloaded them by
-//! hand, recognising them by name, size and SHA-1.
+//! hand, recognising them by name, size and SHA-1; [`Downloads`] does so
+//! while they arrive.
 
 mod archive;
+mod fill;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,6 +47,7 @@ use ferrite_sources::curseforge::{
     CurseForge, MODS_CLASS_ID, RESOURCE_PACKS_CLASS_ID, SHADERS_CLASS_ID,
 };
 use ferrite_sources::modrinth::Modrinth;
+pub use fill::{Downloads, FillReport, Filling, fill_blocked};
 
 /// File name of the pack record inside the game directory.
 pub const RECORD_FILE: &str = "ferrite-modpack.json";
@@ -700,96 +703,6 @@ pub fn write_record(game_dir: &Path, record: &PackRecord) -> Result<(), ImportEr
         &game_dir.join(RECORD_FILE),
         &serde_json::to_value(record).expect("record serializes"),
     )
-}
-
-/// What [`fill_blocked`] did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FillReport {
-    /// Files put in place, with where they were found.
-    pub placed: Vec<(PackPath, PathBuf)>,
-    /// Files with the right name but other contents, which were not used.
-    pub mismatched: Vec<(PackPath, PathBuf)>,
-    /// Files still missing.
-    pub missing: Vec<BlockedFile>,
-}
-
-/// Put the pack's blocked files in place from files the user downloaded
-/// into one of `dirs` (only the top level of each is searched). A file is
-/// taken when its SHA-1 matches the one the source published; when the
-/// source published none, its name and size must match. Matching files
-/// are copied (the originals stay), and the pack record is updated.
-pub fn fill_blocked(game_dir: &Path, dirs: &[PathBuf]) -> Result<FillReport, ImportError> {
-    let Some(mut record) = read_record(game_dir)? else {
-        return Ok(FillReport::default());
-    };
-    let mut candidates: Vec<(PathBuf, String, u64)> = Vec::new();
-    for dir in dirs {
-        let entries = match fs::read_dir(dir) {
-            Ok(e) => e,
-            Err(e) => return Err(io_err(dir)(e)),
-        };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_file() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                candidates.push((entry.path(), name, meta.len()));
-            }
-        }
-    }
-    let mut hashes: BTreeMap<PathBuf, Option<String>> = BTreeMap::new();
-    let mut sha1_of = |path: &Path| -> Option<String> {
-        hashes
-            .entry(path.to_owned())
-            .or_insert_with(|| ferrite_net::download::file_sha1(path).ok())
-            .clone()
-    };
-    let mut report = FillReport::default();
-    let mut still = Vec::new();
-    for blocked in std::mem::take(&mut record.blocked) {
-        let name_matches = |name: &str| name.eq_ignore_ascii_case(blocked.file_name());
-        let size_fits = |len: u64| blocked.size.is_none_or(|s| s == len);
-        let mut found = None;
-        for (path, name, len) in &candidates {
-            let ok = size_fits(*len)
-                && match &blocked.sha1 {
-                    Some(want) => {
-                        (name_matches(name) || blocked.size.is_some())
-                            && sha1_of(path).is_some_and(|h| h.eq_ignore_ascii_case(want))
-                    }
-                    None => name_matches(name),
-                };
-            if ok {
-                found = Some(path.clone());
-                break;
-            }
-            if name_matches(name) {
-                report.mismatched.push((blocked.path.clone(), path.clone()));
-            }
-        }
-        match found {
-            Some(src) => {
-                let dest = blocked.path.under(game_dir);
-                if let Some(parent) = dest.parent() {
-                    fs::create_dir_all(parent).map_err(io_err(parent))?;
-                }
-                let tmp = archive::part_path(&dest);
-                fs::copy(&src, &tmp).map_err(io_err(&src))?;
-                archive::replace(&tmp, &dest)?;
-                record.files.push(blocked.path.clone());
-                report.placed.push((blocked.path, src));
-            }
-            None => still.push(blocked),
-        }
-    }
-    report
-        .mismatched
-        .retain(|(p, _)| !report.placed.iter().any(|(q, _)| q == p));
-    record.blocked = still.clone();
-    report.missing = still;
-    if !report.placed.is_empty() {
-        write_record(game_dir, &record)?;
-    }
-    Ok(report)
 }
 
 fn now_unix() -> u64 {
