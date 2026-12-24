@@ -178,6 +178,13 @@ fn an_instance_becomes_a_profile_without_the_network() {
         .migrate(&s.instance, &choice, &cancel, &|_| {})
         .unwrap();
     assert_eq!(again.profile.name, "My pack (2)");
+    let mut named = choice.clone();
+    named.name = Some("my PACK".into());
+    let taken = s.launcher.plan_migration(&s.instance, &named, &cancel);
+    assert!(matches!(
+        taken,
+        Err(LauncherError::Profiles(ProfilesError::NameTaken(_)))
+    ));
 }
 
 #[test]
@@ -217,8 +224,8 @@ fn a_loader_that_is_not_supported() {
 #[test]
 fn fabric_in_the_place_of_quilt() {
     let s = setup("org.quiltmc.quilt-loader", "0.27.0");
-    let mut choice = MigrateChoice::for_instance(&s.instance);
-    choice.mods = ModsChoice::WithFabric;
+    let choice = MigrateChoice::for_instance(&s.instance);
+    assert_eq!(choice.mods, ModsChoice::WithFabric);
     let plan = s
         .launcher
         .plan_migration(&s.instance, &choice, &CancelToken::new())
@@ -314,7 +321,7 @@ fn asks_the_sources_afterwards() {
     // Not reachable: what was there stays.
     let known = s.launcher.recognise(&done.profile).unwrap();
     assert_eq!(known.known, 1);
-    assert_eq!(known.unknown, ["own.jar", "faithful.zip"]);
+    assert!(known.unknown.is_empty());
     assert_eq!(known.notes.len(), 1);
 
     let version = |id: &str, project: &str, sha1: &str, file: &str| {

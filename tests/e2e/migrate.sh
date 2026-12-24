@@ -140,7 +140,7 @@ echo "== the list"
 run migrate list
 check "Minecraft Launcher ($official)"
 check "Friends: Minecraft 1.21.1, Fabric 0.16.14"
-check "Latest release: latest release of Minecraft"
+check "Latest release: Latest release of Minecraft"
 check "uses one folder together with 1 other(s)"
 check "Modded: Minecraft 1.21.1, Fabric 0.16.14"
 check "Ferrite does not support Forge 47.2.0; copy it with --without-mods"
@@ -171,6 +171,9 @@ run mod list --profile modded
 check "fastmod-1.0.jar"
 run mod update --profile modded
 exists "$instances/modded/mods/fastmod-2.0.jar"
+
+run migrate look-up --profile modded
+check "2 mod(s) and pack(s) can be updated"
 
 echo "== Forge: only without its mods, and only when that was said"
 fails migrate copy Forged --force

@@ -120,10 +120,10 @@ fn source(launcher: &Launcher, install: Install) -> Result<Source, LauncherError
 /// `Minecraft 1.21.1, Fabric 0.16.9`
 pub fn versions_text(instance: &Instance) -> String {
     let minecraft = match instance.minecraft.as_deref() {
-        Some("latest-release") => "latest release of Minecraft".to_owned(),
-        Some("latest-snapshot") => "latest snapshot of Minecraft".to_owned(),
+        Some("latest-release") => "Latest release of Minecraft".to_owned(),
+        Some("latest-snapshot") => "Latest snapshot of Minecraft".to_owned(),
         Some(v) => format!("Minecraft {v}"),
-        None => "unknown version of Minecraft".to_owned(),
+        None => "Unknown version of Minecraft".to_owned(),
     };
     match &instance.loader {
         Some(l) => format!("{minecraft}, {l}"),
@@ -214,13 +214,14 @@ pub fn warnings(plan: &MigratePlan) -> Vec<String> {
 
 /// What [`run`] is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// The `index`-th of `total`, from 0.
-    Started {
-        index: usize,
-        total: usize,
-        name: String,
-    },
+pub struct Event {
+    /// The instance's name, with its number when there are several.
+    pub title: String,
+    pub step: Step,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
     Migrate(MigrateEvent),
     /// It is copied; its mods are looked up.
     Recognising,
@@ -260,12 +261,17 @@ pub fn run(
 ) -> Vec<Outcome> {
     let mut out = Vec::new();
     for (index, (instance, choice)) in items.iter().enumerate() {
-        on_event(Event::Started {
-            index,
-            total: items.len(),
-            name: instance.name.clone(),
-        });
-        let result = launcher.migrate(instance, choice, cancel, &|e| on_event(Event::Migrate(e)));
+        let title = match items.len() {
+            1 => instance.name.clone(),
+            n => format!("{} ({} of {n})", instance.name, index + 1),
+        };
+        let emit = |step| {
+            on_event(Event {
+                title: title.clone(),
+                step,
+            })
+        };
+        let result = launcher.migrate(instance, choice, cancel, &|e| emit(Step::Migrate(e)));
         let is_end = result.as_ref().is_err_and(|e| {
             let no_space = matches!(
                 e,
@@ -274,7 +280,7 @@ pub fn run(
             is_cancelled(e) || no_space
         });
         let result = result.map(|migrated| {
-            on_event(Event::Recognising);
+            emit(Step::Recognising);
             // Only for updates later on.
             let recognised = launcher.recognise(&migrated.profile).ok();
             Done {
@@ -294,24 +300,13 @@ pub fn run(
 }
 
 /// Fold one event of [`run`] into the progress of a job.
-pub fn apply(progress: &mut JobProgress, name: &mut String, event: &Event) {
-    match event {
-        Event::Started {
-            index,
-            total,
-            name: new,
-        } => {
-            *name = match total {
-                1 => new.clone(),
-                n => format!("{new} ({} of {n})", index + 1),
-            };
-            progress.stage(format!("Reading {name}"));
+pub fn apply(progress: &mut JobProgress, Event { title, step }: &Event) {
+    match step {
+        Step::Migrate(MigrateEvent::Looking) => progress.stage(format!("Reading {title}")),
+        Step::Migrate(MigrateEvent::Copying(p)) => {
+            progress.copying(format!("Copying {title}"), p);
         }
-        Event::Migrate(MigrateEvent::Looking) => progress.stage(format!("Reading {name}")),
-        Event::Migrate(MigrateEvent::Copying(p)) => {
-            progress.copying(format!("Copying {name}"), p);
-        }
-        Event::Recognising => progress.stage(format!("Looking up the mods of {name}")),
+        Step::Recognising => progress.stage(format!("Looking up the mods of {title}")),
     }
 }
 
@@ -434,9 +429,9 @@ mod tests {
         assert!(all[0].result.is_err());
         let done = all[1].result.as_ref().unwrap();
         assert_eq!(done.migrated.files, 1);
-        let (mut progress, mut name) = (JobProgress::default(), String::new());
+        let mut progress = JobProgress::default();
         for e in events.lock().unwrap().iter() {
-            apply(&mut progress, &mut name, e);
+            apply(&mut progress, e);
         }
         assert_eq!(progress.stage, "Looking up the mods of Forged (2 of 2)");
         let source = look_in(&launcher, &root).unwrap();

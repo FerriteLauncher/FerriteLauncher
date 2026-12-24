@@ -26,7 +26,7 @@ use ferrite_profile::{
 };
 use ferrite_sources::curseforge::fingerprint;
 
-use crate::{Launcher, LauncherError};
+use crate::{Launcher, LauncherError, ProfilesError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {
@@ -84,17 +84,17 @@ pub struct MigrateChoice {
 }
 
 impl MigrateChoice {
-    /// All there is, without the mods when Ferrite does not have the
-    /// loader.
+    /// All there is, with the best that can be done when Ferrite does not
+    /// have the loader.
     pub fn for_instance(instance: &Instance) -> Self {
         let known = instance.loader.as_ref().is_none_or(|l| l.kind.is_some());
         Self {
             name: None,
             minecraft: None,
-            mods: if known {
-                ModsChoice::Keep
-            } else {
-                ModsChoice::Without
+            mods: match &instance.loader {
+                _ if known => ModsChoice::Keep,
+                Some(l) if l.is_quilt() => ModsChoice::WithFabric,
+                _ => ModsChoice::Without,
             },
             parts: Part::ALL.into(),
             follow_links: false,
@@ -223,7 +223,8 @@ pub struct Migrated {
 pub struct Recognised {
     /// Mods and packs with a source now, by which they can be updated.
     pub known: usize,
-    /// Mods and packs that no source knows.
+    /// Mods and packs that no source knows; empty when Modrinth could not
+    /// be asked.
     pub unknown: Vec<String>,
     /// Why some could not be asked for.
     pub notes: Vec<String>,
@@ -270,7 +271,15 @@ impl Launcher {
             .minecraft(instance)
             .ok_or_else(|| MigrateError::NoVersion(instance.name.clone()))?;
         let name = match &choice.name {
-            Some(name) => name.trim().to_owned(),
+            Some(name) => {
+                let name = name.trim().to_owned();
+                // Noticed before everything is copied.
+                let taken = self.profile_names()?;
+                if taken.iter().any(|t| t.eq_ignore_ascii_case(&name)) {
+                    return Err(LauncherError::Profiles(ProfilesError::NameTaken(name)));
+                }
+                name
+            }
             None => self.free_name(&instance.name)?,
         };
         let mut profile = Profile::new("new", name, minecraft);
@@ -302,6 +311,11 @@ impl Launcher {
         Ok(profile)
     }
 
+    fn profile_names(&self) -> Result<Vec<String>, LauncherError> {
+        let profiles = self.profiles().list()?.profiles;
+        Ok(profiles.into_iter().map(|p| p.name).collect())
+    }
+
     /// `name` in a form that a profile can have, with a number when another
     /// one has it.
     fn free_name(&self, name: &str) -> Result<String, LauncherError> {
@@ -313,13 +327,7 @@ impl Launcher {
                 cut => cut.to_owned(),
             }
         };
-        let taken: Vec<String> = self
-            .profiles()
-            .list()?
-            .profiles
-            .into_iter()
-            .map(|p| p.name)
-            .collect();
+        let taken = self.profile_names()?;
         let free = (1u32..)
             .map(|n| match n {
                 1 => short(MAX_NAME_LEN),
@@ -566,7 +574,8 @@ impl Launcher {
 
         // By the place in `files`.
         let mut found: BTreeMap<usize, (Project, ModVersion)> = BTreeMap::new();
-        if let Err(e) = self.ask_modrinth(&files, &mut found) {
+        let asked = self.ask_modrinth(&files, &mut found);
+        if let Err(e) = &asked {
             out.notes.push(format!("could not ask Modrinth: {e}"));
         }
         let is_recorded = |f: &File| match f.kind {
@@ -622,6 +631,10 @@ impl Launcher {
         }
         save_records(&game_dir, &mods, &packs)?;
         out.known = mods.mods.len() + packs.packs.len();
+        if asked.is_err() {
+            // Nobody knows whether Modrinth knows them.
+            return Ok(out);
+        }
         out.unknown = files
             .iter()
             .filter(|f| match f.kind {

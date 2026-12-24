@@ -3,13 +3,13 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use clap::{Args, Subcommand};
-use ferrite_app::flows::migrate::{self, Event, Obstacle, Offer, Source};
+use ferrite_app::flows::migrate::{self, Obstacle, Offer, Source, Step};
 use ferrite_app::problems::Problem;
 use ferrite_launcher::{
     Instance, Launcher, LauncherConfig, LauncherError, LauncherKind, MigrateChoice, MigrateError,
-    MigrateEvent, MigratePlan, ModsChoice, Part, RESERVE_BYTES, size_text,
+    MigrateEvent, MigratePlan, ModsChoice, Part, RESERVE_BYTES, Recognised, size_text,
 };
 use ferrite_net::download::CancelToken;
 
@@ -67,6 +67,14 @@ pub enum MigrateAction {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Look up again where the mods and packs of a copied profile are from,
+    /// so that Ferrite can update them. `copy` does this too, but it needs
+    /// the network.
+    LookUp {
+        /// Profile (name or id); defaults to the selected one.
+        #[arg(long)]
+        profile: Option<String>,
+    },
 }
 
 /// Where to look.
@@ -98,6 +106,14 @@ pub fn run(cfg: LauncherConfig, action: MigrateAction) -> Result<()> {
     match action {
         MigrateAction::List { place } => {
             list(&place.sources(&launcher)?);
+            Ok(())
+        }
+        MigrateAction::LookUp { profile } => {
+            let profile = launcher
+                .profiles()
+                .resolve(profile.as_deref())
+                .context("no profile given and none selected (use --profile)")?;
+            print_recognised(&launcher.recognise(&profile)?);
             Ok(())
         }
         MigrateAction::Copy {
@@ -268,14 +284,13 @@ fn copy(
     }
 
     let progress = progress::Printer::new();
-    let outcomes = migrate::run(launcher, items, &cancel, &|e| match e {
-        Event::Migrate(MigrateEvent::Copying(p)) => progress.copying(&p),
-        Event::Recognising => {
+    let outcomes = migrate::run(launcher, items, &cancel, &|e| match e.step {
+        Step::Migrate(MigrateEvent::Looking) => eprintln!("Copying {}...", e.title),
+        Step::Migrate(MigrateEvent::Copying(p)) => progress.copying(&p),
+        Step::Recognising => {
             progress.finish();
             eprintln!("Looking up the mods...");
         }
-        Event::Started { name, .. } => eprintln!("Copying {name:?}..."),
-        Event::Migrate(MigrateEvent::Looking) => {}
     });
     progress.finish();
     let mut failed = 0;
@@ -305,18 +320,7 @@ fn copy(
             eprintln!("warning: {} could not be read: {why}", path.display());
         }
         if let Some(r) = &done.recognised {
-            if r.known > 0 {
-                println!(
-                    "  {} mod(s) and pack(s) can be updated by Ferrite.",
-                    r.known
-                );
-            }
-            if !r.unknown.is_empty() {
-                println!("  Not known where these are from: {}", r.unknown.join(", "));
-            }
-            for note in &r.notes {
-                eprintln!("warning: {note}");
-            }
+            print_recognised(r);
         }
         println!("  Start it with `ferrite profile launch {}`.", m.profile.id);
     }
@@ -340,6 +344,22 @@ fn hint(e: LauncherError, instance: &Instance) -> anyhow::Error {
         _ => return e.into(),
     };
     anyhow::anyhow!("{e} ({hint})")
+}
+
+fn print_recognised(r: &Recognised) {
+    if r.known > 0 {
+        println!(
+            "  {} mod(s) and pack(s) can be updated by Ferrite.",
+            r.known
+        );
+    }
+    if !r.unknown.is_empty() {
+        println!("  Not known where these are from: {}", r.unknown.join(", "));
+    }
+    for note in &r.notes {
+        eprintln!("warning: {note}");
+        eprintln!("  `ferrite migrate look-up` asks again.");
+    }
 }
 
 fn part_name(part: Part) -> &'static str {
