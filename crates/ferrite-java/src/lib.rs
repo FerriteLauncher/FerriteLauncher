@@ -388,15 +388,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn failed_probe_reports_what_the_program_printed() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("java");
-        std::fs::write(
+        ferrite_process::testing::write_script(
             &exe,
             "#!/bin/sh\necho 'Picked up JAVA_TOOL_OPTIONS: -Dx' >&2\necho 'Error: Could not reserve enough space' >&2\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let err = probe(&exe).unwrap_err().to_string();
         assert!(err.contains("Could not reserve enough space"), "{err}");
         assert!(err.contains("exit status: 1"), "{err}");
