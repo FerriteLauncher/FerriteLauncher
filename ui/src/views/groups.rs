@@ -1,4 +1,4 @@
-//! Groups in the sidebar's profile list: the menus of profiles and
+//! Groups of the profile list: the menus of profiles and
 //! groups, dragging a profile into a group, and the name dialog.
 
 use ferrite_launcher::{Profile, ProfilesError, group_key, grouped};
@@ -21,7 +21,7 @@ use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
 
-/// A profile being dragged in the sidebar.
+/// A profile being dragged.
 #[derive(Clone)]
 pub struct DraggedProfile {
     pub id: String,

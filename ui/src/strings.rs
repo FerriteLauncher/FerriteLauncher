@@ -40,6 +40,23 @@ pub fn dissolve_group_question(name: &str, profiles: usize) -> String {
     format!("Dissolve the group {name}? {kept}, in no group.")
 }
 
+// All profiles
+pub const ALL_PROFILES: &str = "All profiles";
+pub const FILTER_PROFILES: &str = "Filter";
+
+/// How many profiles there are, and how many of them a filter shows.
+pub fn shown_of(shown: usize, all: usize) -> String {
+    if shown == all {
+        all.to_string()
+    } else {
+        format!("{shown} of {all}")
+    }
+}
+
+pub fn no_profile_matches(query: &str) -> String {
+    format!("No profile matches \u{201c}{query}\u{201d}.")
+}
+
 // Empty state
 pub const EMPTY_TITLE: &str = "No profiles yet";
 pub const EMPTY_TEXT: &str =

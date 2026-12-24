@@ -20,6 +20,7 @@ use super::accounts::AccountsView;
 use super::appearance::AppearanceView;
 use super::groups::{self, DraggedProfile};
 use super::jobs::JobsPanel;
+use super::overview::Overview;
 use super::profile::ProfileView;
 use super::settings::SettingsView;
 use super::template_edit::TemplateView;
@@ -30,11 +31,15 @@ use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::nav_item;
 
+pub const SIDEBAR_WIDTH: f32 = 248.;
+
 /// What the main area shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     /// The first profile once they are loaded (or the empty state).
     Home,
+    /// Every profile as a card.
+    Overview,
     Profile(String),
     Settings,
     Accounts,
@@ -48,6 +53,7 @@ pub enum Route {
 
 pub struct Shell {
     route: Route,
+    overview: Option<Entity<Overview>>,
     profile_views: HashMap<String, Entity<ProfileView>>,
     settings_view: Option<Entity<SettingsView>>,
     accounts_view: Option<Entity<AccountsView>>,
@@ -99,6 +105,7 @@ impl Shell {
         .detach();
         Self {
             route: Route::Home,
+            overview: None,
             profile_views: HashMap::new(),
             settings_view: None,
             accounts_view: None,
@@ -150,7 +157,8 @@ impl Shell {
                 .as_deref()
                 .and_then(|id| model.get(id))
                 .or_else(|| model.profiles.first()),
-            Route::Settings
+            Route::Overview
+            | Route::Settings
             | Route::Accounts
             | Route::Appearance(_)
             | Route::Templates
@@ -178,6 +186,7 @@ impl Shell {
         let state = AppState::get(cx);
         let model = state.profiles.read(cx);
         let current = self.current_profile(cx).map(|p| p.id.clone());
+        let on_overview = self.route == Route::Overview;
         let on_settings = self.route == Route::Settings;
         let on_accounts = matches!(self.route, Route::Accounts | Route::Appearance(_));
         let on_templates = matches!(self.route, Route::Templates | Route::Template(_));
@@ -198,7 +207,7 @@ impl Shell {
                     .child(s::LOADING),
             );
         }
-        let on_profile = !on_settings && !on_accounts && !on_templates;
+        let on_profile = !on_overview && !on_settings && !on_accounts && !on_templates;
         let is_active = |p: &Profile| on_profile && current.as_deref() == Some(p.id.as_str());
         let grouped = grouped(&model.profiles);
         for p in &grouped.ungrouped {
@@ -250,7 +259,7 @@ impl Shell {
             .unwrap_or_else(|| s::NO_ACCOUNT.to_owned());
 
         v_flex()
-            .w(px(248.))
+            .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
             .bg(theme.sidebar)
@@ -258,6 +267,17 @@ impl Shell {
             .border_color(theme.sidebar_border)
             .p_2()
             .gap_2()
+            .child(
+                nav_item(
+                    "overview",
+                    IconName::LayoutGrid,
+                    s::ALL_PROFILES,
+                    on_overview,
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Overview, cx))),
+            )
             .child(drop_target(
                 div()
                     .px_3()
@@ -439,9 +459,9 @@ impl Shell {
     }
 }
 
-/// A part of the sidebar onto which a profile can be dropped to put it
-/// into `group` (`None`: into no group).
-fn drop_target(element: gpui::Div, group: Option<String>, cx: &App) -> impl IntoElement {
+/// A part of the window onto which a profile can be dropped to put it into
+/// `group` (`None`: into no group).
+pub fn drop_target(element: gpui::Div, group: Option<String>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (radius, over) = (theme.radius, theme.drop_target);
     element
@@ -464,6 +484,16 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let main: gpui::AnyElement = match &self.route {
+            Route::Overview if AppState::get(cx).profiles.read(cx).profiles.is_empty() => {
+                self.render_empty(cx).into_any_element()
+            }
+            Route::Overview => {
+                let view = self
+                    .overview
+                    .get_or_insert_with(|| cx.new(|cx| Overview::new(window, cx)))
+                    .clone();
+                view.into_any_element()
+            }
             Route::Settings => {
                 let view = self
                     .settings_view
