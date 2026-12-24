@@ -32,6 +32,13 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   Ubuntu: `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev
   pkg-config`); running needs a Vulkan driver (Mesa's, including the
   software `lavapipe`, works).
+- **Groups** sort the profile list in the sidebar. Right-click a profile
+  (or use the folder button on its page) to put it into a group, a new one
+  or none, or drag it onto a group; dropping it on "Profiles" at the top
+  takes it out. Profiles without a group come first, then the groups by
+  name. Click a group to fold it, which is remembered; its "…" menu renames
+  or dissolves it, and dissolving keeps the profiles. A group is there as
+  long as a profile is in it.
 - **When the game crashed**, the log has a panel with what went wrong:
   the mod and the reason, what to try, and buttons to the tabs where that
   is done. "In the crash" marks what the crash itself says and "A guess"

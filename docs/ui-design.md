@@ -372,6 +372,13 @@ keeps the same assumption for anything that writes:
 ```
 
 - **Sidebar:** profiles (recently played first, a loader badge each),
+  those without a group first and then each group by name, under a row
+  that folds it and shows how many profiles it has (highlighted when it
+  is folded over the profile on show). A profile's context menu lists the
+  groups, "No group" and "New group…"; a group's has Rename and Dissolve.
+  Profiles can be dragged onto a group, or onto the "Profiles" title to
+  take them out. Folded groups are kept in `settings.json`, groups
+  themselves only in the profiles (`ferrite_profile::groups`). Below:
   "New profile", "Import modpack", "Templates", the account switcher,
   Settings.
 - **Main area:** the selected profile. There is no separate home page;
@@ -413,7 +420,8 @@ place that shows its progress in full.
 
 ### 6.3 Dialogs
 
-- **New profile:** template (none by default), name, version (releases
+- **New profile:** template (none by default), name, group (only when
+  there are groups), version (releases
   by default, a switch for snapshots and old versions), loader and its
   version, game directory (own / shared / folder). Version problems show
   inline before saving. With a template the loader comes from it (newest

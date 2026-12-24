@@ -235,6 +235,12 @@ Functional limits:
   fails at launch until it is edited (`--account default`).
 - Broken profile files are reported and skipped by `list`, never rewritten
   or deleted.
+- **Groups are one level deep**, sorted by name, and a profile is in one at
+  most. An empty group cannot be kept, and `modpack import` has no option
+  for a group: put the profile into one afterwards.
+- **A group name that cannot be used** (edited by hand, or written by a
+  newer launcher) counts as no group and is lost at the next change of the
+  profile.
 
 ## Stage 1d: game sandbox
 
@@ -1232,6 +1238,8 @@ What was verified:
 - By hand, in a headless sway session on Linux x86_64 (December 2026)
   against the fake mirror and the fake mod APIs (see [Testing](testing.md)): creating,
   editing (with the version check), copying and deleting profiles;
+  putting profiles into groups by menu, by dragging and in the New profile
+  dialog, folding, renaming and dissolving groups;
   installing and playing the fake game with progress, its console and
   Stop; offline accounts; adding mods with their dependencies, updates,
   removal, the mods check and dependency overrides; finding problem mods,
