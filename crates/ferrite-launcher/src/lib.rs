@@ -124,7 +124,9 @@ pub use culprit::{
     AnsweredBy, CulpritError, CulpritOptions, CulpritProblem, CulpritSearch, CulpritStart,
     ModsChange, SearchedJar,
 };
-pub use ferrite_modpack::import::{FillReport, ImportEvent, ImportPlan, PackRecord};
+pub use ferrite_modpack::import::{
+    Downloads, FillReport, Filling, ImportEvent, ImportPlan, PackRecord,
+};
 pub use ferrite_multiplayer::list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_packs::model::{InstalledPack, PackKind, PackManifest};
 pub use ferrite_packs::options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};

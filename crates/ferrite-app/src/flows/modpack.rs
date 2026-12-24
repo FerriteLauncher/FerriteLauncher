@@ -77,6 +77,15 @@ impl Imported {
             None => &self.record.blocked,
         }
     }
+
+    /// Look for the files that have to be downloaded by hand in `dirs`.
+    /// The pack is imported, whether they can be looked for or not; they
+    /// stay missing then, and the next look tells why.
+    pub fn fill(&mut self, launcher: &Launcher, dirs: &[PathBuf]) {
+        if !self.record.blocked.is_empty() && !dirs.is_empty() {
+            self.filled = launcher.fill_modpack(&self.profile, dirs).ok();
+        }
+    }
 }
 
 /// Create the profile and install the pack into it; then look for the
@@ -91,14 +100,11 @@ pub fn import(
     on_event: &(dyn Fn(ImportEvent) + Sync),
 ) -> Result<Imported, LauncherError> {
     let (profile, record) = launcher.import_modpack(pack, plan, name, cancel, on_event)?;
-    let filled = if record.blocked.is_empty() || fill_from.is_empty() {
-        None
-    } else {
-        Some(launcher.fill_modpack(&profile, fill_from)?)
-    };
-    Ok(Imported {
+    let mut imported = Imported {
         profile,
         record,
-        filled,
-    })
+        filled: None,
+    };
+    imported.fill(launcher, fill_from);
+    Ok(imported)
 }

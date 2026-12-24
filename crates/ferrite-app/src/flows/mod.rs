@@ -3,6 +3,7 @@
 pub mod appearance;
 pub mod crash;
 pub mod culprit;
+pub mod downloads;
 pub mod history;
 pub mod kept_look;
 pub mod login;

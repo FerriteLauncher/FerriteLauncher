@@ -13,7 +13,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use ferrite_modpack::import::{
-    FillReport, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive, PackRecord, Sources,
+    Downloads, FillReport, Filling, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive,
+    PackRecord, Sources,
 };
 use ferrite_mods::model::{Channel, ModVersion, Project, ProviderError};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
@@ -319,6 +320,27 @@ impl Launcher {
         Ok(ferrite_modpack::import::read_record(
             &self.game_dir_of(profile)?,
         )?)
+    }
+
+    /// Those of `profiles` (as the store read them) whose pack still
+    /// misses files that have to be downloaded by hand.
+    pub fn missing_pack_files(&self, profiles: &[Profile]) -> Vec<Profile> {
+        let misses = |p: &&Profile| {
+            ferrite_modpack::import::read_record(&p.game_dir_path(&self.layout))
+                .is_ok_and(|r| r.is_some_and(|r| !r.blocked.is_empty()))
+        };
+        profiles.iter().filter(misses).cloned().collect()
+    }
+
+    /// Put files of the profile's pack that had to be downloaded by hand
+    /// in place, from what `downloads` saw at its last look.
+    pub fn fill_modpack_from(
+        &self,
+        profile: &Profile,
+        downloads: &mut Downloads,
+        filling: Filling,
+    ) -> Result<FillReport, LauncherError> {
+        Ok(downloads.fill(&self.game_dir_of(profile)?, filling)?)
     }
 
     /// Put files of the profile's pack that had to be downloaded by hand
