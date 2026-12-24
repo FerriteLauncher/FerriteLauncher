@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ferrite-loaders.workspace = true
+ferrite-profile.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
