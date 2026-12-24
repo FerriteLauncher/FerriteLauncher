@@ -1742,12 +1742,12 @@ pub const FOLDER_MISSING: &str = "The game folder was not found";
 pub const FOLDER_UNSURE: &str = "Which folder is the game folder?";
 pub fn folder_missing_text(path: &str) -> String {
     format!(
-        "It was {path}. It may have been moved, deleted or put back from a backup. The game does not start and no files change until you choose."
+        "It was {path}. It may have been moved to another place or deleted. The game does not start and no files change until you choose."
     )
 }
 pub fn folder_unsure_text(path: &str) -> String {
     format!(
-        "Another folder stands where it was: {path}. The game does not start and no files change until you choose."
+        "More than one folder could be it. It was {path}. The game does not start and no files change until you choose."
     )
 }
 pub fn folder_holds(mods: usize, worlds: usize) -> String {

@@ -180,17 +180,15 @@ impl FolderView {
                 h_flex()
                     .flex_wrap()
                     .gap_2()
-                    .when(!own, |d| {
-                        d.child(
-                            Button::new("pick-folder")
-                                .small()
-                                .outline()
-                                .icon(Icon::new(IconName::FolderOpen))
-                                .label(s::FOLDER_CHOOSE)
-                                .disabled(self.busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
-                        )
-                    })
+                    .child(
+                        Button::new("pick-folder")
+                            .small()
+                            .outline()
+                            .icon(Icon::new(IconName::FolderOpen))
+                            .label(s::FOLDER_CHOOSE)
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
+                    )
                     .when(can_empty, |d| {
                         d.child(
                             Button::new("empty-folder")
