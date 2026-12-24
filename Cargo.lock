@@ -957,6 +957,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "serde",
+ "tempfile",
  "thiserror",
  "windows-sys 0.61.2",
 ]

@@ -7,6 +7,8 @@ pub mod command;
 pub mod crash;
 mod local_time;
 mod log4j;
+#[cfg(unix)]
+pub mod testing;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
