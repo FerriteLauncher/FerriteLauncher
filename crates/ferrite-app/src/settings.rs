@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ferrite_launcher::LauncherConfig;
+use ferrite_launcher::{LauncherConfig, group_key};
 use serde::{Deserialize, Serialize};
 
 /// File name of the settings under the data root.
@@ -231,6 +231,10 @@ pub struct AppSettings {
     pub theme: ThemeSetting,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowSize>,
+    /// Profile groups that are folded in the sidebar, by their
+    /// [`group_key`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded_groups: Vec<String>,
     pub mirrors: Mirrors,
 }
 
@@ -288,6 +292,19 @@ impl AppSettings {
         write(&path).map_err(|source| SettingsError::Write { path, source })
     }
 
+    pub fn is_group_folded(&self, name: &str) -> bool {
+        self.folded_groups.contains(&group_key(name))
+    }
+
+    pub fn set_group_folded(&mut self, name: &str, folded: bool) {
+        let key = group_key(name);
+        self.folded_groups.retain(|k| *k != key);
+        if folded {
+            self.folded_groups.push(key);
+            self.folded_groups.sort();
+        }
+    }
+
     /// Concurrency to use, with the default filled in.
     pub fn concurrency_or_default(&self) -> usize {
         self.concurrency.filter(|c| *c > 0).unwrap_or(16)
@@ -320,6 +337,18 @@ mod tests {
     }
 
     #[test]
+    fn folding_groups() {
+        let mut s = AppSettings::default();
+        s.set_group_folded("Zoo", true);
+        s.set_group_folded("Friends", true);
+        s.set_group_folded("zoo", true);
+        assert_eq!(s.folded_groups, ["friends", "zoo"]);
+        assert!(s.is_group_folded("ZOO"));
+        s.set_group_folded("ZOO", false);
+        assert_eq!(s.folded_groups, ["friends"]);
+    }
+
+    #[test]
     fn round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let s = AppSettings {
@@ -330,6 +359,7 @@ mod tests {
                 width: 1100,
                 height: 720,
             }),
+            folded_groups: vec!["modded".into()],
             mirrors: Mirrors {
                 modrinth_url: Some("http://127.0.0.1:1/".into()),
                 ..Default::default()
