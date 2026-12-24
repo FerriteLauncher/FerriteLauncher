@@ -153,6 +153,7 @@ pub mod testing {
         let mut config = LauncherConfig::new(dir.path());
         // Nothing answers there.
         config.endpoints.manifest_url = "http://127.0.0.1:9/manifest.json".into();
+        config.mod_endpoints.modrinth_url = "http://127.0.0.1:9/modrinth".into();
         let services = Services::with_stores(
             config,
             ferrite_app::services::default_client(),
@@ -181,11 +182,35 @@ pub mod testing {
         (dir, view.unwrap(), cx)
     }
 
+    /// A window with nothing in it but the dialogs that are opened.
+    pub struct Empty;
+
+    impl gpui::Render for Empty {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+
+    /// Press `keys` one after the other and release the last one, then say
+    /// whether a dialog shows.
+    pub fn press(keys: &'static str, cx: &mut VisualTestContext) -> bool {
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        let last = keys.split(' ').next_back().unwrap();
+        let keystroke = gpui::Keystroke::parse(last).unwrap();
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        cx.update(gpui_component::WindowExt::has_active_dialog)
+    }
+
     /// Wait for work on other threads until `done`.
     pub fn wait_for(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
         for _ in 0..1000 {
             cx.run_until_parked();
-            if cx.update(|cx| done(cx)) {
+            if cx.read(&done) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));

@@ -1,9 +1,11 @@
 //! Small building blocks shared by the views, on top of gpui-component.
 
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Stateful,
-    Styled as _, StyledImage as _, div, prelude::FluentBuilder as _, px,
+    App, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Stateful, Styled as _, StyledImage as _, Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::dialog::Dialog;
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName;
 
@@ -37,6 +39,31 @@ pub fn nav_item(
         })
         .child(Icon::new(icon).small())
         .child(div().truncate().child(label.into()))
+}
+
+/// Leave Enter to what has the focus: a text field (see [`on_enter`]) or a
+/// button. A dialog otherwise takes every Enter as its OK and closes,
+/// without doing what its own buttons do.
+pub fn enter_for_focused(dialog: Dialog) -> Dialog {
+    dialog.on_ok(|_, _, cx| {
+        cx.propagate();
+        false
+    })
+}
+
+/// Do `act` when Enter is pressed in `field`.
+pub fn on_enter<V: 'static>(
+    field: &Entity<InputState>,
+    window: &Window,
+    cx: &mut Context<V>,
+    act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) {
+    cx.subscribe_in(field, window, move |this, _, e: &InputEvent, window, cx| {
+        if let InputEvent::PressEnter { .. } = e {
+            act(this, window, cx)
+        }
+    })
+    .detach();
 }
 
 /// A muted line of help text.

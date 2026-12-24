@@ -34,7 +34,10 @@ pub fn open_rename(profile: &Profile, window: &mut Window, cx: &mut App) {
 pub fn open_copy(profile: &Profile, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| CopyView::new(profile, window, cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::COPY_PROFILE).w(px(460.)).child(view.clone())
+        crate::widgets::enter_for_focused(d)
+            .title(s::COPY_PROFILE)
+            .w(px(460.))
+            .child(view.clone())
     });
 }
 
@@ -152,6 +155,7 @@ impl CopyView {
         let value = s::copy_of(&profile.name);
         let name = cx.new(|cx| InputState::new(window, cx).default_value(value));
         name.update(cx, |n, cx| n.focus(window, cx));
+        crate::widgets::on_enter(&name, window, cx, Self::copy);
         Self {
             id: profile.id.clone(),
             name,
@@ -161,6 +165,9 @@ impl CopyView {
     }
 
     fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let name = self.name.read(cx).value().trim().to_owned();
         let (services, id) = (AppState::services(cx), self.id.clone());
         let work = background::run(move || services.profiles().duplicate(&id, &name));
@@ -314,15 +321,7 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
 
     use super::*;
-    use crate::state::testing::{wait_for, window_with};
-
-    struct Empty;
-
-    impl Render for Empty {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
-    }
+    use crate::state::testing::{Empty, press, wait_for, window_with};
 
     #[gpui::test]
     fn a_profile_gets_another_name(cx: &mut TestAppContext) {
@@ -380,5 +379,23 @@ mod tests {
         let played = services.launcher().record_played("old").unwrap();
         assert_eq!(played.name, "New 名前");
         assert!(played.last_played.is_some());
+    }
+
+    #[gpui::test]
+    fn enter_copies(cx: &mut TestAppContext) {
+        let (_dir, _view, mut cx) = window_with(&["Old"], cx, |_, _| Empty);
+        let cx = &mut cx;
+        // In the name field, and on the button.
+        for (copies, keys) in [(1, "x enter"), (2, "y tab enter")] {
+            cx.update(|window, cx| {
+                let p = AppState::get(cx).profiles.read(cx).get("old").cloned();
+                open_copy(&p.unwrap(), window, cx);
+            });
+            press(keys, cx);
+            let count = move |cx: &App| AppState::get(cx).profiles.read(cx).profiles.len();
+            wait_for(cx, move |cx| count(cx) > copies);
+            assert_eq!(cx.update(|_, cx| count(cx)), copies + 1);
+            assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        }
     }
 }
