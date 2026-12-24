@@ -267,7 +267,9 @@ impl ProfileStore {
     }
 
     /// Settle which folder the profile `key` uses. The folders themselves
-    /// stay as they are; [`FolderChoice::Empty`] makes a new one.
+    /// stay as they are, but for the id file of the chosen one;
+    /// [`FolderChoice::Empty`] makes a new one. A folder outside
+    /// `instances` becomes the profile's custom game directory.
     pub fn use_folder(&self, key: &str, choice: &FolderChoice) -> Result<Profile> {
         let mut profile = self.load_by(key)?;
         let id = profile.id.clone();
@@ -283,7 +285,9 @@ impl ProfileStore {
                     })?;
                 folders.save();
             }
-            (GameDir::Instance, FolderChoice::Existing(path)) => {
+            (GameDir::Instance, FolderChoice::Existing(path))
+                if path.starts_with(self.layout.instances_dir()) =>
+            {
                 let mut folders = Folders::open(&self.layout);
                 if !folders.can_take(&id, path) {
                     return Err(ProfilesError::NotAFolder(
@@ -294,7 +298,8 @@ impl ProfileStore {
                 folders.take_own(&id, path);
                 folders.save();
             }
-            (GameDir::Custom { .. }, choice) => {
+            // One that was moved out of `instances` is a custom one now.
+            (GameDir::Instance | GameDir::Custom { .. }, choice) => {
                 let (path, ready) = match choice {
                     FolderChoice::Existing(path) => {
                         let ready = fs::metadata(path).and_then(|m| match m.is_dir() {
@@ -305,12 +310,13 @@ impl ProfileStore {
                     }
                     FolderChoice::Empty => {
                         let path = self.found(profile.clone()).game_dir_path(&self.layout);
-                        let ready = fs::create_dir_all(&path).and_then(|()| {
-                            match fs::read_dir(&path)?.next() {
-                                None => Ok(()),
-                                Some(_) => Err(io::ErrorKind::DirectoryNotEmpty.into()),
-                            }
-                        });
+                        let ready =
+                            fs::create_dir_all(&path).and_then(
+                                |()| match crate::folders::is_empty(&path) {
+                                    true => Ok(()),
+                                    false => Err(io::ErrorKind::DirectoryNotEmpty.into()),
+                                },
+                            );
                         (path, ready)
                     }
                 };
@@ -445,8 +451,7 @@ impl ProfileStore {
             }
         }
         if let Some(dir) = own_dir.as_ref().filter(|_| !delete_game_dir) {
-            // Fails when there is anything in it.
-            let _ = fs::remove_dir(dir);
+            crate::folders::remove_if_empty(dir);
         }
         let mut folders = Folders::open(&self.layout);
         folders.forget(&profile.id);
@@ -556,10 +561,13 @@ impl ProfileStore {
     }
 
     /// An id for `name` that no profile file and no leftover instance
-    /// directory uses, so a new profile never adopts old game files.
+    /// directory uses, by its name or in its id file, so a new profile
+    /// never adopts old game files.
     pub fn free_id(&self, name: &str) -> String {
+        let used = crate::folders::ids_in_use(&self.layout);
         crate::unique_id(name, |id| {
-            self.layout.profile_file(id).exists()
+            used.iter().any(|u| u == id)
+                || self.layout.profile_file(id).exists()
                 || self.layout.instance_dir(id).exists()
                 || self.layout.profile_repo(id).exists()
                 || self.layout.server_dir(id).exists()

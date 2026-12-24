@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ferrite_paths::Layout;
+use ferrite_paths::{Layout, PROFILE_ID_FILE};
 
 use crate::store::{FolderChoice, ProfileStore, ProfilesError};
 use crate::{FolderProblem, FolderProblemKind, GameDir, Profile, ProfileEdit};
@@ -54,6 +54,14 @@ impl Root {
     /// As when an older Ferrite wrote the profiles.
     fn forget_folders(&self) {
         let _ = fs::remove_file(self.store.layout().folders_file());
+        for e in fs::read_dir(self.store.layout().instances_dir()).unwrap() {
+            let _ = fs::remove_file(e.unwrap().path().join(PROFILE_ID_FILE));
+        }
+    }
+
+    /// What the id file of a folder in `instances` holds.
+    fn ids(&self, name: &str) -> String {
+        fs::read_to_string(self.instance(name).join(PROFILE_ID_FILE)).unwrap_or_default()
     }
 }
 
@@ -170,21 +178,42 @@ fn a_copy_is_not_taken_for_the_folder() {
         r.instance("renamed")
     );
 
-    // ... and when it is gone, only the user can say what the copy is.
+    // ... and is taken when it is all there is, as after a backup was put
+    // back.
+    copy(
+        &r.instance("modded backup"),
+        &r.store.layout().root().join("elsewhere"),
+    );
     fs::remove_dir_all(r.instance("renamed")).unwrap();
+    assert_eq!(
+        r.path(&r.store.get("modded").unwrap()),
+        r.instance("modded backup")
+    );
+
+    // Of two copies, only the user can say which one it is.
+    fs::rename(
+        r.store.layout().root().join("elsewhere"),
+        r.instance("second"),
+    )
+    .unwrap();
+    copy(&r.instance("second"), &r.instance("third"));
+    fs::remove_dir_all(r.instance("modded backup")).unwrap();
     let problem = r.problem("modded");
-    assert_eq!(problem.kind, FolderProblemKind::Missing);
-    assert_eq!(problem.expected, r.instance("renamed"));
-    assert_eq!(names(&problem), [("modded backup".to_owned(), false)]);
+    assert_eq!(problem.kind, FolderProblemKind::Unsure);
+    assert_eq!(problem.expected, r.instance("modded backup"));
+    assert_eq!(
+        names(&problem),
+        [("second".to_owned(), false), ("third".to_owned(), false)]
+    );
     assert_eq!(
         (problem.candidates[0].worlds, problem.candidates[0].mods),
         (1, 0)
     );
 
-    let choice = FolderChoice::Existing(r.instance("modded backup"));
+    let choice = FolderChoice::Existing(r.instance("third"));
     let p = r.store.use_folder("modded", &choice).unwrap();
-    assert_eq!(r.path(&p), r.instance("modded backup"));
-    r.rename("modded backup", "again");
+    assert_eq!(r.path(&p), r.instance("third"));
+    r.rename("third", "again");
     assert_eq!(r.path(&r.store.get("modded").unwrap()), r.instance("again"));
 }
 
@@ -312,7 +341,7 @@ fn a_folder_named_like_another_profile_is_not_shared() {
     let r = Root::new();
     r.with_world("Modded");
     r.create("Plain");
-    fs::remove_dir(r.instance("plain")).unwrap();
+    fs::remove_dir_all(r.instance("plain")).unwrap();
     // As an older Ferrite leaves a profile that was never started.
     let file = r.store.layout().folders_file();
     let mut seen: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -435,13 +464,151 @@ fn a_profile_that_changes_to_its_own_folder_gets_one() {
 }
 
 #[test]
-fn a_damaged_record_loses_no_files() {
+fn the_id_file_holds_the_id_and_nothing_else() {
+    let r = Root::new();
+    r.create("Modded pack");
+    assert_eq!(r.ids("modded-pack"), "modded-pack\n");
+
+    // Folders from before there was one get it, also after a rename.
+    r.with_world("Old");
+    fs::remove_file(r.instance("old").join(PROFILE_ID_FILE)).unwrap();
+    r.rename("old", "renamed");
+    world(&r.instance("other"), "Leftover");
+    // Without it, the folder is not known by anything but its place.
+    assert_eq!(r.problem("old").kind, FolderProblemKind::Missing);
+    r.rename("renamed", "old");
+    r.store.get("old").unwrap();
+    assert_eq!(r.ids("old"), "old\n");
+    assert_eq!(r.ids("other"), "", "nobody's folder is left alone");
+}
+
+#[test]
+fn the_id_finds_a_folder_without_the_record() {
     let r = Root::new();
     r.with_world("Modded");
     r.rename("modded", "renamed");
-    r.store.get("modded").unwrap();
+    // Damaged, or lost when only `instances` was moved to a new computer.
     fs::write(r.store.layout().folders_file(), "{").unwrap();
-    let problem = r.problem("modded");
-    assert_eq!(names(&problem), [("renamed".to_owned(), false)]);
-    assert!(!r.instance("modded").exists());
+    assert_eq!(
+        r.path(&r.store.get("modded").unwrap()),
+        r.instance("renamed")
+    );
+
+    // A folder put back from a backup is a new one with the same id.
+    let away = r.store.layout().root().join("away");
+    copy(&r.instance("renamed"), &away);
+    fs::remove_dir_all(r.instance("renamed")).unwrap();
+    assert!(r.store.get("modded").is_err());
+    copy(&away, &r.instance("back again"));
+    assert_eq!(
+        r.path(&r.store.get("modded").unwrap()),
+        r.instance("back again")
+    );
+}
+
+#[test]
+fn files_copied_from_another_profile_do_not_mix_them_up() {
+    let r = Root::new();
+    r.with_world("One");
+    r.create("Two");
+    // All of one's files, the id among them, copied into the other.
+    copy(&r.instance("one"), &r.instance("two"));
+    assert_eq!(r.ids("two"), "one\n");
+    r.rename("one", "renamed");
+    assert_eq!(r.path(&r.store.get("one").unwrap()), r.instance("renamed"));
+    assert_eq!(r.path(&r.store.get("two").unwrap()), r.instance("two"));
+    assert_eq!(
+        (r.ids("renamed"), r.ids("two")),
+        ("one\n".into(), "two\n".into())
+    );
+}
+
+#[test]
+fn a_folder_left_by_a_deleted_profile_keeps_its_id_from_being_used() {
+    let r = Root::new();
+    r.with_world("Modded");
+    r.rename("modded", "keep me");
+    r.store.delete("modded", false).unwrap();
+    assert_eq!(r.ids("keep me"), "modded\n");
+    let p = r.create("Modded");
+    assert_eq!(p.id, "modded-2");
+    fs::remove_dir_all(r.instance("modded-2")).unwrap();
+    // It is offered, and not taken.
+    assert_eq!(
+        names(&r.problem("modded-2")),
+        [("keep me".to_owned(), false)]
+    );
+    let choice = FolderChoice::Existing(r.instance("keep me"));
+    r.store.use_folder("modded-2", &choice).unwrap();
+    assert_eq!(r.ids("keep me"), "modded-2\n");
+}
+
+#[test]
+fn a_folder_moved_out_of_instances_can_be_chosen() {
+    let r = Root::new();
+    r.with_world("Modded");
+    let away = r.store.layout().root().join("elsewhere");
+    fs::create_dir(&away).unwrap();
+    fs::rename(r.instance("modded"), away.join("Modded")).unwrap();
+    assert!(r.problem("modded").candidates.is_empty());
+    let choice = FolderChoice::Existing(away.join("Modded"));
+    let p = r.store.use_folder("modded", &choice).unwrap();
+    assert_eq!(r.path(&p), away.join("Modded"));
+    assert!(!p.game_dir.is_owned(), "it is not deleted with the profile");
+    fs::rename(away.join("Modded"), away.join("Pack")).unwrap();
+    assert_eq!(r.path(&r.store.get("modded").unwrap()), away.join("Pack"));
+}
+
+#[test]
+fn a_folder_that_several_profiles_chose_has_all_their_ids() {
+    let r = Root::new();
+    let set = r.store.layout().root().join("games").join("Pack");
+    world(&set, "World");
+    let edit = ProfileEdit {
+        game_dir: Some(GameDir::Custom { path: set.clone() }),
+        ..Default::default()
+    };
+    r.store.create("A", "1.21.1", &edit).unwrap();
+    r.store.create("B", "1.21.1", &edit).unwrap();
+    let ids = |dir: &Path| fs::read_to_string(dir.join(PROFILE_ID_FILE)).unwrap_or_default();
+    assert_eq!(ids(&set), "a\nb\n");
+    fs::remove_file(set.join(PROFILE_ID_FILE)).unwrap();
+    r.store.list().unwrap();
+    assert_eq!(ids(&set), "a\nb\n", "both at once");
+
+    // A profile that is deleted takes its own id along.
+    r.store.delete("A", true).unwrap();
+    assert_eq!(ids(&set), "b\n");
+    r.store.delete("B", true).unwrap();
+    assert!(!set.join(PROFILE_ID_FILE).exists());
+    assert!(set.join("saves").is_dir());
+}
+
+#[test]
+fn what_a_mod_wrote_there_is_only_a_hint() {
+    let r = Root::new();
+    r.with_world("Bad");
+    r.with_world("Good");
+    let file = r.instance("bad").join(PROFILE_ID_FILE);
+    for text in ["good\n", "../../x\n", "\u{0}\u{1}", &"x\n".repeat(100_000)] {
+        fs::write(&file, text).unwrap();
+        assert_eq!(r.path(&r.store.get("good").unwrap()), r.instance("good"));
+        assert_eq!(r.path(&r.store.get("bad").unwrap()), r.instance("bad"));
+        assert_eq!(r.ids("bad"), "bad\n");
+    }
+    // Nor does it get another profile's folder deleted or taken.
+    fs::write(&file, "good\n").unwrap();
+    r.rename("good", "renamed");
+    assert_eq!(r.path(&r.store.get("good").unwrap()), r.instance("renamed"));
+
+    #[cfg(unix)]
+    {
+        let secret = r.store.layout().root().join("secret");
+        fs::write(&secret, "good\n").unwrap();
+        let _ = fs::remove_file(&file);
+        std::os::unix::fs::symlink(&secret, &file).unwrap();
+        r.store.get("bad").unwrap();
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "good\n");
+        assert!(fs::symlink_metadata(&file).unwrap().is_file());
+    }
 }

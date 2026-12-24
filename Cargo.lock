@@ -874,6 +874,7 @@ dependencies = [
  "ferrite-mods",
  "ferrite-net",
  "ferrite-packs",
+ "ferrite-paths",
  "ferrite-profile",
  "ferrite-sources",
  "serde",

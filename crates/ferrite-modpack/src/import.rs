@@ -40,6 +40,7 @@ use ferrite_mods::model::{
 };
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_packs::model::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
+use ferrite_paths::PROFILE_ID_FILE;
 use ferrite_sources::curseforge::{
     CurseForge, MODS_CLASS_ID, RESOURCE_PACKS_CLASS_ID, SHADERS_CLASS_ID,
 };
@@ -533,7 +534,8 @@ pub fn apply(
 ) -> Result<PackRecord, ImportError> {
     let existed = match fs::read_dir(game_dir) {
         Ok(mut entries) => {
-            if entries.next().is_some() {
+            // A profile's own folder has the profile's id from the start.
+            if entries.any(|e| e.map_or(true, |e| e.file_name() != PROFILE_ID_FILE)) {
                 return Err(ImportError::NotEmpty(game_dir.to_owned()));
             }
             true

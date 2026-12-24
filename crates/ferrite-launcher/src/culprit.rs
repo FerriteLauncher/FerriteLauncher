@@ -202,8 +202,10 @@ impl From<MirrorError> for LauncherError {
 
 /// Things at the top of a game directory that a start does not need and
 /// that can be large: what it writes for the player, and what only the
-/// official launcher keeps there.
-const LEFT_OUT: [&str; 13] = [
+/// official launcher keeps there. The id would make the copy look like the
+/// profile's folder.
+const LEFT_OUT: [&str; 14] = [
+    ferrite_paths::PROFILE_ID_FILE,
     "assets",
     "backups",
     "bin",

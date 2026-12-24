@@ -32,6 +32,10 @@ use std::path::{Path, PathBuf};
 /// Name of the directory used under the platform data directory.
 pub const DEFAULT_DIR_NAME: &str = "ferrite";
 
+/// File in a game directory with the ids of the profiles it belongs to,
+/// one on each line, and nothing else.
+pub const PROFILE_ID_FILE: &str = ".ferrite-profile-id";
+
 /// Shared directory layout rooted at a single directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {

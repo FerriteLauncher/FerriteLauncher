@@ -117,6 +117,8 @@ impl Launcher {
             self.game_dir_of(profile)
                 .unwrap_or_else(|_| profile.game_dir_path(&self.layout)),
         )
+        // It says which folder this is, which is nothing to go back to.
+        .without(ferrite_paths::PROFILE_ID_FILE)
     }
 
     /// The git repository of `profile`'s server directory (which may not

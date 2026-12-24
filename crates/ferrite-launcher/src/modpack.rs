@@ -10,7 +10,7 @@
 //! profile.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ferrite_modpack::import::{
     FillReport, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive, PackRecord, Sources,
@@ -306,8 +306,8 @@ impl Launcher {
         ) {
             Ok(record) => Ok((profile, record)),
             Err(e) => {
+                // An empty game directory goes with it.
                 let _ = store.delete(&profile.id, false);
-                remove_if_empty(&game_dir);
                 Err(e.into())
             }
         }
@@ -335,15 +335,10 @@ impl Launcher {
     }
 }
 
-fn remove_if_empty(dir: &Path) {
-    if fs::read_dir(dir).is_ok_and(|mut e| e.next().is_none()) {
-        let _ = fs::remove_dir(dir);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+    use std::path::Path;
     use std::sync::Arc;
 
     use ferrite_net::Client;
