@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 
-use ferrite_launcher::Profile;
+use ferrite_launcher::{Profile, grouped};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
 };
@@ -17,6 +18,7 @@ use gpui_kit_assets::IconName;
 
 use super::accounts::AccountsView;
 use super::appearance::AppearanceView;
+use super::groups::{self, DraggedProfile};
 use super::jobs::JobsPanel;
 use super::profile::ProfileView;
 use super::settings::SettingsView;
@@ -196,42 +198,38 @@ impl Shell {
                     .child(s::LOADING),
             );
         }
-        for p in &model.profiles {
-            let active = !on_settings
-                && !on_accounts
-                && !on_templates
-                && current.as_deref() == Some(p.id.as_str());
-            let id = p.id.clone();
-            list = list.child(
+        let on_profile = !on_settings && !on_accounts && !on_templates;
+        let is_active = |p: &Profile| on_profile && current.as_deref() == Some(p.id.as_str());
+        let grouped = grouped(&model.profiles);
+        for p in &grouped.ungrouped {
+            list = list.child(self.render_profile_row(p, is_active(p), false, cx));
+        }
+        for g in &grouped.groups {
+            let folded = groups::is_folded(&g.name, cx);
+            let holds_active = folded && g.profiles.iter().any(|p| is_active(p));
+            let mut rows = v_flex().gap_0p5();
+            if !folded {
+                rows = rows.children(
+                    g.profiles
+                        .iter()
+                        .map(|p| self.render_profile_row(p, is_active(p), true, cx)),
+                );
+            }
+            list = list.child(drop_target(
                 v_flex()
-                    .id(SharedString::from(format!("profile-{}", p.id)))
-                    .px_3()
-                    .py_1p5()
-                    .rounded(theme.radius)
-                    .cursor_pointer()
-                    .when(active, |d| {
-                        d.bg(theme.sidebar_accent)
-                            .text_color(theme.sidebar_accent_foreground)
-                    })
-                    .hover(|d| d.bg(theme.sidebar_accent))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_medium()
-                            .truncate()
-                            .child(p.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(profile_subtitle(p)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate(Route::Profile(id.clone()), cx)
-                    })),
-            );
+                    .pt_1()
+                    .gap_0p5()
+                    .child(groups::group_header(
+                        &g.name,
+                        g.profiles.len(),
+                        folded,
+                        holds_active,
+                        cx,
+                    ))
+                    .child(rows),
+                Some(g.name.clone()),
+                cx,
+            ));
         }
         if !model.skipped.is_empty() {
             list = list.child(
@@ -260,7 +258,7 @@ impl Shell {
             .border_color(theme.sidebar_border)
             .p_2()
             .gap_2()
-            .child(
+            .child(drop_target(
                 div()
                     .px_3()
                     .pt_1()
@@ -268,7 +266,9 @@ impl Shell {
                     .font_semibold()
                     .text_color(theme.muted_foreground)
                     .child(s::PROFILES),
-            )
+                None,
+                cx,
+            ))
             .child(list)
             .child(
                 v_flex()
@@ -338,6 +338,53 @@ impl Shell {
             )
     }
 
+    fn render_profile_row(
+        &self,
+        p: &Profile,
+        active: bool,
+        in_group: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.theme();
+        let (id, for_menu) = (p.id.clone(), p.id.clone());
+        let dragged = DraggedProfile {
+            id: p.id.clone(),
+            name: p.name.clone().into(),
+        };
+        v_flex()
+            .id(SharedString::from(format!("profile-{}", p.id)))
+            .px_3()
+            .when(in_group, |d| d.pl_5())
+            .py_1p5()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .when(active, |d| {
+                d.bg(theme.sidebar_accent)
+                    .text_color(theme.sidebar_accent_foreground)
+            })
+            .hover(|d| d.bg(theme.sidebar_accent))
+            .child(
+                div()
+                    .text_sm()
+                    .font_medium()
+                    .truncate()
+                    .child(p.name.clone()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .truncate()
+                    .child(profile_subtitle(p)),
+            )
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),
+            )
+            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            .context_menu(move |menu, _, cx| groups::group_menu(&for_menu, menu, cx))
+            .into_any_element()
+    }
+
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let jobs: &JobsModel = AppState::get(cx).jobs.read(cx);
@@ -382,6 +429,19 @@ impl Shell {
                     })),
             )
     }
+}
+
+/// A part of the sidebar onto which a profile can be dropped to put it
+/// into `group` (`None`: into no group).
+fn drop_target(element: gpui::Div, group: Option<String>, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let (radius, over) = (theme.radius, theme.drop_target);
+    element
+        .rounded(radius)
+        .drag_over::<DraggedProfile>(move |d, _, _, _| d.bg(over))
+        .on_drop(move |dragged: &DraggedProfile, window, cx| {
+            groups::move_profile(&dragged.id, group.clone(), window, cx)
+        })
 }
 
 /// "1.21.1 · Fabric" and the like.

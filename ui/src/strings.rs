@@ -15,6 +15,30 @@ pub const SETTINGS: &str = "Settings";
 pub const ACCOUNTS: &str = "Accounts";
 pub const NO_ACCOUNT: &str = "No account";
 pub const LOADING: &str = "Loading…";
+pub const GROUP: &str = "Group";
+pub const NO_GROUP: &str = "No group";
+pub const NEW_GROUP: &str = "New group";
+pub const NEW_GROUP_MENU: &str = "New group…";
+pub const RENAME: &str = "Rename";
+pub const RENAME_GROUP: &str = "Rename group";
+pub const RENAME_GROUP_MENU: &str = "Rename…";
+pub const DISSOLVE_GROUP: &str = "Dissolve group";
+pub const DISSOLVE_GROUP_MENU: &str = "Dissolve…";
+pub const DISSOLVE: &str = "Dissolve";
+pub const GROUP_NAME_PLACEHOLDER: &str = "Friends server";
+pub const GROUP_NAME_REQUIRED: &str = "Give the group a name.";
+
+pub fn new_group_help(profile: &str) -> String {
+    format!("The group begins with {profile}. Drag other profiles onto it, or right-click them.")
+}
+
+pub fn dissolve_group_question(name: &str, profiles: usize) -> String {
+    let kept = match profiles {
+        1 => "Its profile is kept".to_owned(),
+        n => format!("Its {n} profiles are kept"),
+    };
+    format!("Dissolve the group {name}? {kept}, in no group.")
+}
 
 // Empty state
 pub const EMPTY_TITLE: &str = "No profiles yet";

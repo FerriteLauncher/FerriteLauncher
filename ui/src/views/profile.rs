@@ -15,6 +15,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::DropdownMenu as _;
 use gpui_component::notification::Notification;
 use gpui_component::progress::Progress;
 use gpui_component::tab::{Tab, TabBar};
@@ -369,6 +370,15 @@ impl ProfileView {
                             .child(format!("{} · {played}", profile_subtitle(profile))),
                     ),
             )
+            .child({
+                let id = profile.id.clone();
+                Button::new("group")
+                    .ghost()
+                    .large()
+                    .icon(Icon::new(IconName::FolderInput))
+                    .tooltip(s::GROUP)
+                    .dropdown_menu(move |menu, _, cx| super::groups::group_menu(&id, menu, cx))
+            })
             .child({
                 let p = profile.clone();
                 Button::new("copy")
