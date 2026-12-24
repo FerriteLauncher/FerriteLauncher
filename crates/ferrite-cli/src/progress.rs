@@ -4,7 +4,7 @@ use std::io::{IsTerminal, Write};
 use std::sync::Mutex;
 
 use ferrite_install::{InstallEvent, Stage};
-use ferrite_launcher::{HistoryEvent, LaunchEvent};
+use ferrite_launcher::{CopyProgress, HistoryEvent, LaunchEvent};
 use ferrite_loaders::LoaderEvent;
 use ferrite_loaders::installer::LoaderInstallEvent;
 use ferrite_loaders::processors::ProcessorEvent;
@@ -141,18 +141,38 @@ impl Printer {
         self.progress(what, p);
     }
 
+    /// Progress of copying files on this computer.
+    pub fn copying(&self, p: &CopyProgress) {
+        self.counted(
+            "files",
+            "copied",
+            (p.files, p.total_files),
+            (p.bytes, p.total_bytes),
+        );
+    }
+
     fn progress(&self, what: &str, p: &Progress) {
-        if p.total_files == 0 {
+        self.counted(
+            what,
+            "downloaded",
+            (p.finished_files as u64, p.total_files as u64),
+            (p.downloaded_bytes, p.total_bytes),
+        );
+    }
+
+    /// `files` and `bytes` are how many are done, and how many there are.
+    fn counted(&self, what: &str, done: &str, files: (u64, u64), bytes: (u64, u64)) {
+        if files.1 == 0 {
             return;
         }
-        let percent = (p.finished_files as u64 * 100) / p.total_files as u64;
+        let percent = files.0 * 100 / files.1;
         let mut last = self.last.lock().unwrap();
         let line = format!(
-            "  {what}: {}/{} files, {:.1}/{:.1} MiB downloaded",
-            p.finished_files,
-            p.total_files,
-            p.downloaded_bytes as f64 / 1048576.0,
-            p.total_bytes as f64 / 1048576.0,
+            "  {what}: {}/{} files, {:.1}/{:.1} MiB {done}",
+            files.0,
+            files.1,
+            bytes.0 as f64 / 1048576.0,
+            bytes.1 as f64 / 1048576.0,
         );
         if self.tty {
             eprint!("\r{line}\x1b[K");
@@ -164,7 +184,7 @@ impl Printer {
                 Some((w, prev)) => w != what || prev / 25 != step,
                 None => true,
             };
-            if changed || p.finished_files == p.total_files {
+            if changed || files.0 == files.1 {
                 if last
                     .as_ref()
                     .is_some_and(|(w, prev)| w == what && *prev == 100)

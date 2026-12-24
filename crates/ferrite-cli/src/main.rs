@@ -8,6 +8,7 @@ mod going_back;
 mod groups;
 mod history;
 mod libraries;
+mod migrate;
 mod modpacks;
 mod mods;
 mod multiplayer;
@@ -184,6 +185,14 @@ enum Command {
     /// Say why the last game of a profile crashed, as far as its crash
     /// report, its log and the mods tell, and what to try.
     Crash(crash::CrashArgs),
+    /// Move profiles from other launchers: the official one, Prism Launcher,
+    /// MultiMC, CurseForge, the Modrinth App, ATLauncher and GDLauncher, or
+    /// from any game folder. They are copied; the other launcher keeps its
+    /// own.
+    Migrate {
+        #[command(subcommand)]
+        action: migrate::MigrateAction,
+    },
     /// Import Modrinth (.mrpack) and CurseForge modpacks as new profiles.
     Modpack {
         #[command(subcommand)]
@@ -456,6 +465,7 @@ fn run() -> Result<()> {
         }
         Command::Shader { action } => packs::run(cfg, ferrite_launcher::PackKind::Shader, action),
         Command::Crash(args) => crash::run(&Launcher::new(cfg), &args),
+        Command::Migrate { action } => migrate::run(cfg, action),
         Command::Modpack { action } => modpacks::run(cfg, action),
         Command::Sandbox => {
             sandbox_report();

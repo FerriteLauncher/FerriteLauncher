@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# End-to-end test of `ferrite migrate` with made-up folders of the other
+# launchers, against the fake Modrinth and CurseForge servers on 127.0.0.1
+# (see fake_mod_api.py). No game is started.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+source "$here/common.sh"
+work="$(mktemp -d)"
+port="${FERRITE_E2E_MIGRATE_PORT:-8796}"
+base="http://127.0.0.1:$port"
+server_pid=""
+cleanup() {
+    show_failure $?
+    if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+python3 -I "$here/fake_mod_api.py" "$port" >"$work/http.log" 2>&1 &
+server_pid=$!
+
+echo "== building ferrite"
+[ -n "${FERRITE_E2E_BIN:-}" ] || cargo build --quiet --manifest-path "$repo/Cargo.toml" -p ferrite-cli
+ferrite="${FERRITE_E2E_BIN:-${CARGO_TARGET_DIR:-$repo/target}/debug/ferrite}"
+wait_for_server "$port" "$server_pid"
+
+export FERRITE_ROOT="$work/root"
+export FERRITE_MODRINTH_URL="$base/modrinth/v2"
+export FERRITE_CURSEFORGE_URL="$base/cf"
+export FERRITE_MANIFEST_URL="http://127.0.0.1:9/version_manifest_v2.json"
+unset FERRITE_CURSEFORGE_API_KEY
+# The launchers of the computer running the test are not looked at.
+export HOME="$work/home"
+unset XDG_CONFIG_HOME XDG_DATA_HOME PRISMLAUNCHER_DATA_DIR THESEUS_CONFIG_DIR GDL_RUNTIME_PATH
+instances="$work/root/instances"
+
+out=""
+run() { out="$("$ferrite" "$@" 2>&1)"; echo "$out"; }
+fails() {
+    if out="$("$ferrite" "$@" 2>&1)"; then
+        echo "$out"
+        echo "FAILED: expected 'ferrite $*' to fail" >&2
+        exit 1
+    fi
+    echo "$out"
+}
+check() {
+    if ! grep -qF -- "$1" <<<"$out"; then
+        echo "FAILED: expected output to contain: $1" >&2
+        exit 1
+    fi
+}
+exists() { [ -f "$1" ] || { echo "FAILED: $1 missing" >&2; exit 1; }; }
+absent() { [ ! -e "$1" ] || { echo "FAILED: $1 should not exist" >&2; exit 1; }; }
+put() { mkdir -p "$(dirname "$1")"; cat >"$1"; }
+
+echo "== nothing there"
+mkdir -p "$HOME"
+run migrate list
+check "No other launcher was found"
+
+case "$(uname -s)" in
+    Darwin) data="$HOME/Library/Application Support"; official="$data/minecraft" ;;
+    *) data="$HOME/.local/share"; official="$HOME/.minecraft" ;;
+esac
+
+# The official launcher: two installations in one folder, with accounts.
+put "$official/launcher_profiles.json" <<'EOF'
+{"profiles": {
+  "a": {"name": "", "type": "latest-release", "lastVersionId": "latest-release", "lastUsed": "2024-01-01T00:00:00.000Z"},
+  "b": {"name": "Friends", "type": "custom", "lastVersionId": "fabric-loader-0.16.14-1.21.1", "lastUsed": "2025-01-01T00:00:00.000Z",
+        "javaArgs": "-Xmx3G -XX:+UseZGC -javaagent:/x.jar"}}}
+EOF
+echo '{"accounts": "SECRET-TOKEN"}' | put "$official/launcher_accounts.json"
+echo x | put "$official/assets/indexes/17.json"
+echo gamma:1 | put "$official/options.txt"
+echo level | put "$official/saves/Our World/level.dat"
+
+# Prism Launcher: one with a mod the fake Modrinth knows, one with Forge.
+prism="$data/PrismLauncher"
+put "$prism/prismlauncher.cfg" <<<"[General]"
+echo SECRET-TOKEN | put "$prism/accounts.json"
+one="$prism/instances/One"
+printf '[General]\nname=Modded\nOverrideMemory=true\nMaxMemAlloc=4000\n' | put "$one/instance.cfg"
+put "$one/mmc-pack.json" <<'EOF'
+{"components": [{"uid": "net.minecraft", "version": "1.21.1"}, {"uid": "net.fabricmc.fabric-loader", "version": "0.16.14"}]}
+EOF
+mkdir -p "$one/minecraft/mods"
+python3 -I -c 'import sys, urllib.request
+with urllib.request.urlopen(sys.argv[1]) as r, open(sys.argv[2], "wb") as f:
+    f.write(r.read())' "$base/files/fastmod-1.0.jar" "$one/minecraft/mods/fastmod-1.0.jar"
+echo mine | put "$one/minecraft/mods/mine.jar"
+echo off | put "$one/minecraft/mods/off.jar.disabled"
+echo log | put "$one/minecraft/logs/latest.log"
+mkdir -p "$work/elsewhere"
+echo photo >"$work/elsewhere/1.png"
+ln -s "$work/elsewhere" "$one/minecraft/screenshots"
+two="$prism/instances/Two"
+echo "name=Forged" | put "$two/instance.cfg"
+put "$two/mmc-pack.json" <<'EOF'
+{"components": [{"uid": "net.minecraft", "version": "1.20.1"}, {"uid": "net.minecraftforge", "version": "47.2.0"}]}
+EOF
+echo mod | put "$two/minecraft/mods/forge-mod.jar"
+echo level | put "$two/minecraft/saves/Old/level.dat"
+
+# The Modrinth App, with its database as it is while the app runs.
+modrinth="$data/ModrinthApp"
+mkdir -p "$modrinth/profiles/Sodium & co/mods"
+cp "$repo"/crates/ferrite-migrate/fixtures/modrinth/app.db* "$modrinth/"
+printf 'sodium jar' >"$modrinth/profiles/Sodium & co/mods/sodium.jar"
+
+# CurseForge.
+curse="$HOME/Documents/curseforge/minecraft/Instances/Curse Pack"
+put "$curse/minecraftinstance.json" <<'EOF'
+{"name": "Curse Pack", "gameVersion": "1.21.1", "baseModLoader": {"name": "fabric-0.16.14-1.21.1"},
+ "installedAddons": [{"addonID": 100, "name": "CF Mod", "fileNameOnDisk": "cf-mod-1.0.jar",
+   "installedFile": {"id": 1001, "fileName": "cf-mod-1.0.jar", "displayName": "CF Mod 1.0", "releaseType": 1}}]}
+EOF
+echo cf | put "$curse/mods/cf-mod-1.0.jar"
+
+# What is in all of it, and when it was changed.
+state() {
+    (cd "$HOME" && python3 -I - <<'EOF'
+import hashlib, os
+for root, dirs, files in os.walk("."):
+    dirs.sort()
+    for name in sorted(dirs + files):
+        p = os.path.join(root, name)
+        s = os.lstat(p)
+        body = hashlib.sha256(open(p, "rb").read()).hexdigest() if os.path.isfile(p) else ""
+        print(p, s.st_mtime_ns, s.st_ino, body)
+EOF
+    )
+}
+state >"$work/before"
+
+echo "== the list"
+run migrate list
+check "Minecraft Launcher ($official)"
+check "Friends: Minecraft 1.21.1, Fabric 0.16.14"
+check "Latest release: latest release of Minecraft"
+check "uses one folder together with 1 other(s)"
+check "Modded: Minecraft 1.21.1, Fabric 0.16.14"
+check "Ferrite does not support Forge 47.2.0; copy it with --without-mods"
+check "Sodium and co: Minecraft 1.21.1, Fabric 0.16.9"
+check "Curse Pack: Minecraft 1.21.1, Fabric 0.16.14"
+run migrate list --from prism
+if grep -q "Friends" <<<"$out"; then echo "FAILED: another launcher is listed" >&2; exit 1; fi
+
+echo "== what would be copied"
+run migrate copy modded --dry-run --force
+check 'becomes the profile "Modded", Minecraft 1.21.1, Fabric 0.16.14'
+check "mods and their settings: 3 file(s)"
+check "Links to other places: screenshots"
+check "Logs, caches and the launcher's own files: logs"
+absent "$work/root/profiles/modded.json"
+
+echo "== one profile, and its mods can be updated"
+run migrate copy Modded --force
+check 'Copied "Modded" as the profile "Modded" (id modded): 3 file(s)'
+check "1 mod(s) and pack(s) can be updated"
+check "Not known where these are from: mine.jar"
+exists "$instances/modded/mods/off.jar.disabled"
+absent "$instances/modded/screenshots"
+absent "$instances/modded/logs"
+run profile show modded
+check "4000"
+run mod list --profile modded
+check "fastmod-1.0.jar"
+run mod update --profile modded
+exists "$instances/modded/mods/fastmod-2.0.jar"
+
+echo "== Forge: only without its mods, and only when that was said"
+fails migrate copy Forged --force
+check "Ferrite does not support Forge 47.2.0"
+check "with --without-mods"
+run migrate copy Forged --without-mods --force
+check "lose the blocks and items of those mods"
+exists "$instances/forged/saves/Old/level.dat"
+absent "$instances/forged/mods"
+
+echo "== the rest in one go"
+run migrate copy --all --force
+check 'Copied "Friends"'
+check 'Copied "Sodium and co"'
+check 'Copied "Curse Pack"'
+check "Java arguments: -javaagent:/x.jar"
+exists "$instances/friends/saves/Our World/level.dat"
+absent "$instances/friends/assets"
+absent "$instances/friends/launcher_accounts.json"
+exists "$instances/sodium-and-co/mods/sodium.jar"
+run mod list --profile curse-pack
+check "CF Mod"
+run migrate copy --all --force
+check "There is nothing to copy"
+run migrate list
+check 'copied before, as "Friends"'
+
+echo "== the same again, with links, under another name"
+run migrate copy One --folder "$prism/instances" --name Again --follow-links --only screenshots --force
+exists "$instances/again/screenshots/1.png"
+absent "$instances/again/mods"
+
+echo "== a folder of a launcher that is not known"
+echo fov:1 | put "$HOME/Games/Some Pack/.minecraft/options.txt"
+state >"$work/before"
+fails migrate copy "Some Pack" --folder "$HOME/Games/Some Pack" --force
+check "it is not known which Minecraft version"
+check "with --version"
+run migrate copy "Some Pack" --folder "$HOME/Games/Some Pack" --version 1.21.1 --force
+exists "$instances/some-pack/options.txt"
+fails migrate list --folder "$work/elsewhere"
+check "is neither the folder of a launcher Ferrite knows nor a game folder"
+
+echo "== a full disk is noticed before anything is copied"
+if [ "$(uname -s)" = Linux ]; then
+    truncate -s 15T "$HOME/Games/Some Pack/.minecraft/huge.bin"
+    fails migrate copy "Some Pack" --folder "$HOME/Games/Some Pack" --version 1.21.1 --force
+    check "there is not enough space on the disk"
+    rm "$HOME/Games/Some Pack/.minecraft/huge.bin"
+fi
+
+echo "== nothing of the other launchers is different, and no secret came along"
+state >"$work/after"
+if ! diff <(grep -v "Some Pack" "$work/before") <(grep -v "Some Pack" "$work/after"); then
+    echo "FAILED: files of another launcher were changed" >&2
+    exit 1
+fi
+if grep -rl SECRET "$work/root"; then echo "FAILED: a sign-in was copied" >&2; exit 1; fi
+if ls -d "$instances"/.importing-* 2>/dev/null; then echo "FAILED: a half copy is left" >&2; exit 1; fi
+
+echo "OK"
