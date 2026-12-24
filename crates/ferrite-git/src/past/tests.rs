@@ -386,7 +386,8 @@ fn links_are_put_back_as_links_and_never_followed() {
     assert!(link.is_symlink());
 }
 
-#[cfg(unix)]
+// The file system of macOS takes no such name.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_name_that_is_not_unicode_comes_back() {
     use std::os::unix::ffi::OsStrExt as _;
