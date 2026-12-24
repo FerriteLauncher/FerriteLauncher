@@ -8,7 +8,7 @@ use ferrite_app::flows::session::{self, SessionError};
 use ferrite_app::jobs::CancelToken;
 use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
-use ferrite_launcher::{LauncherError, ModCheck, ModCheckReport, Profile, QuickPlay, Severity};
+use ferrite_launcher::{ModCheck, ModCheckReport, Profile, QuickPlay, Severity};
 use gpui::{App, Entity};
 use gpui_kit_assets::IconName;
 
@@ -100,6 +100,9 @@ pub fn start_play(
                         JobState::Failed(Problem::new(s::GAME_HAD_ERROR))
                     }
                     Ok(_) => JobState::Succeeded,
+                    // Not every step says that it ended for that (the
+                    // download of a Java runtime does not).
+                    Err(_) if job.cancel.is_cancelled() => JobState::Cancelled,
                     Err(PlayFailure::Session(SessionError::NoAccount)) => JobState::Failed(
                         Problem::new(s::NO_ACCOUNT_TO_PLAY).with_hint(Hint::AddAccount),
                     ),
@@ -109,9 +112,6 @@ pub fn start_play(
                             .with_hint(Hint::FixMods);
                         job.mod_check = Some(report);
                         JobState::Failed(problem)
-                    }
-                    Err(PlayFailure::Play(PlayError::Launcher(LauncherError::Cancelled))) => {
-                        JobState::Cancelled
                     }
                     Err(PlayFailure::Play(e)) => failed(&e),
                 }
@@ -159,7 +159,7 @@ pub fn start_install(profile: &Profile, cx: &mut App) -> Entity<Job> {
                     job.notes.push(s::installed(&id));
                     JobState::Succeeded
                 }
-                Err(LauncherError::Cancelled) => JobState::Cancelled,
+                Err(_) if job.cancel.is_cancelled() => JobState::Cancelled,
                 Err(e) => failed(&e),
             },
             cx,
