@@ -11,10 +11,10 @@ use std::path::PathBuf;
 
 use ferrite_app::{LogLine, LogStream};
 use gpui::{
-    App, Bounds, ContentMask, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollEvent, ShapedLine,
-    SharedString, Styled as _, TextAlign, Window, canvas, div, point, prelude::FluentBuilder as _,
-    px,
+    App, Bounds, ClipboardItem, ContentMask, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollEvent,
+    ShapedLine, SharedString, Styled as _, TextAlign, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::Button;
 use gpui_component::button::ButtonVariants as _;
@@ -144,11 +144,17 @@ impl Console {
         cx.notify();
     }
 
+    fn copy(&self, cx: &mut Context<Self>) {
+        if let Some(job) = &self.job {
+            let text = job.read(cx).log.text();
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let job = self.job.as_ref().map(|job| job.read(cx));
         let dropped = job.map_or(0, |j| j.log.dropped());
-        let text = job.map(|j| j.log.text()).unwrap_or_default();
         h_flex()
             .px_3()
             .py_1()
@@ -178,9 +184,7 @@ impl Console {
                     .ghost()
                     .icon(Icon::new(IconName::Copy))
                     .label(s::COPY)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
-                    }),
+                    .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
             )
     }
 }
@@ -321,6 +325,11 @@ mod tests {
         assert_eq!(first_shown(&console, cx), read);
         let behind = console.read_with(cx, |c, _| c.scroll.0.borrow().behind());
         assert_eq!(behind, Some(1000));
+
+        // Copying takes all of it, not only what shows.
+        console.update(cx, |c, cx| c.copy(cx));
+        let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(copied.lines().count(), 2000);
 
         // Down again, it goes on with the newest lines.
         wheel(-5000., cx);
