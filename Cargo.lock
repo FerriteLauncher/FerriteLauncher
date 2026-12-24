@@ -876,10 +876,15 @@ name = "ferrite-migrate"
 version = "0.1.0"
 dependencies = [
  "ferrite-loaders",
+ "ferrite-mods",
  "ferrite-profile",
+ "ferrite-worlds",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
+ "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
