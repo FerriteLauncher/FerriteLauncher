@@ -143,6 +143,7 @@ target/release/ferrite profile edit pvp --no-group              # or --group NAM
 target/release/ferrite profile group rename "Friends server" Friends
 target/release/ferrite profile group dissolve Friends           # its profiles are kept
 target/release/ferrite profile list --group Friends
+target/release/ferrite profile folder "Modded 1.21"             # which folder its game directory is
 target/release/ferrite profile select pvp
 target/release/ferrite profile launch --offline Steve          # the selected profile
 target/release/ferrite profile launch "Modded 1.21" --dry-run
@@ -151,7 +152,7 @@ target/release/ferrite profile delete "PvP test" --delete-game-dir
 
 A profile stores the Minecraft version (or `latest-release` /
 `latest-snapshot`), the mod loader and an optional pinned loader version,
-the game directory (`instance`: its own `instances/<id>`, `shared`: the
+the game directory (`instance`: its own, `instances/<id>` at first, `shared`: the
 launcher-wide `game`, or a path), the Java (`auto`, a Java version such as
 `21`, or a path) and whether a runtime may be downloaded, changes to the
 version's libraries, maximum and initial memory, window size, extra
@@ -178,6 +179,29 @@ profile keeps its files. Front ends use the same data through
 `ferrite-launcher`: `Launcher::profiles()` returns the store,
 `LauncherConfig::apply_profile` takes over a profile's settings and
 `Launcher::prepare_profile` installs its version and loader.
+
+The game folder of a profile can be renamed in the file manager, also
+while Ferrite is open: Ferrite finds it again by itself, and its worlds,
+mods, settings and git history go on as before. That holds for a
+profile's own folder in `instances`, and for a custom one that stays in
+the same parent folder. The profile keeps its name and id. Ferrite tells
+a folder by what the file system knows it by (its inode or file index and
+when it was created), which a new name leaves alone and a copy does not
+have, and remembers that in `profiles/_folders.json`; it writes nothing
+into the folder for it.
+
+When it is not certain which folder it is, Ferrite asks instead of
+guessing: when the folder is gone (deleted, or moved elsewhere), when
+only a copy of it is left, or when another folder was put in the place of
+a renamed one. Until that is settled the profile does not start, and no
+folder is made, changed or deleted. The page of the profile shows the
+folders it could be, with their worlds and mods; on the command line:
+
+```sh
+target/release/ferrite profile folder "Modded 1.21"                      # the folder, or what it could be
+target/release/ferrite profile folder "Modded 1.21" --use "Backup copy"  # this one from now on
+target/release/ferrite profile folder "Modded 1.21" --new                # a new, empty one; the others stay
+```
 
 Changing what an existing profile runs:
 

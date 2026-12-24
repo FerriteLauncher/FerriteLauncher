@@ -52,6 +52,11 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   and it goes on after Ferrite was closed. The game runs in a copy, so the
   profile stays as it is; the mods that were found can be removed right
   there. See [Usage](usage.md) for how it works.
+- **A profile's game folder can be renamed** in the file manager, also
+  while the window is open: Ferrite finds it when the window is used
+  again. When it is not certain which folder it is, the page of the
+  profile lists the ones it could be, and Play waits until one is chosen.
+  See [Usage](usage.md).
 - **Settings** (at the bottom of the sidebar) hold the theme, the
   Microsoft client ID to sign in with instead of Ferrite's own (see
   [Accounts and sign-in](accounts.md#signing-in)), the CurseForge API key (kept in the OS keychain), the number of

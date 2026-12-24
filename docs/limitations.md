@@ -218,9 +218,20 @@ Functional limits:
   are resolved at every launch, so the game that starts can change
   without the profile changing. Pin a version to avoid that.
 - **Deleting keeps game files by default.** `--delete-game-dir` removes
-  only a profile's own `instances/<id>` directory; shared and custom
+  only a profile's own directory in `instances`; shared and custom
   directories are never deleted. A kept directory is not reused: a new
   profile with the same name gets a new id (`<name>-2`).
+- **Renamed game folders** are found again in the same parent folder only.
+  A folder moved elsewhere, one that was renamed before this version of
+  Ferrite had read the profile once, and one on a file system that gives
+  folders no lasting number (FAT, some network drives) are asked about
+  instead. The shared game directory, the server folders in `servers` and
+  the files in `profiles` must keep their names. A folder renamed while
+  the game runs from it (Linux and macOS allow that) may get a second one
+  beside it from the game; Ferrite then asks which one to use.
+- **Renaming was tried on Linux** (ext4) in the window and the command.
+  The code for Windows was compiled, but not run, and macOS was not
+  tried; neither was a launch of the game after a rename.
 - **Copying copies settings only**, not saves, mods or options.
 - **Ids are ASCII.** The id is made from the ASCII letters and digits of
   the name; a name without any (for example a Japanese name) gets the id
