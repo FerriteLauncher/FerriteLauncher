@@ -231,6 +231,12 @@ pub struct Recognised {
 }
 
 impl Launcher {
+    /// Delete what a Ferrite that was ended left of its copying. What
+    /// another one is copying now stays.
+    pub fn remove_half_copies(&self) {
+        copy::remove_left_over(&self.layout.instances_dir());
+    }
+
     /// The other launchers on this computer that have something to move.
     pub fn find_launchers(&self) -> Vec<Install> {
         Places::of_user()

@@ -46,6 +46,10 @@ impl AppState {
         let client = services.client().clone();
         let icons = cx.new(|cx| IconsModel::new(client, icon_cache, cx));
         let downloads = cx.new(|cx| DownloadsModel::new(&profiles, cx));
+        let launcher = services.launcher();
+        drop(crate::background::run(move || {
+            launcher.remove_half_copies()
+        }));
         cx.set_global(AppState {
             root,
             services,
