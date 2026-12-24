@@ -107,7 +107,7 @@ impl Render for TemplatesPage {
                             .label(s::NEW_PROFILE)
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
-                                super::new_profile::open_with_template(Some(&new_id), window, cx)
+                                super::add_profile::open_with_template(&new_id, window, cx)
                             }),
                     )
                     .child(

@@ -1,6 +1,7 @@
-//! The Import modpack dialog: get a pack (file, Modrinth or CurseForge),
-//! show what it installs and the profile it becomes, import it as a job,
-//! and finish with the files that have to be downloaded by hand.
+//! A profile from a modpack, a way of the New profile dialog: get a pack
+//! (file, Modrinth or CurseForge), show what it installs and the profile it
+//! becomes, import it as a job, and finish with the files that have to be
+//! downloaded by hand.
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -10,9 +11,9 @@ use ferrite_app::flows::modpack::{self, Imported, Prepared};
 use ferrite_app::jobs::CancelToken;
 use ferrite_launcher::{ImportEvent, LauncherError, LeftOutReason, PackSide, PackSource, Profile};
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -34,16 +35,6 @@ use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::help;
-
-pub fn open(window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| ImportView::new(window, cx));
-    window.open_dialog(cx, move |d, _, _| {
-        crate::widgets::enter_for_focused(d)
-            .title(s::IMPORT_MODPACK)
-            .w(px(620.))
-            .child(view.clone())
-    });
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum From {
@@ -77,12 +68,11 @@ pub struct ImportView {
 }
 
 impl ImportView {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
         let path = input(s::PACK_FILE_PLACEHOLDER, window, cx);
-        path.update(cx, |p, cx| p.focus(window, cx));
         let project = input(s::PACK_PROJECT_PLACEHOLDER, window, cx);
         let version = input(s::PACK_VERSION_PLACEHOLDER, window, cx);
         for i in [&path, &project, &version] {
@@ -116,6 +106,33 @@ impl ImportView {
             done: None,
             missing: None,
         }
+    }
+
+    /// Whether the pack is being imported, or is there.
+    pub fn is_started(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = match (&self.prepared, self.from) {
+            (Some(_), _) => &self.name,
+            (None, From::File) => &self.path,
+            (None, From::Modrinth | From::CurseForge) => &self.project,
+        };
+        field.update(cx, |f, cx| f.focus(window, cx));
+    }
+
+    /// Read the pack in a file that was dropped on the dialog.
+    pub fn take_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.job.is_none() {
+            self.prepared = None;
+            self.set_path(path, window, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn typed_path(&self, cx: &App) -> String {
+        self.path.read(cx).value().to_string()
     }
 
     fn source(&self, cx: &App) -> Option<PackSource> {
@@ -302,7 +319,7 @@ impl ImportView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(s::IMPORT_MODPACK.into()),
+            prompt: Some(s::WAY_MODPACK.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let picked = paths.await;
@@ -606,15 +623,7 @@ impl ImportView {
 
 impl Render for ImportView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut body = v_flex().id("import-drop").gap_3().on_drop(cx.listener(
-            |this, paths: &ExternalPaths, window, cx| {
-                if this.job.is_none()
-                    && let Some(p) = paths.paths().first()
-                {
-                    this.set_path(p.clone(), window, cx);
-                }
-            },
-        ));
+        let mut body = v_flex().gap_3();
         if let Some(job) = self.job.clone() {
             body = body.child(self.render_job(&job, cx));
         } else if let Some(prepared) = self.prepared.take() {

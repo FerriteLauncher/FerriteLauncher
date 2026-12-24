@@ -18,6 +18,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::accounts::AccountsView;
+use super::add_profile::{self, Way};
 use super::appearance::AppearanceView;
 use super::groups::{self, DraggedProfile};
 use super::jobs::JobsPanel;
@@ -365,29 +366,7 @@ impl Shell {
                             false,
                             cx,
                         )
-                        .on_click(|_, window, cx| super::new_profile::open(window, cx)),
-                    )
-                    .child(
-                        nav_item(
-                            "import-modpack",
-                            IconName::Download,
-                            s::IMPORT_MODPACK,
-                            false,
-                            false,
-                            cx,
-                        )
-                        .on_click(|_, window, cx| super::import_modpack::open(window, cx)),
-                    )
-                    .child(
-                        nav_item(
-                            "move-profiles",
-                            IconName::FolderInput,
-                            s::FROM_LAUNCHER,
-                            false,
-                            false,
-                            cx,
-                        )
-                        .on_click(|_, window, cx| super::migrate::open(window, cx)),
+                        .on_click(|_, window, cx| add_profile::open(Way::New, window, cx)),
                     )
                     .child(
                         nav_item(
@@ -658,33 +637,20 @@ impl Shell {
                             .child(s::EMPTY_TEXT),
                     )
                     .child(
-                        h_flex()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap_2()
-                            .child(
-                                Button::new("empty-new")
-                                    .primary()
-                                    .icon(Icon::new(IconName::Plus))
-                                    .label(s::NEW_PROFILE)
-                                    .on_click(|_, window, cx| super::new_profile::open(window, cx)),
-                            )
-                            .child(
-                                Button::new("empty-import")
-                                    .outline()
-                                    .icon(Icon::new(IconName::Download))
-                                    .label(s::IMPORT_MODPACK)
-                                    .on_click(|_, window, cx| {
-                                        super::import_modpack::open(window, cx)
-                                    }),
-                            )
-                            .child(
-                                Button::new("empty-move")
-                                    .outline()
-                                    .icon(Icon::new(IconName::FolderInput))
-                                    .label(s::FROM_ANOTHER_LAUNCHER)
-                                    .on_click(|_, window, cx| super::migrate::open(window, cx)),
-                            ),
+                        Button::new("empty-new")
+                            .primary()
+                            .icon(Icon::new(IconName::Plus))
+                            .label(s::NEW_PROFILE)
+                            .on_click(|_, window, cx| add_profile::open(Way::New, window, cx)),
+                    )
+                    .child(
+                        // Who comes from another launcher decides here, but
+                        // it is a way of the same dialog.
+                        Button::new("empty-launcher")
+                            .link()
+                            .small()
+                            .label(s::EMPTY_LAUNCHER)
+                            .on_click(|_, window, cx| add_profile::open(Way::Launcher, window, cx)),
                     )
             })
     }

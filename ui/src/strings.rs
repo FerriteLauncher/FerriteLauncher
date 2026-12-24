@@ -13,9 +13,6 @@ pub const NEEDS_WAYLAND: &str =
 // Sidebar
 pub const PROFILES: &str = "Profiles";
 pub const NEW_PROFILE: &str = "New profile";
-pub const IMPORT_MODPACK: &str = "Import modpack";
-pub const FROM_LAUNCHER: &str = "Import from launcher";
-pub const FROM_ANOTHER_LAUNCHER: &str = "Import from another launcher";
 pub const SETTINGS: &str = "Settings";
 pub const ACCOUNTS: &str = "Accounts";
 pub const NO_ACCOUNT: &str = "No account";
@@ -74,6 +71,7 @@ pub fn no_profile_matches(query: &str) -> String {
 }
 
 // Empty state
+pub const EMPTY_LAUNCHER: &str = "Bring profiles from another launcher";
 pub const EMPTY_TITLE: &str = "No profiles yet";
 pub const EMPTY_TEXT: &str =
     "A profile is a Minecraft version with its own mods, settings and game folder.";
@@ -1126,7 +1124,12 @@ pub fn ping(time: std::time::Duration) -> String {
     format!("{} ms", time.as_millis())
 }
 
-// Import from another launcher
+// New profile: where it comes from
+pub const WAY_NEW: &str = "New";
+pub const WAY_MODPACK: &str = "From a modpack";
+pub const WAY_LAUNCHER: &str = "From another launcher";
+
+// From another launcher
 pub const LOOKING_FOR_LAUNCHERS: &str = "Looking for other launchers…";
 pub const MOVE_HELP: &str = "Choose what Ferrite copies. The other launcher keeps everything as it is. Accounts are not copied: sign in to Ferrite once.";
 pub const NO_LAUNCHERS: &str = "No other launcher was found in the usual places.";
@@ -1239,7 +1242,7 @@ pub fn unknown_mods(names: &[String]) -> String {
     }
 }
 
-// Import modpack
+// From a modpack
 pub const PACK_FILE: &str = "File";
 pub const PACK_FILE_PLACEHOLDER: &str = "Path of a .mrpack or CurseForge modpack .zip";
 pub const PACK_FILE_HELP: &str = "Choose the file, drop it onto this dialog, or type its path.";

@@ -1,4 +1,5 @@
-//! The new-profile dialog.
+//! A new profile, from nothing or from a template: the first way of the
+//! New profile dialog.
 
 use ferrite_app::Problem;
 use ferrite_app::flows::profile::{self, SaveError};
@@ -39,22 +40,6 @@ enum DirChoice {
     Folder,
 }
 
-pub fn open(window: &mut Window, cx: &mut App) {
-    open_with_template(None, window, cx)
-}
-
-/// The new-profile dialog with the template `template` (an id) chosen.
-pub fn open_with_template(template: Option<&str>, window: &mut Window, cx: &mut App) {
-    let template = template.map(str::to_owned);
-    let view = cx.new(|cx| NewProfileView::new(template, window, cx));
-    window.open_dialog(cx, move |d, _, _| {
-        crate::widgets::enter_for_focused(d)
-            .title(s::NEW_PROFILE)
-            .w(px(620.))
-            .child(view.clone())
-    });
-}
-
 /// How the template's mods and packs fit the chosen version.
 enum TemplateFit {
     Planning,
@@ -84,7 +69,8 @@ pub struct NewProfileView {
 }
 
 impl NewProfileView {
-    fn new(template: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `template` is the id of the one that is chosen at first.
+    pub fn new(template: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let templates = AppState::get(cx).templates.read(cx).templates.clone();
         let mut names = vec![SharedString::from(s::NO_TEMPLATE)];
         names.extend(templates.iter().map(|t| SharedString::from(t.name.clone())));
@@ -101,7 +87,6 @@ impl NewProfileView {
         .detach();
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(s::PROFILE_NAME_PLACEHOLDER));
-        name.update(cx, |n, cx| n.focus(window, cx));
         let folder = cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/folder"));
         for field in [&name, &folder] {
             crate::widgets::on_enter(field, window, cx, |this, window, cx| {
@@ -147,6 +132,15 @@ impl NewProfileView {
         };
         this.take_template(window, cx);
         this
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.name.update(cx, |n, cx| n.focus(window, cx));
+    }
+
+    #[cfg(test)]
+    pub fn typed_name(&self, cx: &App) -> String {
+        self.name.read(cx).value().to_string()
     }
 
     /// Use the template chosen in the list (or none).

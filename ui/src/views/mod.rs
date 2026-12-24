@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod add_dialog;
+pub mod add_profile;
 pub mod advanced_tab;
 pub mod appearance;
 pub mod console;
@@ -49,22 +50,16 @@ mod tests {
     #[gpui::test]
     fn enter_closes_no_dialog_that_is_not_done(cx: &mut TestAppContext) {
         type Open = fn(&Profile, &mut Window, &mut App);
-        let dialogs: [(&str, &'static str, Open); 7] = [
+        let dialogs: [(&str, &'static str, Open); 5] = [
             // The first field is the template there.
             ("new profile", "tab enter", |_, w, cx| {
-                new_profile::open(w, cx)
+                add_profile::open(add_profile::Way::New, w, cx)
             }),
             ("new template", "enter", |_, w, cx| {
                 templates::open_new(None, w, cx)
             }),
             ("add mods", "enter", |p, w, cx| {
                 add_dialog::open(p, add_dialog::Adding::Mods, w, cx)
-            }),
-            ("import modpack", "enter", |_, w, cx| {
-                import_modpack::open(w, cx)
-            }),
-            ("import from another launcher", "enter", |_, w, cx| {
-                migrate::open_empty(w, cx)
             }),
             ("export list", "enter", mod_list::open_export),
             ("import list", "enter", mod_list::open_import),

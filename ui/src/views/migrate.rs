@@ -1,5 +1,5 @@
-//! The Import from another launcher dialog: find the launchers on this
-//! computer (or look in a folder), choose profiles, see what is copied and
+//! Profiles of other launchers, a way of the New profile dialog: find the
+//! launchers on this computer (or look in a folder), choose profiles, see what is copied and
 //! what is not, and copy them as one job.
 
 use std::collections::BTreeSet;
@@ -13,8 +13,8 @@ use ferrite_launcher::{
     VersionCheck, size_text,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -36,29 +36,6 @@ use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::help;
-
-pub fn open(window: &mut Window, cx: &mut App) {
-    let view = show(window, cx);
-    view.update(cx, |v, cx| v.find(cx));
-}
-
-/// The dialog before it looked anywhere.
-fn show(window: &mut Window, cx: &mut App) -> Entity<MigrateView> {
-    let view = cx.new(MigrateView::new);
-    let shown = view.clone();
-    window.open_dialog(cx, move |d, _, _| {
-        crate::widgets::enter_for_focused(d)
-            .title(s::FROM_ANOTHER_LAUNCHER)
-            .w(px(680.))
-            .child(shown.clone())
-    });
-    view
-}
-
-#[cfg(test)]
-pub fn open_empty(window: &mut Window, cx: &mut App) {
-    show(window, cx);
-}
 
 /// A profile that was chosen.
 struct Item {
@@ -117,7 +94,7 @@ pub struct MigrateView {
 }
 
 impl MigrateView {
-    fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         // Nobody waits for the answers any more.
         cx.on_release(|this, _| this.cancel.cancel()).detach();
         Self {
@@ -136,7 +113,24 @@ impl MigrateView {
         }
     }
 
-    fn find(&mut self, cx: &mut Context<Self>) {
+    /// Whether something is being copied, or is there.
+    pub fn is_started(&self) -> bool {
+        matches!(self.step, Step::Copy(_))
+    }
+
+    /// Look in a folder that was dropped on the dialog.
+    pub fn take_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if let Step::Choose = self.step {
+            self.look_in(folder, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_source(&self, root: &Path) -> bool {
+        self.sources.iter().any(|s| s.root == root)
+    }
+
+    pub fn find(&mut self, cx: &mut Context<Self>) {
         let services = AppState::services(cx);
         self.look(cx, move || migrate::find(&services.launcher()));
     }
@@ -198,7 +192,7 @@ impl MigrateView {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(s::FROM_ANOTHER_LAUNCHER.into()),
+            prompt: Some(s::WAY_LAUNCHER.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let picked = paths.await;
@@ -523,7 +517,7 @@ impl MigrateView {
             .into_any_element()
     }
 
-    fn render_choose(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_choose(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let mut list = v_flex().gap_4();
         for (n, source) in self.sources.iter().enumerate() {
@@ -580,7 +574,7 @@ impl MigrateView {
                 d.child(
                     div()
                         .id("offers")
-                        .max_h(px(400.))
+                        .max_h(room(window, px(270.), px(400.)))
                         .overflow_y_scroll()
                         .child(list),
                 )
@@ -782,7 +776,7 @@ impl MigrateView {
             .into_any_element()
     }
 
-    fn render_review(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_review(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let mut cards = v_flex().gap_2();
         for (n, item) in self.items.iter().enumerate() {
@@ -807,7 +801,7 @@ impl MigrateView {
             .child(
                 div()
                     .id("items")
-                    .max_h(px(340.))
+                    .max_h(room(window, px(320.), px(340.)))
                     .overflow_y_scroll()
                     .child(cards),
             )
@@ -995,24 +989,24 @@ fn short_path(path: &Path) -> String {
     }
 }
 
+/// The height of a list that would take `most`, in a window where the rest of
+/// the dialog needs `rest`: the buttons below it stay on show.
+fn room(window: &Window, rest: Pixels, most: Pixels) -> Pixels {
+    (window.viewport_size().height - rest).clamp(px(160.), most)
+}
+
 impl Render for MigrateView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = match &self.step {
-            Step::Choose => self.render_choose(cx),
-            Step::Review => self.render_review(cx),
+            Step::Choose => self.render_choose(window, cx),
+            Step::Review => self.render_review(window, cx),
             Step::Copy(job) => {
                 let job = job.clone();
                 self.render_job(&job, cx)
             }
         };
         v_flex()
-            .id("move-drop")
             .gap_3()
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                if let (Step::Choose, Some(p)) = (&this.step, paths.paths().first()) {
-                    this.look_in(p.clone(), cx);
-                }
-            }))
             .child(step)
             .when_some(self.problem.clone(), |d, problem| {
                 d.child(problem_panel("move-problem", &problem, None, cx))

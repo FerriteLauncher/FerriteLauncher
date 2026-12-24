@@ -552,10 +552,8 @@ impl Render for TemplateView {
                                             .icon(Icon::new(IconName::Plus))
                                             .label(s::NEW_PROFILE)
                                             .on_click(move |_, window, cx| {
-                                                super::new_profile::open_with_template(
-                                                    Some(&id),
-                                                    window,
-                                                    cx,
+                                                super::add_profile::open_with_template(
+                                                    &id, window, cx,
                                                 )
                                             }),
                                     )
