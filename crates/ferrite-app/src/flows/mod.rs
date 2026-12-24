@@ -15,3 +15,4 @@ pub mod server;
 pub mod session;
 pub mod skin_library;
 pub mod templates;
+pub mod undo;

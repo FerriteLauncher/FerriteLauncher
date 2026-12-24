@@ -3,23 +3,25 @@
 //! before any download (a bad account fails fast), the mods are checked
 //! before the game starts, a kept skin and cape are put back just before
 //! it, the launch is recorded once the process exists,
-//! a crash is explained, and the git history is committed after it exits,
+//! a crash is explained, a way back is offered when mods were updated
+//! since the game last ran well, and the git history is committed after it exits,
 //! also after a stop.
 
 use std::process::ExitStatus;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferrite_accounts::auth::Session;
 use ferrite_launcher::{
     CrashExplanation, LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck, ModCheckReport,
-    Prepared, Severity,
+    Prepared, Severity, UndoPlan, UpdateRun,
 };
 use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
 
 use crate::flows::crash::CrashWatch;
 use crate::flows::kept_look::{self, PutBack};
+use crate::flows::undo;
 
 /// How often a running game is polled for its exit and for a stop.
 const POLL: Duration = Duration::from_millis(200);
@@ -53,12 +55,17 @@ pub enum PlayEvent {
     /// It had crashed, and what is known about why. Sent after
     /// [`PlayEvent::Exited`].
     Crashed(Box<CrashExplanation>),
+    /// The game crashed, or the mods check stopped it, and mods were
+    /// updated since it last ran well: what going back would change. Sent
+    /// after [`PlayEvent::Crashed`], or before the error of the check.
+    FailedAfterUpdate(Box<UndoPlan>),
 }
 
 /// A game that was started with [`start`].
 pub struct Running {
     game: GameProcess,
     watch: CrashWatch,
+    profile_id: Option<String>,
 }
 
 /// How the game ended.
@@ -157,6 +164,17 @@ pub fn check(
     }
 }
 
+/// The game failed with the mods of the profile `id`: offer the way back
+/// to those from before an update.
+pub fn failed(launcher: &Launcher, id: Option<&str>, on_event: &(dyn Fn(PlayEvent) + Sync)) {
+    let Some(profile) = undo::remember(launcher, id, UpdateRun::Failed) else {
+        return;
+    };
+    if let Some(plan) = undo::offer(launcher, &profile) {
+        on_event(PlayEvent::FailedAfterUpdate(Box::new(plan)));
+    }
+}
+
 /// Put back the account's kept skin and cape, start the game and record
 /// the launch on the profile.
 pub fn start(
@@ -199,7 +217,11 @@ pub fn start(
             ));
         }
     }
-    Ok(Running { game, watch })
+    Ok(Running {
+        game,
+        watch,
+        profile_id: profile_id.map(str::to_owned),
+    })
 }
 
 /// Wait for the game to exit, killing it when `stop` is set, explain its
@@ -212,15 +234,23 @@ pub fn wait(
     stop: &CancelToken,
     on_event: &(dyn Fn(PlayEvent) + Sync),
 ) -> Result<Exit, LauncherError> {
-    let Running { mut game, watch } = running;
+    let Running {
+        mut game,
+        watch,
+        profile_id,
+    } = running;
+    let profile_id = profile_id.as_deref();
     let pid = game.id();
     let mut stopped = false;
+    // Whether a game that is stopped had got to its title screen.
+    let mut settled = false;
     loop {
         if game.try_wait()?.is_some() {
             break;
         }
         if stop.is_cancelled() && !stopped {
             stopped = true;
+            settled = watch.log().settled(Instant::now());
             game.kill()?;
         }
         std::thread::sleep(POLL);
@@ -229,10 +259,19 @@ pub fn wait(
     let status = game.wait()?;
     let exit = Exit { status, stopped };
     on_event(PlayEvent::Exited(exit));
-    if !stopped {
-        if let Some(crash) = watch.explain(launcher, prepared, pid, status) {
+    let crash = (!stopped).then(|| watch.explain(launcher, prepared, pid, status));
+    match crash {
+        Some(Some(crash)) => {
             on_event(PlayEvent::Crashed(Box::new(crash)));
+            failed(launcher, profile_id, on_event);
         }
+        Some(None) => {
+            undo::remember(launcher, profile_id, UpdateRun::Worked);
+        }
+        None if settled => {
+            undo::remember(launcher, profile_id, UpdateRun::Worked);
+        }
+        None => {}
     }
     launcher.after_exit(status.code(), &|e| on_event(PlayEvent::Launch(e)));
     Ok(exit)
@@ -253,7 +292,11 @@ pub fn run(
     if control.cancel.is_cancelled() {
         return Err(LauncherError::Cancelled.into());
     }
-    check(launcher, &prepared, mod_check, on_event)?;
+    check(launcher, &prepared, mod_check, on_event).inspect_err(|e| {
+        if matches!(e, PlayError::ModCheckFailed(_)) {
+            failed(launcher, target.profile_id.as_deref(), on_event);
+        }
+    })?;
     let game = start(
         launcher,
         &prepared,
