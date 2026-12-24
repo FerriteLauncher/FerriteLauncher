@@ -5,6 +5,8 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ferrite_net::disk::free_space;
+
 /// A file only this process knows, that goes away with it. One thread
 /// writes it; any number may read what was written.
 #[derive(Debug)]
@@ -92,37 +94,4 @@ fn read_at(file: &File, mut bytes: &mut [u8], mut at: u64) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// The bytes that Ferrite may still write on the disk with `folder`, if
-/// the system tells.
-#[cfg(unix)]
-fn free_space(folder: &Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let folder = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: the path ends with a zero, and `stat` is filled in when the
-    // call succeeds.
-    let stat = unsafe {
-        if libc::statvfs(folder.as_ptr(), stat.as_mut_ptr()) != 0 {
-            return None;
-        }
-        stat.assume_init()
-    };
-    // The types differ between systems.
-    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
-    Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
-}
-
-#[cfg(windows)]
-fn free_space(folder: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let folder: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
-    let mut free = 0;
-    let nothing = std::ptr::null_mut();
-    // SAFETY: the path ends with a zero, and the other pointers are to a
-    // number and to nothing.
-    let done = unsafe { GetDiskFreeSpaceExW(folder.as_ptr(), &mut free, nothing, nothing) };
-    (done != 0).then_some(free)
 }

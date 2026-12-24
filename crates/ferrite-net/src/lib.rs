@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
+pub mod disk;
 pub mod download;
 pub mod memory;
 pub mod url;

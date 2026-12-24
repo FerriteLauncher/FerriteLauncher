@@ -712,7 +712,6 @@ dependencies = [
  "ferrite-profile",
  "ferrite-server",
  "ferrite-skin",
- "libc",
  "regex",
  "serde",
  "serde_json",
@@ -947,12 +946,14 @@ dependencies = [
 name = "ferrite-net"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha1_smol",
  "tempfile",
  "thiserror",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
