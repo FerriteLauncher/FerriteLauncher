@@ -273,6 +273,26 @@ pub fn log_lines(n: u64) -> String {
     }
 }
 
+pub const SEARCH: &str = "Search";
+pub const SEARCH_LOG: &str = "Search all lines";
+pub const SEARCHING: &str = "Searching…";
+pub const NO_MATCHES: &str = "No matches";
+pub const PREVIOUS_MATCH: &str = "Previous match (Shift+Enter)";
+pub const NEXT_MATCH: &str = "Next match (Enter)";
+pub const CLOSE_SEARCH: &str = "Close the search (Esc)";
+
+/// Which match of how many a search is at. They are still counted unless
+/// that is `complete`.
+pub fn matches(place: Option<u64>, total: u64, complete: bool) -> String {
+    let more = if complete { "" } else { "+" };
+    let total = grouped(total);
+    match place {
+        Some(place) => format!("{} of {total}{more}", grouped(place)),
+        None if total == "1" && complete => "1 match".to_owned(),
+        None => format!("{total}{more} matches"),
+    }
+}
+
 /// A number with its thousands apart.
 fn grouped(n: u64) -> String {
     let digits = n.to_string();
@@ -833,7 +853,6 @@ pub fn culprit_done(profile: &str) -> String {
 }
 
 // Add mods dialog
-pub const SEARCH: &str = "Search";
 pub const SEARCH_MODS_PLACEHOLDER: &str = "Search mods";
 pub const MORE_RESULTS: &str = "More results";
 pub const NOTHING_FOUND: &str = "Nothing found.";

@@ -17,7 +17,8 @@
 //! - [`progress`]: one progress value folded from the launcher's events.
 //! - [`problems`]: an error as a title, causes and a hint a front end can
 //!   turn into words or a button.
-//! - [`log`]: the output of a game or a server, without a limit.
+//! - [`log`]: the output of a game or a server, without a limit, and searching
+//!   it.
 //! - [`catalog`]: Minecraft and loader versions for pickers.
 //! - [`downloads_folder`]: where browsers put downloads.
 //! - [`flows`]: sign-in, account session, play, profile saving, mods, packs, modpack import

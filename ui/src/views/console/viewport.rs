@@ -105,6 +105,31 @@ impl Viewport {
         self.top != before
     }
 
+    /// Bring a row into view that the person looks for, and stay there even
+    /// if it is the newest one.
+    pub fn show(&mut self, row: u64) {
+        let row = row as f64;
+        if row < self.top || row + 1. > self.top + self.fit() {
+            self.scroll_to((row - self.fit() / 2.).floor());
+        }
+        self.behind = true;
+    }
+
+    /// Bring this part of a row into view, sideways.
+    pub fn show_aside(&mut self, part: Range<Pixels>, margin: Pixels) {
+        let width = self.bounds.size.width;
+        let shown = self.aside + margin..self.aside + width - margin;
+        if part.start < shown.start || part.end > shown.end {
+            // From the start of the line if that is enough.
+            let start = part.end > width - margin;
+            self.scroll_aside_to(if start {
+                part.start - width / 3.
+            } else {
+                px(0.)
+            });
+        }
+    }
+
     /// The rows of a page, for the page keys.
     pub fn page(&self) -> f64 {
         (self.fit().floor() - 1.).max(1.)
@@ -236,6 +261,34 @@ mod tests {
         v.settle(small, 0..50);
         assert_eq!(v.visible(), (45..50, ROW * 0.5));
         assert_eq!(v.behind(), None);
+    }
+
+    #[test]
+    fn shows_what_is_looked_for() {
+        let mut v = Viewport::default();
+        v.settle(bounds(), 0..100);
+        // Already in view, and it stays there.
+        v.show(95);
+        assert_eq!((shown(&v), v.behind()), (90..100, Some(0)));
+        v.settle(bounds(), 0..200);
+        assert_eq!(shown(&v), 90..100);
+        // Far away: with the rows around it.
+        for (row, rows) in [(150, 145..155), (199, 190..200), (1, 0..10)] {
+            v.show(row);
+            assert_eq!(shown(&v), rows);
+            assert!(v.behind().is_some());
+        }
+
+        v.show_row(px(2000.));
+        v.show_aside(px(100.)..px(150.), px(12.));
+        assert_eq!(v.aside(), px(0.));
+        v.show_aside(px(1000.)..px(1050.), px(12.));
+        assert!(v.aside() > px(600.) && v.aside() < px(988.));
+        let there = v.aside();
+        v.show_aside(px(1100.)..px(1150.), px(12.));
+        assert_eq!(v.aside(), there);
+        v.show_aside(px(20.)..px(60.), px(12.));
+        assert_eq!(v.aside(), px(0.));
     }
 
     #[test]

@@ -126,6 +126,13 @@ impl ProfileView {
             cx.notify();
         })
         .detach();
+        cx.observe_keystrokes(|this, e, window, cx| {
+            let keys = e.keystroke.modifiers;
+            if e.keystroke.key == "f" && keys.secondary(cx) && keys.number_of_modifiers() == 1 {
+                this.search_log(window, cx);
+            }
+        })
+        .detach();
         let shown_folder = game_folder(&id, cx);
         cx.observe(&jobs, |this, jobs, cx| {
             this.follow_going_back(&jobs, cx);
@@ -250,6 +257,22 @@ impl ProfileView {
                 if let Some(t) = &self.server {
                     t.update(cx, |t, cx| t.reload(cx));
                 }
+            }
+            _ => {}
+        }
+    }
+
+    /// Search the log that shows, wherever the focus is.
+    fn search_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !AppState::shows_profile(&self.id, cx) || window.has_active_dialog(cx) {
+            return;
+        }
+        match (self.tab, &self.server) {
+            (ProfileTab::Log, _) if self.current_job(cx).is_some() => {
+                self.console.update(cx, |c, cx| c.open_search(window, cx))
+            }
+            (ProfileTab::Server, Some(tab)) => {
+                tab.update(cx, |tab, cx| tab.search_log(window, cx));
             }
             _ => {}
         }
@@ -640,7 +663,7 @@ impl ProfileView {
         let folder =
             profile.game_dir_path(&ferrite_paths::Layout::new(AppState::get(cx).root.clone()));
         self.console
-            .update(cx, |console, _| console.show(&shown, Some(folder)));
+            .update(cx, |console, cx| console.show(&shown, Some(folder), cx));
         body.child(
             div()
                 .flex_1()

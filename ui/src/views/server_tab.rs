@@ -398,6 +398,12 @@ impl ServerTab {
     }
 
     /// The newest server job of this profile.
+    pub fn search_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.job(cx).is_some() {
+            self.console.update(cx, |c, cx| c.open_search(window, cx));
+        }
+    }
+
     fn job(&self, cx: &App) -> Option<Entity<Job>> {
         let key = server_key(&self.id);
         AppState::get(cx)
@@ -1058,7 +1064,7 @@ impl ServerTab {
         }
         let game = j.game_running;
         self.console
-            .update(cx, |console, _| console.show(&job, None));
+            .update(cx, |console, cx| console.show(&job, None, cx));
         body.child(
             v_flex()
                 .h(px(330.))

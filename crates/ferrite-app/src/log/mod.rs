@@ -13,6 +13,7 @@
 
 mod chunk;
 mod disk;
+mod search;
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -22,6 +23,7 @@ use std::time::Duration;
 
 pub use chunk::Chunk;
 use disk::OverflowFile;
+pub use search::{Counted, Cursor, Direction, Found, Match, MoreCounted, Query, Shown};
 
 /// Where a line came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
