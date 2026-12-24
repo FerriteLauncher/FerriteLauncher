@@ -53,6 +53,14 @@ pub fn shown_of(shown: usize, all: usize) -> String {
     }
 }
 
+pub fn mods_count(n: usize) -> String {
+    match n {
+        0 => "no mods".into(),
+        1 => "1 mod".into(),
+        n => format!("{n} mods"),
+    }
+}
+
 /// The newest launch of a profile failed; its Log tab says why.
 pub const LAST_START_FAILED: &str = "The last start failed";
 

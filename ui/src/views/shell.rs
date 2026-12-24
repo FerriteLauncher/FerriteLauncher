@@ -168,6 +168,11 @@ impl Shell {
         {
             view.update(cx, |v, cx| v.opened(cx));
         }
+        if self.route == Route::Overview
+            && let Some(view) = &self.overview
+        {
+            view.update(cx, |v, cx| v.count_mods(cx));
+        }
     }
 
     /// The profile the main area shows, if any.

@@ -1,10 +1,13 @@
 //! The All profiles page: every profile as a card, group by group.
 
+use std::collections::HashMap;
+
+use ferrite_app::flows::mods;
 use ferrite_launcher::{Profile, group_key, grouped};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -17,6 +20,7 @@ use gpui_kit_assets::IconName;
 use super::groups::{self, DraggedProfile};
 use super::play::{stop_button, stop_or_cancel};
 use super::shell::{Route, SIDEBAR_WIDTH, drop_target, profile_subtitle};
+use crate::background;
 use crate::models::jobs::{Job, JobState};
 use crate::state::AppState;
 use crate::strings as s;
@@ -30,14 +34,30 @@ const MIN_CARD_WIDTH: f32 = 250.;
 
 pub struct Overview {
     filter: Entity<InputState>,
+    /// How many mods the profiles with a mod loader have, by id.
+    mods: HashMap<String, usize>,
+    counting: Option<Task<()>>,
+    jobs_running: usize,
 }
 
 impl Overview {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let profiles = AppState::get(cx).profiles.clone();
         let jobs = AppState::jobs(cx);
-        cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
-        cx.observe(&jobs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&profiles, |this, _, cx| {
+            this.count_mods(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&jobs, |this, jobs, cx| {
+            // One that ended may have changed the mods of its profile.
+            let running = jobs.read(cx).running(cx).count();
+            if running < std::mem::replace(&mut this.jobs_running, running) {
+                this.count_mods(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(s::FILTER_PROFILES));
         cx.subscribe(&filter, |_, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
@@ -45,7 +65,42 @@ impl Overview {
             }
         })
         .detach();
-        Self { filter }
+        let mut this = Self {
+            filter,
+            mods: HashMap::new(),
+            counting: None,
+            jobs_running: jobs.read(cx).running(cx).count(),
+        };
+        this.count_mods(cx);
+        this
+    }
+
+    /// Count the mods of every profile again, on a worker thread.
+    pub fn count_mods(&mut self, cx: &mut Context<Self>) {
+        let state = AppState::get(cx);
+        let services = state.services.clone();
+        let profiles = state.profiles.read(cx).profiles.clone();
+        let work = background::run(move || {
+            let count = |p: &Profile| {
+                let mods = services.launcher_for(p).mods(p).ok()?;
+                let list = mods::installed(&mods).ok()?;
+                Some(list.rows.len() + list.untracked.len())
+            };
+            profiles
+                .iter()
+                .filter(|p| p.loader.is_some() && p.folder.problem.is_none())
+                .filter_map(|p| Some((p.id.clone(), count(p)?)))
+                .collect()
+        });
+        self.counting = Some(cx.spawn(async move |this, cx| {
+            if let Ok(mods) = work.await {
+                this.update(cx, |this, cx| {
+                    this.mods = mods;
+                    cx.notify();
+                })
+                .ok();
+            }
+        }));
     }
 
     fn render_card(&self, p: &Profile, cx: &App) -> gpui::AnyElement {
@@ -63,6 +118,15 @@ impl Overview {
             Status::Failed => (s::LAST_START_FAILED.to_owned(), theme.danger),
             Status::NoFolder => (s::FOLDER_SIDEBAR.to_owned(), theme.warning),
         };
+        let mut subtitle = match &p.loader {
+            None => profile_subtitle(p),
+            // Which version of the loader it is matters less here than room
+            // for the mods.
+            Some(loader) => format!("{} · {}", p.version, loader.kind.name()),
+        };
+        if let Some(n) = self.mods.get(&p.id) {
+            subtitle.push_str(&format!(" · {}", s::mods_count(*n)));
+        }
         let muted = theme.muted_foreground;
         v_flex()
             .id(SharedString::from(format!("card-{}", p.id)))
@@ -89,13 +153,7 @@ impl Overview {
                                     .truncate()
                                     .child(p.name.clone()),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .truncate()
-                                    .child(profile_subtitle(p)),
-                            ),
+                            .child(div().text_xs().text_color(muted).truncate().child(subtitle)),
                     ),
             )
             .child(
