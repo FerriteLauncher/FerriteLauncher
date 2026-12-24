@@ -241,8 +241,8 @@ Functional limits:
   `profile`, `profile-2`, and so on. Names themselves can use any script.
 - **Custom game directories must be absolute paths.** The CLI turns a
   relative path into an absolute one when it is given.
-- **No per-profile resource pack or world management**, no icons, no
-  import from other launchers and no export. Mods are handled by stage 1e.
+- **No per-profile resource pack or world management**, no icons and no
+  export. Mods are handled by stage 1e, other launchers by stage 1z.
 - **Last played is stored as Unix seconds** and shown as such by the CLI.
 - A profile names its account by id or name; the account itself still
   lives in `accounts.json`, and a profile that names a removed account
@@ -1393,6 +1393,82 @@ Functional limits:
 - **A line of more than 8 KiB goes on in the next row.** It is copied and
   searched as one line, up to 1 MiB.
 - **The search looks for the words as they are typed,** with no patterns.
+
+## Stage 1z: from other launchers
+
+What was verified:
+
+- Unit tests on Linux with made-up folders of each launcher: finding them,
+  reading versions, loaders, memory, Java arguments, groups and where mods
+  are from; what is left out; links; copying, cancelling, a file that
+  changes while it is copied, a full disk, and what an ended Ferrite left.
+- `tests/e2e/migrate.sh` (see [Testing](testing.md)), which also compares
+  all files of the other launchers with before.
+- A gpui test from a folder to two profiles, and the dialog by hand on
+  Linux: several profiles in one go, a world of 1.5 GB, and a cancel. With
+  the command, also a Ferrite that was killed while it copied.
+
+**No real installation of another launcher was read.** The formats are from
+these sources, in December 2026:
+
+| Launcher | Taken from |
+|---|---|
+| Prism Launcher (and PolyMC) | its source, 12.0.0 development version, commit `40dc36e` |
+| MultiMC | its source, commit `b56ab2e` |
+| ATLauncher | its source, 3.4.44.0 Beta, commit `085a025` |
+| Modrinth App | its source, commit `40db6f5`; a database made with its own migrations was read |
+| GDLauncher | its source, commit `68a3c6c` |
+| Official launcher | closed source: the Minecraft Wiki, and the importers of the launchers above |
+| CurseForge | closed source: the importers of the launchers above, and the CurseForge API's description of a file |
+
+Not verified: Windows and macOS (the code for Windows compiles, tests
+included), and starting the real game with a copied profile.
+
+Functional limits:
+
+- **It copies.** The other launcher keeps its files, so both have the worlds
+  from then on, each its own, and the space is taken twice. Ferrite only
+  reads there. It does not have files in common with the other launcher
+  (hard links), as a mod or the game that changes one would change both.
+- **Accounts are never read.** Sign in to Ferrite once. Files in which
+  launchers and some mods keep sign-ins are left out wherever they are.
+- **Fabric and NeoForge from Minecraft 1.20.2 on** are taken over with their
+  mods. Instances with Forge, NeoForge for 1.20.1, Legacy Fabric, LiteLoader
+  or OptiFine can be copied without mods, and lose the blocks and items of
+  mods in their worlds then. Quilt can go on with Fabric; mods that only run
+  on Quilt do not work then.
+- **Not taken over:** the Java that was chosen, commands to run before or
+  after the game, environment variables, changes to the game's own files
+  (Prism's and MultiMC's patches and jar mods), and Java arguments other than
+  the memory and plain `-XX:` tuning. They can run any program. The dialog
+  and `--dry-run` name each of them.
+- **The official launcher has one folder for all its installations,** unless
+  one was given another. Each installation becomes a profile with a copy of
+  that folder, and only the one played last is chosen at first. One without
+  a loader leaves `mods` and `config` behind. `versions`, `libraries` and
+  `assets` are not copied; Ferrite downloads its own.
+- **Links that lead out of the other launcher's folders** are left out and
+  named, unless they are asked for.
+- **A world that is open in a game is not copied.** This is noticed from
+  Minecraft 1.16 on. An older game that saves during the copy is noticed by
+  the changing files.
+- **Which mods are known:** Prism Launcher, CurseForge,
+  ATLauncher and the Modrinth App note where a mod is from, and Ferrite takes
+  that over without the network. About the others it asks Modrinth by their
+  checksums, and CurseForge when there is an API key. Without the network,
+  `ferrite migrate look-up` does it later. Updates from CurseForge need the
+  key as ever.
+- **Mods that are switched off** stay as files ending in `.jar.disabled`,
+  which the loaders skip. Ferrite does not list them.
+- **Played time** is not taken over, nor are icons and notes.
+- **Other launchers** (HMCL, XMCL, Technic, FTB, Lunar, the GDLauncher from
+  before 2023 and more) are not looked for. Their game folders can be chosen
+  by hand; Ferrite then knows the Minecraft version only from the worlds, and
+  asks when it does not.
+- **MultiMC and portable launchers** can be anywhere. The usual places are
+  looked at; for others the folder is chosen by hand.
+- **Changing the instances' folder of CurseForge** is found when the app's
+  settings name the folder in one of their values, whose name is a guess.
 
 ## Stage 2: gpui UI
 

@@ -668,6 +668,42 @@ chosen shader pack in `config/iris.properties` (`shaderPack`,
 of those files is kept. The game rewrites both when it saves its
 settings, so make changes while it is not running.
 
+From other launchers (each profile there becomes one here):
+
+```sh
+target/release/ferrite migrate list                              # what the launchers on this computer have
+target/release/ferrite migrate copy "My world" --dry-run         # what would be copied, and what not
+target/release/ferrite migrate copy "My world" "Fabric 1.21"     # copy these two
+target/release/ferrite migrate copy --all --from prism           # all that Ferrite can run, of one launcher
+target/release/ferrite migrate copy "Old Forge" --without-mods   # a loader that Ferrite does not support
+target/release/ferrite migrate copy "Quilted" --with-fabric      # Fabric in the place of Quilt
+target/release/ferrite migrate copy "My world" --only worlds,settings
+target/release/ferrite migrate copy Pack --folder /mnt/games/Pack --version 1.21.1
+target/release/ferrite migrate look-up --profile "My world"      # ask again where its mods are from
+```
+
+Ferrite looks for the official launcher, Prism Launcher (and PolyMC),
+MultiMC, CurseForge, the Modrinth App, ATLauncher and GDLauncher in their
+usual places. `--folder` takes any other place: the folder of a launcher, of
+one of its profiles, or a game folder such as `.minecraft`.
+
+- Everything is copied: worlds, mods with their settings, resource packs and
+  shaders, options and the server list, screenshots, and what else is in the
+  folder. `--skip` and `--only` choose among `worlds`, `mods`, `packs`,
+  `settings`, `screenshots` and `other`. Logs, caches and the launcher's own
+  files stay.
+- The Minecraft version, the loader and its version, the memory, plain Java
+  tuning, the window size and the group come along. What does not is listed.
+- Nothing of the other launcher is changed, and accounts are not taken over.
+- A copy that fails or is cancelled leaves nothing behind. The space on the
+  disk is checked first.
+- Close the game before. The other launcher can stay open.
+- A profile that was copied before is marked in the list. Copying it again
+  makes a second profile.
+
+[Limitations](limitations.md) has the details, and which versions of the
+launchers this was checked against.
+
 Modpacks (each one becomes a new profile):
 
 ```sh

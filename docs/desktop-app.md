@@ -7,7 +7,7 @@ in with Microsoft, add offline accounts once an owner is signed in, search and a
 packs and shaders with a plan to confirm first, check for updates, run the
 mods check, find the mod behind a problem, set dependency and library overrides, import a Modrinth or
 CurseForge modpack (including the files CurseForge does not allow to
-download), start the game straight into one of the profile's worlds (the
+download), import profiles from other launchers, start the game straight into one of the profile's worlds (the
 Worlds tab), edit the game's server list, see who is on and join a server in one
 click (the Multiplayer tab), choose for each profile the tab it opens on and
 whether the page goes to the log when the game starts (the Advanced tab), choose the sandbox, keep and push the git history, and run the
@@ -50,6 +50,13 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   name. Click a group to fold it, which is remembered; its "…" menu renames
   or dissolves it, and dissolving keeps the profiles. A group is there as
   long as a profile is in it.
+- **Import from launcher** (in the sidebar, and on the first page while
+  there are no profiles) shows what other launchers on this computer have.
+  Tick what to copy, and the next page says for each what becomes of it, what
+  is not copied, and how much space it takes; the ticks below choose parts
+  such as worlds or mods for all of them. "Choose folder…" looks anywhere
+  else, and a folder can be dropped on the dialog. The other launcher keeps
+  everything. See [Usage](usage.md) for which launchers and what is copied.
 - **Modpack files that must be downloaded by hand** go into place by
   themselves: click "Open page" for each, download it with the browser, and
   the list ticks it off. The list can be closed meanwhile; a note says what

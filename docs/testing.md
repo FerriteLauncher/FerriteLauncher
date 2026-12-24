@@ -6,6 +6,7 @@ bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 bash tests/e2e/offline.sh     # offline play only with a signed-in owner of the game
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
+bash tests/e2e/migrate.sh     # copying profiles of other launchers from made-up folders
 bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands against the same fake APIs
 bash tests/e2e/modlist.sh     # end-to-end mod list export and import against the same fake APIs
 bash tests/e2e/skins.sh       # end-to-end skin and cape commands against fake Minecraft services
@@ -111,6 +112,17 @@ browser); imports the CurseForge zip as a local file with that file
 picked up from the Downloads folder right away; and runs `modpack fill
 --watch` while the file arrives in pieces under another name, as with a
 browser.
+
+`tests/e2e/migrate.sh` makes folders as the official launcher, Prism
+Launcher, the Modrinth App and CurseForge have them, in a home of its own,
+and uses the same fake server. It lists them, copies one with a mod that the
+fake Modrinth knows and updates that mod, copies one with Forge without its
+mods, the rest in one go, one with a link followed, and one from a folder
+that says nothing about its version; refuses a copy that does not fit on the
+disk; and compares every file, time and inode of the other launchers with
+before. No sign-in may be in what was copied.
+`crates/ferrite-migrate/fixtures/make_databases.py` makes the databases that
+it and the unit tests read.
 
 `tests/e2e/modlist.sh` uses the same fake server. It exports a profile
 with mods from both sources and three jars added by hand as a Modrinth

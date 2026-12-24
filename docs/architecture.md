@@ -11,6 +11,7 @@ facade       ferrite-launcher
 pipelines    ferrite-install  ferrite-loaders  ferrite-accounts
              ferrite-mods  ferrite-packs  ferrite-sources  ferrite-modpack
              ferrite-templates  ferrite-server  ferrite-confine
+             ferrite-migrate
 features     ferrite-profile  ferrite-java  ferrite-process
              ferrite-launch-args  ferrite-multiplayer  ferrite-worlds
              ferrite-skin  ferrite-git  ferrite-jar
@@ -106,6 +107,12 @@ have nothing else in common need it:
 | `ferrite-server` | The dedicated server of a profile: server files for vanilla (Mojang's server jar), Fabric (its server libraries) and NeoForge (its installer with `--installServer`), the record of the install, which profile mods the server shares (what Modrinth or a Fabric jar says about servers, then what the user left out or kept) and copying them into the server's `mods` folder, `eula.txt`, `server.properties`, the start command | Disk, process |
 | `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |
 | `ferrite-worlds` | The singleplayer worlds of a game directory, read from `saves`: folder, name in the game, version, last played, icon; finds one by folder or name; whether one is open | Disk |
+| `ferrite-migrate` | Moving from other launchers | Disk |
+| `ferrite_migrate::launchers` | Find the official launcher, Prism Launcher, MultiMC, CurseForge, the Modrinth App, ATLauncher and GDLauncher, and read what their instances are made of, without accounts | Disk |
+| `ferrite_migrate::survey` | What is in an instance's game directory by part, and what is not taken over, each with the reason; links | Disk |
+| `ferrite_migrate::copy` | Copy it into a folder beside the profiles' with checksums; files that change meanwhile, the space on the disk, what an ended Ferrite left | Disk |
+| `ferrite_migrate::sqlite` | Read tables of an SQLite database and its write-ahead log without writing anything, which SQLite itself does | Disk |
+| `ferrite_launcher::migrate` | Make a profile of an instance: loader, version, settings, the records of its mods; ask Modrinth and CurseForge about the rest | Network, disk |
 | `ferrite-sources` | The services that offer mods, resource packs, shaders and modpacks, behind the `ModProvider` and `PackProvider` traits | Network |
 | `ferrite_sources::modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
 | `ferrite_sources::curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
@@ -115,6 +122,6 @@ have nothing else in common need it:
 | `ferrite_multiplayer::status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push, list commits, put files back as they were in one | Disk, process, network |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
-| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, git history, skin and cape, the search for the mods behind a problem, undoing an update of mods) | All |
+| `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, moving from other launchers, git history, skin and cape, the search for the mods behind a problem, undoing an update of mods) | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |
 | `ferrite-ui` | The desktop window, built with gpui and gpui-component; views and view state only | All |

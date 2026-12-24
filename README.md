@@ -24,6 +24,9 @@ MOJANG OR MICROSOFT.**
   with parts of the mods until the ones behind it are found. This happens in
   a copy of the game folder.
 - **Modpacks:** import Modrinth and CurseForge modpacks.
+- **From other launchers:** copy profiles with their worlds, mods and
+  settings from the official launcher, Prism Launcher, MultiMC, CurseForge,
+  the Modrinth App, ATLauncher or GDLauncher.
 - **Skins and capes:** preview and change those of a signed-in account.
 - **Sandbox:** keep the game and its mods away from the rest of your files.
 - **Worlds and servers:** start the game straight into one of your worlds or
