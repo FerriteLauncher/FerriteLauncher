@@ -436,3 +436,44 @@ fn a_damaged_record_of_the_update_is_told_and_replaced() {
     assert_eq!(steps(&e.plan()), [("Mod A", Some("A3"), Some("A2"))]);
     assert_eq!(e.installed_version("A").as_deref(), Some("A3"));
 }
+
+#[test]
+fn mods_from_another_time_have_no_update_to_undo() {
+    let e = two_with_an_update();
+    let record = e.game.join("ferrite-mods.json");
+    // What a git history puts back.
+    let put_back = |text: &[u8]| {
+        fs::write(&record, text).unwrap();
+        e.manager.mods_put_back().unwrap();
+    };
+    put_back(&fs::read(&record).unwrap());
+    let first = fs::read(&record).unwrap();
+    e.version("A", "A2", "2024-02", &[]);
+    e.update().unwrap();
+    e.manager.update_ran(UpdateRun::Failed).unwrap();
+    let second = fs::read(&record).unwrap();
+    e.undo();
+    e.undo();
+    e.manager.update_ran(UpdateRun::Worked).unwrap();
+    e.version("A", "A3", "2024-03", &[]);
+    e.update().unwrap();
+    let third = fs::read(&record).unwrap();
+    assert_eq!(steps(&e.plan())[0], ("Mod A", Some("A3"), Some("A2")));
+
+    // Undoing the update from A2 to A3 would not lead back from A1.
+    put_back(&first);
+    assert_eq!(e.manager.plan_undo().unwrap(), None);
+    // How the game runs with them says nothing about that update.
+    e.manager.update_ran(UpdateRun::Failed).unwrap();
+    put_back(&second);
+    assert_eq!(e.manager.plan_undo().unwrap(), None);
+    put_back(&third);
+    assert_eq!(e.plan().run, None);
+    assert_eq!(steps(&e.plan())[0], ("Mod A", Some("A3"), Some("A2")));
+
+    // An update from there is one of its own.
+    put_back(&first);
+    fs::write(e.game.join("mods/A-A1.jar"), "A1").unwrap();
+    e.update().unwrap();
+    assert_eq!(steps(&e.plan())[0], ("Mod A", Some("A3"), Some("A1")));
+}

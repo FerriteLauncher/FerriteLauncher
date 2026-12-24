@@ -91,6 +91,10 @@ pub struct KeptUpdate {
     /// `None` while the game has not run with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<UpdateRun>,
+    /// The mods were put back to a time before it or after it in another
+    /// way ([`ModManager::mods_put_back`]), so there is nothing to undo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    aside: bool,
     changes: Vec<Change>,
     others: Vec<Other>,
 }
@@ -192,7 +196,7 @@ impl KeptUpdate {
     /// Whether another update is kept together with this one: nobody would
     /// want to go back to where the game did not work, or was not tried.
     fn goes_on(&self) -> bool {
-        !self.undone && self.run != Some(UpdateRun::Worked)
+        !self.undone && !self.aside && self.run != Some(UpdateRun::Worked)
     }
 }
 
@@ -341,6 +345,7 @@ impl ModManager {
                 since: now_unix(),
                 undone: false,
                 run: None,
+                aside: false,
                 changes: Vec::new(),
                 others: others(manifest, &replaced),
             },
@@ -409,13 +414,41 @@ impl ModManager {
         }
     }
 
+    /// The mods folder and its record were put back as they were at another
+    /// time, not by [`Self::undo`]. The kept update is set aside unless a
+    /// mod is as that update left it: undoing it would lead to mods from
+    /// another time again. It counts again once such a mod is back.
+    pub fn mods_put_back(&self) -> Result<()> {
+        let Some(dir) = &self.update_dir else {
+            return Ok(());
+        };
+        let Some((dir, mut kept)) = KeptUpdate::read(dir)? else {
+            return Ok(());
+        };
+        let manifest = self.manifest()?;
+        // A mod that the update left at a version.
+        let aside = !kept.changes.iter().any(|c| {
+            c.after.as_ref().is_some_and(|after| {
+                manifest
+                    .get(after.source, &after.project_id)
+                    .is_some_and(|now| now.version_id == after.version_id)
+            })
+        });
+        if aside == kept.aside {
+            return Ok(());
+        }
+        kept.aside = aside;
+        kept.write(&dir)
+    }
+
     /// What [`Self::undo`] would do. `None` when no update is kept, or when
     /// the mods are already as they were before it.
     pub fn plan_undo(&self) -> Result<Option<UndoPlan>> {
         let Some(dir) = &self.update_dir else {
             return Ok(None);
         };
-        let Some((dir, kept)) = KeptUpdate::read(dir)? else {
+        let kept = KeptUpdate::read(dir)?.filter(|(_, kept)| !kept.aside);
+        let Some((dir, kept)) = kept else {
             return Ok(None);
         };
         let manifest = self.manifest()?;
@@ -509,6 +542,7 @@ impl ModManager {
             since: plan.since,
             undone: !plan.again,
             run: None,
+            aside: false,
             changes: Vec::new(),
             others: others(&manifest, &[]),
         };
