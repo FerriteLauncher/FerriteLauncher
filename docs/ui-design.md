@@ -28,7 +28,7 @@ thinks about it:
 | Resource packs and shaders | search, versions, add (remote or local `.zip`), switch on/off, update, remove, shader mod support and Iris/Oculus plan | `resourcepack`, `shader` |
 | Modpacks | open (file, Modrinth, CurseForge), plan, create profile, import, files blocked by the author, fill from a folder, status | `modpack import/status/fill` |
 | Sandbox | levels off / filesystem / strict, what this machine can enforce and what stays unprotected | `sandbox`, profile `--sandbox` |
-| Git history | enable (with remote), disable, status, commit, push, run any git command | `profile git` |
+| Git history | enable (with remote), disable, status, commit, push, list commits and what they changed, go back to one, run any git command | `profile git` |
 | Settings | data root, mirrors, CurseForge API key, Microsoft client id, concurrency | global flags and `FERRITE_*` variables |
 
 ## 2. gpui today, and what it means for us
@@ -222,6 +222,7 @@ ui/                   its own workspace (see section 2), not under crates/
       play.rs, mods_tab.rs, packs_tab.rs (resource packs and shaders),
       versions_tab.rs, advanced_tab.rs (sandbox, arguments, libraries),
       history_tab.rs  the tabs
+      going_back.rs   the commits of a history, and going back to one
       new_profile.rs, profile_actions.rs (copy, delete), version_fields.rs
       add_dialog.rs   search and plan for mods, resource packs and shaders
       import_modpack.rs  import dialog and the missing-files dialog
@@ -431,7 +432,7 @@ place that shows its progress in full.
 | Multiplayer | the game's server list (`servers.dat`): icon, name and address of each server with its message in its colors (made darker or lighter where the theme needs it), players, ping and version, or why it gave no answer. The servers are asked when the tab is opened and with Refresh; an answer stays until the next one is there. With Join (starts the game and goes straight to it), move up and down, edit, remove after a confirmation; Add. An edit is refused when the list is no longer the one shown. A strict sandbox has no network, so Join is off there, the servers are not asked, and a note says why. "Start anyway" after a failed mods check still joins the server | `Launcher::server_list`, `ferrite_multiplayer::status`, `Services::launcher_into` |
 | Versions & Java | Minecraft version picker, loader and loader version, Java (auto / version / path with file dialog), runtime download switch, memory, window size; "Install now" | `flows::profile::save_checked` |
 | Advanced | the tab the profile opens on, whether the page goes to the Log tab when the game starts, sandbox level with what this machine enforces and what stays unprotected, mods check mode, game directory, JVM and game arguments, libraries (list, set, add, remove, reset) | `sandbox_support`, library overrides |
-| History | git on/off, remote, last commit and changes, Commit now, Push now | history API |
+| History | git on/off, remote, changes since the last commit, Commit now, Push now; the commits, 30 at a time, each with what it changed (mods with their versions) when clicked, and Go back, a dialog in which mods, packs and settings are ticked and worlds are not, and which names the worlds that older mods may harm | history API, `Launcher::go_back` |
 | Server | "Create server" when the profile has none; then what is installed (or that the profile changed since), whether the user agreed to the Minecraft EULA, the server folder, Install / Install again, Delete (with its world, after a confirmation), Start / Stop / End now; progress of an install; the server's console with a command field; memory and the `server.properties` port, message and player count; the profile mods with a switch each (on: the server gets it; what says whether it works on a server; left-out mods another one needs); the mods of the server alone with Add (the search dialog for the server) and Remove; the server's own git history, the History tab's view for the server folder (its own repository and remote; commits before a start and after the stop). Start before the EULA opens a dialog with "Read the EULA" and "I have read the EULA and agree"; only that button records the agreement | `flows::server`, `flows::history` |
 
 ### 6.3 Dialogs

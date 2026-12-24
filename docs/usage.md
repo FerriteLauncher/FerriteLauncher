@@ -954,6 +954,11 @@ target/release/ferrite profile git enable "Modded 1.21" --push --remote git@gith
 target/release/ferrite profile git status "Modded 1.21"
 target/release/ferrite profile git commit "Modded 1.21" -m "Before trying Iris"
 target/release/ferrite profile git push "Modded 1.21"
+target/release/ferrite profile git log "Modded 1.21"                     # the commits, and what each changed
+target/release/ferrite profile git show 1a2b3c4d                         # the same by name, with versions of mods
+target/release/ferrite profile git restore 1a2b3c4d --check              # what going back would change
+target/release/ferrite profile git restore 1a2b3c4d                      # mods, packs and settings go back
+target/release/ferrite profile git restore 1a2b3c4d --world "New World"  # only this world goes back
 target/release/ferrite profile git run --profile "Modded 1.21" -- log --oneline
 target/release/ferrite profile git disable "Modded 1.21"                 # history is kept
 ```
@@ -986,7 +991,43 @@ The git directory is `repos/<id>.git` under the data directory, not
 from its git directory outside any sandbox; keeping it out of reach means
 a mod cannot plant a hook or setting that runs when the launcher commits.
 Use `ferrite profile git run -- <git arguments>` to run any git command on
-the history (`log`, `diff`, `restore`, `checkout`, ...).
+the history (`diff`, `blame`, `gc`, ...).
+
+`log` lists the commits, the newest first, with the parts each changed:
+mods, resource packs and shader packs, settings (`options*.txt`,
+`config`, `defaultconfigs`, `kubejs`, `scripts`), each world, other files
+(screenshots, maps, the server list), and the profile's own settings.
+`restore` goes back to one of them, given by its hash or the start of it.
+The History tab of the desktop app does the same with **Go back**.
+
+- **Nothing is lost.** What is not committed yet is committed first
+  (`Before going back to ...`), and the result is one more commit (`Go
+  back to ...`). No commit is changed or removed, so what was pushed stays
+  valid. `restore` names the commit that holds how it was before; going
+  back to that one takes it back.
+- **Worlds stay unless you name them** (`--world`, or a tick in the app),
+  because what was played in them since would be gone from the game. A
+  world that was deleted since can come back in the same way. Worlds made
+  since then always stay.
+- **What goes back:** without a choice, mods, packs and settings. With
+  `--mods`, `--packs`, `--settings`, `--world` or `--other` only those.
+  Other files go back only with `--other`, which also removes the
+  screenshots taken since.
+- **The Minecraft version and the loader go back with the mods** when the
+  profile has others now, because the mods would not run without them.
+  Other settings of the profile, such as memory, stay.
+- **Files that `.gitignore` leaves out stay as they are,** and are named
+  when they are in the way. A world of which it leaves out region or
+  `.dat` files cannot go back. `.gitignore` itself and the profile's id
+  (`.ferrite`) stay too.
+- **A warning names the worlds played since then** that stay while the
+  mods go back: older mods or an older Minecraft may lose things in them
+  or not open them.
+- It is refused while the game runs. The update that `mod undo` would take
+  back is set aside while the mods are older than it.
+
+For a server (`ferrite server git restore`), its world and its settings go
+back. Its mods stay, because Install puts in those of the profile.
 
 With `--push`, the launcher pushes the current branch (`main`) to the
 remote after each commit: the push after the commit before the launch
@@ -1012,6 +1053,7 @@ Front ends use `Launcher::enable_history`, `commit_history`,
 `push_history` and `profile_repo`; `Launcher::launch` makes the commit
 before the launch and `Launcher::after_exit` the one after it. The `_of`
 versions (`enable_history_of`, ...) take a `HistoryKind`, `Game` or
-`Server`; `Launcher::server_history_before_start` and
+`Server`, and so do `Launcher::history_log`, `commit_changes`,
+`plan_going_back` and `go_back`; `Launcher::server_history_before_start` and
 `server_history_after_exit` commit around a server's run
 (`ferrite_app::flows::server::run` calls them).

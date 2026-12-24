@@ -14,6 +14,7 @@ bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft servic
 bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
 bash tests/e2e/groups.sh      # sorting the profile list into groups
 bash tests/e2e/folders.sh     # game folders that got another name
+bash tests/e2e/history.sh     # the commits of a git history, and going back to one
 bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs
 bash tests/e2e/multiplayer.sh # the game's server list, and joining a server at start, with the fake game
 bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the fake game
@@ -278,6 +279,14 @@ a remote that does not exist only gives a warning and the game still
 starts. `ferrite-git` and `ferrite-launcher` have unit tests that run the
 real `git` with an empty configuration (skipped when git is not
 installed).
+
+`tests/e2e/history.sh` starts no game. It makes a history with an update of
+mods from the fake Modrinth, a world that was played and one that is new,
+and goes back: it checks that a preview changes nothing, that worlds and
+screenshots stay, that everything is as before after going forward again,
+that one world goes back by itself, that nothing does while a Java program
+holds that world's lock as the game does (`HoldLock.java`), and that the
+Minecraft version goes back with the mods.
 
 ## The desktop app
 

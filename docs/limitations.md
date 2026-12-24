@@ -28,6 +28,7 @@ both front ends share one data directory and behave the same.
 | 1s | Worlds to open: the worlds of a game directory listed, and starting the game straight into one of them (from 1.20) | Done; the argument and what the game makes of it checked against Mojang's data and client files, no world opened in the real game |
 | 1t | Problem mods: starting the game with parts of the mods, in a copy of the game directory, until the ones behind a problem are found | Done; what a crash and a finished start look like checked against the real game, no whole search done with it |
 | 1u | Crashes explained: the mod behind a crash and what to try, from the crash report, the log and the installed jars | Done; checked with the real game and 19 crashes made on purpose, not with crashes in a world |
+| 1x | Going back in a git history: a list of the commits with what each changed, and mods, packs, settings or single worlds put back as they were in one | Done (Linux, with the git command) |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
 
 ## Stage 1: core crates and CLI
@@ -643,11 +644,10 @@ Functional limits:
 - **Commits happen only around launches from this launcher**, plus
   `enable` and `commit`. Changes made while no launch is running are
   committed at the next launch, together; nothing watches the directory.
-- **No restore command.** Going back is done with git through
-  `ferrite profile git run -- ...`. The settings copy
-  (`ferrite-profile.json`) is only written; restoring it does not change
-  the profile, which keeps its own file in `profiles/<id>.json`. An update
-  of mods can be undone without git (stage 1v).
+- **Of the settings copy only the version goes back.** Going back
+  (stage 1x) takes the Minecraft version and the loader from
+  `ferrite-profile.json`, and nothing else; the profile keeps its own file
+  in `profiles/<id>.json`.
 - **Only the current branch is pushed,** to the branch of the same name.
   A push that the remote refuses (for example because it has other
   commits) is reported and not retried or forced.
@@ -1316,6 +1316,49 @@ Functional limits:
 - **Two games at once count twice**, also of the same profile.
 - **What was played before** is not known, and cannot be entered.
 - **The window shows a game's time once it has ended.**
+
+## Stage 1x: going back in a history
+
+What was verified:
+
+- Unit tests with git 2.43 on Linux: the list and what each commit
+  changed; parts going back by themselves; the way back taken back;
+  worlds made or deleted since; a history from before
+  `.ferrite/profile_id`; files that `.gitignore` leaves out, links,
+  repositories inside the folder, names that are not Unicode, a file in
+  the place of a folder; a file changed meanwhile, and git failing half
+  way; another Minecraft version and loader; a server.
+- `tests/e2e/history.sh` (see [Testing](testing.md)), with a Java program
+  that holds a world's lock as the game does.
+- The desktop app by hand on Linux: list, older commits, choice, going
+  back and forward again, a world that is open, the server's history.
+- A folder of 630 MB with 8,000 settings files: the preview took 1.5 s,
+  going back with 300 MB and 4,000 files changed 16 s, most of it for the
+  commit before it.
+
+Not verified: a real game's worlds after going back, macOS and Windows.
+
+Functional limits:
+
+- **The first half minute of a game started by another Ferrite is not
+  noticed** when no world is open (for example the command while the
+  window plays), and neither is a game before Minecraft 1.16 with a world
+  open, unless Ferrite measures its play time. Git still refuses when a
+  file changes between its check and the change.
+- **`latest-release` and a loader that is not pinned** go back as such, not
+  to the version they meant then.
+- **What the profile's settings were** (memory, arguments, overrides) can be
+  seen in `ferrite-profile.json` of the commit, but does not go back.
+- **Data of mods outside the usual folders** counts as other files, and
+  stays unless it is chosen; mods can then find newer data than they know.
+- **Worlds are kept as whole files.** A world goes back completely or not at
+  all, not single chunks or players.
+- **Only the current branch is listed,** and of a merge only the side it was
+  made on.
+- **Nothing is pushed by going back.** The next launch pushes the new
+  commits when the profile pushes after each commit.
+- **When the disk is full,** going back stops, and Ferrite puts back what it
+  changed as far as there is room. Everything is in the commit made before.
 
 ## Stage 2: gpui UI
 
