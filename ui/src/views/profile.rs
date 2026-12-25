@@ -780,7 +780,7 @@ impl Render for ProfileView {
                     PackKind::ResourcePack => &mut self.resource_packs,
                 };
                 let tab = slot
-                    .get_or_insert_with(|| cx.new(|cx| PacksTab::new(&profile, kind, cx)))
+                    .get_or_insert_with(|| cx.new(|cx| PacksTab::new(&profile, kind, window, cx)))
                     .clone();
                 div()
                     .id("packs-scroll")
@@ -793,7 +793,7 @@ impl Render for ProfileView {
                 let tab = self
                     .worlds
                     .get_or_insert_with(|| {
-                        let tab = cx.new(|cx| WorldsTab::new(&profile, cx));
+                        let tab = cx.new(|cx| WorldsTab::new(&profile, window, cx));
                         cx.subscribe_in(&tab, window, |this, _, OpenWorld(world), window, cx| {
                             this.play(Some(Destination::World(world.clone())), window, cx);
                         })
@@ -812,7 +812,7 @@ impl Render for ProfileView {
                 let tab = self
                     .multiplayer
                     .get_or_insert_with(|| {
-                        let tab = cx.new(|cx| MultiplayerTab::new(&profile, cx));
+                        let tab = cx.new(|cx| MultiplayerTab::new(&profile, window, cx));
                         cx.subscribe_in(&tab, window, |this, _, Join(server), window, cx| {
                             this.play(Some(Destination::Server(server.clone())), window, cx);
                         })

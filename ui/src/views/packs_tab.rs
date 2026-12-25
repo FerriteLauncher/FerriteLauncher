@@ -31,7 +31,7 @@ use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::{help, project_icon};
+use crate::widgets::{Filter, has_words, help, nothing_matches, project_icon};
 
 /// Download and install `plan` into `profile`, as a job; with `switch_on`
 /// the new packs are switched on (the first one on top).
@@ -123,6 +123,7 @@ pub struct PacksTab {
     dir: Option<PathBuf>,
     loading: bool,
     problem: Option<Problem>,
+    filter: Filter,
     updates: Option<(PackPlan, Vec<String>)>,
     checking_updates: bool,
     shader_plan: Option<ShaderModPlan>,
@@ -134,7 +135,12 @@ pub struct PacksTab {
 }
 
 impl PacksTab {
-    pub fn new(profile: &Profile, kind: PackKind, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        profile: &Profile,
+        kind: PackKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let state = AppState::get(cx);
         let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
         let mut version = profile.version.clone();
@@ -179,6 +185,14 @@ impl PacksTab {
             dir: None,
             loading: false,
             problem: None,
+            filter: Filter::new(
+                match kind {
+                    PackKind::ResourcePack => s::RESOURCE_PACKS_WORD,
+                    PackKind::Shader => s::SHADER_PACKS_WORD,
+                },
+                window,
+                cx,
+            ),
             updates: None,
             checking_updates: false,
             shader_plan: None,
@@ -777,7 +791,18 @@ impl PacksTab {
                 })
                 .into_any_element();
         }
-        let mut body = v_flex().gap_3();
+        let words = self.filter.words(cx);
+        let shown = |r: &PackRow| has_words(&words, &[r.title(), &r.name]);
+        let found = list.rows.iter().filter(|r| shown(r)).count();
+        let (one, many) = match self.kind {
+            PackKind::ResourcePack => ("resource pack", s::RESOURCE_PACKS_WORD),
+            PackKind::Shader => ("shader pack", s::SHADER_PACKS_WORD),
+        };
+        let count = s::filtered_count(found, list.rows.len(), one, many);
+        let mut body = v_flex().gap_3().child(self.filter.render(count, cx));
+        if found == 0 {
+            return body.child(nothing_matches(cx)).into_any_element();
+        }
         match self.kind {
             PackKind::ResourcePack => {
                 // On first, in their order; the rest below.
@@ -786,13 +811,18 @@ impl PacksTab {
                     .iter()
                     .filter_map(|n| list.rows.iter().find(|r| &r.name == n))
                     .collect();
-                let off: Vec<&PackRow> = list.rows.iter().filter(|r| !r.on).collect();
+                let n = on.len();
+                // Moving one past a row that does not show would look like
+                // nothing happened.
+                let place = |i| words.is_empty().then_some((i, n));
+                let on = on.into_iter().enumerate().filter(|(_, r)| shown(r));
+                let on: Vec<(usize, &PackRow)> = on.collect();
+                let off = list.rows.iter().filter(|r| !r.on && shown(r));
+                let off: Vec<&PackRow> = off.collect();
                 if !on.is_empty() {
-                    let n = on.len();
                     let rows: Vec<_> = on
                         .iter()
-                        .enumerate()
-                        .map(|(i, r)| self.render_row(&format!("on{i}"), r, Some((i, n)), cx))
+                        .map(|(i, r)| self.render_row(&format!("on{i}"), r, place(*i), cx))
                         .collect();
                     body = body.child(
                         v_flex()
@@ -819,6 +849,7 @@ impl PacksTab {
                     .rows
                     .iter()
                     .enumerate()
+                    .filter(|(_, r)| shown(r))
                     .map(|(i, r)| self.render_row(&format!("s{i}"), r, None, cx))
                     .collect();
                 body = body.children(rows);

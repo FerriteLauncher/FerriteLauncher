@@ -568,6 +568,10 @@ pub fn remove_left_unused(title: &str, unused: &[String]) -> String {
 
 // Switching mods and modpacks off and on
 pub const MODS_WORD: &str = "mods";
+pub const RESOURCE_PACKS_WORD: &str = "resource packs";
+pub const SHADER_PACKS_WORD: &str = "shader packs";
+pub const WORLDS_WORD: &str = "worlds";
+pub const SERVERS_WORD: &str = "servers";
 pub const SWITCH_MOD_OFF: &str = "Switch off";
 pub const SWITCH_MOD_ON: &str = "Switch on";
 pub const MOD_OFF: &str = "Off";

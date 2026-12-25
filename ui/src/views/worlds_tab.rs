@@ -20,7 +20,7 @@ use super::problem::problem_panel;
 use crate::models::jobs::JobKind;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::{help, picture_tile};
+use crate::widgets::{Filter, has_words, help, nothing_matches, picture_tile};
 use crate::{background, icons};
 
 /// The player asked to start the game and go into this world.
@@ -42,6 +42,7 @@ pub struct WorldsTab {
     id: String,
     /// `None` until the worlds were read, and when they cannot be read.
     loaded: Option<Loaded>,
+    filter: Filter,
     loading: bool,
     problem: Option<Problem>,
     /// The game of this profile ran at the last look.
@@ -51,7 +52,7 @@ pub struct WorldsTab {
 impl EventEmitter<OpenWorld> for WorldsTab {}
 
 impl WorldsTab {
-    pub fn new(profile: &Profile, cx: &mut Context<Self>) -> Self {
+    pub fn new(profile: &Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
         let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
         cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
@@ -73,6 +74,7 @@ impl WorldsTab {
         let mut this = Self {
             id: profile.id.clone(),
             loaded: None,
+            filter: Filter::new(s::WORLDS_WORD, window, cx),
             loading: false,
             problem: None,
             playing: false,
@@ -257,13 +259,22 @@ impl Render for WorldsTab {
                     );
                 }
                 let can_open = !busy && !l.too_old;
+                let words = self.filter.words(cx);
+                let shown = |r: &Row| has_words(&words, &[&r.world.name, &r.world.folder]);
                 let drawn: Vec<_> = l
                     .rows
                     .iter()
                     .enumerate()
+                    .filter(|(_, r)| shown(r))
                     .map(|(i, r)| self.render_row(i, r, can_open, cx))
                     .collect();
-                body = body.child(v_flex().children(drawn));
+                let count = s::filtered_count(drawn.len(), l.rows.len(), "world", s::WORLDS_WORD);
+                body = body
+                    .child(self.filter.render(count, cx))
+                    .child(match drawn.is_empty() {
+                        true => nothing_matches(cx).into_any_element(),
+                        false => v_flex().children(drawn).into_any_element(),
+                    });
             }
             None if self.loading => {
                 body = body.child(

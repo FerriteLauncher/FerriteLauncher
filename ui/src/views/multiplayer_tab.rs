@@ -32,7 +32,7 @@ use crate::models::jobs::JobKind;
 use crate::models::servers::Answer;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::{help, picture_tile};
+use crate::widgets::{Filter, has_words, help, nothing_matches, picture_tile};
 use crate::{background, icons, theme};
 
 /// The player asked to start the game and join this server.
@@ -48,6 +48,7 @@ pub struct MultiplayerTab {
     id: String,
     /// `None` until the list was read, and when it cannot be read.
     rows: Option<Vec<Row>>,
+    filter: Filter,
     loading: bool,
     /// The tab was opened, and its servers were not asked again yet.
     opened: bool,
@@ -70,7 +71,7 @@ enum Ask {
 impl EventEmitter<Join> for MultiplayerTab {}
 
 impl MultiplayerTab {
-    pub fn new(profile: &Profile, cx: &mut Context<Self>) -> Self {
+    pub fn new(profile: &Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
         let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
         let servers = state.servers.clone();
@@ -92,6 +93,7 @@ impl MultiplayerTab {
         let mut this = Self {
             id: profile.id.clone(),
             rows: None,
+            filter: Filter::new(s::SERVERS_WORD, window, cx),
             loading: false,
             opened: true,
             problem: None,
@@ -244,10 +246,11 @@ impl MultiplayerTab {
         .detach();
     }
 
+    /// `count` is how many servers there are, when the row can be moved.
     fn render_row(
         &self,
         index: usize,
-        count: usize,
+        count: Option<usize>,
         row: &Row,
         can_join: bool,
         cx: &mut Context<Self>,
@@ -326,7 +329,7 @@ impl MultiplayerTab {
                             .ghost()
                             .icon(Icon::new(IconName::ChevronUp))
                             .tooltip(s::MOVE_UP)
-                            .disabled(busy || index == 0)
+                            .disabled(busy || count.is_none() || index == 0)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.shift(index, -1, window, cx)
                             })),
@@ -337,7 +340,7 @@ impl MultiplayerTab {
                             .ghost()
                             .icon(Icon::new(IconName::ChevronDown))
                             .tooltip(s::MOVE_DOWN)
-                            .disabled(busy || index + 1 == count)
+                            .disabled(busy || count.is_none_or(|n| index + 1 == n))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.shift(index, 1, window, cx)
                             })),
@@ -561,13 +564,25 @@ impl Render for MultiplayerTab {
                 );
             }
             Some(rows) => {
-                let n = rows.len();
+                let words = self.filter.words(cx);
+                let shown =
+                    |r: &Row| has_words(&words, &[&shown_name(&r.server), &r.server.address]);
+                // Moving one past a row that does not show would look like
+                // nothing happened.
+                let n = words.is_empty().then_some(rows.len());
                 let drawn: Vec<_> = rows
                     .iter()
                     .enumerate()
+                    .filter(|(_, r)| shown(r))
                     .map(|(i, r)| self.render_row(i, n, r, can_join, cx))
                     .collect();
-                body = body.child(v_flex().children(drawn));
+                let count = s::filtered_count(drawn.len(), rows.len(), "server", s::SERVERS_WORD);
+                body = body
+                    .child(self.filter.render(count, cx))
+                    .child(match drawn.is_empty() {
+                        true => nothing_matches(cx).into_any_element(),
+                        false => v_flex().children(drawn).into_any_element(),
+                    });
             }
             None if self.loading => {
                 body = body.child(
