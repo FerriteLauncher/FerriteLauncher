@@ -118,8 +118,9 @@ Launcher, the Modrinth App and CurseForge have them, in a home of its own,
 and uses the same fake server. It lists them, copies one with a mod that the
 fake Modrinth knows and updates that mod, copies one with Forge without its
 mods, the rest in one go, one with a link followed, and one from a folder
-that says nothing about its version; refuses a copy that does not fit on the
-disk; and compares every file, time and inode of the other launchers with
+that says nothing about its version; adds the play time to a profile that
+was copied without it; refuses a copy that does not fit on the disk; and
+compares every file, time and inode of the other launchers with
 before. No sign-in may be in what was copied.
 `crates/ferrite-migrate/fixtures/make_databases.py` makes the databases that
 it and the unit tests read.

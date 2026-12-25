@@ -159,10 +159,15 @@ start of the game to its end; `profile list` and `profile show` tell it.
   uses no profile) are not counted.
 - It starts at nothing for games played before Ferrite had this, and for a
   copy of a profile. Deleting a profile deletes it.
-- It is kept in `<root>/play-time/<profile>`, one line for each game, and is
-  no part of the profile's settings or git history. While a game runs it is
-  written every 30 seconds, so if Ferrite is killed (or stopped with Ctrl+C)
-  that much can be missing, and what is played after it.
+- A profile copied from another launcher starts with the time it was played
+  there, when that launcher keeps it (see "From other launchers" below).
+  `profile show` tells the two apart. The number of games is only that of
+  games started by Ferrite.
+- It is kept in `<root>/play-time/<profile>`, one line for each game and the
+  time from another launcher in a file of its own, and is no part of the
+  profile's settings or git history. While a game runs it is written every
+  30 seconds, so if Ferrite is killed (or stopped with Ctrl+C) that much can
+  be missing, and what is played after it.
 
 A profile stores the Minecraft version (or `latest-release` /
 `latest-snapshot`), the mod loader and an optional pinned loader version,
@@ -700,6 +705,7 @@ target/release/ferrite migrate copy "Quilted" --with-fabric      # Fabric in the
 target/release/ferrite migrate copy "My world" --only worlds,settings
 target/release/ferrite migrate copy Pack --folder /mnt/games/Pack --version 1.21.1
 target/release/ferrite migrate look-up --profile "My world"      # ask again where its mods are from
+target/release/ferrite migrate play-time                         # add the play time to profiles copied before
 ```
 
 Ferrite looks for the official launcher, Prism Launcher (and PolyMC),
@@ -714,6 +720,11 @@ one of its profiles, or a game folder such as `.minecraft`.
   files stay.
 - The Minecraft version, the loader and its version, the memory, plain Java
   tuning, the window size and the group come along. What does not is listed.
+- How long it was played comes along from Prism Launcher, MultiMC,
+  CurseForge, the Modrinth App and GDLauncher. The official launcher and
+  ATLauncher do not keep it. `migrate play-time` adds it to profiles that
+  were copied without it; when you played on in the other launcher, it adds
+  what came since.
 - Nothing of the other launcher is changed, and accounts are not taken over.
 - A copy that fails or is cancelled leaves nothing behind. The space on the
   disk is checked first.

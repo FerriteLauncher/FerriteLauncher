@@ -485,7 +485,8 @@ place that shows its progress in full.
   the profile name, Import, and at the end the blocked-files step
   (section 7).
 - **New profile, From another launcher** (`views/migrate.rs`): the
-  profiles found in other launchers with a tick each, and "Choose
+  profiles found in other launchers with a tick each, how long they were
+  played, a button to add that to a profile copied without it, and "Choose
   folder…"; then for each chosen one its name, version, size and what is
   not copied, with one set of ticks for the parts to copy; then Copy as
   one job and a line for each on how it went.

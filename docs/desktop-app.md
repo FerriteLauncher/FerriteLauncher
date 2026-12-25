@@ -59,7 +59,10 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   computer have. Tick what to copy, and the next page says for each what
   becomes of it, what is not copied, and how much space it takes; the ticks
   below choose parts such as worlds or mods for all of them. "Choose
-  folder…" looks anywhere else. The other launcher keeps everything. See
+  folder…" looks anywhere else. The other launcher keeps everything. The
+  time a profile was played there comes along when the launcher keeps it;
+  for one that was copied without it, "Add its play time" in the list does
+  that. See
   [Usage](usage.md) for which launchers and what is copied.
 - **Modpack files that must be downloaded by hand** go into place by
   themselves: click "Open page" for each, download it with the browser, and

@@ -1315,7 +1315,8 @@ Functional limits:
 - **The time the game is open** is counted, not the time in a world: a game
   left open in its menu counts.
 - **Two games at once count twice**, also of the same profile.
-- **What was played before** is not known, and cannot be entered.
+- **What was played before** is not known, and cannot be entered, unless the
+  profile is copied from another launcher that keeps it (stage 1z).
 - **The window shows a game's time once it has ended.**
 
 ## Stage 1x: going back in a history
@@ -1400,7 +1401,7 @@ What was verified:
 
 - Unit tests on Linux with made-up folders of each launcher: finding them,
   reading versions, loaders, memory, Java arguments, groups and where mods
-  are from; what is left out; links; copying, cancelling, a file that
+  are from, play time; what is left out; links; copying, cancelling, a file that
   changes while it is copied, a full disk, and what an ended Ferrite left.
 - `tests/e2e/migrate.sh` (see [Testing](testing.md)), which also compares
   all files of the other launchers with before.
@@ -1460,7 +1461,13 @@ Functional limits:
   key as ever.
 - **Mods that are switched off** stay as files ending in `.jar.disabled`,
   which the loaders skip. Ferrite does not list them.
-- **Played time** is not taken over, nor are icons and notes.
+- **Play time** is taken over as one sum, as the other launcher counted it.
+  ATLauncher keeps only how often an instance was played, and tells the time
+  to its server. For the official launcher, neither the Minecraft Wiki nor
+  the importers of others know of a time it keeps. The unit in CurseForge's
+  file is written down nowhere. It was worked out from published files of
+  one instance, by how the time and the date it was last played went on.
+- **Icons and notes** are not taken over.
 - **Other launchers** (HMCL, XMCL, Technic, FTB, Lunar, the GDLauncher from
   before 2023 and more) are not looked for. Their game folders can be chosen
   by hand; Ferrite then knows the Minecraft version only from the worlds, and
