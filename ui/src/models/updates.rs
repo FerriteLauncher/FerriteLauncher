@@ -10,7 +10,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
 use ferrite_app::flows::mods::{FoundUpdates, InstalledMods};
 use ferrite_launcher::{
-    InstalledMod, LauncherError, ModVersion, PackRuns, Profile, ShownVersions, Target,
+    InstalledMod, LauncherError, ModSource, ModVersion, PackRuns, Profile, ShownVersions, Target,
 };
 use gpui::Context;
 
@@ -57,12 +57,7 @@ pub struct Entry {
 
 impl Entry {
     /// The installed mod of a project.
-    #[cfg(test)]
-    pub fn installed(
-        &self,
-        source: ferrite_launcher::ModSource,
-        project_id: &str,
-    ) -> Option<&InstalledMod> {
+    pub fn installed(&self, source: ModSource, project_id: &str) -> Option<&InstalledMod> {
         let mut rows = self.list.iter().flat_map(|l| &l.rows);
         let row = rows.find(|r| r.installed.is(source, project_id));
         row.map(|r| &r.installed)

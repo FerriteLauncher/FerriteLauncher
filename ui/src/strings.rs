@@ -846,6 +846,14 @@ pub fn undo_changes(title: &str, from: &str, to: &str) -> String {
 pub fn updated_before_failure(n: usize) -> String {
     format!("{} updated since the game last ran well.", mods_were(n))
 }
+
+/// `1.0 → 2.0`, or the new version alone where both would be cut off.
+pub fn newer_there(from: &str, to: &str) -> String {
+    match from.len() + to.len() {
+        0..=20 => format!("{from} → {to}"),
+        _ => format!("→ {to}"),
+    }
+}
 pub fn job_undo(profile: &str, again: bool) -> String {
     let what = if again { REDO_UPDATE } else { UNDO_UPDATE };
     format!("{what} of {profile}")

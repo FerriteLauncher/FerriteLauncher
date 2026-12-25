@@ -6,9 +6,10 @@
 use std::rc::Rc;
 
 use ferrite_app::Problem;
+use ferrite_app::flows::mods::is_downloadable;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, LauncherError, ModSource, ModVersion, PackAddRequest,
-    PackKind, PackPlan, PackRuns, Profile, Project, SearchPage,
+    PackKind, PackPlan, PackRuns, Profile, Project, SearchPage, Target,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -27,15 +28,17 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_modpack::AddPackView;
+use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
 use super::mods_tab::{plan_panel, start_apply};
 use super::packs_tab::{pack_plan_panel, start_pack_apply};
 use super::problem::problem_panel;
 use super::project_details::{self, DetailsPanel, with_details};
 use crate::background;
 use crate::icons::IconRequest;
+use crate::models::updates::Preparing;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::project_icon;
+use crate::widgets::{help, project_icon};
 
 const PAGE: u32 = 20;
 
@@ -49,6 +52,15 @@ pub enum Adding {
 }
 
 impl Adding {
+    /// Which mods folder it is about; `None` for packs.
+    fn runs(self) -> Option<PackRuns> {
+        match self {
+            Adding::Mods => Some(PackRuns::Client),
+            Adding::ServerMods => Some(PackRuns::Server),
+            Adding::Packs(_) => None,
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
             Adding::Mods => s::ADD_MODS,
@@ -234,10 +246,19 @@ impl Render for AddModsView {
 /// A project in the selection.
 struct Selected {
     project: Project,
-    /// Compatible versions, newest first; `None` while loading, `Err`
-    /// when they could not be loaded.
+    /// Its versions, newest first; `None` while loading, `Err` when they
+    /// could not be loaded.
     versions: Option<Result<Vec<ModVersion>, ()>>,
-    /// "Newest that fits" first, then `versions`.
+    /// Whether those for other games are among them.
+    has_all: bool,
+    /// The places of those in `versions` that there are to choose from.
+    shown: Vec<usize>,
+    /// The place of the newest of them.
+    newest: Option<usize>,
+    /// The id of the version that was chosen for a mod. It counts as long as
+    /// it shows, and the newest otherwise.
+    chosen: Option<String>,
+    /// For packs: "Newest that fits" first, then `versions`.
     version: Entity<SelectState<Vec<SharedString>>>,
 }
 
@@ -246,19 +267,22 @@ impl Selected {
         self.project.source == source && self.project.id == id
     }
 
-    /// The version picked in the list; `None` for the newest that fits.
-    fn picked(&self, cx: &App) -> Option<String> {
-        let row = self.version.read(cx).selected_index(cx)?.row;
+    /// The version that is to be added; `None` for the newest that fits.
+    fn picked(&self, is_mod: bool, cx: &App) -> Option<&ModVersion> {
         let versions = self.versions.as_ref()?.as_ref().ok()?;
-        row.checked_sub(1)
-            .and_then(|i| versions.get(i))
-            .map(|v| v.id.clone())
+        if is_mod {
+            let chosen = |i: &&usize| self.chosen.as_ref() == Some(&versions[**i].id);
+            let i = self.shown.iter().find(chosen).or(self.newest.as_ref())?;
+            return versions.get(*i);
+        }
+        let row = self.version.read(cx).selected_index(cx)?.row;
+        versions.get(row.checked_sub(1)?)
     }
 
-    /// It cannot be planned: no version fits, or none could be loaded.
+    /// It cannot be planned: no version shows, or none could be loaded.
     fn blocked(&self) -> bool {
         match &self.versions {
-            Some(Ok(v)) => v.is_empty(),
+            Some(Ok(_)) => self.shown.is_empty(),
             Some(Err(())) => true,
             None => false,
         }
@@ -407,6 +431,22 @@ impl AddView {
             details: cx.new(DetailsPanel::new),
         };
         cx.observe(&this.details, |_, _, cx| cx.notify()).detach();
+        if let Some(runs) = what.runs() {
+            // The boxes for which versions show count everywhere.
+            let mut shown = AppState::shown_versions(cx);
+            cx.observe_global_in::<AppState>(window, move |this, window, cx| {
+                let before = std::mem::replace(&mut shown, AppState::shown_versions(cx));
+                if before != shown {
+                    this.versions_changed(before.unfit != shown.unfit, window, cx);
+                }
+            })
+            .detach();
+            cx.observe(&AppState::updates(cx), |_, _, cx| cx.notify())
+                .detach();
+            if this.collect.is_none() {
+                AppState::updates(cx).update(cx, |m, cx| m.ask_if_old(profile, runs, cx));
+            }
+        }
         // An empty search lists the most popular ones that fit.
         this.search(false, cx);
         this
@@ -510,6 +550,10 @@ impl AddView {
         self.selected.push(Selected {
             project,
             versions: None,
+            has_all: false,
+            shown: Vec::new(),
+            newest: None,
+            chosen: None,
             version,
         });
         // A template keeps projects, not versions.
@@ -543,12 +587,16 @@ impl AddView {
             self.what,
             self.any_version,
         );
+        let all = AppState::shown_versions(cx).unfit;
         let key = id.clone();
         let work = background::run(move || -> Result<Vec<ModVersion>, LauncherError> {
             let launcher = services.launcher_for(&profile);
             match what {
-                Adding::Mods => Ok(launcher.mods(&profile)?.versions(source, &id)?.1),
-                Adding::ServerMods => Ok(launcher.server_mods(&profile)?.versions(source, &id)?.1),
+                Adding::Mods => Ok(launcher.mods(&profile)?.versions_of(source, &id, all)?),
+                Adding::ServerMods => {
+                    let mods = launcher.server_mods(&profile)?;
+                    Ok(mods.versions_of(source, &id, all)?)
+                }
                 Adding::Packs(kind) => Ok(launcher
                     .packs(&profile)?
                     .versions(kind, source, &id, any)?
@@ -577,21 +625,150 @@ impl AddView {
                         return;
                     }
                 };
-                let mut items = vec![SharedString::from(s::NEWEST_FITTING)];
-                items.extend(versions.iter().map(|v| {
-                    let date = v.published.get(..10).unwrap_or(&v.published);
-                    SharedString::from(format!("{} ({}, {date})", v.version_number, v.channel))
-                }));
-                this.selected[i].version.update(cx, |state, cx| {
-                    state.set_items(items, window, cx);
-                    state.set_selected_index(Some(IndexPath::new(0)), window, cx);
-                });
                 this.selected[i].versions = Some(Ok(versions));
+                this.selected[i].has_all = all;
+                this.offer_versions(i, window, cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Find out which versions of the selected project `i` there are to
+    /// choose from.
+    fn offer_versions(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let is_mods = self.what.runs().is_some();
+        let shown = AppState::shown_versions(cx);
+        let target = self.target(cx);
+        let selected = &mut self.selected[i];
+        let Some(Ok(versions)) = &selected.versions else {
+            return;
+        };
+        // Without the target, only what fits was asked for.
+        let shows = |v: &ModVersion| match &target {
+            _ if !is_mods => true,
+            Some(target) => shown.shows(v, target),
+            None => v.channel <= shown.channel,
+        };
+        let places = versions.iter().enumerate();
+        selected.shown = places.filter(|(_, v)| shows(v)).map(|(at, _)| at).collect();
+        let newest = target.as_ref().and_then(|t| shown.newest(versions, t));
+        let at = newest.and_then(|n| versions.iter().position(|v| v.id == n.id));
+        selected.newest = at.or(selected.shown.first().copied());
+        if is_mods {
+            return;
+        }
+        let mut items = vec![SharedString::from(s::NEWEST_FITTING)];
+        items.extend(versions.iter().map(|v| {
+            let date = v.published.get(..10).unwrap_or(&v.published);
+            SharedString::from(format!("{} ({}, {date})", v.version_number, v.channel))
+        }));
+        selected.version.update(cx, |state, cx| {
+            state.set_items(items, window, cx);
+            state.set_selected_index(Some(IndexPath::new(0)), window, cx);
+        });
+    }
+
+    /// Choose the version of the selected mod `i` that is added.
+    fn choose_version(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(runs) = self.what.runs() else { return };
+        let selected = &self.selected[i];
+        let (source, id) = (selected.project.source, selected.project.id.clone());
+        let subject = Subject {
+            source,
+            project_id: id.clone(),
+            title: selected.project.title.clone(),
+            chosen: selected.picked(true, cx).map(|v| v.id.clone()),
+            installed: None,
+        };
+        let this = cx.entity().downgrade();
+        let tell = move |version: ModVersion, _: &mut Window, cx: &mut App| {
+            let choose = |this: &mut Self, cx: &mut Context<Self>| {
+                let mut selected = this.selected.iter_mut();
+                if let Some(selected) = selected.find(|s| s.is(source, &id)) {
+                    selected.chosen = Some(version.id);
+                    cx.notify();
+                }
+            };
+            this.update(cx, choose).ok();
+        };
+        let then = Then::Tell(Rc::new(tell));
+        mod_change::open_versions(&self.profile, runs, subject, then, window, cx);
+    }
+
+    /// The version of a selected mod, with the way to another one.
+    fn version_button(&self, i: usize, version: &ModVersion, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let unfit = self.target(cx).is_some_and(|t| !version.supports(&t));
+        let date = version.published.get(..10).unwrap_or(&version.published);
+        let (about, color) = match (unfit, version.channel) {
+            (true, _) => (s::made_for(&made_for(version)), theme.warning),
+            (false, Channel::Release) => (date.to_owned(), theme.muted_foreground),
+            (false, channel) => (format!("{channel}, {date}"), theme.warning),
+        };
+        v_flex()
+            .w(px(260.))
+            .items_end()
+            .child(
+                Button::new(("choose-version", i))
+                    .small()
+                    .outline()
+                    .max_w(px(260.))
+                    .label(version.version_number.clone())
+                    .dropdown_caret(true)
+                    .tooltip(s::CHANGE_VERSION)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_version(i, window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .max_w(px(260.))
+                    .truncate()
+                    .text_xs()
+                    .text_color(color)
+                    .child(about),
+            )
+            .into_any_element()
+    }
+
+    /// What the mods have to fit, once that is known.
+    fn target(&self, cx: &App) -> Option<Target> {
+        let updates = AppState::updates(cx);
+        updates
+            .read(cx)
+            .target(&self.profile.id, self.what.runs()?)
+            .or_else(|| {
+                let loader = self.profile.loader.as_ref()?.kind;
+                Some(Target::new(self.profile.version.clone(), loader))
+            })
+    }
+
+    /// Other versions are to show, and with `games` other mods too.
+    fn versions_changed(&mut self, games: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let all = AppState::shown_versions(cx).unfit;
+        if self.collect.is_none() {
+            for i in 0..self.selected.len() {
+                match all && !self.selected[i].has_all {
+                    true => {
+                        let project = &self.selected[i].project;
+                        let (source, id) = (project.source, project.id.clone());
+                        self.selected[i].versions = None;
+                        self.load_versions(source, id, window, cx);
+                    }
+                    false => self.offer_versions(i, window, cx),
+                }
+            }
+            if let Some(runs) = self.what.runs() {
+                let profile = &self.profile;
+                AppState::updates(cx).update(cx, |m, cx| m.ask_if_old(profile, runs, cx));
+            }
+        }
+        if games {
+            self.search(false, cx);
+        }
+        cx.notify();
     }
 
     /// Load every selected project's versions again (for packs, after
@@ -616,15 +793,20 @@ impl AddView {
         if self.selected.is_empty() || self.selected.iter().any(Selected::blocked) {
             return;
         }
-        let channel = if self.allow_beta {
-            Channel::Alpha
-        } else {
-            Channel::Release
+        let shown = AppState::shown_versions(cx);
+        let channel = match (self.what, self.allow_beta) {
+            (Adding::Mods | Adding::ServerMods, _) => shown.channel,
+            (Adding::Packs(_), true) => Channel::Alpha,
+            (Adding::Packs(_), false) => Channel::Release,
         };
+        let is_mods = self.what.runs().is_some();
         let picked: Vec<(ModSource, String, Option<String>)> = self
             .selected
             .iter()
-            .map(|s| (s.project.source, s.project.id.clone(), s.picked(cx)))
+            .map(|s| {
+                let version = s.picked(is_mods, cx).map(|v| v.id.clone());
+                (s.project.source, s.project.id.clone(), version)
+            })
             .collect();
         let (what, dependencies, any_version) = (self.what, self.dependencies, self.any_version);
         let (services, profile) = (AppState::services(cx), self.profile.clone());
@@ -638,7 +820,7 @@ impl AddView {
                             source,
                             project,
                             version,
-                            unfit: false,
+                            unfit: shown.unfit,
                             channel,
                             dependencies,
                         })
@@ -709,6 +891,12 @@ impl AddView {
     /// The button that puts `p` into the selection, or that it is there
     /// already. `i` tells the buttons apart.
     fn render_action(&self, i: usize, p: &Project, cx: &mut Context<Self>) -> AnyElement {
+        if self.collect.is_none()
+            && let Some(runs) = self.what.runs()
+            && let Some(there) = self.render_installed(i, p, runs, cx)
+        {
+            return there;
+        }
         let is_there = |(src, id): &(ModSource, String)| *src == p.source && *id == p.id;
         if self.installed.iter().any(is_there) {
             return div()
@@ -740,6 +928,82 @@ impl AddView {
                 this.toggle(project.clone(), window, cx)
             }))
             .into_any_element()
+    }
+
+    /// For a mod that is installed: its version, with the way to another one
+    /// and, when a newer one is out, to that. `None` when it is not there.
+    fn render_installed(
+        &self,
+        i: usize,
+        p: &Project,
+        runs: PackRuns,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let updates = AppState::updates(cx);
+        let entry = updates.read(cx).get(&self.profile.id, runs)?;
+        let m = entry.installed(p.source, &p.id)?.clone();
+        let update = entry.found.of_file(&m.file_name).cloned();
+        let preparing = entry.preparing.clone();
+        let update = update.filter(is_downloadable);
+        let file = m.file_name.clone();
+        let wait = preparing.is_some() || mod_change::is_busy(&self.profile, runs, cx);
+        let line = match &update {
+            Some(u) => div()
+                .text_color(theme.success)
+                .font_medium()
+                .child(s::newer_there(&m.version_number, &u.latest.version_number)),
+            None => div()
+                .text_color(theme.muted_foreground)
+                .child(m.version_number.clone()),
+        };
+        let to_update = update.map(|u| {
+            let profile = self.profile.clone();
+            let file = file.clone();
+            Button::new(("update-there", i))
+                .small()
+                .primary()
+                .icon(Icon::new(IconName::ArrowUp))
+                .label(s::UPDATE)
+                .tooltip(s::update_mod_to(&u.latest.version_number))
+                .loading(preparing == Some(Preparing::Mod(file.clone())))
+                .disabled(wait)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    mod_change::update(&profile, runs, Some(file.clone()), window, cx);
+                })
+        });
+        let there = div()
+            .text_xs()
+            .text_color(theme.success)
+            .child(s::INSTALLED);
+        let profile = self.profile.clone();
+        let change = Button::new(("change-there", i))
+            .small()
+            .outline()
+            .icon(Icon::new(IconName::ChevronDown))
+            .tooltip(s::CHANGE_VERSION)
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                let subject = Subject::installed(&m);
+                mod_change::open_versions(&profile, runs, subject, Then::Change, window, cx);
+            });
+        Some(
+            v_flex()
+                .flex_none()
+                .items_end()
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .map(|d| match to_update {
+                            Some(button) => d.child(button),
+                            None => d.child(there),
+                        })
+                        .child(change),
+                )
+                .child(line.max_w(px(170.)).truncate().text_xs())
+                .into_any_element(),
+        )
     }
 
     fn render_results(&self, height: gpui::Pixels, cx: &mut Context<Self>) -> impl IntoElement {
@@ -875,15 +1139,27 @@ impl AddView {
             let project = &sel.project;
             let icon = IconRequest::from_url(project.icon_url.as_deref());
             let icon = project_icon(icon.as_ref(), &project.title, px(36.), cx);
+            let is_mod = self.what.runs().is_some();
             let status = match &sel.versions {
+                None if is_mod => div()
+                    .w(px(260.))
+                    .child(h_flex().justify_end().child(help(s::VERSIONS_LOADING, cx))),
                 None => div()
                     .w(px(260.))
                     .child(Select::new(&sel.version).small().disabled(true)),
-                Some(Ok(v)) if v.is_empty() => div()
+                Some(Ok(_)) if sel.shown.is_empty() => div()
                     .w(px(260.))
                     .text_xs()
                     .text_color(theme.warning)
-                    .child(s::no_fitting_version(&project.title)),
+                    .child(match self.what {
+                        Adding::Packs(_) => s::no_fitting_version(&project.title),
+                        _ => s::NO_VERSION_SHOWS.to_owned(),
+                    }),
+                Some(Ok(_)) if is_mod => {
+                    let version = sel.picked(true, cx).cloned();
+                    let button = version.map(|v| self.version_button(i, &v, cx));
+                    div().w(px(260.)).children(button)
+                }
                 Some(Ok(_)) => div().w(px(260.)).child(Select::new(&sel.version).small()),
                 Some(Err(())) => div()
                     .w(px(260.))
@@ -963,15 +1239,18 @@ impl AddView {
                         .child(s::SELECTION_BLOCKED),
                 )
             })
-            .child(
-                Checkbox::new("allow-beta")
-                    .label(s::ALLOW_BETA)
-                    .checked(self.allow_beta)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.allow_beta = *checked;
-                        cx.notify();
-                    })),
-            )
+            .map(|d| match self.what {
+                Adding::Mods | Adding::ServerMods => d.child(shown_boxes(true, cx)),
+                Adding::Packs(_) => d.child(
+                    Checkbox::new("allow-beta")
+                        .label(s::ALLOW_BETA)
+                        .checked(self.allow_beta)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.allow_beta = *checked;
+                            cx.notify();
+                        })),
+                ),
+            })
             .map(|d| match self.what {
                 Adding::Mods | Adding::ServerMods => d.child(
                     Checkbox::new("with-deps")
@@ -1093,7 +1372,11 @@ impl AddView {
 
 impl Render for AddView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let results = project_details::list_height(window);
+        let mut results = project_details::list_height(window);
+        if self.what.runs().is_some() {
+            // For the boxes above them.
+            results = (results - px(32.)).max(px(140.));
+        }
         let is_searching = !self.reviewing && self.plan.is_none();
         if is_searching && !self.searching {
             self.details
@@ -1155,6 +1438,9 @@ impl Render for AddView {
                             })),
                     )
                 })
+                .when(self.what.runs().is_some(), |d| {
+                    d.child(shown_boxes(false, cx))
+                })
                 .child(self.render_results(results, cx));
         }
         if let Some(problem) = &self.problem {
@@ -1163,5 +1449,62 @@ impl Render for AddView {
         let shown = self.details.read(cx).shown().cloned();
         let action = shown.map(|p| self.render_action(usize::MAX, &p, cx));
         with_details(body.into_any_element(), &self.details, action, window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ferrite_net::memory::MemoryTransport;
+    use gpui::TestAppContext;
+    use serde_json::json;
+
+    use super::super::mod_change::tests::{profile, serve, tab, version};
+    use super::*;
+    use crate::state::testing::wait_for;
+
+    #[gpui::test]
+    fn the_newest_version_that_shows_is_the_one_to_begin_with(cx: &mut TestAppContext) {
+        let net = MemoryTransport::new();
+        serve(&net, "a", &[version("a", 1, &[])]);
+        serve(&net, "b", &[1, 2, 3, 4].map(|n| version("b", n, &[])));
+        let (_dir, _tab, mut cx) = tab(net, &["a"], cx);
+        let cx = &mut cx;
+        let project = json!({"source": "modrinth", "id": "b", "title": "b"});
+        let project: Project = serde_json::from_value(project).unwrap();
+        let view = cx.update(|window, cx| {
+            let p = profile(cx);
+            let new = |window: &mut Window, cx: &mut Context<AddView>| {
+                AddView::new(&p, Adding::Mods, None, Vec::new(), window, cx)
+            };
+            let view = cx.new(|cx| new(window, cx));
+            view.update(cx, |v, cx| v.toggle(project, window, cx));
+            view
+        });
+        let picked = |cx: &App| -> String {
+            let version = view.read(cx).selected[0].picked(true, cx);
+            version.map_or("-".into(), |v| v.version_number.clone())
+        };
+        let count = |cx: &App| view.read(cx).selected[0].shown.len();
+        wait_for(cx, |cx| view.read(cx).selected[0].versions.is_some());
+        cx.update(|_, cx| assert_eq!((picked(cx), count(cx)), ("2".into(), 2)));
+
+        // The boxes let others in, and the newest of them is picked then.
+        let mut shown = cx.update(|_, cx| AppState::shown_versions(cx));
+        shown.set_unstable(true);
+        cx.update(|_, cx| AppState::show_versions(shown, cx));
+        wait_for(cx, |cx| count(cx) == 3);
+        cx.update(|_, cx| assert_eq!(picked(cx), "3"));
+        // One that was chosen stays as long as it shows.
+        view.update(cx, |v, _| v.selected[0].chosen = Some("b1".into()));
+        shown.unfit = true;
+        cx.update(|_, cx| AppState::show_versions(shown, cx));
+        wait_for(cx, |cx| count(cx) == 4);
+        cx.update(|_, cx| assert_eq!(picked(cx), "1"));
+        view.update(cx, |v, _| v.selected[0].chosen = Some("b4".into()));
+        cx.update(|_, cx| assert_eq!(picked(cx), "4"));
+        shown.unfit = false;
+        cx.update(|_, cx| AppState::show_versions(shown, cx));
+        wait_for(cx, |cx| count(cx) == 3);
+        cx.update(|_, cx| assert_eq!(picked(cx), "3"));
     }
 }
