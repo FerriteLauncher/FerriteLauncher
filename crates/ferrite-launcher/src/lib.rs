@@ -154,6 +154,7 @@ pub use ferrite_profile::play_time::GameClock;
 pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
 pub use ferrite_sources::ModpackQuery;
+pub use ferrite_sources::details;
 pub use ferrite_templates::{
     Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
     TemplateError, TemplateList, TemplateStore, TemplatesError,

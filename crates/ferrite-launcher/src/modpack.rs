@@ -19,14 +19,15 @@ use ferrite_modpack::import::{
     PackRecord, Sources,
 };
 use ferrite_modpack::installed::{AddPlan, Added, PackRecords, RemovePlan, plan_add, target_text};
-use ferrite_mods::ModManager;
 use ferrite_mods::model::{
     Channel, ModSource, ModVersion, Project, ProviderError, SearchPage, Target,
 };
+use ferrite_mods::{ModManager, ModsError};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
 use ferrite_profile::{GameDir, Profile, ProfileEdit};
 use ferrite_sources::ModpackQuery;
 use ferrite_sources::curseforge::CurseForge;
+use ferrite_sources::details::ProjectDetails;
 use ferrite_sources::modrinth::Modrinth;
 
 use crate::{Launcher, LauncherError};
@@ -172,6 +173,21 @@ impl Launcher {
             &e.curseforge_url,
             e.curseforge_api_key.clone(),
         )
+    }
+
+    /// The long description, links and pictures of a mod, modpack, resource
+    /// pack or shader (by its project id).
+    pub fn project_details(
+        &self,
+        source: ModSource,
+        id: &str,
+    ) -> Result<ProjectDetails, LauncherError> {
+        let details = match source {
+            ModSource::Modrinth => self.modrinth().details(id),
+            ModSource::CurseForge => self.curseforge().details(id),
+        };
+        let source_name = source.name();
+        Ok(details.map_err(|error| ModsError::Provider { source_name, error })?)
     }
 
     /// Modpacks at `source` that match `query`. A text that is the address of

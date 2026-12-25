@@ -20,11 +20,15 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::ModpackQuery;
+use crate::details::{self, Description, License, LinkKind, ProjectDetails};
 
 /// Public API base URL.
 pub const API_URL: &str = "https://api.modrinth.com/v2";
 /// Website base URL, for project pages.
 pub const SITE_URL: &str = "https://modrinth.com";
+/// Where Modrinth keeps icons, galleries and the pictures it copied from
+/// descriptions.
+pub(crate) const PICTURE_HOSTS: &[&str] = &["cdn.modrinth.com", "cdn-raw.modrinth.com"];
 /// Largest page size the search endpoint accepts.
 pub const MAX_LIMIT: u32 = 100;
 
@@ -274,6 +278,37 @@ impl Modrinth {
         Ok(out)
     }
 
+    /// The long description, links and pictures of a project of any type.
+    pub fn details(&self, id: &str) -> Result<ProjectDetails, ProviderError> {
+        let url = self.url(&["project", id]).build();
+        let raw: RawDetails = self.get(url, &format!("Modrinth project {id:?}"))?;
+        let mut links = vec![
+            (LinkKind::Source, raw.source_url),
+            (LinkKind::Issues, raw.issues_url),
+            (LinkKind::Wiki, raw.wiki_url),
+            (LinkKind::Discord, raw.discord_url),
+        ];
+        let donate = |d: RawDonation| (LinkKind::Donate(d.platform), Some(d.url));
+        links.extend(raw.donation_urls.into_iter().map(donate));
+        let mut gallery = raw.gallery;
+        // The author's own order, after the picture for the project's card.
+        gallery.sort_by_key(|p| (!p.featured, p.ordering));
+        Ok(ProjectDetails {
+            source: ModSource::Modrinth,
+            id: raw.id,
+            description: Description::Markdown(raw.body.unwrap_or_default()),
+            links: details::links(ModSource::Modrinth, links),
+            license: raw.license.and_then(license),
+            published: raw.published,
+            updated: raw.updated,
+            categories: raw.categories,
+            loaders: raw.loaders,
+            // Modrinth lists them the oldest first.
+            game_versions: raw.game_versions.into_iter().rev().collect(),
+            pictures: details::pictures(gallery.into_iter().map(|p| (p.url, p.title))),
+        })
+    }
+
     /// Projects by id; ids Modrinth does not know are left out.
     pub fn projects(&self, ids: &[String]) -> Result<Vec<Project>, ProviderError> {
         let mut out = Vec::new();
@@ -313,6 +348,21 @@ fn project_from(raw: RawProject, kind: &str) -> Project {
             .as_deref()
             .and_then(ServerSupport::from_modrinth),
     }
+}
+
+/// Modrinth's name for the license, or without one its id: an SPDX id, or
+/// the author's own words after `LicenseRef-`.
+fn license(raw: RawLicense) -> Option<License> {
+    let name = match raw.id.strip_prefix("LicenseRef-") {
+        _ if !raw.name.trim().is_empty() => raw.name,
+        Some(own) => own.replace('-', " "),
+        None => raw.id,
+    };
+    let url = raw.url.as_deref();
+    (!name.is_empty()).then(|| License {
+        name,
+        url: url.and_then(|u| details::web_address(ModSource::Modrinth, u)),
+    })
 }
 
 /// An icon address as the API gives it: Modrinth sends an empty string
@@ -515,6 +565,66 @@ struct RawProject {
 }
 
 #[derive(Deserialize)]
+struct RawDetails {
+    id: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    source_url: Option<String>,
+    #[serde(default)]
+    issues_url: Option<String>,
+    #[serde(default)]
+    wiki_url: Option<String>,
+    #[serde(default)]
+    discord_url: Option<String>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    donation_urls: Vec<RawDonation>,
+    #[serde(default)]
+    license: Option<RawLicense>,
+    #[serde(default)]
+    published: Option<String>,
+    #[serde(default)]
+    updated: Option<String>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    categories: Vec<String>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    loaders: Vec<String>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    game_versions: Vec<String>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    gallery: Vec<RawPicture>,
+}
+
+#[derive(Deserialize)]
+struct RawDonation {
+    #[serde(default, deserialize_with = "details::or_default")]
+    platform: String,
+    #[serde(default, deserialize_with = "details::or_default")]
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct RawLicense {
+    #[serde(default, deserialize_with = "details::or_default")]
+    id: String,
+    #[serde(default, deserialize_with = "details::or_default")]
+    name: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawPicture {
+    url: String,
+    #[serde(default, deserialize_with = "details::or_default")]
+    featured: bool,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    ordering: i64,
+}
+
+#[derive(Deserialize)]
 struct RawVersion {
     id: String,
     project_id: String,
@@ -613,6 +723,71 @@ mod tests {
             ],
             "dependencies": deps
         })
+    }
+
+    #[test]
+    fn details_of_a_project() {
+        let (t, m) = provider();
+        t.route(
+            &format!("{API}/project/P1"),
+            200,
+            json!({
+                "id": "P1", "slug": "sodium", "title": "Sodium", "project_type": "mod",
+                "body": "# Sodium\n\nFast.",
+                "source_url": "https://github.com/a/sodium", "issues_url": null,
+                "wiki_url": "javascript:alert(1)", "discord_url": "https://discord.gg/x",
+                "donation_urls": [{"id": "ko-fi", "platform": "Ko-fi", "url": "https://ko-fi.com/a"}],
+                "license": {"id": "LicenseRef-All-Rights-Reserved", "name": "", "url": null},
+                "published": "2021-01-03T00:53:34Z", "updated": "2026-12-08T17:00:48Z",
+                "categories": ["optimization"], "loaders": ["fabric", "neoforge"],
+                "game_versions": ["1.20.1", "1.21.1"],
+                "gallery": [
+                    {"url": "https://cdn.modrinth.com/2.png", "featured": false, "title": "", "ordering": 2},
+                    {"url": "https://cdn.modrinth.com/1.png", "featured": false, "title": "One", "ordering": 1},
+                    {"url": "https://cdn.modrinth.com/9.png", "featured": true, "title": null, "ordering": 9}
+                ]
+            })
+            .to_string(),
+        );
+        let d = m.details("P1").unwrap();
+        assert_eq!(d.description.text(), "# Sodium\n\nFast.");
+        let links: Vec<_> = d.links.iter().map(|l| (&l.kind, l.url.as_str())).collect();
+        assert_eq!(
+            links,
+            [
+                (&LinkKind::Source, "https://github.com/a/sodium"),
+                (&LinkKind::Discord, "https://discord.gg/x"),
+                (&LinkKind::Donate("Ko-fi".into()), "https://ko-fi.com/a"),
+            ]
+        );
+        assert_eq!(d.license.unwrap().name, "All Rights Reserved");
+        assert_eq!(d.game_versions, ["1.21.1", "1.20.1"]);
+        assert_eq!(d.loaders, ["fabric", "neoforge"]);
+        let pictures: Vec<_> = d
+            .pictures
+            .iter()
+            .map(|p| (&p.url[p.url.len() - 5..], p.title.as_deref()))
+            .collect();
+        assert_eq!(
+            pictures,
+            [("9.png", None), ("1.png", Some("One")), ("2.png", None)]
+        );
+    }
+
+    #[test]
+    fn details_of_a_project_that_says_little() {
+        let (t, m) = provider();
+        let url = format!("{API}/project/P2");
+        let little = json!({"id": "P2", "body": null, "license": {"id": "MIT", "name": "MIT License"},
+            "gallery": null, "donation_urls": null, "categories": []});
+        t.route(&url, 200, little.to_string());
+        let d = m.details("P2").unwrap();
+        assert!(d.description.is_empty());
+        assert!(d.links.is_empty() && d.pictures.is_empty());
+        assert_eq!(d.license.unwrap().name, "MIT License");
+        assert_eq!(d.updated, None);
+        t.route(&format!("{API}/project/P3"), 404, "{}");
+        assert!(matches!(m.details("P3"), Err(ProviderError::NotFound(_))));
     }
 
     #[test]

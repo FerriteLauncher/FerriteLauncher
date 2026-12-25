@@ -2,12 +2,15 @@
 //!
 //! * [`modrinth`] - Modrinth's API, which needs no key.
 //! * [`curseforge`] - CurseForge's API, which does.
+//! * [`details`] - what either tells about one project: the long
+//!   description, links, pictures.
 //!
 //! Both implement [`ModProvider`](ferrite_mods::model::ModProvider) and
 //! [`PackProvider`](ferrite_packs::model::PackProvider), so what installs
 //! a mod or a pack does not know which of the two it came from.
 
 pub mod curseforge;
+pub mod details;
 pub mod modrinth;
 
 use ferrite_mods::model::ModLoader;

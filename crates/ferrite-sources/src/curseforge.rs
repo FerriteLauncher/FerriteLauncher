@@ -24,9 +24,15 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::ModpackQuery;
+use crate::details::{self, Description, LinkKind, ProjectDetails};
 
 /// Core API base URL.
 pub const API_URL: &str = "https://api.curseforge.com";
+/// Website base URL, for links without a host.
+pub const SITE_URL: &str = "https://www.curseforge.com";
+/// Where CurseForge keeps logos, screenshots and the pictures of
+/// descriptions.
+pub(crate) const PICTURE_HOSTS: &[&str] = &["media.forgecdn.net"];
 /// Game id of Minecraft.
 pub const MINECRAFT_GAME_ID: u32 = 432;
 /// Class (section) id of Minecraft Java Edition mods.
@@ -52,6 +58,17 @@ fn loader_type(loader: ferrite_mods::model::ModLoader) -> u32 {
         ferrite_mods::model::ModLoader::Fabric => 4,
         ferrite_mods::model::ModLoader::NeoForge => 6,
     }
+}
+
+/// The key of a loader by its `ModLoaderType`.
+fn loader_key(kind: u32) -> Option<&'static str> {
+    Some(match kind {
+        1 => "forge",
+        4 => "fabric",
+        5 => "quilt",
+        6 => "neoforge",
+        _ => return None,
+    })
 }
 
 /// Loader names as they appear in a file's `gameVersions`.
@@ -452,6 +469,46 @@ impl CurseForge {
         Ok(out)
     }
 
+    /// The long description, links and pictures of a project of any class.
+    pub fn details(&self, id: &str) -> Result<ProjectDetails, ProviderError> {
+        numeric_id(id, "project")?;
+        let what = format!("CurseForge project {id}");
+        let url = self.url(&["v1", "mods", id]).build();
+        let raw: Data<RawDetails> = self.get(url, &what)?;
+        let url = self.url(&["v1", "mods", id, "description"]).build();
+        let description: Data<String> = self.get(url, &format!("the description of {what}"))?;
+        let raw = raw.data;
+        let links = raw.links;
+        let links = vec![
+            (LinkKind::Source, links.source_url),
+            (LinkKind::Issues, links.issues_url),
+            (LinkKind::Wiki, links.wiki_url),
+        ];
+        let (mut loaders, mut game_versions) = (Vec::new(), Vec::new());
+        // The newest file of each version and loader, the newest first.
+        for file in raw.latest_files_indexes {
+            let loader = file.mod_loader.and_then(loader_key).map(str::to_owned);
+            loaders.extend(loader.filter(|l| !loaders.contains(l)));
+            if !game_versions.contains(&file.game_version) {
+                game_versions.push(file.game_version);
+            }
+        }
+        let pictures = raw.screenshots.into_iter().map(|p| (p.url, p.title));
+        Ok(ProjectDetails {
+            source: ModSource::CurseForge,
+            id: raw.id.to_string(),
+            description: Description::Html(description.data),
+            links: details::links(ModSource::CurseForge, links),
+            license: None,
+            published: raw.date_created,
+            updated: raw.date_released.or(raw.date_modified),
+            categories: raw.categories.into_iter().map(|c| c.name).collect(),
+            loaders,
+            game_versions,
+            pictures: details::pictures(pictures),
+        })
+    }
+
     /// Projects by id, with their class. Ids CurseForge does not know are
     /// left out.
     pub fn projects(&self, ids: &[u64]) -> Result<Vec<ClassifiedProject>, ProviderError> {
@@ -713,6 +770,58 @@ struct RawMod {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct RawDetails {
+    id: u64,
+    #[serde(default, deserialize_with = "details::or_default")]
+    links: RawDetailsLinks,
+    #[serde(default, deserialize_with = "details::or_default")]
+    categories: Vec<RawCategory>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    screenshots: Vec<RawScreenshot>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    latest_files_indexes: Vec<RawFileIndex>,
+    #[serde(default)]
+    date_created: Option<String>,
+    #[serde(default)]
+    date_modified: Option<String>,
+    #[serde(default)]
+    date_released: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RawDetailsLinks {
+    #[serde(default)]
+    wiki_url: Option<String>,
+    #[serde(default)]
+    issues_url: Option<String>,
+    #[serde(default)]
+    source_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawCategory {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RawScreenshot {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "details::or_default")]
+    url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawFileIndex {
+    game_version: String,
+    #[serde(default)]
+    mod_loader: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawLogo {
     #[serde(default)]
     thumbnail_url: Option<String>,
@@ -872,6 +981,59 @@ mod tests {
         let err = c.project("10").unwrap_err();
         assert!(matches!(err, ProviderError::NotConfigured { .. }), "{err}");
         assert!(t.requests().is_empty(), "nothing is sent without a key");
+    }
+
+    #[test]
+    fn details_of_a_project() {
+        let (t, c) = provider(Some("secret"));
+        let project = json!({"data": {
+            "id": 10, "name": "JEI", "slug": "jei",
+            "links": {"websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/jei",
+                "wikiUrl": "", "issuesUrl": "https://github.com/a/jei/issues", "sourceUrl": null},
+            "categories": [{"id": 1, "name": "API and Library"}],
+            "screenshots": [{"id": 1, "title": "Items", "description": "",
+                "thumbnailUrl": "https://media.forgecdn.net/t.png",
+                "url": "https://media.forgecdn.net/s.png"}],
+            "latestFilesIndexes": [
+                {"gameVersion": "1.21.1", "fileId": 3, "filename": "a.jar", "modLoader": 6},
+                {"gameVersion": "1.21.1", "fileId": 2, "filename": "b.jar", "modLoader": 4},
+                {"gameVersion": "1.20.1", "fileId": 1, "filename": "c.jar", "modLoader": null}],
+            "dateCreated": "2015-11-23T22:56:59Z", "dateModified": "2026-12-20T00:00:00Z",
+            "dateReleased": "2026-12-19T00:00:00Z"
+        }});
+        t.route(&format!("{API}/v1/mods/10"), 200, project.to_string());
+        let html = json!({"data": "<p>Shows <b>recipes</b></p>"}).to_string();
+        t.route(&format!("{API}/v1/mods/10/description"), 200, html);
+        let d = c.details("10").unwrap();
+        assert_eq!(
+            d.description,
+            Description::Html("<p>Shows <b>recipes</b></p>".into())
+        );
+        assert_eq!(d.links.len(), 1);
+        assert_eq!(d.links[0].kind, LinkKind::Issues);
+        assert_eq!(d.categories, ["API and Library"]);
+        assert_eq!(d.loaders, ["neoforge", "fabric"]);
+        assert_eq!(d.game_versions, ["1.21.1", "1.20.1"]);
+        assert_eq!(d.updated.as_deref(), Some("2026-12-19T00:00:00Z"));
+        assert_eq!(d.pictures[0].title.as_deref(), Some("Items"));
+        assert!(t.requests().iter().all(|r| {
+            let key = r.headers.iter().find(|(name, _)| name == "x-api-key");
+            key.is_some_and(|(_, value)| value == "secret")
+        }));
+
+        // An empty project: every list is missing or null.
+        let bare = json!({"data": {"id": 11, "links": null, "screenshots": null}});
+        t.route(&format!("{API}/v1/mods/11"), 200, bare.to_string());
+        let none = json!({"data": ""}).to_string();
+        t.route(&format!("{API}/v1/mods/11/description"), 200, none);
+        assert!(c.details("11").unwrap().description.is_empty());
+
+        assert!(matches!(c.details("../1"), Err(ProviderError::NotFound(_))));
+        let (_, c) = provider(None);
+        assert!(matches!(
+            c.details("10"),
+            Err(ProviderError::NotConfigured { .. })
+        ));
     }
 
     #[test]
