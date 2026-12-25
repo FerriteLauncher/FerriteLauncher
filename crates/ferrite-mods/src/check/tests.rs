@@ -67,6 +67,7 @@ fn kinds(report: &Report) -> Vec<(&str, Severity, &str)> {
                 Issue::ForgeMod => "forge_mod",
                 Issue::NotAMod => "not_a_mod",
                 Issue::Unreadable { .. } => "unreadable",
+                Issue::BadDependencies { .. } => "bad_dependencies",
                 Issue::Duplicate { .. } => "duplicate",
             };
             (p.file.as_str(), p.severity, kind)
@@ -356,6 +357,20 @@ fn file_level_problems() {
         report.problems[2].message(),
         "contains mod dup, which two.jar also contains; the loader refuses two copies"
     );
+}
+
+#[test]
+fn dependencies_the_loader_refuses_are_told() {
+    let mut index = ModIndex::default();
+    let mut a = jar(vec![entry("a", "1")], Vec::new());
+    a.refused.push("dependencies.a is not a list".into());
+    index.insert("a.jar", a);
+    let report = check(&index, &[], &neoforge_env("1.21.1"));
+    assert_eq!(
+        kinds(&report),
+        [("a.jar", Severity::Warning, "bad_dependencies")]
+    );
+    assert_eq!(report.problems[0].mod_id.as_deref(), Some("a"));
 }
 
 fn neoforge_env(minecraft: &str) -> Environment {

@@ -70,6 +70,9 @@ pub struct ScannedJar {
     /// For a jar that is not a mod for the loader: the other loaders
     /// whose metadata file it has (`"Fabric"`, `"Forge"`, ...).
     pub other_loaders: Vec<&'static str>,
+    /// What the loader does not accept in the dependencies its own mods
+    /// file declares.
+    pub refused: Vec<String>,
 }
 
 impl ScannedJar {
@@ -221,6 +224,7 @@ fn read_into<R: Read + Seek>(
         out.mods.extend(meta.mods);
         out.metadata_file = file;
         out.language = meta.language;
+        out.refused = meta.refused;
     }
     out.requires.extend(meta.requires);
     out.relations.extend(meta.relations);

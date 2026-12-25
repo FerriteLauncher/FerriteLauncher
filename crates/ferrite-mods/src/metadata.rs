@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 pub use crate::version::VersionRange;
 pub use ferrite_profile::ModLoader;
 use serde::Deserialize;
+use toml::{Table, Value};
 
 pub const FABRIC_MOD_JSON: &str = "fabric.mod.json";
 pub const NEOFORGE_MODS_TOML: &str = "META-INF/neoforge.mods.toml";
@@ -227,6 +228,9 @@ pub struct JarMetadata {
     pub language: Option<LanguageLoader>,
     /// Entry names of jars nested inside this one.
     pub nested: Vec<String>,
+    /// What the loader does not accept in the declared dependencies, for
+    /// a file whose mods are readable all the same.
+    pub refused: Vec<String>,
 }
 
 impl JarMetadata {
@@ -258,11 +262,56 @@ pub const LOADER_FILES: &[(&str, &str)] = &[
 #[derive(Debug, thiserror::Error)]
 pub enum MetadataError {
     #[error("invalid {file}: {message}")]
-    Invalid { file: &'static str, message: String },
+    Invalid {
+        file: &'static str,
+        message: String,
+        /// The mod ids the file seems to declare, as far as its text
+        /// tells. Empty when that shows none.
+        ids: Vec<String>,
+    },
 }
 
-fn invalid(file: &'static str) -> impl FnOnce(String) -> MetadataError {
-    move |message| MetadataError::Invalid { file, message }
+impl MetadataError {
+    /// The mod ids the file seems to declare. Empty when unknown.
+    pub fn ids(&self) -> &[String] {
+        match self {
+            MetadataError::Invalid { ids, .. } => ids,
+        }
+    }
+}
+
+/// The value of `line` when it is `key = "value"` or `"key": "value"`.
+fn quoted_value<'a>(line: &'a str, key: &str, separator: char) -> Option<&'a str> {
+    let line = line.trim_start().trim_start_matches(['"', '\'']);
+    let rest = line.strip_prefix(key)?.trim_start_matches(['"', '\'']);
+    let rest = rest.trim_start().strip_prefix(separator)?.trim_start();
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    rest[1..].split(quote).next()
+}
+
+/// The ids under `[[mods]]` in a mods.toml that cannot be parsed.
+fn toml_ids(text: &str) -> Vec<String> {
+    let mut in_mods = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with('[') {
+            let name = line.split('#').next().unwrap_or_default();
+            in_mods = name.split_whitespace().collect::<String>() == "[[mods]]";
+        } else if in_mods {
+            let id = quoted_value(line, "modId", '=').map(str::trim);
+            out.extend(id.filter(|id| is_valid_mod_id(id)).map(str::to_owned));
+        }
+    }
+    out
+}
+
+/// The first `"id"` in a `fabric.mod.json` that cannot be parsed.
+fn json_ids(text: &str) -> Vec<String> {
+    text.split(['{', ',', '\n'])
+        .find_map(|part| quoted_value(part, "id", ':'))
+        .filter(|id| is_valid_mod_id(id))
+        .map(|id| vec![id.to_owned()])
+        .unwrap_or_default()
 }
 
 // ---- Fabric ------------------------------------------------------------
@@ -309,11 +358,15 @@ struct FabricJar {
 pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
     // Some files start with a byte order mark.
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let raw: FabricModJson =
-        serde_json::from_slice(bytes).map_err(|e| invalid(FABRIC_MOD_JSON)(e.to_string()))?;
+    let invalid = |message| MetadataError::Invalid {
+        file: FABRIC_MOD_JSON,
+        message,
+        ids: json_ids(&String::from_utf8_lossy(bytes)),
+    };
+    let raw: FabricModJson = serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))?;
     let id = raw.id.trim().to_owned();
     if !is_valid_mod_id(&id) {
-        return Err(invalid(FABRIC_MOD_JSON)(format!("bad mod id {id:?}")));
+        return Err(invalid(format!("bad mod id {id:?}")));
     }
     let mut relations = Vec::new();
     for (kind, map) in [
@@ -353,10 +406,9 @@ pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
                 .unwrap_or_default(),
             id,
         }],
-        requires: Vec::new(),
         relations,
-        language: None,
         nested: raw.jars.into_iter().map(|j| j.file).collect(),
+        ..JarMetadata::default()
     };
     out.fill_requires();
     Ok(out)
@@ -364,93 +416,107 @@ pub fn parse_fabric(bytes: &[u8]) -> Result<JarMetadata, MetadataError> {
 
 // ---- NeoForge / Forge ----------------------------------------------------
 
-#[derive(Deserialize)]
-struct ModsToml {
-    #[serde(default, rename = "modLoader")]
-    mod_loader: Option<String>,
-    #[serde(default, rename = "loaderVersion")]
-    loader_version: Option<String>,
-    #[serde(default)]
-    mods: Vec<TomlMod>,
-    #[serde(default)]
-    dependencies: BTreeMap<String, Vec<TomlDependency>>,
+/// The text at `key`; anything else counts as absent.
+fn text<'a>(table: &'a Table, key: &str) -> Option<&'a str> {
+    table.get(key).and_then(Value::as_str)
 }
 
-#[derive(Deserialize)]
-struct TomlMod {
-    #[serde(rename = "modId")]
-    mod_id: String,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default, rename = "displayName")]
-    display_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct TomlDependency {
-    #[serde(rename = "modId")]
-    mod_id: String,
-    /// NeoForge: `required`, `optional`, `incompatible`, `discouraged`.
-    #[serde(default, rename = "type")]
-    kind: Option<String>,
-    /// Forge and NeoForge before 1.20.5.
-    #[serde(default)]
-    mandatory: Option<bool>,
-    #[serde(default, rename = "versionRange")]
-    version_range: Option<String>,
-    /// `BOTH`, `CLIENT` or `SERVER`.
-    #[serde(default)]
-    side: Option<String>,
-    /// `NONE`, `BEFORE` or `AFTER`.
-    #[serde(default)]
-    ordering: Option<String>,
-}
-
-impl TomlDependency {
-    /// The kind of relation, or `None` for an unknown type.
-    fn kind(&self) -> Option<RelationKind> {
-        match (&self.kind, self.mandatory) {
-            (Some(kind), _) => match kind.to_ascii_lowercase().as_str() {
-                "required" => Some(RelationKind::Required),
-                "optional" => Some(RelationKind::Optional),
-                "incompatible" => Some(RelationKind::Breaks),
-                "discouraged" => Some(RelationKind::Conflicts),
-                _ => None,
-            },
-            (None, Some(true)) => Some(RelationKind::Required),
-            (None, Some(false)) => Some(RelationKind::Optional),
-            // NeoForge's default type is "required".
-            (None, None) => Some(RelationKind::Required),
-        }
+/// The kind of relation a dependency declares, or `None` for an unknown
+/// type.
+fn toml_kind(dependency: &Table) -> Option<RelationKind> {
+    // NeoForge has `type`, Forge and NeoForge before 1.20.5 `mandatory`.
+    let mandatory = dependency.get("mandatory").and_then(Value::as_bool);
+    match (text(dependency, "type"), mandatory) {
+        (Some(kind), _) => match kind.to_ascii_lowercase().as_str() {
+            "required" => Some(RelationKind::Required),
+            "optional" => Some(RelationKind::Optional),
+            "incompatible" => Some(RelationKind::Breaks),
+            "discouraged" => Some(RelationKind::Conflicts),
+            _ => None,
+        },
+        (None, Some(false)) => Some(RelationKind::Optional),
+        // NeoForge's default type is "required".
+        (None, _) => Some(RelationKind::Required),
     }
+}
+
+/// What the mod `owner` declares in one entry of its dependencies, or why
+/// the loader does not accept the entry.
+fn toml_relation(owner: &str, entry: &Value) -> Result<Option<Relation>, String> {
+    let dependency = entry
+        .as_table()
+        .ok_or_else(|| format!("an entry of dependencies.{owner} is not a table"))?;
+    let id = text(dependency, "modId")
+        .ok_or_else(|| format!("an entry of dependencies.{owner} has no modId"))?
+        .trim();
+    let Some(kind) = toml_kind(dependency) else {
+        return Err(format!(
+            "dependencies.{owner} has the unknown type {:?} for {id}",
+            text(dependency, "type").unwrap_or_default()
+        ));
+    };
+    if !is_valid_mod_id(id) {
+        return Ok(None);
+    }
+    let ordering = text(dependency, "ordering").map(str::to_ascii_uppercase);
+    Ok(Some(Relation {
+        kind,
+        id: id.to_owned(),
+        range: text(dependency, "versionRange")
+            .map(|r| VersionRange::Maven(r.to_owned()))
+            .unwrap_or_default(),
+        by: owner.to_owned(),
+        ordering: match ordering.as_deref() {
+            Some("BEFORE") => Ordering::Before,
+            Some("AFTER") => Ordering::After,
+            _ => Ordering::None,
+        },
+        side: text(dependency, "side")
+            .map(Side::parse)
+            .unwrap_or_default(),
+    }))
 }
 
 /// Parse `neoforge.mods.toml` or `mods.toml`. `jar_version` replaces the
 /// `${file.jarVersion}` placeholder (it comes from `Implementation-Version`
 /// in the jar's manifest).
+///
+/// The loader asks for the list `dependencies.<mod id>` of each mod and
+/// looks at nothing else in `dependencies`. So `[[dependencies]]` with no
+/// mod id, which some mods have, is no error: those entries belong to no
+/// mod, and the loader does not check them. A list that it refuses is
+/// named in [`JarMetadata::refused`]; the mods are known all the same.
 pub fn parse_mods_toml(
-    text: &str,
+    toml: &str,
     jar_version: Option<&str>,
 ) -> Result<JarMetadata, MetadataError> {
-    const FILE: &str = "mods.toml";
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let raw: ModsToml = toml::from_str(text).map_err(|e| invalid(FILE)(e.to_string()))?;
+    let toml = toml.strip_prefix('\u{feff}').unwrap_or(toml);
+    let invalid = |message| MetadataError::Invalid {
+        file: "mods.toml",
+        message,
+        ids: toml_ids(toml),
+    };
+    let raw: Table = toml::from_str(toml).map_err(|e| {
+        let before = e.span().and_then(|s| toml.get(..s.start));
+        let line = before.map(|t| format!("line {}: ", t.matches('\n').count() + 1));
+        invalid(format!("{}{}", line.unwrap_or_default(), e.message()))
+    })?;
     let mut out = JarMetadata {
-        language: raw.mod_loader.map(|name| LanguageLoader {
+        language: text(&raw, "modLoader").map(|name| LanguageLoader {
             name: name.trim().to_owned(),
-            range: raw
-                .loader_version
-                .map(VersionRange::Maven)
-                .unwrap_or(VersionRange::Any),
+            range: text(&raw, "loaderVersion")
+                .map(|r| VersionRange::Maven(r.to_owned()))
+                .unwrap_or_default(),
         }),
         ..JarMetadata::default()
     };
-    for m in raw.mods {
-        let id = m.mod_id.trim().to_owned();
+    let mods = raw.get("mods").and_then(Value::as_array);
+    for m in mods.into_iter().flatten().filter_map(Value::as_table) {
+        let id = text(m, "modId").unwrap_or_default().trim().to_owned();
         if !is_valid_mod_id(&id) {
             continue;
         }
-        let version = match m.version.as_deref().map(str::trim) {
+        let version = match text(m, "version").map(str::trim) {
             Some("${file.jarVersion}") => jar_version.map(str::to_owned),
             Some(v) if !v.contains("${") => Some(v.to_owned()),
             _ => None,
@@ -458,46 +524,30 @@ pub fn parse_mods_toml(
         out.mods.push(ModEntry {
             id,
             version,
-            name: m.display_name,
+            name: text(m, "displayName").map(str::to_owned),
             provides: Vec::new(),
             side: Side::Both,
         });
     }
     if out.mods.is_empty() {
-        return Err(invalid(FILE)("no [[mods]] entry with a valid modId".into()));
+        return Err(invalid("no [[mods]] entry with a valid modId".into()));
     }
-    for (owner, deps) in raw.dependencies {
-        if !out.mods.iter().any(|m| m.id == owner) {
+    let dependencies = raw.get("dependencies").and_then(Value::as_table);
+    for (owner, list) in dependencies.into_iter().flatten() {
+        if !out.mods.iter().any(|m| m.id == *owner) {
             continue;
         }
-        for d in deps {
-            let id = d.mod_id.trim().to_owned();
-            let Some(kind) = d.kind() else {
-                continue;
-            };
-            if !is_valid_mod_id(&id) {
-                continue;
+        let Some(list) = list.as_array() else {
+            out.refused.push(format!(
+                "dependencies.{owner} is not a list ([[dependencies.{owner}]])"
+            ));
+            continue;
+        };
+        for entry in list {
+            match toml_relation(owner, entry) {
+                Ok(relation) => out.relations.extend(relation),
+                Err(why) => out.refused.push(why),
             }
-            out.relations.push(Relation {
-                kind,
-                id,
-                range: d
-                    .version_range
-                    .map(VersionRange::Maven)
-                    .unwrap_or(VersionRange::Any),
-                by: owner.clone(),
-                ordering: match d
-                    .ordering
-                    .as_deref()
-                    .map(str::to_ascii_uppercase)
-                    .as_deref()
-                {
-                    Some("BEFORE") => Ordering::Before,
-                    Some("AFTER") => Ordering::After,
-                    _ => Ordering::None,
-                },
-                side: d.side.as_deref().map(Side::parse).unwrap_or_default(),
-            });
         }
     }
     out.fill_requires();
@@ -517,8 +567,11 @@ struct JarJarEntry {
 
 /// Entry names of the jars listed in `META-INF/jarjar/metadata.json`.
 pub fn parse_jarjar(bytes: &[u8]) -> Result<Vec<String>, MetadataError> {
-    let raw: JarJar =
-        serde_json::from_slice(bytes).map_err(|e| invalid(JARJAR_METADATA)(e.to_string()))?;
+    let raw: JarJar = serde_json::from_slice(bytes).map_err(|e| MetadataError::Invalid {
+        file: JARJAR_METADATA,
+        message: e.to_string(),
+        ids: Vec::new(),
+    })?;
     Ok(raw.jars.into_iter().map(|j| j.path).collect())
 }
 
@@ -759,6 +812,83 @@ version="1.0"
         assert_eq!(ids, ["forge", "c"]);
         assert!(parse_mods_toml("modLoader=\"javafml\"", None).is_err());
         assert!(parse_mods_toml("[[mods]]\nmodId=", None).is_err());
+    }
+
+    /// The shape of Refined Storage 3's file: its dependencies name no
+    /// mod, and the loader looks only for `dependencies.refinedstorage`.
+    #[test]
+    fn dependencies_that_name_no_mod_belong_to_none() {
+        let file = r#"modLoader = "javafml"
+loaderVersion = "[2,)"
+issueTrackerURL = "https://github.com/refinedmods/refinedstorage2"
+license = "MIT"
+[[mods]]
+modId = "refinedstorage"
+version = "3.2.1"
+displayName = "Refined Storage"
+description = '''
+Refined Storage is a storage mod.
+'''
+[[mixins]]
+config = "refinedstorage.mixins.json"
+[[dependencies]]
+modId="neoforge"
+type="required"
+versionRange="[26.1.2.22,)"
+ordering="NONE"
+side="BOTH"
+"#;
+        let m = parse_mods_toml(file, None).unwrap();
+        assert_eq!(m.mods.len(), 1);
+        assert_eq!(m.mods[0].id, "refinedstorage");
+        assert_eq!(m.mods[0].version.as_deref(), Some("3.2.1"));
+        assert_eq!((m.relations, m.refused), (Vec::new(), Vec::new()));
+
+        let two = "[[mods]]\nmodId=\"a\"\n[[mods]]\nmodId=\"b\"\n[[dependencies]]\nmodId=\"c\"\n";
+        let m = parse_mods_toml(two, None).unwrap();
+        assert_eq!(m.mods.len(), 2);
+        assert!(m.relations.is_empty());
+    }
+
+    /// NeoForge refuses such files, but what they are is known.
+    #[test]
+    fn odd_dependencies_do_not_hide_the_mod() {
+        let read = |rest: &str| {
+            let m = parse_mods_toml(&format!("[[mods]]\nmodId=\"a\"\n{rest}"), None).unwrap();
+            assert_eq!(m.mods[0].id, "a");
+            let ids: Vec<_> = m.relations.iter().map(|r| r.id.clone()).collect();
+            (ids, m.refused.len())
+        };
+        assert_eq!(read("[dependencies.a]\nmodId=\"b\""), (vec![], 1));
+        assert_eq!(
+            read("[[dependencies.a]]\ntype=\"required\"\n[[dependencies.a]]\nmodId=\"b\""),
+            (vec!["b".to_owned()], 1)
+        );
+        assert_eq!(read("[dependencies]\na=[1]"), (vec![], 1));
+        // What stands under another mod's id is not looked at.
+        assert_eq!(read("[dependencies.other]\nx=1"), (vec![], 0));
+        assert_eq!(read("dependencies=\"none\""), (vec![], 0));
+        // Text where the loader reads none.
+        assert_eq!(
+            read("[[dependencies.a]]\nmodId=\"b\"\nmandatory=\"true\""),
+            (vec!["b".to_owned()], 0)
+        );
+    }
+
+    #[test]
+    fn errors_say_which_mod_the_file_is_about() {
+        let e = parse_mods_toml(
+            "license=\"x\"\n[[mods]] # one\n modId = \"a\"\nversion=\n[[dependencies.a]]\nmodId=\"b\"",
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(e.ids(), ["a"]);
+        let text = e.to_string();
+        assert!(text.starts_with("invalid mods.toml: line 4: "), "{text}");
+        assert!(!text.contains('\n'), "{text}");
+        let e = parse_fabric(br#"{"schemaVersion": 1, "id": "a", "depends": 3}"#).unwrap_err();
+        assert_eq!(e.ids(), ["a"]);
+        assert!(parse_fabric(b"{").unwrap_err().ids().is_empty());
     }
 
     #[test]

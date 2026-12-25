@@ -194,6 +194,9 @@ pub enum Issue {
     NotAMod,
     /// The jar could not be read.
     Unreadable { error: String },
+    /// The mod is read, but the loader does not accept what its mods file
+    /// says about other mods.
+    BadDependencies { error: String },
     /// The jar's mod is also the own mod of other jars.
     Duplicate { id: String, files: Vec<String> },
 }
@@ -320,6 +323,9 @@ impl Problem {
                 .to_owned(),
             Issue::NotAMod => "has no mod metadata for any known loader".to_owned(),
             Issue::Unreadable { error } => format!("could not be read: {error}"),
+            Issue::BadDependencies { error } => {
+                format!("declares dependencies that the loader cannot read: {error}")
+            }
             Issue::Duplicate { id, files } => format!(
                 "contains mod {id}, which {} also contain{}; the loader refuses two copies",
                 files.join(", "),
@@ -941,6 +947,17 @@ pub fn check_with(
                     },
                 ));
             }
+        }
+        if !ignored.contains(j.file.as_str()) {
+            problems.extend(jar.refused.iter().map(|error| Problem {
+                mod_id: jar.mods.first().map(|m| m.id.clone()),
+                ..problem(
+                    Severity::Warning,
+                    Issue::BadDependencies {
+                        error: error.clone(),
+                    },
+                )
+            }));
         }
         jars.push(CheckedJar {
             file: j.file.clone(),

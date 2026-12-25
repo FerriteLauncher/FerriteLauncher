@@ -1720,10 +1720,15 @@ Limits that come from a dependency rather than from this code:
   downloading the whole file. So the launcher downloads each new file
   before it can plan, and maps mod ids to projects by guessing (see
   Stage 1e).
-- **The `toml` crate** reads `neoforge.mods.toml` strictly. A mods file
-  that NeoForge's own (more lenient) parser accepts but `toml` refuses
+- **The `toml` crate** reads `neoforge.mods.toml`. It and NeoForge's own
+  parser refuse nearly the same mistakes; one that only `toml` refuses is
+  known (a table such as `[dependencies]` written twice). Such a file
   makes that jar's requirements unknown; the launcher prints a note
   naming the file and installs it without checking what it needs.
+- **Dependencies are read as NeoForge reads them:** only the list
+  `[[dependencies.<mod id>]]` of each mod in the file. Entries under
+  `[[dependencies]]` with no mod id, which Refined Storage 3 has, are
+  checked by nobody, neither the loader nor the launcher.
 - **Modrinth asks for contact information in the User-Agent.** The
   launcher sends only `ferrite/<version>`, because the project has no
   public address yet and the user's details are never sent.
