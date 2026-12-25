@@ -677,6 +677,41 @@ fn hand_added_jars_count_as_installed() {
 }
 
 #[test]
+fn a_jar_that_cannot_be_read_is_not_installed_again() {
+    let e = env();
+    e.fake.project("A", "Alpha");
+    e.fake.project("L", "Library");
+    let alpha = fabric_jar("alpha", "1.0", &[("library", "*")], &[]);
+    let library = fabric_jar("library", "2.0", &[], &[]);
+    e.jar_version(&e.fake, "A", "a1", &[], alpha.clone());
+    e.jar_version(&e.fake, "L", "l1", &[], library);
+    fs::create_dir_all(e.game.join("mods")).unwrap();
+    fs::write(e.mod_file("library-1.0.jar"), b"not a jar").unwrap();
+    let note = "library-1.0.jar seems to have it, but could not be read";
+
+    // Only the jar says that it needs the library.
+    let plan = e.install("A").unwrap();
+    assert_eq!(titles(&plan), ["Alpha"]);
+    assert!(plan.missing.is_empty());
+    let noted = |plan: &InstallPlan| plan.notes.iter().any(|n| n.contains(note));
+    assert!(noted(&plan), "{:?}", plan.notes);
+
+    // The source says it too.
+    e.jar_version(
+        &e.fake,
+        "A",
+        "a2",
+        &[("L", DependencyKind::Required)],
+        alpha,
+    );
+    let mut request = InstallRequest::new(ModSource::Modrinth, "A");
+    request.version = Some("a2".into());
+    let plan = e.manager.plan_install(&request).unwrap();
+    assert_eq!(titles(&plan), ["Alpha"]);
+    assert!(noted(&plan), "{:?}", plan.notes);
+}
+
+#[test]
 fn bundled_mods_satisfy_requirements() {
     let e = env();
     e.fake.project("A", "Alpha");

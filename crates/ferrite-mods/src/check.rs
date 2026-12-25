@@ -144,7 +144,14 @@ fn relation_name<S: serde::Serializer>(kind: &RelationKind, s: S) -> Result<S::O
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Issue {
     /// A required mod is not installed.
-    Missing { id: String, range: String },
+    Missing {
+        id: String,
+        range: String,
+        /// Jars that could not be read and that say nothing about which
+        /// mods they hold, so that one of them may be it.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        unread: Vec<String>,
+    },
     /// A recommended mod is not installed.
     RecommendedMissing { id: String, range: String },
     /// An optional mod is not installed.
@@ -238,9 +245,14 @@ impl Problem {
     /// those).
     pub fn message(&self) -> String {
         match &self.issue {
-            Issue::Missing { id, range } => {
+            Issue::Missing { id, range, unread } if unread.is_empty() => {
                 format!("requires {}, which is not installed", with_range(id, range))
             }
+            Issue::Missing { id, range, unread } => format!(
+                "requires {}, which was not found; it may be in a file that could not be read: {}",
+                with_range(id, range),
+                unread.join(", ")
+            ),
             Issue::RecommendedMissing { id, range } => {
                 format!(
                     "recommends {}, which is not installed",
@@ -524,7 +536,10 @@ fn neoforge_also_accepts(minecraft: &str, id: &str) -> Option<&'static str> {
 
 struct Checker<'a> {
     env: &'a Environment,
+    index: &'a ModIndex,
     jars: Vec<&'a IndexedJar>,
+    /// Files that could not be read and do not say which mods they hold.
+    unnamed: Vec<String>,
 }
 
 /// How a version compares with a range, across copies.
@@ -742,12 +757,31 @@ impl Checker<'_> {
                 },
             )
         };
+        // Not found, but a file that could not be read seems to be it.
+        let unread = match fit {
+            None => self.index.unread_with(&r.id),
+            Some(_) => Vec::new(),
+        };
+        let hidden = |severity| {
+            unchecked(
+                severity,
+                format!(
+                    "{} seems to have it, and could not be read",
+                    unread.join(", ")
+                ),
+            )
+        };
         match (r.kind, fit) {
+            (RelationKind::Required, None) if !unread.is_empty() => hidden(Severity::Warning),
+            (RelationKind::Recommended | RelationKind::Optional, None) if !unread.is_empty() => {
+                hidden(Severity::Info)
+            }
             (RelationKind::Required, None) => problem(
                 Severity::Error,
                 Issue::Missing {
                     id: r.id.clone(),
                     range: range.clone(),
+                    unread: self.unnamed.clone(),
                 },
             ),
             (RelationKind::Required, Some(Fit::Outside)) => wrong(Severity::Error),
@@ -999,10 +1033,16 @@ pub fn check_with(
 
     let checker = Checker {
         env,
+        index,
         jars: index
             .jars()
             .iter()
             .filter(|j| !ignored.contains(j.file.as_str()))
+            .collect(),
+        unnamed: index
+            .unread()
+            .filter(|u| u.ids.is_empty())
+            .map(|u| u.file)
             .collect(),
     };
 

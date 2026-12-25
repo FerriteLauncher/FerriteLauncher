@@ -515,7 +515,7 @@ impl ModManager {
                     planner.note(format!(
                         "could not read {name} to see which mods it contains: {e}"
                     ));
-                    ScannedJar::default()
+                    ScannedJar::not_read(&e)
                 }
             };
             planner.index().insert(name, jar);
@@ -946,7 +946,7 @@ impl<'a> Planner<'a> {
                     "could not read {} to see which mods it needs: {e}",
                     file.file_name
                 ));
-                ScannedJar::default()
+                ScannedJar::not_read(&e)
             }
         };
         self.scanned.insert(path, jar.clone());
@@ -984,19 +984,25 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// The file of an indexed jar that already provides every mod in
-    /// `jar`, if any.
+    /// Which file already provides every mod in `jar`, if any, in words. A
+    /// file that could not be read counts as what it seems to be.
     fn already_provided(&mut self, jar: &ScannedJar) -> Option<String> {
         if !jar.is_mod() {
             return None;
         }
         let index = self.index();
-        let mut file = None;
+        let mut out = None;
         for m in &jar.mods {
-            let p = index.provider(&m.id)?;
-            file.get_or_insert_with(|| p.file.to_owned());
+            let told = match index.provider(&m.id) {
+                Some(p) => format!("{} already contains it", p.file),
+                None => format!(
+                    "{} seems to have it, but could not be read",
+                    index.unread_with(&m.id).first()?
+                ),
+            };
+            out.get_or_insert(told);
         }
-        file
+        out
     }
 
     fn planned(&self, source: ModSource, project_id: &str) -> bool {
@@ -1116,9 +1122,9 @@ impl<'a> Planner<'a> {
             // The same mod may already be there from another source or
             // as a jar the user added.
             if let Some(jar) = self.scan(&version) {
-                if let Some(file) = self.already_provided(&jar) {
+                if let Some(told) = self.already_provided(&jar) {
                     self.note(format!(
-                        "{} (needed by {parent}) is not installed: {file} already contains it",
+                        "{} (needed by {parent}) is not installed: {told}",
                         project.title
                     ));
                     continue;
@@ -1174,6 +1180,15 @@ impl<'a> Planner<'a> {
                 self.note(format!(
                     "{title} needs `{}` {}, but {file} has version {version}",
                     r.id, r.range
+                ));
+                continue;
+            }
+            if !u.unread.is_empty() {
+                self.note(format!(
+                    "{title} needs `{}` {}; {} seems to have it, but could not be read",
+                    r.id,
+                    r.range,
+                    u.unread.join(", ")
                 ));
                 continue;
             }

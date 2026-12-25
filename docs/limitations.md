@@ -1725,6 +1725,11 @@ Limits that come from a dependency rather than from this code:
   known (a table such as `[dependencies]` written twice). Such a file
   makes that jar's requirements unknown; the launcher prints a note
   naming the file and installs it without checking what it needs.
+- **A jar that cannot be read is matched by its text or its name.** The
+  mod ids in the damaged file, or else its file name (`jei-19.jar`), tell
+  which mod it seems to be; a requirement on that mod is then "could not
+  be checked" and nothing is installed for it. When neither tells, the
+  mod counts as missing, with the files that could not be read named.
 - **Dependencies are read as NeoForge reads them:** only the list
   `[[dependencies.<mod id>]]` of each mod in the file. Entries under
   `[[dependencies]]` with no mod id, which Refined Storage 3 has, are

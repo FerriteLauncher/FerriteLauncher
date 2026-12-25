@@ -51,6 +51,54 @@ pub enum ScanError {
     },
 }
 
+/// A jar in the folder, or one nested inside such a jar, that could not
+/// be read, so that nobody knows which mods it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    /// The file in the folder.
+    pub file: String,
+    /// The mod ids it seems to declare, as far as its text tells.
+    pub ids: Vec<String>,
+}
+
+impl Unread {
+    fn new(file: &str, error: &ScanError) -> Self {
+        Unread {
+            file: file.to_owned(),
+            ids: match error {
+                ScanError::Metadata { error, .. } => error.ids().to_vec(),
+                ScanError::Jar(_) => Vec::new(),
+            },
+        }
+    }
+
+    /// Whether the mod `id` seems to be in it: its text says so or, when
+    /// that names no mod, its file name does.
+    pub fn seems_to_hold(&self, id: &str) -> bool {
+        if !self.ids.is_empty() {
+            return self.ids.iter().any(|i| i == id);
+        }
+        // `modmenu-11.0.3.jar` is `modmenu`, `modmenu-extras.jar` is not.
+        let word = |c: char| {
+            if c == '_' {
+                '-'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        };
+        let file: String = self.file.chars().map(word).collect();
+        let id: String = id.chars().map(word).collect();
+        file.strip_prefix(&id).is_some_and(|rest| {
+            rest.starts_with(['-', '.', '+'])
+                && rest
+                    .split(['-', '.', '+'])
+                    .find(|w| !matches!(*w, "" | "neoforge" | "forge" | "fabric"))
+                    .map(|w| w.trim_start_matches("mc").trim_start_matches('v'))
+                    .is_some_and(|w| w == "jar" || w.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    }
+}
+
 /// What one mod jar declares.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScannedJar {
@@ -73,9 +121,21 @@ pub struct ScannedJar {
     /// What the loader does not accept in the dependencies its own mods
     /// file declares.
     pub refused: Vec<String>,
+    /// For each jar nested inside it that could not be read, the mod ids
+    /// that one seems to declare.
+    pub unread: Vec<Vec<String>>,
 }
 
 impl ScannedJar {
+    /// A jar that could not be read for `error`, for an index in which it
+    /// has to have a place.
+    pub fn not_read(error: &ScanError) -> Self {
+        ScannedJar {
+            unread: vec![Unread::new("", error).ids],
+            ..ScannedJar::default()
+        }
+    }
+
     /// Whether the loader would see a mod in this jar.
     pub fn is_mod(&self) -> bool {
         !self.mods.is_empty()
@@ -215,7 +275,10 @@ fn read_into<R: Read + Seek>(
             return Ok(());
         }
         // A broken nested jar does not make the outer mod unreadable.
-        Err(_) if bundled => return Ok(()),
+        Err(e) if bundled => {
+            out.unread.push(Unread::new("", &e).ids);
+            return Ok(());
+        }
         Err(e) => return Err(e),
     };
     if bundled {
@@ -271,6 +334,9 @@ pub struct Unmet {
     pub needed_by: String,
     /// Set when the id is provided, but at a version outside the range.
     pub found: Option<(String, String)>,
+    /// Jars that could not be read and seem to hold the id. Empty when it
+    /// is provided.
+    pub unread: Vec<String>,
 }
 
 /// The mod jars of a folder (and planned additions), by the ids they
@@ -278,6 +344,7 @@ pub struct Unmet {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModIndex {
     jars: Vec<IndexedJar>,
+    unread: Vec<Unread>,
 }
 
 impl ModIndex {
@@ -292,7 +359,60 @@ impl ModIndex {
         self.jars.push(IndexedJar { file, jar });
     }
 
+    /// The index with only the files that `keep` accepts, those that
+    /// could not be read too.
+    pub fn only(&self, keep: impl Fn(&str) -> bool) -> ModIndex {
+        ModIndex {
+            jars: self
+                .jars
+                .iter()
+                .filter(|j| keep(&j.file))
+                .cloned()
+                .collect(),
+            unread: self
+                .unread
+                .iter()
+                .filter(|u| keep(&u.file))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Note a jar that could not be read.
+    pub fn insert_unread(&mut self, file: &str, error: &ScanError) {
+        self.remove(file);
+        self.unread.push(Unread::new(file, error));
+    }
+
+    /// The jars that could not be read, those nested inside others too
+    /// (under the name of the outer one).
+    pub fn unread(&self) -> impl Iterator<Item = Unread> {
+        let nested = self.jars.iter().flat_map(|j| {
+            j.jar.unread.iter().map(|ids| Unread {
+                file: j.file.clone(),
+                ids: ids.clone(),
+            })
+        });
+        // A nested jar that names no mod is a library, as far as is known.
+        self.unread
+            .iter()
+            .cloned()
+            .chain(nested.filter(|u| !u.ids.is_empty()))
+    }
+
+    /// The jars that could not be read and seem to hold the mod `id`.
+    pub fn unread_with(&self, id: &str) -> Vec<String> {
+        let mut files: Vec<String> = self
+            .unread()
+            .filter(|u| u.seems_to_hold(id))
+            .map(|u| u.file)
+            .collect();
+        files.dedup();
+        files
+    }
+
     pub fn remove(&mut self, file: &str) -> Option<IndexedJar> {
+        self.unread.retain(|u| !u.file.eq_ignore_ascii_case(file));
         let i = self
             .jars
             .iter()
@@ -353,6 +473,10 @@ impl ModIndex {
                 out.push(Unmet {
                     requirement: r.clone(),
                     needed_by: j.file.clone(),
+                    unread: match found {
+                        Some(_) => Vec::new(),
+                        None => self.unread_with(&r.id),
+                    },
                     found,
                 });
             }
@@ -421,7 +545,10 @@ pub fn scan_dir(dir: &Path, loader: ModLoader) -> io::Result<(ModIndex, Vec<(Str
     for name in names {
         match read_jar(&dir.join(&name), loader) {
             Ok(jar) => index.insert(name, jar),
-            Err(e) => errors.push((name, e)),
+            Err(e) => {
+                index.insert_unread(&name, &e);
+                errors.push((name, e));
+            }
         }
     }
     Ok((index, errors))
@@ -931,6 +1058,80 @@ mod tests {
 
         let (empty, _) = scan_dir(&dir.path().join("none"), ModLoader::Fabric).unwrap();
         assert!(empty.jars().is_empty());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_a_missing_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let needs = |id: &str| format!(r#""{id}":"*""#);
+        for (file, id) in [("one.jar", "library"), ("two.jar", "other")] {
+            let json = fabric(file.trim_end_matches(".jar"), "1", &needs(id), &[]);
+            write(dir.path(), file, &zip_bytes(&[("fabric.mod.json", &json)]));
+        }
+        let broken = zip_bytes(&[("fabric.mod.json", br#"{"id": "library", "depends": 1}"#)]);
+        write(dir.path(), "x.jar", &broken);
+        let (mut index, errors) = scan_dir(dir.path(), ModLoader::Fabric).unwrap();
+        assert_eq!(errors.len(), 1);
+        let unread = |index: &ModIndex| -> Vec<_> {
+            let unmet = index.unmet(ModLoader::Fabric);
+            unmet
+                .into_iter()
+                .map(|u| (u.requirement.id, u.unread))
+                .collect()
+        };
+        assert_eq!(
+            unread(&index),
+            [
+                ("library".to_owned(), vec!["x.jar".to_owned()]),
+                ("other".to_owned(), vec![])
+            ]
+        );
+        // Another file in its place.
+        let json = fabric("library", "1", "", &[]);
+        let jar = read_jar_bytes(
+            "x.jar",
+            zip_bytes(&[("fabric.mod.json", &json)]),
+            ModLoader::Fabric,
+        );
+        index.insert("X.jar", jar.unwrap());
+        assert_eq!(unread(&index), [("other".to_owned(), vec![])]);
+        assert_eq!(index.unread().count(), 0);
+
+        // The same for a jar nested in another one.
+        let outer = zip_bytes(&[
+            (
+                "fabric.mod.json",
+                &fabric("outer", "1", "", &["META-INF/jars/in.jar"]),
+            ),
+            ("META-INF/jars/in.jar", &broken),
+        ]);
+        index.remove("x.jar");
+        index.insert(
+            "outer.jar",
+            read_jar_bytes("outer.jar", outer, ModLoader::Fabric).unwrap(),
+        );
+        assert_eq!(index.unread_with("library"), ["outer.jar"]);
+    }
+
+    #[test]
+    fn a_file_name_tells_which_mod_a_broken_jar_seems_to_be() {
+        let seems = |file: &str, id: &str| {
+            Unread {
+                file: file.into(),
+                ids: Vec::new(),
+            }
+            .seems_to_hold(id)
+        };
+        assert!(seems("refinedstorage-neoforge-3.3.2.jar", "refinedstorage"));
+        assert!(seems("Fabric-API-0.116.7+1.21.1.jar", "fabric-api"));
+        assert!(seems("fabric-api.jar", "fabric_api"));
+        assert!(seems("jei-mc1.21.1-neoforge-19.21.jar", "jei"));
+        assert!(!seems(
+            "refinedstorage-jei-integration-neoforge-2.0.1.jar",
+            "refinedstorage"
+        ));
+        assert!(!seems("modmenus-1.jar", "modmenu"));
+        assert!(!seems("a.jar", "refinedstorage"));
     }
 
     #[test]

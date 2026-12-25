@@ -774,10 +774,12 @@ fn unfit(mods: &Mods, basis: Basis) -> Vec<CrashCause> {
     let errors = mods.check.problems.iter();
     for problem in errors.filter(|p| p.severity == Severity::Error) {
         let who = mods.of_file(&problem.file, problem.mod_id.as_deref());
-        if let Issue::Missing { id, range } = &problem.issue {
+        if let Issue::Missing { id, range, .. } = &problem.issue {
             let same = out.iter_mut().find_map(|c| match &c.what {
                 CauseKind::Mods { problem } => match &problem.issue {
-                    Issue::Missing { id: i, range: r } if i == id => Some((r == range, c)),
+                    Issue::Missing {
+                        id: i, range: r, ..
+                    } if i == id => Some((r == range, c)),
                     _ => None,
                 },
                 _ => None,
@@ -817,7 +819,7 @@ fn fixes_of(problem: &Problem, name: &str, mods: &Mods) -> Vec<Fix> {
     let other = |id: &str| mods.by_id(id).map_or_else(|| id.to_owned(), |m| m.name);
     let leave_out = Fix::LeaveOut { name: name.clone() };
     match &problem.issue {
-        Issue::Missing { id, range } => vec![
+        Issue::Missing { id, range, .. } => vec![
             Fix::Install {
                 id: id.clone(),
                 range: range.clone(),

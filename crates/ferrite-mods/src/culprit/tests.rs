@@ -417,6 +417,27 @@ fn jars_without_a_mod_stay_in_with_every_mod() {
 }
 
 #[test]
+fn a_jar_that_cannot_be_read_still_counts_as_what_it_seems_to_be() {
+    let mut index = index(vec![
+        ("app.jar", a_mod("app", &["library"])),
+        ("other.jar", a_mod("other", &[])),
+    ]);
+    let error = crate::scan::ScanError::Jar(ferrite_jar::JarError::NoMainClass("x".into()));
+    index.insert_unread("library-1.0.jar", &error);
+    let s = Suspects::new(
+        &index,
+        &["library-1.0.jar".to_owned()],
+        &env(ModLoader::Fabric),
+        &Overrides::default(),
+        &Rules::default(),
+    );
+    let app = s.units.iter().position(|u| u.files.contains("app.jar"));
+    assert!(s.starts(&s.with_needs(&BTreeSet::from([app.unwrap()]))));
+    let (v, _) = play(&s, |mods| happens_if(mods.contains("app.jar")));
+    assert_eq!(found(&v), [[set(&["app.jar"])]]);
+}
+
+#[test]
 fn a_requirement_nobody_declared_is_worked_around() {
     // m010 does not start without m025 and does not say so.
     let s = of(&plain(40));

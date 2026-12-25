@@ -360,6 +360,66 @@ fn file_level_problems() {
 }
 
 #[test]
+fn a_mod_in_a_file_that_cannot_be_read_is_not_called_missing() {
+    let broken = |file: &str, ids: &[&str]| ScanError::Metadata {
+        path: file.into(),
+        error: crate::metadata::MetadataError::Invalid {
+            file: "mods.toml",
+            message: "bad".into(),
+            ids: ids.iter().map(|i| (*i).to_owned()).collect(),
+        },
+    };
+    let needs = || {
+        jar(
+            vec![entry("extradisks", "1")],
+            vec![rel(
+                RelationKind::Required,
+                "extradisks",
+                "refinedstorage",
+                VersionRange::Maven("[2.0.0,)".into()),
+            )],
+        )
+    };
+    let env = neoforge_env("1.21.1");
+    let message = |file: &str, ids: &[&str]| {
+        let mut index = ModIndex::default();
+        index.insert("extradisks.jar", needs());
+        let unreadable = vec![(file.to_owned(), broken(file, ids))];
+        index.insert_unread(file, &unreadable[0].1);
+        let report = check(&index, &unreadable, &env);
+        let p = report.for_file("extradisks.jar").next().unwrap();
+        (p.severity, p.message())
+    };
+    assert_eq!(
+        message("rs.jar", &["refinedstorage"]),
+        (
+            Severity::Warning,
+            "required refinedstorage [2.0.0,) could not be checked: rs.jar seems to have it, \
+             and could not be read"
+                .to_owned()
+        )
+    );
+    // Nothing tells what it is.
+    assert_eq!(
+        message("rs.jar", &[]),
+        (
+            Severity::Error,
+            "requires refinedstorage [2.0.0,), which was not found; it may be in a file that \
+             could not be read: rs.jar"
+                .to_owned()
+        )
+    );
+    // It is another mod.
+    assert_eq!(
+        message("rs.jar", &["other"]),
+        (
+            Severity::Error,
+            "requires refinedstorage [2.0.0,), which is not installed".to_owned()
+        )
+    );
+}
+
+#[test]
 fn dependencies_the_loader_refuses_are_told() {
     let mut index = ModIndex::default();
     let mut a = jar(vec![entry("a", "1")], Vec::new());

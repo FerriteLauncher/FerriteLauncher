@@ -355,12 +355,7 @@ impl Suspects {
     /// copy of a library that a mod left out bundles.
     fn starts(&self, units: &BTreeSet<usize>) -> bool {
         let names = self.names(units);
-        let mut part = ModIndex::default();
-        for j in self.index.jars() {
-            if names.contains(&j.file) {
-                part.insert(j.file.clone(), j.jar.clone());
-            }
-        }
+        let part = self.index.only(|file| names.contains(file));
         let report = check_with(&part, &[], &self.env, &self.overrides);
         errors(&report).all(|p| self.known.contains(&error_key(p)))
     }
