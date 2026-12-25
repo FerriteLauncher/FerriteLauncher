@@ -25,6 +25,7 @@ pub mod multiplayer_tab;
 pub mod new_profile;
 pub mod overview;
 pub mod pack_picker;
+pub mod pack_update;
 pub mod packs_tab;
 pub mod play;
 pub mod problem;

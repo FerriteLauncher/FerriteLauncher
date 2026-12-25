@@ -35,6 +35,8 @@ type Asked = (Target, ShownVersions);
 pub enum Preparing {
     /// The update of the mod in this jar.
     Mod(String),
+    /// The update of this modpack.
+    Pack(String),
     AllMods,
 }
 

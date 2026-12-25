@@ -11,7 +11,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
 use ferrite_app::flows::mods::{InstalledMods, InstalledRow, is_downloadable};
 use ferrite_launcher::modpacks::{
-    self, Member, Modpack, Outside, PackState, PackSwitch, RemovePlan,
+    self, LastUpdate, Member, Modpack, Outside, PackState, PackSwitch, RemovePlan,
 };
 use ferrite_launcher::{LauncherError, PackFormat, PackRuns, Profile};
 use gpui::{
@@ -135,6 +135,8 @@ pub struct ModList {
     /// Jars and modpacks that are being switched, with what they become.
     switching: HashMap<String, bool>,
     problem: Option<Problem>,
+    /// The last update of a modpack, which can be undone or was.
+    last_update: Option<LastUpdate>,
 }
 
 impl EventEmitter<ModListEvent> for ModList {}
@@ -168,6 +170,7 @@ impl ModList {
             locked: false,
             switching: HashMap::new(),
             problem: None,
+            last_update: None,
         }
     }
 
@@ -176,6 +179,21 @@ impl ModList {
         if let Some(profile) = self.profile(cx) {
             let runs = self.runs;
             AppState::updates(cx).update(cx, |m, cx| m.read(&profile, runs, &list, cx));
+            let services = AppState::services(cx);
+            let work = background::run(move || {
+                let launcher = services.launcher_for(&profile);
+                // The list does not depend on it.
+                launcher.last_modpack_update(runs, &profile).ok().flatten()
+            });
+            cx.spawn(async move |this, cx| {
+                let last = work.await.ok().flatten();
+                this.update(cx, |this, cx| {
+                    this.last_update = last;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
         self.list = Some(list);
         self.dir = Some(dir);
@@ -733,6 +751,24 @@ impl ModList {
             .child(Icon::new(chevron).small().flex_none())
             .child(v_flex().min_w_0().child(title).child(small.child(count)))
             .when(!on, |d| d.child(badge(s::MOD_OFF, theme.muted_foreground)));
+        let update = newer.is_some().then(|| {
+            let preparing = self.preparing(cx);
+            let to_update = key.clone();
+            Button::new(id("update-pack"))
+                .xsmall()
+                .map(|b| match &newer {
+                    Some(n) if n.fits => b.primary(),
+                    _ => b.outline(),
+                })
+                .label(s::UPDATE)
+                .loading(preparing == Some(Preparing::Pack(key.clone())))
+                .disabled(busy || preparing.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(p) = this.profile(cx) {
+                        super::pack_update::open(&p, this.runs, &to_update, window, cx);
+                    }
+                }))
+        });
         let tip = if is_open {
             s::HIDE_PACK_MODS
         } else {
@@ -782,7 +818,7 @@ impl ModList {
                         &theme,
                     )),
             )
-            .children(columns.update(None::<Button>))
+            .children(columns.update(update))
             .child(
                 div().w(px(22.)).child(
                     Button::new(id("remove-pack"))
@@ -973,11 +1009,17 @@ impl Render for ModList {
                 .map(|l| this.render_line(*l, &columns, cx))
                 .collect::<Vec<_>>()
         });
+        let last_update = self.last_update.as_ref();
+        let last_update = last_update.zip(self.profile(cx)).map(|(last, profile)| {
+            super::pack_update::last_update(last, &profile, self.runs, self.locked, cx)
+                .into_any_element()
+        });
         v_flex()
             .gap_2()
             .when_some(self.problem.clone(), |d, p| {
                 d.child(problem_panel("mods-switch", &p, None, cx))
             })
+            .children(last_update)
             .child(self.filter.render(count, cx))
             .child(v_flex().child(header).map(|d| match n {
                 0 => d.child(nothing_matches(cx)),

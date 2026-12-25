@@ -85,6 +85,8 @@ pub struct Job {
     /// Play jobs: the game failed after mods were updated, and going back
     /// changes this.
     pub undo: Option<Box<ferrite_launcher::UndoPlan>>,
+    /// The same for a modpack.
+    pub undo_pack: Option<Box<ferrite_launcher::modpacks::LastUpdate>>,
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
@@ -114,6 +116,7 @@ impl Job {
             destination: None,
             crash: None,
             undo: None,
+            undo_pack: None,
             mod_check: None,
             server: None,
             culprit: None,

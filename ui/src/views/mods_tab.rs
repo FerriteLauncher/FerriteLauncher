@@ -659,7 +659,7 @@ impl ModsTab {
             .overflow_y_scrollbar()
             .id("updates")
             .child(rows(n, px(UPDATE_LINE), build));
-        let pack_lines = packs.into_iter().map(|(_, text)| {
+        let pack_lines = packs.into_iter().enumerate().map(|(i, (key, text))| {
             h_flex()
                 .h(px(UPDATE_LINE))
                 .gap_2()
@@ -667,6 +667,19 @@ impl ModsTab {
                 .text_sm()
                 .child(Icon::new(IconName::Package).small().flex_none())
                 .child(div().flex_1().min_w_0().truncate().child(text))
+                .child(
+                    Button::new(("update-pack", i))
+                        .xsmall()
+                        .outline()
+                        .label(s::UPDATE)
+                        .loading(preparing == Some(Preparing::Pack(key.clone())))
+                        .disabled(wait)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(p) = this.profile(cx) {
+                                super::pack_update::open(&p, PackRuns::Client, &key, window, cx);
+                            }
+                        })),
+                )
         });
         let heading = match (open, titles.len()) {
             (_, 0) => s::ALL_UP_TO_DATE.to_owned(),

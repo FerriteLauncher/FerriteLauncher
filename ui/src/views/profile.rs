@@ -29,7 +29,6 @@ use super::crash::{OnClick, crash_panel};
 use super::culprit::{Begin, open_setup};
 use super::folder::FolderView;
 use super::history_tab::HistoryTab;
-use super::mod_undo;
 use super::mods_tab::ModsTab;
 use super::multiplayer_tab::{Join, MultiplayerTab};
 use super::packs_tab::PacksTab;
@@ -42,6 +41,7 @@ use super::server_tab::ServerTab;
 use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
 use super::worlds_tab::{OpenWorld, WorldsTab};
+use super::{mod_undo, pack_update};
 use crate::background;
 use crate::models::jobs::{Destination, Job, JobKind, JobState, JobsModel};
 use crate::state::AppState;
@@ -520,6 +520,8 @@ impl ProfileView {
         let job = job.read(cx);
         let way_back = job.undo.as_ref().filter(|_| !mods_changed);
         let way_back = way_back.map(|plan| mod_undo::offer(plan, profile));
+        let pack = job.undo_pack.as_ref().filter(|_| !mods_changed);
+        let way_back = way_back.or_else(|| Some(pack_update::offer(pack?, profile)));
 
         if job.is_running() && !job.game_running {
             let p = &job.progress;

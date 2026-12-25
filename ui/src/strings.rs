@@ -854,6 +854,107 @@ pub fn newer_there(from: &str, to: &str) -> String {
         _ => format!("→ {to}"),
     }
 }
+
+pub const PACK_CHANGES_NOTHING: &str = "No mods and files change.";
+pub const PACK_YOURS_STAYS: &str = "Stays as you have it";
+pub const PACK_UPDATE_HELP: &str = "Mods and files that you added, your options, server list and worlds are not touched. You can undo the update.";
+pub const UNDO_PACK_HELP: &str = "Your worlds stay as they are. So does what you changed since.";
+
+pub fn update_pack_to(name: &str, version: &str) -> String {
+    format!("Update {name} to {version}")
+}
+
+pub fn comparing_pack(version: &str) -> String {
+    format!("Getting {version} and comparing it with what is installed…")
+}
+
+/// `28 mods updated, 3 added, 1 removed, 12 other files changed`
+pub fn pack_changes(updated: usize, added: usize, removed: usize, files: usize) -> String {
+    let parts = [
+        (updated, format!("{} updated", n_mods(updated))),
+        (added, format!("{} added", n_mods(added))),
+        (removed, format!("{} removed", n_mods(removed))),
+        (
+            files,
+            format!(
+                "{} changed",
+                filtered_count(files, files, "other file", "other files")
+            ),
+        ),
+    ];
+    let parts = parts.into_iter().filter(|(n, _)| *n > 0).map(|(_, t)| t);
+    parts.collect::<Vec<_>>().join(", ")
+}
+
+pub fn pack_for_other(made_for: &str, here: &str) -> String {
+    format!(
+        "This version is for {made_for}, and the profile has {here}. Ferrite does not move a profile to another Minecraft version with a pack: your worlds and other mods may not work there. You can make a new profile of it and keep this one."
+    )
+}
+
+pub fn own_mod(title: &str, yours: &str, of_pack: &str) -> String {
+    format!("{title} {yours} (the pack has {of_pack})")
+}
+
+pub fn take_pack_mods(n: usize) -> String {
+    match n {
+        1 => "Take the pack's version of this mod".into(),
+        n => format!("Take the pack's versions of these {n} mods"),
+    }
+}
+
+pub fn take_pack_files(n: usize) -> String {
+    match n {
+        1 => "Take the pack's version of this file".into(),
+        n => format!("Take the pack's versions of these {n} files"),
+    }
+}
+
+pub fn pack_gone(titles: &str) -> String {
+    format!("Stays removed: {titles}")
+}
+
+pub fn pack_by_hand(n: usize) -> String {
+    match n {
+        1 => "1 file has to be downloaded by hand afterwards.".into(),
+        n => format!("{n} files have to be downloaded by hand afterwards."),
+    }
+}
+
+pub fn pack_guessed(from: &str) -> String {
+    format!(
+        "The files of {from} could not be had for comparison, so every file that differs counts as changed by you."
+    )
+}
+
+pub fn job_update_pack(pack: &str, place: &str) -> String {
+    format!("Update to {pack} in {place}")
+}
+
+pub fn pack_updated(pack: &str) -> String {
+    format!("{pack} is in place.")
+}
+
+pub fn last_pack_update(name: &str, from: &str, to: &str, ago: &str) -> String {
+    format!("{name} was updated from {from} to {to} {ago}.")
+}
+
+pub fn pack_update_failed(name: &str, version: &str, ago: &str) -> String {
+    format!("The game failed after {name} was updated to {version} {ago}.")
+}
+
+pub fn pack_update_undone(name: &str, version: &str) -> String {
+    format!("The last update of {name} is undone. It is {version} again.")
+}
+
+pub fn pack_updated_before_failure(name: &str, version: &str) -> String {
+    format!("{name} was updated to {version} since the game last ran well.")
+}
+
+pub fn changed_since(what: &str) -> String {
+    format!("Changed since, and stays: {what}")
+}
+
 pub fn job_undo(profile: &str, again: bool) -> String {
     let what = if again { REDO_UPDATE } else { UNDO_UPDATE };
     format!("{what} of {profile}")
