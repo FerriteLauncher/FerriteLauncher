@@ -64,6 +64,14 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   for one that was copied without it, "Add its play time" in the list does
   that. See
   [Usage](usage.md) for which launchers and what is copied.
+- **A modpack is one item** in the Mods tab. Its switch turns all its mods
+  off and on; click it to see them, each with a switch of its own. "Add
+  mods" has a Modpacks tab, for a profile, its server and a template, which
+  searches Modrinth and CurseForge and takes the address of a pack's page or
+  a file. What is in the profile already stays as it is.
+- **The field above a list finds what is in it**: mods (also those in a
+  modpack that is closed), resource packs, shader packs, worlds and the
+  servers of the Multiplayer tab. Several words narrow it further.
 - **Modpack files that must be downloaded by hand** go into place by
   themselves: click "Open page" for each, download it with the browser, and
   the list ticks it off. The list can be closed meanwhile; a note says what

@@ -22,11 +22,11 @@ thinks about it:
 | Install and launch | `prepare_profile` (install + Java), mods check before launch, `launch` with output lines, `after_exit` (git), `record_played` | `profile install`, `profile launch`, `launch` |
 | Java | auto / major version / path, runtime download on or off, installed runtimes, Java mismatch warning | `java`, profile `--java` |
 | Accounts | offline accounts, Microsoft device-code sign-in, tokens in the OS keychain, refresh on use, remove (and forget tokens) | `login`, `accounts` |
-| Mods | search Modrinth / CurseForge, versions, plan with dependencies, apply, list, untracked files, update check, remove (refuses when required unless forced), mods check, mod lists (export / import) | `mod search/versions/add/list/update/remove/check/export/import` |
+| Mods | search Modrinth / CurseForge, versions, plan with dependencies, apply, list, untracked files, update check, remove (refuses when required unless forced), mods check, switch off and on, mod lists (export / import) | `mod search/versions/add/list/update/remove/off/on/check/export/import` |
 | Dependency overrides | list, add, remove `mod:dependency` | `profile overrides` |
 | Libraries | list with overrides, set version or local jar, add, remove, reset, probe downloads | `profile library` |
 | Resource packs and shaders | search, versions, add (remote or local `.zip`), switch on/off, update, remove, shader mod support and Iris/Oculus plan | `resourcepack`, `shader` |
-| Modpacks | open (file, Modrinth, CurseForge), plan, create profile, import, files blocked by the author, fill from a folder, status | `modpack import/status/fill` |
+| Modpacks | search, open (file, Modrinth, CurseForge), plan, create profile, import, add to a profile or its server, switch off and on, remove, files blocked by the author, fill from a folder, status | `modpack search/import/add/off/on/remove/status/fill` |
 | Sandbox | levels off / filesystem / strict, what this machine can enforce and what stays unprotected | `sandbox`, profile `--sandbox` |
 | Git history | enable (with remote), disable, status, commit, push, list commits and what they changed, go back to one, run any git command | `profile git` |
 | Settings | data root, mirrors, CurseForge API key, Microsoft client id, concurrency | global flags and `FERRITE_*` variables |
@@ -224,12 +224,16 @@ ui/                   its own workspace (see section 2), not under crates/
       history_tab.rs  the tabs
       going_back.rs   the commits of a history, and going back to one
       new_profile.rs, profile_actions.rs (copy, delete), version_fields.rs
+      installed_mods.rs  the list of mods with the modpacks, for a profile or a server
       add_dialog.rs   search and plan for mods, resource packs and shaders
+      add_modpack.rs  the Modpacks tab of Add mods
+      pack_picker.rs  choosing a modpack: search, address or file, and its version
       import_modpack.rs  import dialog and the missing-files dialog
       problem.rs      error dialog with the hint's button
       console/        the output of a game or a server, and searching it
       settings.rs, accounts.rs, jobs.rs
-    widgets.rs        small shared pieces on top of gpui-component
+    widgets.rs        small shared pieces on top of gpui-component, such as the filter above a list
+    rows.rs           a long list in a page that scrolls: only the rows in view are built
     theme.rs          Ferrite colours on top of gpui-component's theme
     assets.rs         embedded SVG/PNG (AssetSource)
 ```
@@ -435,7 +439,7 @@ place that shows its progress in full.
 | Tab | Contents | Built on |
 | --- | --- | --- |
 | Log | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
-| Mods | table of installed mods (icon, name, version, source, required by), untracked jars, "Check for updates", "Check mods", Add (opens the search dialog), Import list and Export list (mod lists, section 6.3), Remove; dependency overrides in a section below | `flows::mods`, mods check, mod lists |
+| Mods | table of installed mods (switch, icon, name, version, source, required by) with a filter above. A modpack is one row with a switch and Remove, which opens to show its mods; a filter shows the ones it finds under their pack. Jars added by hand are rows too. Switching off what others need asks first. Narrow windows leave columns out; "Check for updates", "Check mods", Add (opens the search dialog), Import list and Export list (mod lists, section 6.3), Remove; dependency overrides in a section below | `flows::mods`, mods check, mod lists |
 | Resource packs | list with on/off switches and order, Add (search or local `.zip`, also by drag and drop), update, remove | `flows::packs` |
 | Shaders | shader mod state (Iris / Oculus / none for this version), pick the active shader pack, add, update, remove | `flows::packs`, `shader_support` |
 | Worlds | the worlds in the profile's game folder, last played first: icon, name in the game, folder when it is another one, version, when it was last played, with Open (starts the game and goes straight into it). Read again when the tab is opened and when the game ends. Before 1.20 Open is off and a note says why; a damaged world says so and can be opened, because the game may repair it. "Start anyway" after a failed mods check still opens the world | `Launcher::worlds`, `Services::launcher_into` |
@@ -474,6 +478,7 @@ place that shows its progress in full.
 - **A template** (a page, `Route::Template(id)`): name, description and
   loader; the mods, resource packs and shader packs with their icons and
   a button to take each out (packs with On, the shader pack with In use);
+  modpacks are a section of their own;
   "Add …" opens the Add mods / packs search, which here only collects
   the selected projects (no versions, no plan) for the Minecraft version
   the template was made from; and the settings new profiles get (memory,
@@ -501,6 +506,14 @@ place that shows its progress in full.
   stays "asked for", and nothing is downloaded unless every project can
   be installed. The plan lists what is added ("required by …") and
   Install runs it as one job.
+- **Add mods, Modpacks** (`views/add_modpack.rs`): the second tab of Add mods
+  for a profile, its server and a template. The search shows packs that fit
+  the profile and marks those it has. Choose reads the pack and shows what
+  it adds, what is there already and stays, and a version picker; Add
+  modpack runs as one job. For a pack of another Minecraft version or
+  loader, from a file or an address, "Make a profile of it instead" goes on
+  in New profile. In a template Choose only collects the pack, of any
+  Minecraft version.
 - **Export mod list** (Mods tab): format (Modrinth `.mrpack` or
   CurseForge `.zip`), then the list as it will be written: every mod it
   names and every jar it leaves out with the reason (the source does not

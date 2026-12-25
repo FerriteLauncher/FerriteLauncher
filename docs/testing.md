@@ -92,7 +92,8 @@ key and with a mod whose author forbids third-party downloads, a NeoForge
 profile that must not get Fabric files, removing a mod while keeping its
 unused dependency, then with `--with-unused` taking it along, and dependencies that only a jar declares: one met
 by a jar added by hand, one found on Modrinth, one found only on
-CurseForge and one found nowhere. It ends with `ferrite mod check` on a
+CurseForge and one found nowhere; switches mods off and on, refused while others need
+them, and updates one that is off. It ends with `ferrite mod check` on a
 jar added by hand that misses a mod, needs a newer Minecraft and breaks
 an installed mod, in text and as JSON. It needs only python3 and cargo.
 
@@ -111,7 +112,9 @@ folder (once with a wrong file of the same name, once renamed by a
 browser); imports the CurseForge zip as a local file with that file
 picked up from the Downloads folder right away; and runs `modpack fill
 --watch` while the file arrives in pieces under another name, as with a
-browser.
+browser. It also searches for packs, switches one off and on with a mod that
+was off before, and adds one to a profile that has some of its mods and
+removes it again.
 
 `tests/e2e/migrate.sh` makes folders as the official launcher, Prism
 Launcher, the Modrinth App and CurseForge have them, in a home of its own,

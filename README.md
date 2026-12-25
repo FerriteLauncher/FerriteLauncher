@@ -23,7 +23,8 @@ MOJANG OR MICROSOFT.**
 - **Problem mods:** when the game crashes or something is wrong, start it
   with parts of the mods until the ones behind it are found. This happens in
   a copy of the game folder.
-- **Modpacks:** import Modrinth and CurseForge modpacks.
+- **Modpacks:** search Modrinth and CurseForge, start a profile from a
+  modpack or add one to a profile, and switch it off as a whole.
 - **From other launchers:** copy profiles with their worlds, mods and
   settings from the official launcher, Prism Launcher, MultiMC, CurseForge,
   the Modrinth App, ATLauncher or GDLauncher.

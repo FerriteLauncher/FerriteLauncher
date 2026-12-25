@@ -30,6 +30,7 @@ both front ends share one data directory and behave the same.
 | 1u | Crashes explained: the mod behind a crash and what to try, from the crash report, the log and the installed jars | Done; checked with the real game and 19 crashes made on purpose, not with crashes in a world |
 | 1x | Going back in a git history: a list of the commits with what each changed, and mods, packs, settings or single worlds put back as they were in one | Done (Linux, with the git command) |
 | 1y | Long logs: every line of a game's or a server's log can be read, copied and searched in the desktop app, and what does not fit in memory is on the disk while Ferrite runs | Done (Linux) |
+| 1ab | Modpacks as one item of a profile, its server or a template: searched, added, switched off as a whole and removed; every mod can be switched off | Done; tried with one real Modrinth pack, CurseForge only against the fake API |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
 
 ## Stage 1: core crates and CLI
@@ -1473,7 +1474,8 @@ Functional limits:
   `ferrite migrate look-up` does it later. Updates from CurseForge need the
   key as ever.
 - **Mods that are switched off** stay as files ending in `.jar.disabled`,
-  which the loaders skip. Ferrite does not list them.
+  which the loaders skip. The Mods tab shows them as off, as files added by
+  hand.
 - **Play time** is taken over as one sum, as the other launcher counted it.
   ATLauncher keeps only how often an instance was played, and tells the time
   to its server. For the official launcher, neither the Minecraft Wiki nor
@@ -1517,6 +1519,41 @@ Functional limits:
 - **A commit from before has its records in the old places.** Going back to
   it brings the mods and packs back as files added by hand, and not the
   Minecraft version and the loader.
+
+## Stage 1ab: modpacks as one item, and mods that are off
+
+What was verified:
+
+- Unit tests on Linux: switching mods and packs, what needs what, adding a
+  pack beside mods that are there, two packs with the same mod, removing.
+- `tests/e2e/mods.sh`, `modpack.sh` and `templates.sh` against the fake
+  Modrinth and CurseForge.
+- Against the real Modrinth on Linux (December 2026): searching for packs,
+  then Fabulously Optimized 6.5.0 added to a profile, switched off and on,
+  and removed; no file of it was left.
+- By hand in the window with the fake services: a pack of 300 mods opened,
+  scrolled, filtered, switched off with one mod off already and on again;
+  packs added to a profile, a server and a template; a pack with a file to
+  download by hand; the smallest window.
+
+Not verified: CurseForge's real service (it needs an API key), a real game
+with a pack that is partly off, macOS and Windows.
+
+Functional limits:
+
+- **A pack is not updated as a whole.** Its mods are updated one by one like
+  others. For a newer version of the pack, remove it and add it again.
+- **Two packs, or a pack and your own mods, can disagree.** What is there
+  first stays, so a pack may get another version of a mod than its author
+  tried. The mods check says when versions do not fit together.
+- **The settings of a pack that was switched off stay in place**, as do its
+  resource packs and shader packs, which have switches of their own.
+- **CurseForge finds packs by the loader their author named.** A pack
+  without one does not show in Add mods; the address of its page finds it.
+- **CurseForge does not say which mods of a pack only run in the game.** On a
+  server they are left out when their jar says so (Fabric only).
+- **Profiles from an earlier Ferrite** show the pack they were made from as
+  one item too, with the mods whose files still have their names.
 
 ## Stage 2: gpui UI
 

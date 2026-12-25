@@ -239,6 +239,7 @@ you. Which of these exist depends on what the profile uses:
 | `profile_id` | The id of the profile, to find a renamed folder |
 | `mods.json`, `packs.json` | The mods, resource packs and shaders Ferrite installed. Without them, those files count as added by hand |
 | `modpack.json` | The modpack the profile came from, and its files that are still missing |
+| `added_modpacks.json` | The modpacks that were added to it later |
 | `dependency-overrides.json` | What Ferrite wrote into the loader's own file for overrides |
 | `profile.json` | A copy of the profile's settings, for the git history |
 | `sandbox/` | The home, temp and library folders of a sandboxed game |
@@ -373,6 +374,7 @@ target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
 target/release/ferrite mod undo                             # back to the mods from before the update (see below)
+target/release/ferrite mod off sodium                       # keep it, but do not load it; `mod on` loads it again
 target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
 target/release/ferrite mod check                            # requirements of every jar in mods/
 target/release/ferrite mod check --profile "Modded 1.21" --json
@@ -405,6 +407,13 @@ and a mod id that cannot be found anywhere is printed as a `warning:`
 with the mods that need it. Files read during planning are kept in
 `<root>/cache/mods` until they are installed, so nothing is downloaded
 twice.
+
+**A mod that is switched off** keeps its jar, with `.disabled` behind the
+file name, as other launchers do it; the loaders pass over such files. When
+other mods need it, `mod off` says so and changes nothing: `--with-needed`
+switches those off too, `--only` just this one. `mod on` does the same with
+the mods it needs. Mods that are off are updated like the others and stay
+off, are left out of the mods check, and the server does not get them.
 
 A profile's mods can be shared as a **mod list**: `mod export` writes a
 Modrinth `.mrpack` (the default; the Modrinth App, Prism Launcher,
@@ -735,7 +744,7 @@ one of its profiles, or a game folder such as `.minecraft`.
 [Limitations](limitations.md) has the details, and which versions of the
 launchers this was checked against.
 
-Modpacks (each one becomes a new profile):
+Modpacks (as a new profile, or added to one):
 
 ```sh
 target/release/ferrite modpack import "Fabulously Optimized-6.5.0.mrpack"   # a file you downloaded
@@ -789,6 +798,33 @@ Defaults the import picks:
   `options.txt` and shader settings.
 - `.ferrite/modpack.json` in the game directory records the pack (name,
   version, source, loader, files) for `modpack status`.
+
+**In a profile that exists**, or for its server:
+
+```sh
+target/release/ferrite modpack search adventure --profile "My world"        # only packs that fit it
+target/release/ferrite modpack add modrinth:fabulously-optimized --profile "My world" --dry-run
+target/release/ferrite modpack add modrinth:fabulously-optimized --profile "My world"
+target/release/ferrite modpack off "Fabulously Optimized" --profile "My world"
+target/release/ferrite modpack on "Fabulously Optimized" --profile "My world"
+target/release/ferrite modpack remove "Fabulously Optimized" --profile "My world"
+```
+
+- `modpack search` looks on Modrinth, or on CurseForge with `--source
+  curseforge`. The address of a pack's page finds that pack.
+- A pack can be added when it is for the profile's Minecraft version and
+  mod loader. Mods and files that are there already stay as they are, also
+  when they are off or of another version.
+- `modpack off` switches all mods of the pack off. Those that mods outside
+  of the pack need stay on, unless `--with-needed` switches the others off
+  too. `modpack on` leaves those off that were off by themselves before.
+  Resource packs, shaders and settings of the pack are not touched.
+- `modpack remove` takes the pack's mods and files away, but not a file
+  that was changed since, a mod that others need or one that another pack
+  has too. `--dry-run` names them. When the profile was made from the pack,
+  the pack's settings stay, because nothing says which of them you changed.
+- With `--server` all of them are about the packs of the profile's server.
+  It gets the pack's server files and no mods that only run in the game.
 
 Packs that cannot be imported stop with a message before anything is
 created: a loader Ferrite does not run (Forge, Quilt, NeoForge for
@@ -857,15 +893,17 @@ target/release/ferrite template list                   # --json for scripts
 target/release/ferrite template delete "Fabric performance"
 ```
 
-A template holds a mod loader (Fabric, NeoForge or none), mods, resource
-packs and shader packs, and the settings a new profile gets (memory, JVM
+A template holds a mod loader (Fabric, NeoForge or none), mods, modpacks,
+resource packs and shader packs, and the settings a new profile gets (memory, JVM
 and game arguments, sandbox level, mods check). It holds no Minecraft
 version and no files: each mod and pack is named by its project on
 Modrinth or CurseForge. `--from` takes them from a profile: its loader,
 the mods added on purpose (a mod only installed because another needs it
 is left out and named), the recorded resource and shader packs with
 which of them are on, and its settings. Jars and packs added by hand
-cannot be named by a project and are left out with a note.
+cannot be named by a project and are left out with a note. A modpack goes in
+as one item, unless it is off or came from a file; from a file its mods go in
+one by one.
 
 `profile create --template` picks, for the Minecraft version given, the
 newest version of each mod and pack that fits (in the channel the
