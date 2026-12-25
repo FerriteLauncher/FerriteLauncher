@@ -118,6 +118,8 @@ pub enum ImportError {
     },
     #[error("{pack} has no version for {wanted}")]
     NoVersion { pack: String, wanted: String },
+    #[error("{0} was added from a file, so there is no place to look for other versions")]
+    FromFile(String),
     #[error("there is no modpack {0:?}")]
     NoSuchPack(String),
     #[error(transparent)]

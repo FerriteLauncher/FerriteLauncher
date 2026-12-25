@@ -158,10 +158,10 @@ pub fn before_launch(
         Err(PlayError::ModCheckFailed(report)) => {
             eprintln!("Mods check:");
             print(&report, false);
-            play::failed(launcher, profile_id, &|e| {
-                if let PlayEvent::FailedAfterUpdate(plan) = e {
-                    crate::undo::offer(&plan);
-                }
+            play::failed(launcher, profile_id, &|e| match e {
+                PlayEvent::FailedAfterUpdate(plan) => crate::undo::offer(&plan),
+                PlayEvent::FailedAfterPackUpdate(plan) => crate::modpack_update::offer(&plan),
+                _ => {}
             });
             bail!(
                 "the mods check found {}; the game was not started (fix the mods, pass \

@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use ferrite_launcher::modpacks::{self, AddPlan, Added};
+use ferrite_launcher::modpacks::{self, AddPlan, Added, Take, UpdatePlan, Updated};
 use ferrite_launcher::{
     FillReport, ImportEvent, ImportPlan, Launcher, LauncherError, ModManager, ModSource,
     OpenedPack, PackRecord, PackRuns, PackSource, Profile, VersionCheck,
@@ -169,6 +169,49 @@ pub fn replan_add(
     let pack = &mut prepared.pack;
     prepared.plan = launcher.plan_modpack_add(prepared.runs, pack, &mods, skip_optional)?;
     Ok(())
+}
+
+/// A version of a pack read, and what it changes about the one that is
+/// there.
+pub struct PreparedUpdate {
+    pub pack: OpenedPack,
+    pub plan: UpdatePlan,
+    pub runs: PackRuns,
+}
+
+/// Get the version `version` of the pack `key` and plan putting it in the
+/// place of the one that is there.
+pub fn prepare_update(
+    launcher: &Launcher,
+    profile: &Profile,
+    runs: PackRuns,
+    key: &str,
+    version: &str,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(&Progress) + Sync),
+) -> Result<PreparedUpdate, LauncherError> {
+    let (pack, plan) =
+        launcher.plan_modpack_update(runs, profile, key, version, cancel, on_progress)?;
+    Ok(PreparedUpdate { pack, plan, runs })
+}
+
+/// Make the update; then look for the files that have to be downloaded by
+/// hand in `fill_from`.
+pub fn update(
+    launcher: &Launcher,
+    prepared: &mut PreparedUpdate,
+    take: Take,
+    profile: &Profile,
+    fill_from: &[PathBuf],
+    cancel: &CancelToken,
+    on_event: &(dyn Fn(ImportEvent) + Sync),
+) -> Result<(Updated, Option<FillReport>), LauncherError> {
+    let (pack, plan) = (&mut prepared.pack, &prepared.plan);
+    let updated =
+        launcher.update_modpack(prepared.runs, profile, pack, plan, take, cancel, on_event)?;
+    let look = !updated.record.blocked.is_empty() && !fill_from.is_empty();
+    let filled = look.then(|| launcher.fill_modpack(profile, fill_from).ok());
+    Ok((updated, filled.flatten()))
 }
 
 /// Add the pack; then look for the files that have to be downloaded by hand

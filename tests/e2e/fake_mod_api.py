@@ -290,6 +290,51 @@ CF_MODS[500] = dict(cf_mod(500, "cf-pack", "CF Pack"), classId=4471)
 CF_FILES[500] = [dict(cf_file(5001, 500, "cf-pack-2.0.zip", body=CF_PACK), gameVersions=["1.21.1"])]
 
 
+def trail_pack(n, files, overrides, minecraft="1.21.1", fabric="0.16.14"):
+    """Version `n` of Trail Pack, which modpack_update.sh updates."""
+    body = zip_bytes({
+        "modrinth.index.json": json.dumps({
+            "formatVersion": 1, "game": "minecraft", "versionId": n, "name": "Trail Pack",
+            "files": [mr_pack_file(f"mods/{f}", f) for f in files],
+            "dependencies": {"minecraft": minecraft, "fabric-loader": fabric}}),
+        **{f"overrides/{path}": text for path, text in overrides.items()}})
+    FILES[f"trail-{n}.mrpack"] = body
+    month = int(n.split(".")[0])
+    MR_VERSIONS.append({
+        "id": f"tp{month}", "project_id": "TP", "name": f"Trail Pack {n}", "version_number": n,
+        "version_type": "release", "game_versions": [minecraft], "loaders": ["fabric"],
+        "date_published": f"2024-0{month}-01T00:00:00Z",
+        "files": [{"url": f"{BASE}/files/trail-{n}.mrpack", "filename": f"trail-{n}.mrpack",
+                   "primary": True, "size": len(body), "hashes": {"sha1": hashlib.sha1(body).hexdigest()}}],
+        "dependencies": []})
+
+
+MR_PROJECTS["TP"] = {"id": "TP", "slug": "trail-pack", "title": "Trail Pack", "description": "Grows",
+                     "downloads": 1, "project_type": "modpack"}
+trail_pack("1.0", ["fastmod-1.0.jar", "fablib-1.0.jar", "moss-1.0.jar", "extra-1.0.jar"],
+           {"config/a.toml": "a 1", "config/b.toml": "b 1", "options.txt": "lang:en_us"})
+trail_pack("2.0", ["fastmod-2.0.jar", "fablib-1.0.jar", "moss-2.0.jar", "mirror-1.0.jar"],
+           {"config/a.toml": "a 2", "config/b.toml": "b 2", "options.txt": "lang:ja_jp"}, fabric="0.16.20")
+trail_pack("3.0", ["moss-4.0.jar"], {}, minecraft="1.21.4")
+
+# The same for CurseForge, with a mod that has to be downloaded by hand.
+CF_MODS[700] = cf_mod(700, "cf-trail-mod", "CF Trail Mod")
+CF_FILES[700] = [cf_file(7000 + n, 700, f"cf-trail-mod-{n}.0.jar", body=fabric_jar("cf_trail", f"{n}.0"))
+                 for n in (1, 2)]
+CF_MODS[800] = dict(cf_mod(800, "cf-trail", "CF Trail"), classId=4471)
+CF_FILES[800] = []
+for n in (1, 2):
+    name = f"cf-trail-{n}.0.zip"
+    body = zip_bytes({"manifest.json": json.dumps({
+        "minecraft": {"version": "1.21.1", "modLoaders": [{"id": "fabric-0.16.14", "primary": True}]},
+        "manifestType": "minecraftModpack", "manifestVersion": 1, "name": "CF Trail", "version": f"{n}.0",
+        "files": [{"projectID": 700, "fileID": 7000 + n, "required": True}]
+        + ([{"projectID": 300, "fileID": 3001, "required": True}] if n == 2 else []),
+        "overrides": "overrides"}), "overrides/config/cf.toml": f"x = {n}"})
+    CF_FILES[800].append(dict(cf_file(8000 + n, 800, name, body=body), gameVersions=["1.21.1", "Fabric"],
+                              fileDate=f"2024-0{n}-01T00:00:00Z"))
+
+
 def pack_zip(*names):
     """A zip with these (empty) files: `pack.mcmeta` makes a resource pack,
     `shaders/...` a shader pack."""

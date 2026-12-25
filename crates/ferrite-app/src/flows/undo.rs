@@ -2,7 +2,8 @@
 //! itself: when the game fails after an update, [`crate::flows::play`]
 //! says that there is a way back, and the player decides.
 
-use ferrite_launcher::{Launcher, ModUndo, Profile, UndoPlan, UndoStep, UpdateRun};
+use ferrite_launcher::modpacks::LastUpdate;
+use ferrite_launcher::{Launcher, ModUndo, PackRuns, Profile, UndoPlan, UndoStep, UpdateRun};
 
 pub use ferrite_launcher::{LauncherError, ModsError};
 
@@ -22,6 +23,7 @@ pub(crate) fn remember(launcher: &Launcher, id: Option<&str>, run: UpdateRun) ->
     let profile = launcher.profiles().get(id?).ok()?;
     profile.loader.as_ref()?;
     launcher.mods(&profile).ok()?.update_ran(run).ok()?;
+    let _ = launcher.modpack_update_ran(&profile, run);
     Some(profile)
 }
 
@@ -32,6 +34,14 @@ pub fn offer(launcher: &Launcher, profile: &Profile) -> Option<UndoPlan> {
     let plan = launcher.mods(profile).ok()?.plan_undo().ok()??;
     let fits = plan.other_target.is_none() && updated(&plan) > 0;
     (fits && !plan.again && plan.run == Some(UpdateRun::Failed)).then_some(plan)
+}
+
+/// The same for the update of a modpack.
+pub fn offer_pack(launcher: &Launcher, profile: &Profile) -> Option<LastUpdate> {
+    let plan = launcher
+        .last_modpack_update(PackRuns::Client, profile)
+        .ok()??;
+    (!plan.again && plan.run == Some(UpdateRun::Failed)).then_some(plan)
 }
 
 /// Carry out what [`Launcher::plan_mod_undo`] said.

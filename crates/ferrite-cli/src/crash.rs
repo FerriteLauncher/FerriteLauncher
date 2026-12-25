@@ -40,8 +40,12 @@ pub fn run(launcher: &Launcher, args: &CrashArgs) -> Result<()> {
             if profile.loader.is_some() && !found.is_certain() {
                 println!("{}", find_hint());
             }
-            if let Some(plan) = undo::offer(&launcher, &profile).filter(|_| args.file.is_none()) {
-                crate::undo::offer(&plan);
+            if args.file.is_none() {
+                if let Some(plan) = undo::offer(&launcher, &profile) {
+                    crate::undo::offer(&plan);
+                } else if let Some(plan) = undo::offer_pack(&launcher, &profile) {
+                    crate::modpack_update::offer(&plan);
+                }
             }
         }
         None => println!("No crash of {:?} was found.", profile.name),

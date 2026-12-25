@@ -18,7 +18,10 @@ use ferrite_modpack::import::{
     Downloads, FillReport, Filling, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive,
     PackRecord, Sources,
 };
-use ferrite_modpack::installed::{AddPlan, Added, PackRecords, RemovePlan, plan_add, target_text};
+use ferrite_modpack::installed::{
+    AddPlan, Added, Contents, LastUpdate, LoaderChange, PackRecords, PackUndo, RemovePlan, Take,
+    UpdatePlan, Updated, plan_add, target_text,
+};
 use ferrite_mods::model::{
     Channel, ModSource, ModVersion, Project, ProviderError, SearchPage, ShownVersions, Target,
 };
@@ -526,6 +529,185 @@ impl Launcher {
         ferrite_modpack::installed::remove(mods, plan)?;
         for (kind, file) in &plan.packs {
             self.forget_pack(profile, *kind, file)?;
+        }
+        Ok(())
+    }
+
+    /// Where the last update of a modpack is kept, to undo it.
+    fn pack_keep(&self, profile: &Profile, runs: Runs) -> PathBuf {
+        let name = match runs {
+            Runs::Client => "modpack",
+            Runs::Server => "server-modpack",
+        };
+        self.layout.mod_update_dir(&profile.id).join(name)
+    }
+
+    fn mods_that(&self, profile: &Profile, runs: Runs) -> Result<ModManager, LauncherError> {
+        match runs {
+            Runs::Client => self.mods(profile),
+            Runs::Server => self.server_mods(profile),
+        }
+    }
+
+    /// Get the version `version` of the pack `key` (see [`PackRecord::key`])
+    /// and find out what putting it in the place of the one that is there
+    /// changes. To tell what the user changed, that one is downloaded again.
+    pub fn plan_modpack_update(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+        key: &str,
+        version: &str,
+        cancel: &CancelToken,
+        on_progress: &(dyn Fn(&ferrite_net::download::Progress) + Sync),
+    ) -> Result<(OpenedPack, UpdatePlan), LauncherError> {
+        let mods = self.mods_that(profile, runs)?;
+        let records = PackRecords::read(mods.game_dir())?;
+        let record = records.get(key);
+        let record = record.ok_or_else(|| ModpackError::NoSuchPack(key.to_owned()))?;
+        let source = record.format.source();
+        let project = record.project_id.clone();
+        let project = project.ok_or_else(|| ModpackError::FromFile(record.name.clone()))?;
+        let skip_optional = !record.left_out.is_empty();
+        let get = |version: &str| {
+            let source = PackSource::version(source, project.clone(), version.to_owned());
+            let mut pack = self.open_modpack(&source, None, cancel, on_progress)?;
+            let plan = self.plan_modpack_for(runs, &mut pack, skip_optional)?;
+            let limits = Limits::default();
+            let contents = Contents::new(&mut pack.archive, plan, &limits, cancel)?;
+            Ok::<_, LauncherError>((pack, contents))
+        };
+        let (pack, new) = get(version)?;
+        // Say what cannot be done before getting another pack.
+        ferrite_modpack::installed::check_target(&new.import, mods.target())?;
+        let old = match record.version_id.as_deref().map(get) {
+            Some(Ok((_, old))) => Some(old),
+            _ if cancel.is_cancelled() => return Err(ModpackError::Cancelled.into()),
+            // It may be gone. The plan tells that something is not known.
+            Some(Err(_)) | None => None,
+        };
+        let mut plan = ferrite_modpack::installed::plan_update(&mods, key, new, old)?;
+        // A profile with another loader version than the pack had goes on
+        // with that one.
+        let own = profile.loader.as_ref().and_then(|l| l.version.clone());
+        let follows = |l: &LoaderChange| {
+            runs == Runs::Client && own.is_some() && own == l.from && l.to.is_some()
+        };
+        plan.loader = plan.loader.filter(follows);
+        Ok((pack, plan))
+    }
+
+    /// Do what `plan` says. When it fails, everything is as it was.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_modpack(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+        pack: &mut OpenedPack,
+        plan: &UpdatePlan,
+        take: Take,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(ImportEvent) + Sync),
+    ) -> Result<Updated, LauncherError> {
+        let mods = self.mods_that(profile, runs)?;
+        let staging = self.layout.temp_dir().join("modpack-update");
+        let staging = staging.join(format!("{}-{runs:?}", profile.id));
+        let downloader = Downloader::new(self.client.clone()).concurrency(self.config.concurrency);
+        let updated = ferrite_modpack::installed::update(
+            &mut pack.archive,
+            plan,
+            take,
+            &mods,
+            &staging,
+            &self.pack_keep(profile, runs),
+            &downloader,
+            &Limits::default(),
+            cancel,
+            on_event,
+        )?;
+        self.after_pack_change(runs, profile, &mods, &updated.renamed, plan.loader.as_ref())?;
+        Ok(updated)
+    }
+
+    /// The last update of a modpack of the profile, if it can be undone or
+    /// made again.
+    pub fn last_modpack_update(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+    ) -> Result<Option<LastUpdate>, LauncherError> {
+        let mods = self.mods_that(profile, runs)?;
+        let keep = self.pack_keep(profile, runs);
+        Ok(ferrite_modpack::installed::last_update(&mods, &keep)?)
+    }
+
+    /// What undoing the last update of a modpack of the profile, or making
+    /// it again, does. `None` when there is none.
+    pub fn plan_modpack_undo(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+    ) -> Result<Option<PackUndo>, LauncherError> {
+        let mods = self.mods_that(profile, runs)?;
+        let keep = self.pack_keep(profile, runs);
+        let mut undo = ferrite_modpack::installed::plan_undo(&mods, &keep)?;
+        if let Some(undo) = &mut undo {
+            let own = profile.loader.as_ref().and_then(|l| l.version.clone());
+            undo.loader = undo.loader.take().filter(|l| l.from == own);
+        }
+        Ok(undo)
+    }
+
+    pub fn undo_modpack_update(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+        plan: &PackUndo,
+    ) -> Result<(), LauncherError> {
+        let mods = self.mods_that(profile, runs)?;
+        ferrite_modpack::installed::undo(&mods, plan, &self.pack_keep(profile, runs))?;
+        self.after_pack_change(runs, profile, &mods, &plan.renamed, plan.loader.as_ref())
+    }
+
+    /// Remember how the game went with the modpacks of `profile`, for the
+    /// update of one that is kept.
+    pub fn modpack_update_ran(
+        &self,
+        profile: &Profile,
+        run: ferrite_mods::undo::UpdateRun,
+    ) -> Result<(), LauncherError> {
+        let keep = self.pack_keep(profile, Runs::Client);
+        Ok(ferrite_modpack::installed::update_ran(&keep, run)?)
+    }
+
+    /// What goes with other files of a pack: the settings that name resource
+    /// packs and shaders, and the loader version of the profile.
+    fn after_pack_change(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+        mods: &ModManager,
+        renamed: &[(ferrite_packs::model::PackKind, String, Option<String>)],
+        loader: Option<&LoaderChange>,
+    ) -> Result<(), LauncherError> {
+        if runs == Runs::Server {
+            return Ok(());
+        }
+        // An earlier update of single mods can only be undone when they are
+        // still there.
+        mods.mods_put_back()?;
+        for (kind, old, new) in renamed {
+            match new {
+                Some(new) => self.rename_pack(profile, *kind, old, new)?,
+                None => self.forget_pack(profile, *kind, old)?,
+            }
+        }
+        if let Some(loader) = loader {
+            let edit = ProfileEdit {
+                loader_version: Some(loader.to.clone()),
+                ..ProfileEdit::default()
+            };
+            self.profiles().update(&profile.id, &edit)?;
         }
         Ok(())
     }

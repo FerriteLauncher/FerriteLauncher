@@ -1,5 +1,6 @@
 //! `ferrite modpack ...`: search for Modrinth and CurseForge modpacks,
 //! import them as new profiles or add them to one, switch them off and on,
+//! update them,
 //! and put files that had to be downloaded by hand in place.
 
 use std::path::PathBuf;
@@ -14,7 +15,7 @@ use ferrite_launcher::{
 };
 use ferrite_net::download::CancelToken;
 
-use crate::progress;
+use crate::{modpack_update, progress};
 use ferrite_app::flows;
 
 /// Whose modpacks.
@@ -29,7 +30,7 @@ pub struct Whose {
 }
 
 impl Whose {
-    fn open(&self, launcher: &Launcher) -> Result<(Profile, PackRuns, ModManager)> {
+    pub fn open(&self, launcher: &Launcher) -> Result<(Profile, PackRuns, ModManager)> {
         let profile = resolve(launcher, self.profile.as_deref())?;
         let runs = match self.server {
             true => PackRuns::Server,
@@ -142,6 +143,14 @@ pub enum ModpackAction {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Put the newest version of a modpack in place as a whole. Mods that
+    /// you changed, removed or added stay as they are, and so do settings
+    /// that were changed. Worlds are not touched.
+    Update(modpack_update::UpdateArgs),
+    /// Go back to the version of a modpack from before its last update.
+    Undo(modpack_update::UndoArgs),
+    /// Make the update of a modpack again that was undone.
+    Redo(modpack_update::UndoArgs),
     /// Show the modpacks in a profile, and the files that still have to be
     /// downloaded by hand.
     Status {
@@ -188,7 +197,10 @@ fn parse_source(pack: &str, version: Option<String>) -> Result<PackSource> {
     }
 }
 
-pub fn run(cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
+pub fn run(mut cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
+    if let ModpackAction::Update(args) = &action {
+        cfg.shown_versions = args.shown.into();
+    }
     let launcher = Launcher::new(cfg);
     let result = match action {
         ModpackAction::Import {
@@ -250,6 +262,9 @@ pub fn run(cfg: LauncherConfig, action: ModpackAction) -> Result<()> {
             whose,
             dry_run,
         } => remove(&launcher, &pack, &whose, dry_run),
+        ModpackAction::Update(args) => modpack_update::update(&launcher, &args),
+        ModpackAction::Undo(args) => modpack_update::undo(&launcher, &args, false),
+        ModpackAction::Redo(args) => modpack_update::undo(&launcher, &args, true),
         ModpackAction::Status { whose } => status(&launcher, &whose),
         ModpackAction::Fill {
             profile,
@@ -363,7 +378,7 @@ fn import(
     Ok(())
 }
 
-fn print_event(progress: &progress::Printer, event: &ImportEvent) {
+pub fn print_event(progress: &progress::Printer, event: &ImportEvent) {
     match event {
         ImportEvent::Download(p) => progress.download("pack files", p),
         ImportEvent::Overrides { done, total } if done == total => {
@@ -448,7 +463,7 @@ fn print_plan(plan: &ImportPlan, new: bool) {
     }
 }
 
-fn print_blocked(blocked: &[BlockedFile], profile: &Profile) {
+pub fn print_blocked(blocked: &[BlockedFile], profile: &Profile) {
     print_list(blocked);
     println!(
         "Then run `ferrite modpack fill --profile {} --from <folder with the files>` \
@@ -657,7 +672,7 @@ fn add(
     Ok(())
 }
 
-fn place_name(profile: &Profile, runs: PackRuns) -> String {
+pub fn place_name(profile: &Profile, runs: PackRuns) -> String {
     match runs {
         PackRuns::Client => profile.name.clone(),
         PackRuns::Server => format!("the server of {}", profile.name),
@@ -671,7 +686,7 @@ fn print_already(already: &[modpacks::AlreadyThere]) {
     }
 }
 
-fn find_pack(mods: &ModManager, name: &str) -> Result<Modpack> {
+pub fn find_pack(mods: &ModManager, name: &str) -> Result<Modpack> {
     let packs = modpacks::modpacks(mods)?;
     if let Some(pack) = modpacks::find(&packs, name) {
         return Ok(pack.clone());

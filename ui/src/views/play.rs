@@ -231,6 +231,8 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
             }
             PlayEvent::Crashed(crash) => job.crash = Some(crash),
             PlayEvent::FailedAfterUpdate(plan) => job.undo = Some(plan),
+            // Undoing it is not in the window yet.
+            PlayEvent::FailedAfterPackUpdate(_) => {}
         },
     }
 }

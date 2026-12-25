@@ -152,6 +152,28 @@ impl Launcher {
         Ok(())
     }
 
+    /// After another way to give a pack a new file: the same for one pack.
+    pub(crate) fn rename_pack(
+        &self,
+        profile: &Profile,
+        kind: PackKind,
+        old: &str,
+        new: &str,
+    ) -> Result<(), LauncherError> {
+        let game_dir = self.game_dir_of(profile)?;
+        match kind {
+            PackKind::ResourcePack => {
+                let mut options = GameOptions::load(&game_dir)?;
+                options.rename_resource_pack(old, new)?;
+                options.save()?;
+            }
+            PackKind::Shader => {
+                ferrite_packs::options::rename_shader(&game_dir, old, new)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Switch the pack `file_name` (in the folder of `kind`) on: a
     /// resource pack at the highest priority, a shader pack as the one the
     /// shader mod uses. Returns whether a settings file changed.

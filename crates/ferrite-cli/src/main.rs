@@ -9,6 +9,7 @@ mod groups;
 mod history;
 mod libraries;
 mod migrate;
+mod modpack_update;
 mod modpacks;
 mod mods;
 mod multiplayer;
@@ -712,6 +713,7 @@ fn start(
         PlayEvent::Exited(exit) => output::note!("Game exited with {}", exit.status),
         PlayEvent::Crashed(crash) => crash::print(&crash, profile_id.is_some()),
         PlayEvent::FailedAfterUpdate(plan) => undo::offer(&plan),
+        PlayEvent::FailedAfterPackUpdate(plan) => modpack_update::offer(&plan),
         PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) => {}
     };
     let game = play::start(

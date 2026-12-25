@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferrite_accounts::auth::Session;
+use ferrite_launcher::modpacks::LastUpdate;
 use ferrite_launcher::{
     CrashExplanation, GameClock, LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck,
     ModCheckReport, Prepared, Severity, UndoPlan, UpdateRun,
@@ -63,6 +64,8 @@ pub enum PlayEvent {
     /// updated since it last ran well: what going back would change. Sent
     /// after [`PlayEvent::Crashed`], or before the error of the check.
     FailedAfterUpdate(Box<UndoPlan>),
+    /// The same after a modpack was updated.
+    FailedAfterPackUpdate(Box<LastUpdate>),
 }
 
 /// A game that was started with [`start`].
@@ -178,6 +181,8 @@ pub fn failed(launcher: &Launcher, id: Option<&str>, on_event: &(dyn Fn(PlayEven
     };
     if let Some(plan) = undo::offer(launcher, &profile) {
         on_event(PlayEvent::FailedAfterUpdate(Box::new(plan)));
+    } else if let Some(plan) = undo::offer_pack(launcher, &profile) {
+        on_event(PlayEvent::FailedAfterPackUpdate(Box::new(plan)));
     }
 }
 

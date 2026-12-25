@@ -11,22 +11,31 @@
 //! when it is switched off: without its mods nothing reads them.
 //!
 //! [`add`] adds a pack to a directory that has mods, [`plan_remove`] and
-//! [`remove`] take one out.
+//! [`remove`] take one out, and [`plan_update`] and [`update`] put another
+//! version of one in place, which [`undo`] takes back.
 
 mod add;
+mod change;
+mod update;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use add::Moving;
 pub use add::{AddPlan, Added, AlreadyThere, add, plan_add, target_text};
+pub use change::{LastUpdate, LoaderChange, PackUndo, last_update, plan_undo, undo, update_ran};
 use ferrite_mods::ModManager;
 use ferrite_mods::model::InstalledMod;
 use ferrite_mods::switch::{Affected, Place, disk_name, place};
 use ferrite_packs::model::{InstalledPack, PackKind};
 use ferrite_profile::shared_mod_key;
 use serde::{Deserialize, Serialize};
+pub use update::{
+    Contents, FileChange, ModStep, OwnMod, Take, UpdatePlan, Updated, check_target, plan_update,
+    update,
+};
 
 use crate::import::{ImportError, RECORD_FILE, io_err, read_record, write_note, write_record};
 use crate::{PackOff, PackPath, PackRecord, RECORD_SCHEMA, RecordError};
@@ -110,6 +119,14 @@ impl PackRecords {
 
     pub fn get(&self, key: &str) -> Option<&PackRecord> {
         self.iter().find(|r| r.key() == key)
+    }
+
+    /// Put `record` in the place of the one of the same pack.
+    fn replace(&mut self, record: PackRecord) {
+        let key = record.key();
+        if let Some(there) = self.iter_mut().find(|r| r.key() == key) {
+            *there = record;
+        }
     }
 
     fn take(&mut self, key: &str) -> Option<PackRecord> {

@@ -204,13 +204,13 @@ pub fn add(
 
 /// What was moved so far.
 #[derive(Default)]
-struct Moving {
+pub(super) struct Moving {
     files: Vec<PathBuf>,
     folders: Vec<PathBuf>,
 }
 
 impl Moving {
-    fn undo(&self) {
+    pub fn undo(&self) {
         for f in &self.files {
             let _ = fs::remove_file(f);
         }
@@ -220,7 +220,7 @@ impl Moving {
         }
     }
 
-    fn make_folder(&mut self, folder: &Path) -> Result<(), ImportError> {
+    pub fn make_folder(&mut self, folder: &Path) -> Result<(), ImportError> {
         if folder.is_dir() {
             return Ok(());
         }
@@ -271,7 +271,7 @@ fn files_in(dir: &Path) -> Result<Vec<PackPath>, ImportError> {
     Ok(out)
 }
 
-fn staged_mods(staging: &Path) -> Result<ModManifest, ImportError> {
+pub(super) fn staged_mods(staging: &Path) -> Result<ModManifest, ImportError> {
     let path = staging.join(MANIFEST_FILE);
     let bytes = ferrite_notes::read(staging, MANIFEST_FILE).map_err(io_err(&path))?;
     Ok(bytes

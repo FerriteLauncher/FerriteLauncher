@@ -15,6 +15,8 @@ use super::*;
 use crate::Runs;
 use crate::import::{self, ImportOptions, Limits, PackArchive, Sources, apply};
 
+mod update;
+
 const MR: &str = "https://mr.test/v2";
 
 /// A jar of a Fabric mod that needs `needs`.
@@ -44,12 +46,17 @@ type Listed<'a> = (&'a str, Vec<u8>, Option<&'a str>);
 
 struct Env {
     dir: tempfile::TempDir,
+    /// The version of the packs that are opened, and of their mods.
+    version: std::cell::Cell<u32>,
 }
 
 impl Env {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        Self { dir }
+        Self {
+            dir,
+            version: std::cell::Cell::new(1),
+        }
     }
 
     fn game(&self) -> PathBuf {
@@ -113,8 +120,8 @@ impl Env {
                 "project_type": "mod"}));
             versions.insert(
                 sha1.clone(),
-                json!({"id": format!("v{id}"), "project_id": id, "name": id,
-                "version_number": "1", "version_type": "release", "game_versions": ["1.21.1"],
+                json!({"id": format!("v{id}{}", self.version.get()), "project_id": id,
+                "name": id, "version_number": self.version.get().to_string(), "version_type": "release", "game_versions": ["1.21.1"],
                 "loaders": ["fabric"], "date_published": "2024-01-01T00:00:00Z",
                 "files": [{"url": url, "filename": path.rsplit('/').next(), "primary": true,
                            "size": body.len(), "hashes": {"sha1": sha1}}],
@@ -134,12 +141,14 @@ impl Env {
             200,
             serde_json::Value::from(versions).to_string(),
         );
-        let index = json!({"formatVersion": 1, "game": "minecraft", "versionId": "1", "name": name,
+        let version = self.version.get().to_string();
+        let index =
+            json!({"formatVersion": 1, "game": "minecraft", "versionId": version, "name": name,
             "files": listed, "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.14"}})
-        .to_string();
+            .to_string();
         let mut entries: Vec<(&str, &[u8])> = vec![("modrinth.index.json", index.as_bytes())];
         entries.extend(overrides);
-        let path = self.dir.path().join(format!("{name}.mrpack"));
+        let path = self.dir.path().join(format!("{name}-{version}.mrpack"));
         fs::write(&path, zip_of(&entries)).unwrap();
         let client = Client::new(t);
         let sources = Sources {
@@ -153,6 +162,7 @@ impl Env {
         };
         let mut plan = import::plan(&mut archive, &sources, &options, &Limits::default()).unwrap();
         plan.project_id = Some(name.to_lowercase());
+        plan.version_id = Some(version);
         let downloader = Downloader::new(client)
             .retries(0)
             .retry_delay(Duration::ZERO);

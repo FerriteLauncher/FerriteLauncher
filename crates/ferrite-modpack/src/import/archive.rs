@@ -1,12 +1,13 @@
 //! Opening a pack's zip and copying its overrides.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::cfpack::CfPack;
 use crate::mrpack::Mrpack;
-use crate::{PackInfo, PackPath, Runs};
+use crate::{PackInfo, PackPath, Runs, WrittenFile};
 use ferrite_net::download::CancelToken;
 
 use crate::import::{ImportError, Limits, io_err};
@@ -135,6 +136,45 @@ impl PackArchive {
         Ok(out)
     }
 
+    /// The checksums of the files that the overrides folders `dirs` put into
+    /// the game directory, each file once.
+    pub fn override_sums(
+        &mut self,
+        dirs: &[String],
+        limits: &Limits,
+        cancel: &CancelToken,
+    ) -> Result<Vec<WrittenFile>, ImportError> {
+        self.overrides(dirs, limits)?;
+        let mut total: u64 = 0;
+        let mut sums: BTreeMap<String, WrittenFile> = BTreeMap::new();
+        for dir in dirs {
+            let prefix = format!("{dir}/");
+            for i in 0..self.zip.len() {
+                if cancel.is_cancelled() {
+                    return Err(ImportError::Cancelled);
+                }
+                let mut entry = self.zip.by_index(i).map_err(|e| zip_err(&self.path, e))?;
+                let Some(rest) = entry.name().strip_prefix(&prefix) else {
+                    continue;
+                };
+                if rest.is_empty() || entry.is_dir() {
+                    continue;
+                }
+                let path = PackPath::parse(rest)?;
+                let budget = limits
+                    .max_file_bytes
+                    .min(limits.max_total_bytes.saturating_sub(total));
+                let mut sum = Sum(sha1_smol::Sha1::new());
+                total += copy_limited(&mut entry, &mut sum, budget)
+                    .map_err(io_err(&self.path))?
+                    .ok_or_else(|| ImportError::TooLarge(format!("{dir}/{path}")))?;
+                let sha1 = sum.0.digest().to_string();
+                sums.insert(path.key(), WrittenFile { path, sha1 });
+            }
+        }
+        Ok(sums.into_values().collect())
+    }
+
     /// Copy the overrides folders `dirs` into `game_dir`. Returns the paths written.
     /// Sizes are counted as the data is read, so a zip that claims small
     /// sizes cannot write more than `limits` allow.
@@ -195,6 +235,20 @@ impl PackArchive {
             }
         }
         Ok(written)
+    }
+}
+
+/// What is written is only counted into a checksum.
+struct Sum(sha1_smol::Sha1);
+
+impl Write for Sum {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
