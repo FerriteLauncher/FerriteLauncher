@@ -173,13 +173,6 @@ impl MigrateView {
             let known = self.sources.iter().position(|o| o.root == source.root);
             let at = known.unwrap_or(self.sources.len());
             self.chosen.retain(|(n, _)| *n != at);
-            // Who looks for one profile wants that one.
-            let is_only = source.offers.len() == 1 && source.offers[0].already.is_none();
-            self.chosen.extend(
-                (0..source.offers.len())
-                    .filter(|i| source.offers[*i].suggested || is_only)
-                    .map(|i| (at, i)),
-            );
             match known {
                 Some(at) => self.sources[at] = source,
                 None => self.sources.push(source),
@@ -1114,12 +1107,13 @@ mod tests {
         wait_for(cx, |cx| !view.read(cx).looking);
         view.read_with(cx, |v, _| {
             assert!(v.problem.is_none());
-            assert_eq!(v.chosen, [(0, 0)].into());
+            // Nobody chose anything yet.
+            assert!(v.chosen.is_empty());
         });
 
         cx.update(|window, cx| {
             view.update(cx, |v, cx| {
-                v.chosen.insert((0, 1));
+                v.chosen.extend([(0, 0), (0, 1)]);
                 v.parts.remove(&Part::Worlds);
                 v.review(window, cx);
             })

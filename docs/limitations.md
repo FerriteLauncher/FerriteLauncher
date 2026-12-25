@@ -1460,7 +1460,7 @@ Functional limits:
   and `--dry-run` name each of them.
 - **The official launcher has one folder for all its installations,** unless
   one was given another. Each installation becomes a profile with a copy of
-  that folder, and only the one played last is chosen at first. One without
+  that folder, and `migrate copy --all` takes only the one played last. One without
   a loader leaves `mods` and `config` behind. `versions`, `libraries` and
   `assets` are not copied; Ferrite downloads its own.
 - **Links that lead out of the other launcher's folders** are left out and
