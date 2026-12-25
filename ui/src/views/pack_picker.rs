@@ -438,7 +438,7 @@ impl Render for PackPicker {
             }
             let shown = self.details.read(cx).shown().cloned();
             let action = shown.map(|p| self.render_action(usize::MAX, &p, cx));
-            body = with_details(body, &self.details, action, window, cx);
+            body = with_details(body, &self.details, action, None, window, cx);
         }
         v_flex()
             .gap_3()

@@ -591,11 +591,12 @@ impl Render for DetailsPanel {
 
 /// `results` with the details beside them, or in their place when the window
 /// is too narrow for both and a result was clicked. `action` is what the
-/// result has as its button.
+/// result has as its button, and `there` the version of it that is installed.
 pub fn with_details(
     results: AnyElement,
     details: &Entity<DetailsPanel>,
     action: Option<AnyElement>,
+    there: Option<AnyElement>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -614,7 +615,7 @@ pub fn with_details(
                             .label(s::BACK_TO_LIST)
                             .on_click(move |_, _, cx| back.update(cx, |d, cx| d.close(cx))),
                     )
-                    .children(action),
+                    .children(there.or(action)),
             )
             .child(
                 div()
@@ -623,13 +624,23 @@ pub fn with_details(
             )
             .into_any_element();
     }
-    beside(results, Some(details), window, cx)
+    beside_with(results, Some(details), there, window, cx)
 }
 
 /// `left` with the details beside it where there is room.
 pub fn beside(
     left: AnyElement,
     details: Option<&Entity<DetailsPanel>>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    beside_with(left, details, None, window, cx)
+}
+
+fn beside_with(
+    left: AnyElement,
+    details: Option<&Entity<DetailsPanel>>,
+    below: Option<AnyElement>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -649,7 +660,16 @@ pub fn beside(
                 .border_l_1()
                 .border_color(cx.theme().border)
                 // As high as the results, however long the text is.
-                .child(div().absolute().inset_0().pl_4().child(details.clone())),
+                .child(
+                    v_flex()
+                        .absolute()
+                        .inset_0()
+                        .pl_4()
+                        .gap_2()
+                        .child(div().flex_1().min_h_0().child(details.clone()))
+                        // The rest stays in place when it comes and goes.
+                        .children(below),
+                ),
         )
         .into_any_element()
 }

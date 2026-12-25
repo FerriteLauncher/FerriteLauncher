@@ -121,8 +121,9 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   would not work with it. "Update all" makes all but those that must be
   downloaded by hand.
 - **Another version of an installed mod**, newer or older: click its version
-  in the list, or in "Add mods", where mods that are installed show the same
-  two versions as in the list.
+  in the list. In "Add mods", mods that are installed have a button for it,
+  "Installed" or "Update" with an arrow beside it; the versions show under
+  the details, or when the pointer is on the button.
 - **Modpacks are updated as a whole.** Newer versions are looked for of the
   pack, not of the mods in it; another version of one of them can still be
   chosen from its row. A click on the green version of the pack lists what

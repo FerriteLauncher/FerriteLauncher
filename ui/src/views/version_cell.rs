@@ -168,6 +168,111 @@ impl VersionCell {
     }
 }
 
+/// How wide the button for a mod is among others: [`VersionCell::small`], or
+/// the one that selects it.
+pub const BUTTON: f32 = 106.;
+/// The part of it that leads to the other versions.
+const MORE: f32 = 22.;
+const BUTTON_HEIGHT: f32 = 24.;
+
+impl VersionCell {
+    /// The same as one button without the versions, which it tells when the
+    /// pointer is on it. For where many of them are among other buttons.
+    pub fn small(self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let part = self.on_its_way.as_ref().map(|w| w.part);
+        let changed = self.changed.filter(|_| part.is_none());
+        let choose = self.choose;
+        let open = move |e: &ClickEvent, window: &mut Window, cx: &mut App| {
+            // Not a click on the row around it.
+            cx.stop_propagation();
+            if let Some(choose) = &choose {
+                choose(e, window, cx)
+            }
+        };
+        let to = self.on_its_way.and_then(|w| w.to);
+        let newer = self.newer.filter(|n| n.downloadable);
+        let newer = match (to, newer) {
+            (Some(version), _) => Some(Newer {
+                version,
+                fits: true,
+                downloadable: true,
+            }),
+            (None, newer) => newer,
+        };
+        if let Some(newer) = newer {
+            let mut pill = Pill::new(&self.id, &newer, self.update, part, cx);
+            pill.tip = s::from_to_version(&self.installed, &newer.version).into();
+            pill.label = Some(s::UPDATE);
+            let more = Button::new(id("change-version", &self.id))
+                .custom(pill.look)
+                .small()
+                .w(px(MORE))
+                .rounded_tl(px(0.))
+                .rounded_bl(px(0.))
+                .cursor_pointer()
+                .tooltip(s::CHOOSE_VERSION)
+                .on_click(open)
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(px(12.))
+                        .text_color(pill.color),
+                );
+            return h_flex()
+                .flex_none()
+                .w(px(BUTTON))
+                .gap_px()
+                .child(pill.render())
+                .child(more)
+                .into_any_element();
+        }
+        let (muted, green) = (theme.muted_foreground, theme.success);
+        let tip = s::installed_version(&self.installed);
+        let content = move |settled: f32| {
+            let color = green.blend(muted.opacity(settled));
+            let icon = |name: IconName| Icon::new(name).size(px(12.));
+            let place = || div().absolute().top_0().left_0();
+            h_flex()
+                .gap_1()
+                .text_sm()
+                .text_color(color)
+                .child(s::INSTALLED)
+                .child(
+                    div()
+                        .relative()
+                        .size(px(12.))
+                        .child(
+                            place()
+                                .opacity(settled)
+                                .child(icon(IconName::ChevronDown).text_color(muted)),
+                        )
+                        .child(
+                            place()
+                                .opacity(1. - settled)
+                                .child(icon(IconName::Check).text_color(green)),
+                        ),
+                )
+        };
+        let button = Button::new(id("change-version", &self.id))
+            .ghost()
+            .small()
+            .w(px(BUTTON))
+            .cursor_pointer()
+            .accessibility_label(tip.clone())
+            .tooltip(tip)
+            .on_click(open);
+        let Some(changed) = changed else {
+            return button.child(content(1.)).into_any_element();
+        };
+        let id = SharedString::from(format!("changed-{}-{}", self.id, changed.nth));
+        let steps = vec![Animation::new(SLIDE + CHECK), Animation::new(SETTLE)];
+        let settling = div().with_animations(id, steps, move |d, step, t| {
+            d.child(content(if step == 0 { 0. } else { t }))
+        });
+        button.child(settling).into_any_element()
+    }
+}
+
 /// Fast at first, and slow at the end.
 pub fn slowing(t: f32) -> f32 {
     1. - (1. - t).powi(3)
@@ -257,6 +362,9 @@ impl Line {
 struct Pill {
     id: String,
     version: SharedString,
+    tip: SharedString,
+    /// Said in place of the version, on a button of the usual size.
+    label: Option<&'static str>,
     color: Hsla,
     look: ButtonCustomVariant,
     radius: Pixels,
@@ -286,6 +394,8 @@ impl Pill {
         Self {
             id: id.to_owned(),
             version: newer.version.clone().into(),
+            tip: s::update_mod_to(&newer.version).into(),
+            label: None,
             color,
             look,
             radius: theme.radius,
@@ -301,12 +411,19 @@ impl Pill {
                 .size(px(12.))
                 .text_color(self.color)
         };
-        let version = div().min_w_0().truncate().child(self.version.clone());
+        let said = self.label.map(SharedString::from);
+        let version = div()
+            .min_w_0()
+            .truncate()
+            .child(said.unwrap_or_else(|| self.version.clone()));
+        let is_small = self.label.is_some();
         let text = |arrow: AnyElement| {
             h_flex()
                 .min_w_0()
-                .gap_0p5()
-                .text_xs()
+                .map(|d| match is_small {
+                    true => d.gap_1().text_sm(),
+                    false => d.gap_0p5().text_xs(),
+                })
                 .font_medium()
                 .text_color(self.color)
                 .child(arrow)
@@ -325,12 +442,18 @@ impl Pill {
             .px_0()
             .max_w_full()
             .flex_shrink(1.)
+            .when(is_small, |b| {
+                b.h(px(BUTTON_HEIGHT))
+                    .w(px(BUTTON - MORE - 1.))
+                    .rounded_tr(px(0.))
+                    .rounded_br(px(0.))
+            })
             .accessibility_label(s::update_mod_to(&self.version));
         let Some(part) = self.part else {
             let update = self.update.clone();
             return button
                 .when(update.is_some(), |b| b.cursor_pointer())
-                .tooltip(s::update_mod_to(&self.version))
+                .tooltip(self.tip.clone())
                 .on_click(move |e, window, cx| {
                     cx.stop_propagation();
                     if let Some(update) = &update {
@@ -356,7 +479,8 @@ impl Pill {
             .left_0()
             .top_0()
             .bottom_0()
-            .rounded(self.radius)
+            .rounded_l(self.radius)
+            .when(!is_small, |d| d.rounded_r(self.radius))
             .bg(self.color.opacity(0.28))
             .with_spring(
                 id("done", &self.id),
@@ -372,6 +496,7 @@ impl Pill {
                     .min_w_0()
                     .flex()
                     .items_center()
+                    .when(is_small, |d| d.w_full().justify_center())
                     .px_1()
                     .child(done)
                     .child(text(rising.into_any_element())),

@@ -599,6 +599,14 @@ pub fn update_mod(title: &str) -> String {
     format!("Update {title}")
 }
 
+pub fn from_to_version(from: &str, to: &str) -> String {
+    format!("Update from {from} to {to}")
+}
+
+pub fn installed_version(version: &str) -> String {
+    format!("{version} is installed. Click to choose another version.")
+}
+
 pub fn update_mod_to(version: &str) -> String {
     format!("Update to {version}")
 }

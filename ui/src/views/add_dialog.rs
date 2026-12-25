@@ -33,7 +33,7 @@ use super::mods_tab::{plan_panel, start_apply};
 use super::packs_tab::{pack_plan_panel, start_pack_apply};
 use super::problem::problem_panel;
 use super::project_details::{self, DetailsPanel, with_details};
-use super::version_cell::{Newer, VersionCell};
+use super::version_cell::{BUTTON, Newer, VersionCell};
 use crate::background;
 use crate::icons::IconRequest;
 use crate::models::updates::Item;
@@ -42,8 +42,11 @@ use crate::strings as s;
 use crate::widgets::{help, project_icon};
 
 const PAGE: u32 = 20;
-/// How wide the version of a mod that is installed already may be.
-const INSTALLED_VERSION: f32 = 170.;
+/// How wide the version of a mod that is installed already may be in the
+/// details.
+const INSTALLED_VERSION: f32 = 190.;
+/// Tells the action in the details from those of the results.
+const IN_DETAILS: usize = usize::MAX;
 
 /// What the dialog adds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -903,6 +906,8 @@ impl AddView {
         let is_there = |(src, id): &(ModSource, String)| *src == p.source && *id == p.id;
         if self.installed.iter().any(is_there) {
             return div()
+                .w(px(BUTTON))
+                .text_center()
                 .text_xs()
                 .text_color(cx.theme().success)
                 .child(match self.collect {
@@ -911,7 +916,7 @@ impl AddView {
                 })
                 .into_any_element();
         }
-        let button = Button::new(("select", i)).small();
+        let button = Button::new(("select", i)).small().w(px(BUTTON));
         let button = if self.is_selected(p.source, &p.id) {
             button
                 .primary()
@@ -933,8 +938,9 @@ impl AddView {
             .into_any_element()
     }
 
-    /// For a mod that is installed: its version, with the way to another one
-    /// and, when a newer one is out, to that. `None` when it is not there.
+    /// For a mod that is installed: the way to another version of it and,
+    /// when a newer one is out, to that. The details tell the versions, too.
+    /// `None` when it is not there.
     fn render_installed(
         &self,
         i: usize,
@@ -970,8 +976,10 @@ impl AddView {
         )
         .choose(Rc::new(choose))
         .update(ready.then(|| Rc::new(update) as _))
-        .follow(&Item::of(&m), Some(entry), cx)
-        .render(cx);
+        .follow(&Item::of(&m), Some(entry), cx);
+        if i != IN_DETAILS {
+            return Some(cell.small(cx));
+        }
         let there = div()
             .text_xs()
             .text_color(cx.theme().success)
@@ -981,7 +989,7 @@ impl AddView {
                 .flex_none()
                 .gap_2()
                 .child(there)
-                .child(div().w(px(INSTALLED_VERSION)).child(cell))
+                .child(div().w(px(INSTALLED_VERSION)).child(cell.render(cx)))
                 .into_any_element(),
         )
     }
@@ -1435,8 +1443,12 @@ impl Render for AddView {
             body = body.child(problem_panel("change", &problem, Some(&self.profile), cx));
         }
         let shown = self.details.read(cx).shown().cloned();
-        let action = shown.map(|p| self.render_action(usize::MAX, &p, cx));
-        with_details(body.into_any_element(), &self.details, action, window, cx)
+        let runs = self.what.runs().filter(|_| self.collect.is_none());
+        let there = shown.as_ref().zip(runs);
+        let there = there.and_then(|(p, runs)| self.render_installed(IN_DETAILS, p, runs, cx));
+        let action = shown.map(|p| self.render_action(IN_DETAILS, &p, cx));
+        let body = body.into_any_element();
+        with_details(body, &self.details, action, there, window, cx)
     }
 }
 
