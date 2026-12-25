@@ -446,6 +446,13 @@ pub struct InstalledMod {
     /// Unix time (seconds) of the install or last update.
     #[serde(default)]
     pub installed_at: u64,
+    /// Key of the modpack that it came with (see `ferrite_modpack`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<String>,
+    /// The mod is switched off. Not in the file: the name of the jar says
+    /// it (see [`crate::switch`]), and reading the record looks there.
+    #[serde(skip)]
+    pub off: bool,
     /// Fields written by a newer launcher, kept as they are.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -474,8 +481,15 @@ impl InstalledMod {
                 .collect(),
             needs: Vec::new(),
             installed_at: 0,
+            pack: None,
+            off: false,
             extra: BTreeMap::new(),
         }
+    }
+
+    /// The name of its jar in the `mods` folder as it is now.
+    pub fn disk_name(&self) -> String {
+        crate::switch::disk_name(&self.file_name, self.off)
     }
 
     pub fn is(&self, source: ModSource, project_id: &str) -> bool {
@@ -692,6 +706,8 @@ mod tests {
             icon_url: None,
             server: None,
             installed_at: 0,
+            pack: None,
+            off: false,
             extra: BTreeMap::new(),
         }
     }

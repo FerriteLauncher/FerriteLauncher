@@ -393,6 +393,9 @@ impl NewTemplateView {
                         let titles: Vec<&str> =
                             made.dependencies.iter().map(String::as_str).collect();
                         d.child(help(s::dependencies_not_kept(&titles), cx))
+                    })
+                    .when(!made.switched_off.is_empty(), |d| {
+                        d.child(help(s::switched_off_not_kept(&made.switched_off), cx))
                     });
                 if !made.left_out.is_empty() {
                     let names: Vec<&str> = made.left_out.iter().map(|l| l.name.as_str()).collect();

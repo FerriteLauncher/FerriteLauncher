@@ -16,12 +16,13 @@
 //! are in the profile and not in its game directory, go back together with
 //! the mods, which would not run without them.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 use ferrite_git::{Change, CommitInfo, LogEntry, Repo, Way};
 use ferrite_mods::model::ModManifest;
+use ferrite_mods::switch::off_name;
 use ferrite_packs::model::{PackKind, PackManifest};
 use ferrite_profile::{LoaderSetting, Profile, play_time};
 use ferrite_worlds::{LevelData, SAVES_DIR};
@@ -70,7 +71,8 @@ pub struct HistoryCommit {
 }
 
 /// One mod, pack or file. A side is `None` where it does not exist, and
-/// empty when it exists and no version is known.
+/// empty when it exists and no version is known. A mod that was only
+/// switched is `on` on one side and `off` on the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemChange {
     pub name: String,
@@ -326,7 +328,10 @@ fn items(
             let number = |r: &Option<Recorded>| r.as_ref().map(|r| r.version.1.clone());
             let (from, to) = (number(&before), number(&after));
             let sides = [after, before];
-            covered.extend(sides.iter().flatten().map(|r| r.path.clone()));
+            for r in sides.iter().flatten() {
+                covered.insert(off_name(&r.path));
+                covered.insert(r.path.clone());
+            }
             let title = sides.into_iter().flatten().next().map(|r| r.title);
             out.push(ItemChange {
                 name: title.unwrap_or_default(),
@@ -334,6 +339,9 @@ fn items(
                 to,
             });
         }
+    }
+    if *part == HistoryPart::Mods {
+        out.extend(switched(repo, changes, new, &mut covered));
     }
     for c in changes {
         let path = c.path.text();
@@ -351,6 +359,43 @@ fn items(
         });
     }
     out.sort_by_cached_key(|i| i.name.to_lowercase());
+    out
+}
+
+/// The mods that were only switched off or on: the jar has the other name
+/// then. Their files are added to `covered`.
+fn switched(
+    repo: &Repo,
+    changes: &[Change],
+    state: State,
+    covered: &mut HashSet<String>,
+) -> Vec<ItemChange> {
+    let paths = |side: fn(&Change) -> bool| -> HashSet<String> {
+        let some = changes.iter().filter(|c| side(c));
+        some.map(|c| c.path.text().into_owned()).collect()
+    };
+    let gone = paths(|c| c.old.is_some() && c.new.is_none());
+    let came = paths(|c| c.old.is_none() && c.new.is_some());
+    let titles: HashMap<String, String> = recorded(repo, state, &HistoryPart::Mods)
+        .into_iter()
+        .map(|r| (r.path, r.title))
+        .collect();
+    let mut out = Vec::new();
+    for (jars, others, from, to) in [(&gone, &came, "on", "off"), (&came, &gone, "off", "on")] {
+        for jar in jars {
+            let off = off_name(jar);
+            if covered.contains(jar) || !others.contains(&off) {
+                continue;
+            }
+            let file = jar.strip_prefix("mods/").unwrap_or(jar);
+            out.push(ItemChange {
+                name: titles.get(jar).map_or(file, String::as_str).to_owned(),
+                from: Some(from.to_owned()),
+                to: Some(to.to_owned()),
+            });
+            covered.extend([jar.clone(), off]);
+        }
+    }
     out
 }
 

@@ -90,6 +90,7 @@ pub use ferrite_mods::overrides::{
     STATE_FILE as OVERRIDES_STATE_FILE, SyncError as OverridesError, SyncReport as OverridesReport,
     file_for as overrides_file_for,
 };
+pub use ferrite_mods::switch;
 pub use ferrite_mods::undo::{UndoPlan, UndoStep, UpdateRun};
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,

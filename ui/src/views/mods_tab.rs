@@ -292,7 +292,9 @@ impl ModsTab {
         let row = list.rows.iter().find(|r| r.installed.file_name == file);
         Some(match row {
             Some(row) if !row.file_missing => FileState::Installed(Box::new(row.clone())),
-            None if list.untracked.iter().any(|f| f == file) => FileState::AddedByHand(dir.clone()),
+            None if list.untracked.iter().any(|u| u.file == file) => {
+                FileState::AddedByHand(dir.clone())
+            }
             _ => FileState::Gone,
         })
     }
@@ -616,7 +618,7 @@ impl ModsTab {
     ) -> impl IntoElement {
         let m = &row.installed;
         let file = (!row.file_missing)
-            .then(|| self.mods_dir.as_ref().map(|d| d.join(&m.file_name)))
+            .then(|| self.mods_dir.as_ref().map(|d| d.join(m.disk_name())))
             .flatten();
         let icon = IconRequest::new(m.icon_url.as_deref(), file);
         let icon = project_icon(icon.as_ref(), &m.title, px(32.), cx);
@@ -732,7 +734,8 @@ impl ModsTab {
         let files: Vec<_> = list
             .untracked
             .iter()
-            .map(|name| {
+            .map(|u| {
+                let name = &u.disk_name();
                 let file = self.mods_dir.as_ref().map(|d| d.join(name));
                 let icon = IconRequest::new(None, file);
                 h_flex()

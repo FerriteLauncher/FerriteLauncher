@@ -150,6 +150,32 @@ run profile create Neo 1.21.1 --loader neoforge
 fails mod add fastmod --profile neo
 check "no release or more stable version for NeoForge 1.21.1"
 
+echo "== a mod is switched off, and on again"
+fails mod off fablib
+check "Fast Mod needs Fab Lib"
+check "nothing was switched off"
+exists fablib-1.0.jar
+run mod off fablib my-fabric-api.jar --with-needed
+check "Switched off: fastmod-2.0.jar"
+check "3 mod(s) switched off"
+absent fablib-1.0.jar
+exists fablib-1.0.jar.disabled
+exists my-fabric-api.jar.disabled
+run mod list
+check "Fab Lib .*(required by Fast Mod, off)"
+check "not managed): my-fabric-api.jar.disabled"
+run mod add fastmod
+check "Switch on Fast Mod"
+check "Switch on Fab Lib (required by Fast Mod)"
+exists fastmod-2.0.jar
+exists fablib-1.0.jar
+absent fablib-1.0.jar.disabled
+run mod off fablib --only
+check "1 mod(s) switched off"
+fails mod on nothing
+run mod on fablib my-fabric-api.jar
+check "2 mod(s) switched on"
+
 echo "== remove keeps what the mod pulled in unless asked"
 run mod remove "Fast Mod"
 check "Kept Fab Lib, which no other mod needs now"

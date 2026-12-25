@@ -61,7 +61,9 @@ impl Launcher {
         for file in plan.steps.iter().filter_map(|s| s.takes_out.as_ref()) {
             index.remove(file);
         }
-        for (kept, name) in plan.steps.iter().filter_map(|s| s.puts_in.as_ref()) {
+        // A mod that is off comes back switched off, and does nothing.
+        let on = plan.steps.iter().filter(|s| !s.off);
+        for (kept, name) in on.filter_map(|s| s.puts_in.as_ref()) {
             if let Ok(jar) = read_jar(kept, env.loader) {
                 index.insert(name.clone(), jar);
             }

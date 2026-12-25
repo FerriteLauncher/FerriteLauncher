@@ -81,6 +81,12 @@ pub enum ModAction {
         #[arg(long)]
         check: bool,
     },
+    /// Switch mods off without removing them. The jar stays in the mods
+    /// folder with `.disabled` behind its name, which the loaders pass over
+    /// and other launchers know too.
+    Off(SwitchArgs),
+    /// Switch mods on again.
+    On(SwitchArgs),
     /// Go back to the mods from before the last update, without a
     /// download. Worlds, settings and mods added since stay as they are.
     /// Updates made before the game ran well again are undone together.
@@ -184,6 +190,21 @@ pub struct Common {
     source: ModSource,
 }
 
+#[derive(Args)]
+pub struct SwitchArgs {
+    /// Name, slug, project id or file name of the mods.
+    #[arg(required = true)]
+    mods: Vec<String>,
+    #[arg(long)]
+    profile: Option<String>,
+    /// Also switch the mods that need them off, or those that they need on.
+    #[arg(long)]
+    with_needed: bool,
+    /// Switch only these, although others need them or they need others.
+    #[arg(long, conflicts_with = "with_needed")]
+    only: bool,
+}
+
 pub(crate) fn parse_source(s: &str) -> Result<ModSource, String> {
     s.parse()
 }
@@ -258,6 +279,8 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             profile,
             check,
         } => update(&launcher, profile.as_deref(), &names, check),
+        ModAction::Off(args) => switch(&launcher, &args, false),
+        ModAction::On(args) => switch(&launcher, &args, true),
         ModAction::Undo(args) => crate::undo::run(&launcher, &args, false),
         ModAction::Redo(args) => crate::undo::run(&launcher, &args, true),
         ModAction::Check {
@@ -359,6 +382,39 @@ pub(crate) fn hint(e: anyhow::Error) -> anyhow::Error {
     } else {
         e
     }
+}
+
+fn switch(launcher: &Launcher, args: &SwitchArgs, on: bool) -> Result<()> {
+    let (profile, mods) = open(launcher, args.profile.as_deref())?;
+    let files = flows::mods::files_named(&mods, &args.mods)?;
+    let plan = mods.plan_switch(&files, on)?;
+    let word = if on { "on" } else { "off" };
+    for a in &plan.also {
+        let because = a.because.join(", ");
+        match on {
+            true => eprintln!("{} is off, and {because} needs it", a.title),
+            false => eprintln!("{} needs {because}", a.title),
+        }
+    }
+    if !plan.is_plain() && !args.with_needed && !args.only {
+        bail!(
+            "nothing was switched {word}: pass --with-needed to switch {} {word} too, or --only",
+            if plan.also.len() == 1 { "it" } else { "them" }
+        );
+    }
+    for (id, title) in &plan.missing {
+        eprintln!("warning: {title} needs the mod `{id}`, which is not installed");
+    }
+    let files = match args.with_needed {
+        true => plan.all_files(),
+        false => plan.files,
+    };
+    let done = mods.switch(&files, on)?;
+    for file in &done {
+        println!("Switched {word}: {file}");
+    }
+    println!("{} mod(s) switched {word} in {}.", done.len(), profile.name);
+    Ok(())
 }
 
 fn check(launcher: &Launcher, profile: Option<&str>, verbose: bool, json: bool) -> Result<()> {
@@ -484,6 +540,13 @@ pub(crate) fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Res
             m.version.version_number, m.version.channel, m.version.file.file_name
         );
     }
+    for s in &plan.switch_on {
+        let why = s.required_by.as_ref();
+        let why = why
+            .map(|t| format!(" (required by {t})"))
+            .unwrap_or_default();
+        println!("Switch on {}{why}", s.title);
+    }
     for note in &plan.notes {
         eprintln!("note: {note}");
     }
@@ -525,6 +588,9 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
         if row.other_target {
             notes.push(format!("picked for {}; run `ferrite mod update`", m.target));
         }
+        if m.off {
+            notes.push("off".to_owned());
+        }
         if row.file_missing {
             notes.push("file missing; run `ferrite mod update` or add it again".to_owned());
         }
@@ -544,7 +610,11 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
     if !list.untracked.is_empty() {
         println!(
             "Other jar files in the mods folder (not managed): {}",
-            list.untracked.join(", ")
+            list.untracked
+                .iter()
+                .map(|u| u.disk_name())
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     Ok(())

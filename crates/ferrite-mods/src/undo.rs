@@ -25,6 +25,7 @@ use ferrite_net::download::{DownloadTask, is_up_to_date};
 use serde::{Deserialize, Serialize};
 
 use crate::model::is_safe_jar_name;
+use crate::switch::{Place, disk_name, place, same_contents};
 use crate::{
     InstallPlan, InstalledMod, ModManager, ModManifest, ModRef, ModsError, Result, Target, io_err,
     now_unix,
@@ -114,6 +115,8 @@ pub struct UndoStep {
     pub takes_out: Option<String>,
     /// The kept jar and its name in the mods folder.
     pub puts_in: Option<(PathBuf, String)>,
+    /// The mod is switched off, and so is the one that comes back.
+    pub off: bool,
     now: Option<InstalledMod>,
     then: Option<InstalledMod>,
 }
@@ -242,13 +245,6 @@ fn is_as_recorded(path: &Path, m: &InstalledMod) -> bool {
     is_up_to_date(&DownloadTask::new("", path).sha1(m.sha1.clone()))
 }
 
-fn same_contents(a: &Path, b: &Path) -> bool {
-    match (fs::read(a), fs::read(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
-}
-
 impl Keeping {
     /// Keep the update, which is about to be recorded. `installed` are the
     /// new entries. Puts back what the update wrote over when this fails.
@@ -358,7 +354,7 @@ impl ModManager {
                 }
             }
             for old in replaced {
-                let place = self.mods_dir().join(&old.file_name);
+                let place = self.mods_dir().join(old.disk_name());
                 let known = kept.changes.iter().any(|c| c.is_about(old));
                 let jar = if place.is_file() {
                     let jar = format!("{}.jar", free_number(&dir));
@@ -476,7 +472,7 @@ impl ModManager {
             // Without its record, a jar that is still there counts as added
             // by hand: it stays, and the old one beside it would be a second
             // copy of the mod.
-            let left = |m: &InstalledMod| mods_dir.join(&m.file_name).is_file();
+            let left = |m: &InstalledMod| place(&mods_dir, &m.file_name) != Place::Missing;
             if now.is_none() && change.after.as_ref().is_some_and(left) {
                 continue;
             }
@@ -488,7 +484,7 @@ impl ModManager {
                 }
                 (None, _) => None,
             };
-            let place = now.map(|m| mods_dir.join(&m.file_name));
+            let place = now.map(|m| mods_dir.join(m.disk_name()));
             let there = place.as_ref().is_some_and(|p| p.is_file());
             plan.steps.push(UndoStep {
                 title: either.title.clone(),
@@ -500,6 +496,7 @@ impl ModManager {
                         .is_some_and(|(m, p)| !is_as_recorded(p, m)),
                 takes_out: now.filter(|_| there).map(|m| m.file_name.clone()),
                 puts_in,
+                off: now.is_some_and(|m| m.off),
                 now: now.cloned(),
                 then: then.cloned(),
             });
@@ -573,7 +570,7 @@ impl ModManager {
                 let jar = match &step.takes_out {
                     Some(name) => {
                         let jar = format!("{i}.jar");
-                        link_or_copy(&mods_dir.join(name), &new.join(&jar))?;
+                        link_or_copy(&mods_dir.join(disk_name(name, step.off)), &new.join(&jar))?;
                         Some(jar)
                     }
                     None => None,
@@ -592,12 +589,12 @@ impl ModManager {
         let moved = prepared.and_then(|()| {
             for step in &plan.steps {
                 if let Some(name) = &step.takes_out {
-                    remove_file(&mods_dir.join(name))?;
+                    remove_file(&mods_dir.join(disk_name(name, step.off)))?;
                 }
             }
             for (step, part) in plan.steps.iter().zip(&parts) {
                 if let (Some((_, name)), Some((_, part))) = (&step.puts_in, part) {
-                    let place = mods_dir.join(name);
+                    let place = mods_dir.join(disk_name(name, step.off));
                     fs::rename(part, &place).map_err(io_err(&place))?;
                 }
             }
@@ -606,6 +603,8 @@ impl ModManager {
                     (_, Some(then)) => {
                         let mut entry = then.clone();
                         entry.explicit |= step.now.as_ref().is_some_and(|m| m.explicit);
+                        let pack = step.now.as_ref().and_then(|m| m.pack.clone());
+                        entry.pack = pack.or(entry.pack);
                         manifest.upsert(entry);
                     }
                     (Some(now), None) => {
@@ -621,13 +620,14 @@ impl ModManager {
                 if let (Some((_, name)), Some((_, part))) = (&step.puts_in, part) {
                     // Placed, or not yet.
                     if fs::remove_file(part).is_err() {
-                        let _ = fs::remove_file(mods_dir.join(name));
+                        let _ = fs::remove_file(mods_dir.join(disk_name(name, step.off)));
                     }
                 }
             }
             for (i, step) in plan.steps.iter().enumerate() {
                 if let Some(name) = &step.takes_out {
-                    let _ = link_or_copy(&new.join(format!("{i}.jar")), &mods_dir.join(name));
+                    let place = mods_dir.join(disk_name(name, step.off));
+                    let _ = link_or_copy(&new.join(format!("{i}.jar")), &place);
                 }
             }
             let _ = fs::remove_dir_all(&new);
@@ -643,14 +643,20 @@ impl ModManager {
     /// The names of the jars that come back are free, or taken by the very
     /// same file.
     fn check_places(&self, plan: &UndoPlan) -> Result<()> {
-        for (kept, name) in plan.steps.iter().filter_map(|s| s.puts_in.as_ref()) {
+        for step in &plan.steps {
+            let Some((kept, name)) = &step.puts_in else {
+                continue;
+            };
             let leaves = plan.steps.iter().any(|s| {
                 s.takes_out
                     .as_ref()
                     .is_some_and(|n| n.eq_ignore_ascii_case(name))
             });
-            let place = self.mods_dir().join(name);
-            if !leaves && place.exists() && !same_contents(kept, &place) {
+            let there = [false, true]
+                .map(|off| self.mods_dir().join(disk_name(name, off)))
+                .into_iter()
+                .find(|p| p.exists());
+            if !leaves && there.is_some_and(|there| !same_contents(kept, &there)) {
                 return Err(ModsError::FileConflict {
                     file_name: name.clone(),
                     owner: "not the one from before the update".into(),

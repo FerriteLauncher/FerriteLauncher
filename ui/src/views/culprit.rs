@@ -902,10 +902,13 @@ impl SetupView {
         let work = background::run(move || -> Result<Choices, LauncherError> {
             let launcher = services.launcher_for(&profile);
             let installed = mods::installed(&launcher.mods(&profile)?)?;
-            let recorded = installed.rows.into_iter().filter(|r| !r.file_missing);
+            // A mod that is switched off is not in the search.
+            let runs = |r: &mods::InstalledRow| !r.file_missing && !r.installed.off;
+            let recorded = installed.rows.into_iter().filter(runs);
+            let untracked = installed.untracked.into_iter().filter(|u| !u.off);
             let mut mods: Vec<(String, String)> = recorded
                 .map(|r| (r.installed.file_name, r.installed.title))
-                .chain(installed.untracked.into_iter().map(|f| (f.clone(), f)))
+                .chain(untracked.map(|u| (u.file.clone(), u.file)))
                 .collect();
             mods.sort_by_key(|(_, title)| title.to_lowercase());
             Ok(Choices {

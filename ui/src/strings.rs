@@ -1915,6 +1915,10 @@ pub fn dependencies_not_kept(titles: &[&str]) -> String {
     )
 }
 
+pub fn switched_off_not_kept(names: &[String]) -> String {
+    format!("Switched off, so not in the template: {}", names.join(", "))
+}
+
 pub fn hand_added_left_out(names: &[&str]) -> String {
     format!(
         "Added by hand, so not in the template (a template only names mods and packs from Modrinth or CurseForge): {}",

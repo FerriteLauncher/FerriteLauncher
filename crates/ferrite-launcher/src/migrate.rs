@@ -17,6 +17,7 @@ use ferrite_migrate::places::Places;
 use ferrite_migrate::survey::{self, Entry, LeftOut, Part, Survey};
 use ferrite_migrate::version::Loader;
 use ferrite_mods::model::{InstalledMod, ModManifest, ModVersion, Project, is_safe_jar_name};
+use ferrite_mods::switch::jar_of_off_name;
 use ferrite_net::download::CancelToken;
 use ferrite_packs::model::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
 use ferrite_profile::play_time;
@@ -496,6 +497,8 @@ impl Launcher {
             let Some((folder, name)) = folder_and_name(path) else {
                 continue;
             };
+            // The record names a mod that is switched off like one that is on.
+            let name = jar_of_off_name(name).unwrap_or(name);
             let origin = plan
                 .instance
                 .origins
@@ -551,6 +554,8 @@ impl Launcher {
                         icon_url: None,
                         server: None,
                         installed_at: now,
+                        pack: None,
+                        off: false,
                         extra: BTreeMap::new(),
                     });
                 }
@@ -583,6 +588,7 @@ impl Launcher {
                 continue;
             }
             for (name, path) in files_in(&game_dir.join(folder)) {
+                let name = jar_of_off_name(&name).map_or(name.clone(), str::to_owned);
                 let is_fit = match kind {
                     None => is_safe_jar_name(&name),
                     Some(_) => is_safe_pack_name(&name),

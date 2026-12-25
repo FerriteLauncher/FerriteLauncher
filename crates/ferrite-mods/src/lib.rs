@@ -34,6 +34,7 @@
 //! * [`scan`] - what the jars in a `mods` folder say about themselves.
 //! * [`check`] - whether those mods fit the game and each other.
 //! * [`culprit`] - which of them causes a problem, by leaving some out.
+//! * [`switch`] - switching mods off and on without removing them.
 //! * [`overrides`] - telling the loader to ignore what a mod requires.
 //! * [`undo`] - going back to the mods from before the last update.
 
@@ -44,6 +45,7 @@ mod metadata;
 pub mod model;
 pub mod overrides;
 pub mod scan;
+pub mod switch;
 pub mod undo;
 mod version;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -55,6 +57,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
+use crate::switch::{Place, disk_name, off_name, place};
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_paths::NOTES_DIR;
 pub use model::{
@@ -196,6 +199,19 @@ pub struct PlannedMod {
     /// Other projects (installed or planned, any source) that provide
     /// mods this mod's jar requires.
     pub needs: Vec<ModRef>,
+    /// The installed one is switched off, and the new version will be too.
+    pub off: bool,
+}
+
+/// An installed mod that is switched off and that a plan switches on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchedOn {
+    /// The name of its jar while it is on.
+    pub file: String,
+    pub title: String,
+    /// Title of the planned mod that requires it; `None` when it was asked
+    /// for itself.
+    pub required_by: Option<String>,
 }
 
 /// A mod that a planned mod's jar requires, which is not installed and
@@ -251,11 +267,14 @@ pub struct InstallPlan {
     pub notes: Vec<String>,
     /// Mods that planned jars require and that no source has.
     pub missing: Vec<MissingDependency>,
+    /// Installed mods that are switched off and go on, because they were
+    /// asked for or a planned mod requires them.
+    pub switch_on: Vec<SwitchedOn>,
 }
 
 impl InstallPlan {
     pub fn is_empty(&self) -> bool {
-        self.mods.is_empty()
+        self.mods.is_empty() && self.switch_on.is_empty()
     }
 }
 
@@ -284,6 +303,9 @@ pub struct ModManager {
     target: Target,
     providers: Vec<Arc<dyn ModProvider>>,
     downloader: Downloader,
+    /// The key of the modpack that a jar came with, by its name in lower
+    /// case, for mods whose record does not say it.
+    pack_files: HashMap<String, String>,
 }
 
 impl ModManager {
@@ -301,7 +323,19 @@ impl ModManager {
             target,
             providers,
             downloader,
+            pack_files: HashMap::new(),
         }
+    }
+
+    /// The jars that modpacks brought, as pairs of a file name and the key of
+    /// the pack. Records from before mods knew their pack are completed with
+    /// it.
+    pub fn with_pack_files(mut self, files: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.pack_files = files
+            .into_iter()
+            .map(|(file, pack)| (file.to_ascii_lowercase(), pack))
+            .collect();
+        self
     }
 
     /// Where planning keeps the files it downloads to read their
@@ -390,7 +424,8 @@ impl ModManager {
         Ok((project, versions))
     }
 
-    /// The record of installed mods (empty when there is none yet).
+    /// The record of installed mods (empty when there is none yet), with
+    /// which of them are switched off now.
     pub fn manifest(&self) -> Result<ModManifest> {
         let path = self.manifest_path();
         let Some(bytes) =
@@ -398,7 +433,7 @@ impl ModManager {
         else {
             return Ok(ModManifest::default());
         };
-        let manifest: ModManifest =
+        let mut manifest: ModManifest =
             serde_json::from_slice(&bytes).map_err(|e| ModsError::BadManifest {
                 path: path.clone(),
                 message: e.to_string(),
@@ -406,10 +441,21 @@ impl ModManager {
         manifest
             .validate()
             .map_err(|error| ModsError::Manifest { path, error })?;
+        let dir = self.mods_dir();
+        for m in &mut manifest.mods {
+            m.off = place(&dir, &m.file_name) == Place::Off;
+            if m.pack.is_none() {
+                m.pack = self
+                    .pack_files
+                    .get(&m.file_name.to_ascii_lowercase())
+                    .cloned();
+            }
+        }
         Ok(manifest)
     }
 
-    fn save_manifest(&self, manifest: &ModManifest) -> Result<()> {
+    /// Write the record.
+    pub fn save_manifest(&self, manifest: &ModManifest) -> Result<()> {
         let path = self.manifest_path();
         let mut bytes = serde_json::to_vec_pretty(manifest).expect("manifest serializes");
         bytes.push(b'\n');
@@ -443,8 +489,19 @@ impl ModManager {
     }
 
     /// `.jar` files in the mods folder that the record does not list
-    /// (added by hand or by another tool).
+    /// (added by hand or by another tool), without those that are switched
+    /// off.
     pub fn untracked_files(&self) -> Result<Vec<String>> {
+        self.untracked(false)
+    }
+
+    /// The same for jars that are switched off, by their names while they
+    /// are on.
+    pub fn untracked_off_files(&self) -> Result<Vec<String>> {
+        self.untracked(true)
+    }
+
+    fn untracked(&self, off: bool) -> Result<Vec<String>> {
         let manifest = self.manifest()?;
         let dir = self.mods_dir();
         let entries = match fs::read_dir(&dir) {
@@ -456,6 +513,15 @@ impl ModManager {
         for entry in entries {
             let entry = entry.map_err(io_err(&dir))?;
             let name = entry.file_name().to_string_lossy().into_owned();
+            let name = if off {
+                match switch::jar_of_off_name(&name) {
+                    // With the jar beside it, that one counts.
+                    Some(jar) if !dir.join(jar).exists() => jar.to_owned(),
+                    _ => continue,
+                }
+            } else {
+                name
+            };
             let is_jar = name.to_ascii_lowercase().ends_with(".jar");
             if is_jar
                 && !manifest
@@ -590,7 +656,12 @@ impl ModManager {
                 icon_url: u.installed.icon_url.clone(),
                 server: None,
             };
-            planner.add(project, u.latest.clone(), u.installed.explicit, None)?;
+            let added = planner.add(project, u.latest.clone(), u.installed.explicit, None)?;
+            // A mod that is off stays off, and needs nothing meanwhile.
+            if let Some(i) = added.filter(|_| u.installed.off) {
+                planner.plan.mods[i].off = true;
+                planner.skip_dependencies(i);
+            }
         }
         planner.resolve_dependencies(Channel::Release)?;
         planner.finish()
@@ -618,7 +689,11 @@ impl ModManager {
         cancel: &CancelToken,
         on_progress: &(dyn Fn(&Progress) + Sync),
     ) -> Result<Vec<InstalledMod>> {
+        if plan.is_empty() {
+            return Ok(Vec::new());
+        }
         if plan.mods.is_empty() {
+            self.switch_on(plan)?;
             return Ok(Vec::new());
         }
         let mut manifest = self.manifest()?;
@@ -641,7 +716,7 @@ impl ModManager {
         let mut created = Vec::new();
         for m in &plan.mods {
             let file = &m.version.file;
-            let dest = dir.join(&file.file_name);
+            let dest = dir.join(disk_name(&file.file_name, m.off));
             if !dest.exists() {
                 created.push(dest.clone());
             }
@@ -665,14 +740,31 @@ impl ModManager {
             return Err(e.into());
         }
 
+        let switched = match self.switch_on(plan) {
+            Ok(files) => files,
+            Err(e) => {
+                delete_created();
+                if let Some(keeping) = keeping {
+                    keeping.give_up();
+                }
+                return Err(e);
+            }
+        };
+
         let now = now_unix();
         let mut installed = Vec::new();
         for m in &plan.mods {
             let mut entry = InstalledMod::new(&m.project, &m.version, &self.target, m.explicit);
             entry.installed_at = now;
             entry.needs = m.needs.clone();
+            entry.off = m.off;
             if let Some(old) = manifest.get(entry.source, &entry.project_id) {
                 entry.explicit |= old.explicit;
+                entry.pack = old.pack.clone();
+                if m.off {
+                    // Nobody looked what it needs.
+                    entry.needs = old.needs.clone();
+                }
                 if entry.slug.is_none() {
                     entry.slug = old.slug.clone();
                 }
@@ -680,18 +772,21 @@ impl ModManager {
             }
             installed.push(entry);
         }
+        self.join_packs(plan, &mut installed);
         if let Some(keeping) = keeping {
             if let Err(e) = keeping.finish(&installed) {
                 delete_created();
+                let _ = self.switch(&switched, false);
                 return Err(e);
             }
         }
         for entry in &installed {
             if let Some(old) = manifest.upsert(entry.clone()) {
                 // Its name may be the one of another new jar.
-                let in_use = |m: &InstalledMod| old.file_name.eq_ignore_ascii_case(&m.file_name);
+                let old_name = old.disk_name();
+                let in_use = |m: &InstalledMod| old_name.eq_ignore_ascii_case(&m.disk_name());
                 if !installed.iter().any(in_use) {
-                    let old_path = dir.join(&old.file_name);
+                    let old_path = dir.join(&old_name);
                     match fs::remove_file(&old_path) {
                         Ok(()) => {}
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -703,8 +798,47 @@ impl ModManager {
         self.save_manifest(&manifest)?;
         for m in &plan.mods {
             let _ = fs::remove_file(self.cache_path(&m.version));
+            // The same jar, switched off and in no record, is not needed.
+            let left = dir.join(off_name(&m.version.file.file_name));
+            if !m.off && left.is_file() {
+                let _ = fs::remove_file(left);
+            }
         }
         Ok(installed)
+    }
+
+    /// Switch on what `plan` asks for. Returns the jars that were off.
+    fn switch_on(&self, plan: &InstallPlan) -> Result<Vec<String>> {
+        let files: Vec<String> = plan.switch_on.iter().map(|s| s.file.clone()).collect();
+        self.switch(&files, true)
+    }
+
+    /// A new mod that only an updated mod of a modpack requires belongs to
+    /// the pack too.
+    fn join_packs(&self, plan: &InstallPlan, installed: &mut [InstalledMod]) {
+        loop {
+            let mut changed = false;
+            for i in 0..installed.len() {
+                let planned = &plan.mods[i];
+                if installed[i].pack.is_some() || planned.explicit || planned.replaces.is_some() {
+                    continue;
+                }
+                let by = planned.required_by.as_deref();
+                let pack = plan
+                    .mods
+                    .iter()
+                    .zip(installed.iter())
+                    .find(|(m, _)| Some(m.project.title.as_str()) == by)
+                    .and_then(|(_, entry)| entry.pack.clone());
+                if pack.is_some() {
+                    installed[i].pack = pack;
+                    changed = true;
+                }
+            }
+            if !changed {
+                return;
+            }
+        }
     }
 
     /// Put the cached copy of `version`'s file at `dest` when it matches
@@ -790,7 +924,7 @@ impl ModManager {
         }
         let dir = self.mods_dir();
         for m in &removed {
-            let path = dir.join(&m.file_name);
+            let path = dir.join(m.disk_name());
             match fs::remove_file(&path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -968,6 +1102,7 @@ impl<'a> Planner<'a> {
         let index = self.index();
         if let Some(old) = replaced {
             index.remove(&old);
+            index.remove_off(&old);
         }
         let mut copies = Vec::new();
         for m in &jar.mods {
@@ -1006,6 +1141,15 @@ impl<'a> Planner<'a> {
         out
     }
 
+    /// The jar that is switched off and has every mod of `jar`, if any.
+    fn already_off(&mut self, jar: &ScannedJar) -> Option<String> {
+        let index = self.index();
+        let files = index.off_with(&jar.mods.first()?.id);
+        files
+            .into_iter()
+            .find(|f| jar.mods.iter().all(|m| index.off_with(&m.id).contains(f)))
+    }
+
     fn planned(&self, source: ModSource, project_id: &str) -> bool {
         self.plan
             .mods
@@ -1028,6 +1172,9 @@ impl<'a> Planner<'a> {
             let same = old.version_id == version.id && old.target == self.manager.target;
             let promote = explicit && !old.explicit;
             if same && !promote && self.file_is_intact(old) {
+                if explicit && old.off {
+                    self.switch_on(&old.file_name, None);
+                }
                 if !self.plan.unchanged.contains(old) {
                     self.plan.unchanged.push(old.clone());
                 }
@@ -1044,6 +1191,7 @@ impl<'a> Planner<'a> {
             replaces: existing.cloned(),
             required_by,
             needs: Vec::new(),
+            off: false,
         });
         let i = self.plan.mods.len() - 1;
         self.pending.push_back(i);
@@ -1058,8 +1206,74 @@ impl<'a> Planner<'a> {
 
     fn file_is_intact(&self, m: &InstalledMod) -> bool {
         let task =
-            DownloadTask::new("", self.manager.mods_dir().join(&m.file_name)).sha1(m.sha1.clone());
+            DownloadTask::new("", self.manager.mods_dir().join(m.disk_name())).sha1(m.sha1.clone());
         ferrite_net::download::is_up_to_date(&task)
+    }
+
+    /// Have the jar `file`, which is switched off, go on, with the ones it
+    /// needs that are off too. `by` is the mod that requires it.
+    fn switch_on(&mut self, file: &str, by: Option<String>) {
+        if self.is_switched_on(file) {
+            return;
+        }
+        let recorded = self
+            .manifest
+            .mods
+            .iter()
+            .find(|m| m.file_name.eq_ignore_ascii_case(file));
+        let jar = self
+            .index()
+            .off_jars()
+            .iter()
+            .find(|j| j.file.eq_ignore_ascii_case(file))
+            .cloned();
+        let own_name = jar
+            .as_ref()
+            .and_then(|j| j.jar.mods.first())
+            .and_then(|m| m.name.clone());
+        let title = recorded
+            .map(|m| m.title.clone())
+            .or(own_name)
+            .unwrap_or_else(|| file.to_owned());
+        self.plan.switch_on.push(SwitchedOn {
+            file: file.to_owned(),
+            title: title.clone(),
+            required_by: by,
+        });
+        let mut needed: Vec<String> = recorded
+            .into_iter()
+            .flat_map(|m| {
+                let others = self.manifest.mods.iter();
+                others.filter(|d| d.off && m.depends_on(d.source, &d.project_id))
+            })
+            .map(|d| d.file_name.clone())
+            .collect();
+        if let Some(j) = jar {
+            for r in &j.jar.requires {
+                if self.index().provider(&r.id).is_none() {
+                    needed.extend(self.index().off_with(&r.id).into_iter().next());
+                }
+            }
+            self.index().insert(j.file, j.jar);
+        }
+        for file in needed {
+            self.switch_on(&file, Some(title.clone()));
+        }
+    }
+
+    fn is_switched_on(&self, file: &str) -> bool {
+        self.plan
+            .switch_on
+            .iter()
+            .any(|s| s.file.eq_ignore_ascii_case(file))
+    }
+
+    /// Switch the installed project on when it is off, for `parent`.
+    fn needs_installed(&mut self, source: ModSource, project_id: &str, parent: &str) {
+        let off = self.manifest.get(source, project_id).filter(|m| m.off);
+        if let Some(m) = off.filter(|_| !self.planned(source, project_id)) {
+            self.switch_on(&m.file_name, Some(parent.to_owned()));
+        }
     }
 
     fn installed_or_planned(&self, source: ModSource, project_id: &str) -> bool {
@@ -1107,6 +1321,7 @@ impl<'a> Planner<'a> {
                 DependencyKind::Incompatible | DependencyKind::Embedded => continue,
             }
             if self.installed_or_planned(source, &dep.project_id) {
+                self.needs_installed(source, &dep.project_id, &parent);
                 continue;
             }
             let m = self.manager;
@@ -1123,6 +1338,10 @@ impl<'a> Planner<'a> {
             // The same mod may already be there from another source or
             // as a jar the user added.
             if let Some(jar) = self.scan(&version) {
+                if let Some(file) = self.already_off(&jar) {
+                    self.switch_on(&file, Some(parent.clone()));
+                    continue;
+                }
                 if let Some(told) = self.already_provided(&jar) {
                     self.note(format!(
                         "{} (needed by {parent}) is not installed: {told}",
@@ -1182,6 +1401,10 @@ impl<'a> Planner<'a> {
                     "{title} needs `{}` {}, but {file} has version {version}",
                     r.id, r.range
                 ));
+                continue;
+            }
+            if let Some(file) = self.index().off_with(&r.id).into_iter().next() {
+                self.switch_on(&file, Some(title));
                 continue;
             }
             if !u.unread.is_empty() {
@@ -1495,12 +1718,16 @@ impl<'a> Planner<'a> {
                 .mods
                 .iter()
                 .any(|o| o.file_name.eq_ignore_ascii_case(&file.file_name));
-            if !tracked && dir.join(&file.file_name).exists() {
+            let there = [false, true]
+                .map(|off| dir.join(disk_name(&file.file_name, off)))
+                .into_iter()
+                .find(|p| p.exists());
+            if let Some(there) = there.filter(|_| !tracked) {
                 // A file the user placed there: keep it unless it is the
                 // very same file.
                 let same = file.sha1.is_some()
                     && ferrite_net::download::is_up_to_date(
-                        &DownloadTask::new("", dir.join(&file.file_name)).sha1(file.sha1.clone()),
+                        &DownloadTask::new("", there).sha1(file.sha1.clone()),
                     );
                 if !same {
                     return Err(ModsError::FileConflict {

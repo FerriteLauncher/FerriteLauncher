@@ -140,6 +140,33 @@ fn told(items: &[ItemChange]) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn a_mod_that_was_switched_off_is_one_line_and_goes_back_on() {
+    let Some(f) = fixture(&[("options.txt", "fov:70")]) else {
+        return;
+    };
+    f.mods(&["Sodium 0.5", "Iris 1.7"]);
+    f.write("mods/own.jar", "own");
+    let on = f.commit("on");
+    let mods = f.launcher.mods(&f.profile()).unwrap();
+    let files = ["sodium-0.5.jar".to_owned(), "own.jar".to_owned()];
+    mods.switch(&files, false).unwrap();
+    let off = f.commit("off");
+    let plan = f.plan(&on);
+    assert_eq!(names(&plan.parts), [&Mods]);
+    assert_eq!(
+        told(&plan.parts[0].items),
+        ["own.jar off>on", "Sodium off>on"]
+    );
+    f.go(&on, &[Mods]).unwrap();
+    assert!(f.read("mods/sodium-0.5.jar").is_some());
+    assert!(f.read("mods/sodium-0.5.jar.disabled").is_none());
+    assert_eq!(
+        told(&f.plan(&off).parts[0].items),
+        ["own.jar on>off", "Sodium on>off"]
+    );
+}
+
 fn world(name: &str) -> HistoryPart {
     World(name.into())
 }

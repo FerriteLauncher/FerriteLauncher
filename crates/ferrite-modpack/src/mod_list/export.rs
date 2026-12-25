@@ -75,6 +75,8 @@ pub enum LeftOutReason {
     DisallowedUrl(String),
     /// The launcher installed it, but its file is not in the mods folder.
     FileMissing,
+    /// The mod is switched off, so the list goes without it as the game does.
+    SwitchedOff,
     /// The file name is not one a list may carry.
     UnsafeName,
 }
@@ -186,7 +188,10 @@ fn read_jars(request: &ExportRequest) -> Result<(Vec<Jar>, Vec<LeftOut>), ListEr
                 title: m.title.clone(),
                 file_name: m.file_name.clone(),
                 source: Some(m.source),
-                reason: LeftOutReason::FileMissing,
+                reason: match m.off {
+                    true => LeftOutReason::SwitchedOff,
+                    false => LeftOutReason::FileMissing,
+                },
             });
         }
     }
@@ -536,6 +541,7 @@ impl LeftOutReason {
             LeftOutReason::DisallowedUrl(url) => {
                 format!("{format} names a download address a list may not use ({url})")
             }
+            LeftOutReason::SwitchedOff => "it is switched off".to_owned(),
             LeftOutReason::FileMissing => "its file is not in the mods folder".to_owned(),
             LeftOutReason::UnsafeName => "its file name cannot be put in a list".to_owned(),
         }

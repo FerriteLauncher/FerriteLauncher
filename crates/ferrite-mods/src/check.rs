@@ -154,6 +154,9 @@ pub enum Issue {
         /// mods they hold, so that one of them may be it.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         unread: Vec<String>,
+        /// Jars that have it and are switched off.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        off: Vec<String>,
     },
     /// A recommended mod is not installed.
     RecommendedMissing { id: String, range: String },
@@ -275,10 +278,19 @@ impl Problem {
     /// those).
     pub fn message(&self) -> String {
         match &self.issue {
-            Issue::Missing { id, range, unread } if unread.is_empty() => {
+            Issue::Missing { id, range, off, .. } if !off.is_empty() => format!(
+                "requires {}, which is switched off ({})",
+                with_range(id, range),
+                off.join(", ")
+            ),
+            Issue::Missing {
+                id, range, unread, ..
+            } if unread.is_empty() => {
                 format!("requires {}, which is not installed", with_range(id, range))
             }
-            Issue::Missing { id, range, unread } => format!(
+            Issue::Missing {
+                id, range, unread, ..
+            } => format!(
                 "requires {}, which was not found; it may be in a file that could not be read: {}",
                 with_range(id, range),
                 unread.join(", ")
@@ -902,6 +914,7 @@ impl Checker<'_> {
                     id: r.id.clone(),
                     range: range.clone(),
                     unread: self.unnamed.clone(),
+                    off: self.index.off_with(&r.id),
                 },
             ),
             (RelationKind::Required, Some(Fit::Outside)) => wrong(Severity::Error),

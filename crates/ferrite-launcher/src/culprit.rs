@@ -20,6 +20,7 @@ use std::time::UNIX_EPOCH;
 
 use ferrite_mods::culprit::{Next, Outcome, Rules, Suspects, Trial, Verdict};
 use ferrite_mods::scan::{ModIndex, is_mod_file_name, scan_dir};
+use ferrite_mods::switch::jar_of_off_name;
 use ferrite_net::download::CancelToken;
 use ferrite_paths::{NOTES_DIR, PROFILE_ID_FILE};
 use ferrite_process::crash::Crash;
@@ -253,6 +254,7 @@ fn rule(path: &Path, jars: &BTreeSet<&str>, mods: &BTreeSet<String>, world: Opti
                 Rule::LeaveOut
             }
         }
+        ("mods", Some(file), None) if jar_of_off_name(file).is_some() => Rule::LeaveOut,
         ("saves", Some(folder), None) if world != Some(folder) => Rule::LeaveOut,
         // Held by a game that has the world open.
         ("saves", Some(_), Some(file)) if file == "session.lock" => Rule::LeaveOut,

@@ -5,6 +5,7 @@
 //! the mods folder changes until [`ModManager::apply`] runs the plan, so a
 //! front end can always show the plan first.
 
+use ferrite_launcher::switch::{Place, disk_name, place};
 use ferrite_launcher::{
     InstallPlan, InstalledMod, ModManager, ModManifest, ModsError, PlannedMod, Target, Update,
 };
@@ -44,13 +45,28 @@ pub struct InstalledRow {
     pub file_missing: bool,
 }
 
+/// A jar in the mods folder that the launcher did not install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UntrackedJar {
+    /// Its name while it is on.
+    pub file: String,
+    pub off: bool,
+}
+
+impl UntrackedJar {
+    /// Its name in the folder as it is now.
+    pub fn disk_name(&self) -> String {
+        disk_name(&self.file, self.off)
+    }
+}
+
 /// The mods folder of a profile as the front ends list it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledMods {
     pub target: Target,
     pub rows: Vec<InstalledRow>,
     /// `.jar` files in the folder that the launcher did not install.
-    pub untracked: Vec<String>,
+    pub untracked: Vec<UntrackedJar>,
 }
 
 pub fn installed(mods: &ModManager) -> Result<InstalledMods, ModsError> {
@@ -67,15 +83,45 @@ pub fn installed(mods: &ModManager) -> Result<InstalledMods, ModsError> {
                 .map(|d| d.title.clone())
                 .collect(),
             other_target: m.target != *mods.target(),
-            file_missing: !dir.join(&m.file_name).is_file(),
+            file_missing: place(&dir, &m.file_name) == Place::Missing,
             installed: m.clone(),
         })
         .collect();
     Ok(InstalledMods {
         target: mods.target().clone(),
         rows,
-        untracked: mods.untracked_files()?,
+        untracked: untracked(mods)?,
     })
+}
+
+fn untracked(mods: &ModManager) -> Result<Vec<UntrackedJar>, ModsError> {
+    let jar = |off| move |file| UntrackedJar { file, off };
+    let on = mods.untracked_files()?.into_iter().map(jar(false));
+    let off = mods.untracked_off_files()?.into_iter().map(jar(true));
+    let mut out: Vec<UntrackedJar> = on.chain(off).collect();
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok(out)
+}
+
+/// The jars of the installed mods that `names` mean, each a project id, slug,
+/// title or file name, tracked or not.
+pub fn files_named(mods: &ModManager, names: &[String]) -> Result<Vec<String>, UpdateError> {
+    let manifest = mods.manifest()?;
+    let untracked = untracked(mods)?;
+    let mut out = Vec::new();
+    for name in names {
+        let found = manifest.find(name, None);
+        let by_hand = |u: &&UntrackedJar| {
+            u.file.eq_ignore_ascii_case(name) || u.disk_name().eq_ignore_ascii_case(name)
+        };
+        match (found.as_slice(), untracked.iter().find(by_hand)) {
+            ([one], _) => out.push(one.file_name.clone()),
+            ([], Some(jar)) => out.push(jar.file.clone()),
+            ([], None) => return Err(UpdateError::NotInstalled(name.clone())),
+            _ => return Err(UpdateError::Ambiguous(name.clone())),
+        }
+    }
+    Ok(out)
 }
 
 /// Titles of the mods that only `row` still needed, which removing it
@@ -179,7 +225,11 @@ mod tests {
         std::fs::write(mods.mods_dir().join("handmade.jar"), b"").unwrap();
 
         let list = installed(&mods).unwrap();
-        assert_eq!(list.untracked, ["handmade.jar"]);
+        let by_hand = |off| {
+            let file = "handmade.jar".to_owned();
+            [UntrackedJar { file, off }]
+        };
+        assert_eq!(list.untracked, by_hand(false));
         let app = &list.rows[0];
         assert!(!app.file_missing && !app.other_target);
         assert!(app.required_by.is_empty());
@@ -188,6 +238,16 @@ mod tests {
         assert_eq!(lib.required_by, ["APP"]);
         assert_eq!(left_unused(&list, app), ["LIB"]);
         assert!(left_unused(&list, lib).is_empty());
+
+        // Off, it is still there, and still named.
+        let names = ["APP".to_owned(), "handmade.jar".to_owned()];
+        let files = files_named(&mods, &names).unwrap();
+        assert_eq!(files, ["app.jar", "handmade.jar"]);
+        mods.switch(&files, false).unwrap();
+        let list = installed(&mods).unwrap();
+        assert!(list.rows[0].installed.off && !list.rows[0].file_missing);
+        assert_eq!(list.untracked, by_hand(true));
+        assert_eq!(files_named(&mods, &names).unwrap(), files);
 
         assert!(matches!(
             updates(&mods, &["nothing".into()]),

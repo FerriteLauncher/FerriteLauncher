@@ -7,6 +7,7 @@ use ferrite_net::memory::MemoryTransport;
 
 use super::*;
 
+mod switch;
 mod undo;
 
 /// In-memory mod source.

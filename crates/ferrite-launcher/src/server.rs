@@ -289,7 +289,9 @@ impl Launcher {
             return Ok(Vec::new());
         };
         let client = self.mods(profile)?;
-        let manifest = client.manifest()?;
+        let mut manifest = client.manifest()?;
+        // What the player does not use, the server goes without too.
+        manifest.mods.retain(|m| !m.off);
         let untracked = client.untracked_files()?;
         Ok(ferrite_server::mods::shared_mods(
             &client.mods_dir(),

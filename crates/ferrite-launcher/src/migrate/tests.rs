@@ -33,6 +33,8 @@ fn prism(root: &Path, loader: &str, version: &str) {
     write(&one, "minecraft/mods/sodium.jar", "sodium jar");
     write(&one, "minecraft/mods/own.jar", "own jar");
     write(&one, "minecraft/mods/off.jar.disabled", "off");
+    let noted = "filename = 'off.jar.disabled'\nname = 'Off'\n[update.modrinth]\nmod-id = 'OFF'\nversion = 'o1'\n";
+    write(&one, "minecraft/mods/.index/off.pw.toml", noted);
     write(
         &one,
         "minecraft/mods/.index/sodium.pw.toml",
@@ -139,7 +141,7 @@ fn an_instance_becomes_a_profile_without_the_network() {
     assert_eq!((p.play_time.before, p.play_time.games), (7200, 0));
     assert_eq!(done.play_time_lost, None);
     assert_eq!(done.files, 6);
-    assert_eq!(done.recorded, 1);
+    assert_eq!(done.recorded, 2);
 
     let game = s.launcher.game_dir_of(p).unwrap();
     assert_eq!(
@@ -155,8 +157,11 @@ fn an_instance_becomes_a_profile_without_the_network() {
     );
     let mods = s.launcher.mods(p).unwrap();
     let manifest = mods.manifest().unwrap();
-    assert_eq!(manifest.mods.len(), 1);
-    let sodium = &manifest.mods[0];
+    assert_eq!(manifest.mods.len(), 2);
+    let off = manifest.get(ModSource::Modrinth, "OFF").unwrap();
+    assert!(off.off && off.file_name == "off.jar");
+    let sodium = manifest.get(ModSource::Modrinth, "AANobbMI").unwrap();
+    assert!(!sodium.off);
     assert_eq!(sodium.title, "Sodium");
     assert_eq!(sodium.source, ModSource::Modrinth);
     assert_eq!(sodium.version_id, "old");
@@ -360,7 +365,7 @@ fn asks_the_sources_afterwards() {
 
     // Not reachable: what was there stays.
     let known = s.launcher.recognise(&done.profile).unwrap();
-    assert_eq!(known.known, 1);
+    assert_eq!(known.known, 2);
     assert!(known.unknown.is_empty());
     assert_eq!(known.notes.len(), 1);
 
@@ -388,7 +393,7 @@ fn asks_the_sources_afterwards() {
     );
     let known = s.launcher.recognise(&done.profile).unwrap();
     assert_eq!(known.notes, [] as [String; 0]);
-    assert_eq!(known.known, 2);
+    assert_eq!(known.known, 3);
     assert_eq!(known.unknown, ["faithful.zip"]);
     let manifest = s.launcher.mods(&done.profile).unwrap().manifest().unwrap();
     let own = manifest.get(ModSource::Modrinth, "OWN").unwrap();

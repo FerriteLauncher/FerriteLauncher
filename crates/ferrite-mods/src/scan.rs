@@ -411,6 +411,10 @@ pub struct Unmet {
 pub struct ModIndex {
     jars: Vec<IndexedJar>,
     unread: Vec<Unread>,
+    /// The mods that are switched off, by the names of their jars while they
+    /// are on. The loader does not see them, and nothing here counts them as
+    /// present.
+    off: Vec<IndexedJar>,
 }
 
 impl ModIndex {
@@ -422,7 +426,34 @@ impl ModIndex {
     pub fn insert(&mut self, file: impl Into<String>, jar: ScannedJar) {
         let file = file.into();
         self.remove(&file);
+        self.off.retain(|j| !j.file.eq_ignore_ascii_case(&file));
         self.jars.push(IndexedJar { file, jar });
+    }
+
+    /// The mods that are switched off.
+    pub fn off_jars(&self) -> &[IndexedJar] {
+        &self.off
+    }
+
+    /// Note a mod that is switched off, by the name of its jar while it is
+    /// on.
+    pub fn insert_off(&mut self, file: impl Into<String>, jar: ScannedJar) {
+        let file = file.into();
+        self.off.retain(|j| !j.file.eq_ignore_ascii_case(&file));
+        self.off.push(IndexedJar { file, jar });
+    }
+
+    pub fn remove_off(&mut self, file: &str) {
+        self.off.retain(|j| !j.file.eq_ignore_ascii_case(file));
+    }
+
+    /// The jars that are switched off and would provide `id`.
+    pub fn off_with(&self, id: &str) -> Vec<String> {
+        self.off
+            .iter()
+            .filter(|j| j.jar.version_of(id).is_some())
+            .map(|j| j.file.clone())
+            .collect()
     }
 
     /// The index with only the files that `keep` accepts, those that
@@ -441,6 +472,7 @@ impl ModIndex {
                 .filter(|u| keep(&u.file))
                 .cloned()
                 .collect(),
+            off: Vec::new(),
         }
     }
 
@@ -589,7 +621,8 @@ pub fn is_mod_file_name(name: &str) -> bool {
 }
 
 /// Read every mod jar directly inside `dir` (not in subfolders, which the
-/// loaders do not read either). Jars that cannot be read are returned
+/// loaders do not read either), and those of mods that are switched off
+/// ([`ModIndex::off_jars`]). Jars that cannot be read are returned
 /// beside the index with their error; a missing folder is an empty index.
 pub fn scan_dir(dir: &Path, loader: ModLoader) -> io::Result<(ModIndex, Vec<(String, ScanError)>)> {
     let mut index = ModIndex::default();
@@ -600,14 +633,25 @@ pub fn scan_dir(dir: &Path, loader: ModLoader) -> io::Result<(ModIndex, Vec<(Str
         Err(e) => return Err(e),
     };
     let mut names = Vec::new();
+    let mut off = Vec::new();
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if is_mod_file_name(&name) && entry.file_type()?.is_file() {
             names.push(name);
+        } else if let Some(jar) = crate::switch::jar_of_off_name(&name) {
+            if entry.file_type()?.is_file() {
+                off.push((jar.to_owned(), entry.path()));
+            }
         }
     }
     names.sort();
+    off.sort();
+    off.retain(|(jar, _)| !names.contains(jar));
+    for (jar, path) in off {
+        // The loader does not read it, so what is wrong with it is no news.
+        index.insert_off(jar, read_jar(&path, loader).unwrap_or_default());
+    }
     for name in names {
         match read_jar(&dir.join(&name), loader) {
             Ok(jar) => index.insert(name, jar),

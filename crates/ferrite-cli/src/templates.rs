@@ -209,6 +209,12 @@ pub fn run(cfg: LauncherConfig, action: TemplateAction) -> Result<()> {
                             l.kind, l.name
                         );
                     }
+                    if !made.switched_off.is_empty() {
+                        eprintln!(
+                            "note: switched off in the profile, so not in the template: {}",
+                            made.switched_off.join(", ")
+                        );
+                    }
                     if !made.dependencies.is_empty() {
                         eprintln!(
                             "note: not kept, because they were only installed for other mods (they are found again for each new profile): {}",

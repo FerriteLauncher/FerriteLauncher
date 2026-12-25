@@ -137,6 +137,10 @@ pub enum Fix {
         id: String,
         range: String,
     },
+    /// The mod is there, but switched off.
+    SwitchOn {
+        file: String,
+    },
     /// Get a version of `name` in `range`.
     Change {
         name: String,
@@ -349,6 +353,7 @@ impl Fix {
                 format!("Get the version of {name} that is made for {game}.")
             }
             Fix::Install { id, range } => format!("Install {}.", with_range(id, range)),
+            Fix::SwitchOn { file } => format!("Switch {file} on."),
             Fix::Change { name, range } => {
                 format!("Get another version of {}.", with_range(name, range))
             }
@@ -819,6 +824,12 @@ fn fixes_of(problem: &Problem, name: &str, mods: &Mods) -> Vec<Fix> {
     let other = |id: &str| mods.by_id(id).map_or_else(|| id.to_owned(), |m| m.name);
     let leave_out = Fix::LeaveOut { name: name.clone() };
     match &problem.issue {
+        Issue::Missing { off, .. } if !off.is_empty() => vec![
+            Fix::SwitchOn {
+                file: off[0].clone(),
+            },
+            leave_out,
+        ],
         Issue::Missing { id, range, .. } => vec![
             Fix::Install {
                 id: id.clone(),

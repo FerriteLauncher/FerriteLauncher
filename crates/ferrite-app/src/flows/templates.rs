@@ -61,6 +61,9 @@ pub struct FromProfile {
     /// Titles of the mods only installed because others require them;
     /// they are found again for each new profile.
     pub dependencies: Vec<String>,
+    /// Names of the mods that are switched off, which the template goes
+    /// without.
+    pub switched_off: Vec<String>,
 }
 
 fn item(
@@ -105,10 +108,15 @@ pub fn from_profile(
     template.made_for = launcher.minecraft_version(profile).ok();
     let mut left_out = Vec::new();
     let mut dependencies = Vec::new();
+    let mut switched_off = Vec::new();
 
     if loader.is_some() {
         let mods = launcher.mods(profile)?;
         for m in mods.manifest()?.mods {
+            if m.off {
+                switched_off.push(m.title);
+                continue;
+            }
             if !m.explicit {
                 dependencies.push(m.title);
                 continue;
@@ -129,6 +137,7 @@ pub fn from_profile(
             kind: TemplateItemKind::Mod,
             name,
         }));
+        switched_off.extend(mods.untracked_off_files()?);
     }
 
     let packs = launcher.packs(profile)?;
@@ -164,6 +173,7 @@ pub fn from_profile(
         template,
         left_out,
         dependencies,
+        switched_off,
     })
 }
 
