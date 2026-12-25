@@ -6,9 +6,13 @@
 //! what [`web_address`] returns and loads only the pictures that
 //! [`ProjectDetails::is_own_picture`] allows, unless the user asks for more.
 
+use std::collections::HashMap;
+
 use ferrite_mods::model::ModSource;
 
 use crate::{curseforge, modrinth};
+
+mod nesting;
 
 /// The long description of a project, as its author wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +33,45 @@ impl Description {
     pub fn is_empty(&self) -> bool {
         self.text().trim().is_empty()
     }
+
+    /// Whether so much in it is nested that showing it could overflow the
+    /// stack, which would end Ferrite. No description that is meant to be
+    /// read comes near that.
+    pub fn is_too_deep(&self) -> bool {
+        nesting::cost(self) > nesting::MAX_COST
+    }
+
+    /// The addresses that Markdown defines apart from its text, as in
+    /// `[label]: https://example.com`, by [`reference_label`].
+    pub fn references(&self) -> HashMap<String, String> {
+        let Description::Markdown(text) = self else {
+            return HashMap::new();
+        };
+        let mut references = HashMap::new();
+        for line in text.lines() {
+            let Some((label, rest)) = line
+                .trim_start()
+                .strip_prefix('[')
+                .and_then(|l| l.split_once("]:"))
+            else {
+                continue;
+            };
+            if let Some(url) = rest.split_whitespace().next() {
+                let url = url.trim_start_matches('<').trim_end_matches('>');
+                // The first one counts.
+                let label = reference_label(label);
+                references.entry(label).or_insert_with(|| url.to_owned());
+            }
+        }
+        references
+    }
+}
+
+/// The label of a Markdown reference as it is compared: without regard to
+/// case and to how it is spaced.
+pub fn reference_label(label: &str) -> String {
+    let words: Vec<&str> = label.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 /// What a link of a project leads to.
@@ -280,6 +323,20 @@ mod tests {
             web_address(ModSource::Modrinth, "/linkout?remoteUrl=x").as_deref(),
             Some("https://modrinth.com/linkout?remoteUrl=x")
         );
+    }
+
+    #[test]
+    fn references_of_markdown() {
+        let text = "See [the wiki][Wiki  Page] or [1].\n\n[wiki page]: https://a.example/w \"Wiki\"\n\
+                    [1]: <https://a.example/1>\n[1]: https://a.example/2\n[2]:\n- [x] done: yes\n";
+        let references = Description::Markdown(text.into()).references();
+        assert_eq!(references.len(), 2, "{references:?}");
+        assert_eq!(
+            references[&reference_label("Wiki  Page")],
+            "https://a.example/w"
+        );
+        assert_eq!(references["1"], "https://a.example/1");
+        assert!(Description::Html(text.into()).references().is_empty());
     }
 
     #[test]
