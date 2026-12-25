@@ -153,6 +153,16 @@ pub mod testing {
         cx: &mut TestAppContext,
         build: impl FnOnce(&mut Window, &mut gpui::Context<V>) -> V,
     ) -> (tempfile::TempDir, Entity<V>, VisualTestContext) {
+        window_with_net(profiles, ferrite_app::services::default_client(), cx, build)
+    }
+
+    /// The same, with `net` for what it asks the network.
+    pub fn window_with_net<V: gpui::Render>(
+        profiles: &[&str],
+        net: ferrite_net::Client,
+        cx: &mut TestAppContext,
+        build: impl FnOnce(&mut Window, &mut gpui::Context<V>) -> V,
+    ) -> (tempfile::TempDir, Entity<V>, VisualTestContext) {
         cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         let mut config = LauncherConfig::new(dir.path());
@@ -161,7 +171,7 @@ pub mod testing {
         config.mod_endpoints.modrinth_url = "http://127.0.0.1:9/modrinth".into();
         let services = Services::with_stores(
             config,
-            ferrite_app::services::default_client(),
+            net,
             Arc::new(ferrite_accounts::MemoryStore::new()),
             Arc::new(ferrite_app::MemorySecrets::new()),
         );

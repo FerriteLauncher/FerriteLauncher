@@ -41,12 +41,16 @@ const ROW_HEIGHT: f32 = 46.;
 /// and then the source too, for the names to have room.
 const WIDE: f32 = 1100.;
 const MIDDLE: f32 = 950.;
+/// How wide the column for updates is.
+const UPDATE: f32 = 78.;
 
 pub enum ModListEvent {
     /// Something changed in the folder: it has to be read again.
     Changed,
     /// The user wants to remove this mod.
     Remove(Box<InstalledRow>),
+    /// The user wants to update the mod in this jar.
+    Update(String),
 }
 
 /// A row of the list.
@@ -130,6 +134,12 @@ pub struct ModList {
     locked: bool,
     /// Jars and modpacks that are being switched, with what they become.
     switching: HashMap<String, bool>,
+    /// The new versions of the mods that can be updated, by their jars.
+    updates: HashMap<String, String>,
+    /// The updates cannot be made now.
+    updates_wait: bool,
+    /// The jar whose update is looked at.
+    updating: Option<String>,
     problem: Option<Problem>,
 }
 
@@ -151,6 +161,9 @@ impl ModList {
             filter: Filter::new(s::MODS_WORD, window, cx),
             locked: false,
             switching: HashMap::new(),
+            updates: HashMap::new(),
+            updates_wait: false,
+            updating: None,
             problem: None,
         }
     }
@@ -166,6 +179,23 @@ impl ModList {
     pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
         if self.locked != locked {
             self.locked = locked;
+            cx.notify();
+        }
+    }
+
+    /// Offer to update the mods in the jars `updates`, to those versions.
+    /// Nothing can be clicked while they `wait`, or one is looked at.
+    pub fn offer_updates(
+        &mut self,
+        updates: HashMap<String, String>,
+        wait: bool,
+        updating: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if (&self.updates, self.updates_wait, &self.updating) != (&updates, wait, &updating) {
+            self.updates = updates;
+            self.updates_wait = wait;
+            self.updating = updating;
             cx.notify();
         }
     }
@@ -559,6 +589,19 @@ impl ModList {
                     cx.emit(ModListEvent::Remove(Box::new(row.clone())))
                 }))
         });
+        let update = self.updates.get(about.file).map(|to| {
+            let file = about.file.to_owned();
+            Button::new(id("update-mod"))
+                .xsmall()
+                .outline()
+                .label(s::UPDATE)
+                .tooltip(s::update_mod_to(to))
+                .loading(self.updating.as_ref() == Some(&file))
+                .disabled(busy || self.updates_wait || self.updating.is_some())
+                .on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(ModListEvent::Update(file.clone()))),
+                )
+        });
         let name = h_flex()
             .gap_1p5()
             .child(
@@ -591,6 +634,7 @@ impl ModList {
                         &theme,
                     )),
             )
+            .children(columns.update(update))
             .child(div().w(px(22.)).children(remove))
             .into_any_element()
     }
@@ -608,6 +652,8 @@ impl ModList {
         let on = switching.unwrap_or(state != PackState::Off);
         let off = pack.members.iter().filter(|m: &&Member| m.off).count();
         let is_open = self.open.contains(key);
+        let has_update = |m: &&Member| self.updates.contains_key(&m.file);
+        let updates = pack.members.iter().filter(has_update).count();
         let count = s::filtered_count(pack.members.len(), pack.members.len(), "mod", "mods");
         // Switched off, all are.
         let off = if state == PackState::Partly { off } else { 0 };
@@ -635,6 +681,12 @@ impl ModList {
             )
             .child(badge(count, theme.primary))
             .when(!on, |d| d.child(badge(s::MOD_OFF, theme.muted_foreground)));
+        let updates = (updates > 0).then(|| {
+            div()
+                .text_xs()
+                .text_color(theme.success)
+                .child(s::updates_inside(updates))
+        });
         let tip = if is_open {
             s::HIDE_PACK_MODS
         } else {
@@ -679,6 +731,7 @@ impl ModList {
                     .child(div().flex_1().min_w_0().child(name))
                     .children(columns.texts([version, source.to_owned(), String::new()], &theme)),
             )
+            .children(columns.update(updates))
             .child(
                 div().w(px(22.)).child(
                     Button::new(id("remove-pack"))
@@ -710,11 +763,20 @@ struct About<'a> {
 /// The columns after the name, by the width of the window.
 struct Columns {
     window: gpui::Pixels,
+    /// There is one for updates.
+    updates: bool,
 }
 
 impl Columns {
     fn icon(&self, inside: bool) -> gpui::Pixels {
         if inside { px(26.) } else { px(32.) }
+    }
+
+    /// The cell for the button to update a mod, or for how many there are to
+    /// update in a modpack.
+    fn update(&self, content: Option<impl IntoElement>) -> Option<gpui::Div> {
+        let cell = || h_flex().w(px(UPDATE)).flex_none().justify_end();
+        self.updates.then(|| cell().children(content))
     }
 
     /// The cells for the version, the source and what requires the mod.
@@ -771,6 +833,7 @@ impl Render for ModList {
         };
         let columns = Columns {
             window: window.viewport_size().width,
+            updates: !self.updates.is_empty(),
         };
         let header = h_flex()
             .gap_3()
@@ -793,6 +856,7 @@ impl Render for ModList {
                         &theme,
                     )),
             )
+            .children(columns.update(None::<Button>))
             .child(div().w(px(22.)));
         let by_hand = shown
             .iter()

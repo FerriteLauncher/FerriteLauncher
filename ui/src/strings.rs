@@ -499,6 +499,11 @@ pub const MODS_LOCKED: &str =
     "The mods can be changed once the game and the profile's other jobs have finished.";
 pub const ALL_UP_TO_DATE: &str = "All mods are up to date.";
 pub const UPDATE_ALL: &str = "Update all";
+pub const UPDATE: &str = "Update";
+pub const UPDATE_ANYWAY: &str = "Update anyway";
+pub const NOT_ALL_AT_ONCE: &str =
+    "They cannot all be updated at once, but you can update them one by one.";
+pub const MAY_NOT_START: &str = "The game may not start after this update:";
 pub const DISMISS: &str = "Dismiss";
 pub const MODS_CHECK_CLEAN: &str = "The mods check found no problems.";
 pub const UNTRACKED_HELP: &str =
@@ -523,6 +528,35 @@ pub fn updates_found(n: usize) -> String {
         1 => "1 update found".into(),
         n => format!("{n} updates found"),
     }
+}
+
+/// On the row of a closed modpack.
+pub fn updates_inside(n: usize) -> String {
+    match n {
+        1 => "1 update".into(),
+        n => format!("{n} updates"),
+    }
+}
+
+pub fn update_mod(title: &str) -> String {
+    format!("Update {title}")
+}
+
+pub fn update_mod_to(version: &str) -> String {
+    format!("Update to {version}")
+}
+
+/// `along` are the titles of mods that are updated with `title`.
+pub fn updated_along(title: &str, along: &[String]) -> String {
+    let too = if along.len() == 1 {
+        "that is"
+    } else {
+        "those are"
+    };
+    format!(
+        "The new version of {title} does not work with the installed {}, so {too} updated too.",
+        some_of(along)
+    )
 }
 
 pub fn mods_report(summary: &str) -> String {
@@ -1039,6 +1073,10 @@ pub fn plan_add(title: &str, version: &str) -> String {
 
 pub fn plan_update(title: &str, from: &str, to: &str) -> String {
     format!("Update {title} {from} → {to}")
+}
+
+pub fn from_to(title: &str, from: &str, to: &str) -> String {
+    format!("{title} {from} → {to}")
 }
 
 pub fn plan_switch_on(title: &str) -> String {

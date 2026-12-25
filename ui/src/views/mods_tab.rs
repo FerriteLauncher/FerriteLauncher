@@ -1,13 +1,15 @@
 //! The Mods tab: installed mods, updates, the mods check, removing, and
 //! the dependency overrides of a profile.
 
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::PathBuf;
 
 use ferrite_app::Problem;
-use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
+use ferrite_app::flows::mods::{self, FoundUpdates, InstalledMods, InstalledRow, PlanAction};
 use ferrite_launcher::{
-    CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModsError,
-    PackRuns, Profile, UndoPlan, overrides_file_for,
+    CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModUpdate,
+    ModsError, PackRuns, Profile, UndoPlan, Update, overrides_file_for,
 };
 use ferrite_net::download::Progress;
 use gpui::{
@@ -18,6 +20,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::notification::Notification;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
     v_flex,
@@ -31,6 +34,7 @@ use super::problem::problem_panel;
 use crate::background;
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
+use crate::rows::rows;
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::help;
@@ -136,6 +140,25 @@ pub fn plan_panel(plan: &InstallPlan, cx: &App) -> impl IntoElement {
         }))
 }
 
+/// How high the line of an update is, and how many show before they scroll.
+/// The half one says that there are more.
+const UPDATE_LINE: f32 = 28.;
+const UPDATE_LINES: f32 = 8.5;
+
+/// The line of an update in the panel.
+fn update_line(u: &Update) -> String {
+    let (old, new) = (&u.installed, &u.latest);
+    let text = match old.version_id == new.id {
+        // Picked for another Minecraft version, and it fits this one too.
+        true => s::plan_reinstall(&old.title, &new.version_number),
+        false => s::from_to(&old.title, &old.version_number, &new.version_number),
+    };
+    match mods::is_downloadable(u) {
+        true => text,
+        false => format!("{text} ({})", s::MANUAL_DOWNLOAD_ONLY),
+    }
+}
+
 /// What became of a jar that a search began with.
 pub enum FileState {
     Installed(Box<InstalledRow>),
@@ -155,7 +178,14 @@ pub struct ModsTab {
     missing_pack_files: usize,
     loading: bool,
     problem: Option<Problem>,
-    updates: Option<InstallPlan>,
+    updates: Option<FoundUpdates>,
+    /// Goes up when `updates` are looked at again after the mods changed.
+    /// What an earlier look found is out of date.
+    updates_look: usize,
+    /// They are being looked at again.
+    updates_wait: bool,
+    /// The jar whose update is being planned.
+    updating: Option<String>,
     /// The last update, which can be undone or was.
     last_update: Option<UndoPlan>,
     checking_updates: bool,
@@ -215,6 +245,7 @@ impl ModsTab {
                     open_remove(&p, (**row).clone(), tab, window, cx);
                 }
             }
+            ModListEvent::Update(file) => this.update_one(file.clone(), window, cx),
         })
         .detach();
         let override_input =
@@ -232,6 +263,9 @@ impl ModsTab {
             loading: false,
             problem: None,
             updates: None,
+            updates_look: 0,
+            updates_wait: false,
+            updating: None,
             last_update: None,
             checking_updates: false,
             report: None,
@@ -259,8 +293,14 @@ impl ModsTab {
         let Some(profile) = self.profile(cx) else {
             return;
         };
-        self.loaded_for = Some(key(&profile));
-        self.updates = None;
+        let made_for = self.loaded_for.replace(key(&profile));
+        if made_for != self.loaded_for {
+            // Other versions fit now.
+            self.updates = None;
+        }
+        // Until they are looked at again below.
+        self.updates_look += 1;
+        self.updates_wait = true;
         self.culprit.update(cx, |c, cx| c.reload(cx));
         if profile.loader.is_none() {
             self.list = None;
@@ -296,10 +336,57 @@ impl ModsTab {
                         this.mods_dir = Some(dir);
                         this.missing_pack_files = missing;
                         this.problem = None;
+                        this.look_at_updates(cx);
                     }
-                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
-                    Err(e) => this.problem = Some(Problem::new(e)),
+                    Ok(Err(e)) => this.cannot_read(Problem::from_error(&e)),
+                    Err(e) => this.cannot_read(Problem::new(e)),
                 }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn cannot_read(&mut self, problem: Problem) {
+        self.problem = Some(problem);
+        self.updates = None;
+        self.updates_wait = false;
+    }
+
+    /// Leave out of the found updates what the mods folder, which may have
+    /// changed, has no more use for. The others stay on offer.
+    fn look_at_updates(&mut self, cx: &mut Context<Self>) {
+        let (Some(profile), Some(found)) = (self.profile(cx), self.updates.clone()) else {
+            self.updates_wait = false;
+            return;
+        };
+        let services = AppState::services(cx);
+        let work = background::run(move || -> Result<Option<FoundUpdates>, LauncherError> {
+            let mods = services.launcher_for(&profile).mods(&profile)?;
+            Ok(found.left(&mods)?)
+        });
+        self.updates_look += 1;
+        self.updates_wait = true;
+        let look = self.updates_look;
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                if this.updates_look != look {
+                    return;
+                }
+                this.updates_wait = false;
+                this.updates = match result {
+                    Ok(Ok(left)) => left,
+                    Ok(Err(e)) => {
+                        this.problem = Some(Problem::from_error(&e));
+                        None
+                    }
+                    Err(e) => {
+                        this.problem = Some(Problem::new(e));
+                        None
+                    }
+                };
                 cx.notify();
             })
             .ok();
@@ -325,16 +412,11 @@ impl ModsTab {
             return;
         };
         let services = AppState::services(cx);
-        let work = background::run(move || -> Result<Option<InstallPlan>, Problem> {
-            let mods = services
-                .launcher_for(&profile)
-                .mods(&profile)
-                .map_err(|e| Problem::from_error(&e))?;
-            match mods::updates(&mods, &[]) {
-                Ok(found) => Ok(found.map(|(_, plan)| plan)),
-                Err(e) => Err(Problem::from_error(&e)),
-            }
+        let work = background::run(move || -> Result<Option<FoundUpdates>, LauncherError> {
+            let mods = services.launcher_for(&profile).mods(&profile)?;
+            Ok(FoundUpdates::find(&mods)?)
         });
+        let look = self.updates_look;
         self.checking_updates = true;
         self.updates = None;
         self.problem = None;
@@ -344,11 +426,17 @@ impl ModsTab {
             this.update_in(cx, |this, window, cx| {
                 this.checking_updates = false;
                 match result {
-                    Ok(Ok(Some(plan))) => this.updates = Some(plan),
+                    Ok(Ok(Some(found))) => {
+                        this.updates = Some(found);
+                        // The mods changed meanwhile.
+                        if this.updates_look != look {
+                            this.look_at_updates(cx);
+                        }
+                    }
                     Ok(Ok(None)) => {
                         window.push_notification(Notification::success(s::ALL_UP_TO_DATE), cx)
                     }
-                    Ok(Err(p)) => this.problem = Some(p),
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
                     Err(e) => this.problem = Some(Problem::new(e)),
                 }
                 cx.notify();
@@ -385,11 +473,62 @@ impl ModsTab {
     }
 
     fn update_all(&mut self, cx: &mut Context<Self>) {
-        let (Some(profile), Some(plan)) = (self.profile(cx), self.updates.take()) else {
+        let Some(profile) = self.profile(cx) else {
             return;
         };
-        start_apply(&profile, plan, cx);
+        if let Some(Ok(plan)) = self.updates.as_ref().map(|f| &f.all) {
+            start_apply(&profile, plan.clone(), cx);
+            cx.notify();
+        }
+    }
+
+    /// Update only the mod in the jar `file`. When that changes more than
+    /// this mod, or something would not fit any more, a dialog says so first.
+    fn update_one(&mut self, file: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(profile), Some(found)) = (self.profile(cx), self.updates.clone()) else {
+            return;
+        };
+        if self.updating.is_some() || self.busy(cx) {
+            return;
+        }
+        let Some(update) = found.of_file(&file).cloned() else {
+            return;
+        };
+        let title = update.installed.title.clone();
+        let (services, p) = (AppState::services(cx), profile.clone());
+        let others = found.updates;
+        let work = background::run(move || {
+            let launcher = services.launcher_for(&p);
+            launcher.plan_mod_update(&p, &[update], &others)
+        });
+        // The panel tells these already.
+        let told = found.all.map(|plan| plan.notes).unwrap_or_default();
+        self.updating = Some(file);
+        self.problem = None;
         cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            this.update_in(cx, |this, window, cx| {
+                this.updating = None;
+                cx.notify();
+                match result {
+                    // Other work began meanwhile.
+                    Ok(Ok(_)) if this.busy(cx) => {}
+                    Ok(Ok(update)) => {
+                        let new_note = |n| !told.contains(n);
+                        if update.is_plain() && !update.plan.notes.iter().any(new_note) {
+                            start_apply(&profile, update.plan, cx);
+                        } else {
+                            open_update(&profile, title, update, window, cx);
+                        }
+                    }
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn change_overrides(
@@ -543,9 +682,56 @@ impl ModsTab {
             })
     }
 
-    fn render_updates(&self, plan: &InstallPlan, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let busy = self.busy(cx);
+    /// The line of the update at each place in `range`, with its button.
+    fn update_lines(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<gpui::Div> {
+        let wait = self.busy(cx) || self.updates_wait || self.updating.is_some();
+        let found = self.updates.iter().flat_map(|f| &f.updates);
+        let found = found.enumerate().skip(range.start).take(range.len());
+        let line = |(i, u): (usize, &Update)| {
+            let file = u.installed.file_name.clone();
+            let button = mods::is_downloadable(u).then(|| {
+                Button::new(("update-one", i))
+                    .xsmall()
+                    .outline()
+                    .label(s::UPDATE)
+                    .loading(self.updating.as_ref() == Some(&file))
+                    .disabled(wait)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.update_one(file.clone(), window, cx)
+                    }))
+            });
+            h_flex()
+                .h(px(UPDATE_LINE))
+                .w_full()
+                .gap_2()
+                // Room for the scrollbar, which lies on top.
+                .pr_3()
+                .text_sm()
+                .child(Icon::new(IconName::Dot).small().flex_none())
+                .child(div().flex_1().min_w_0().truncate().child(update_line(u)))
+                .children(button)
+        };
+        found.map(line).collect()
+    }
+
+    fn render_updates(&self, found: &FoundUpdates, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let wait = self.busy(cx) || self.updates_wait || self.updating.is_some();
+        let n = found.updates.len();
+        let build = cx.processor(|this, range: Range<usize>, _, cx| this.update_lines(range, cx));
+        let list = v_flex()
+            .h(px(UPDATE_LINE * UPDATE_LINES.min(n as f32)))
+            .overflow_y_scrollbar()
+            .id("updates")
+            .child(rows(n, px(UPDATE_LINE), build));
+        // What making all of them does besides.
+        let besides = found.all.as_ref().ok().map(|plan| {
+            let mut plan = plan.clone();
+            plan.mods.retain(|m| m.replaces.is_none());
+            plan
+        });
+        let besides = besides.filter(|plan| !plan_lines(plan).is_empty());
+        let problem = found.all.as_ref().err().filter(|_| n > 1);
         v_flex()
             .gap_2()
             .p_3()
@@ -553,24 +739,26 @@ impl ModsTab {
             .border_1()
             .border_color(theme.primary.opacity(0.5))
             .bg(theme.primary.opacity(0.06))
-            .child(
-                div()
-                    .text_sm()
-                    .font_medium()
-                    .child(s::updates_found(plan.mods.len())),
-            )
-            .child(plan_panel(plan, cx))
+            .child(div().text_sm().font_medium().child(s::updates_found(n)))
+            .child(list)
+            .when_some(besides, |d, plan| d.child(plan_panel(&plan, cx)))
+            .when_some(problem, |d, p| {
+                d.child(div().text_sm().child(s::NOT_ALL_AT_ONCE))
+                    .child(problem_panel("updates", p, None, cx))
+            })
             .child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        Button::new("update-all")
-                            .small()
-                            .primary()
-                            .label(s::UPDATE_ALL)
-                            .disabled(busy || plan.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.update_all(cx))),
-                    )
+                    .when(n > 1, |d| {
+                        d.child(
+                            Button::new("update-all")
+                                .small()
+                                .primary()
+                                .label(s::UPDATE_ALL)
+                                .disabled(wait || found.all.is_err())
+                                .on_click(cx.listener(|this, _, _, cx| this.update_all(cx))),
+                        )
+                    })
                     .child(
                         Button::new("dismiss-updates")
                             .small()
@@ -582,6 +770,21 @@ impl ModsTab {
                             })),
                     ),
             )
+    }
+
+    /// Have the rows of the list offer the updates too.
+    fn offer_updates(&self, cx: &mut Context<Self>) {
+        let found = self.updates.iter().flat_map(|f| &f.updates);
+        let offers: HashMap<String, String> = found
+            .filter(|u| mods::is_downloadable(u))
+            .map(|u| {
+                let to = u.latest.version_number.clone();
+                (u.installed.file_name.clone(), to)
+            })
+            .collect();
+        let (wait, updating) = (self.updates_wait, self.updating.clone());
+        self.rows
+            .update(cx, |r, cx| r.offer_updates(offers, wait, updating, cx));
     }
 
     fn render_report(&self, report: &ModCheckReport, cx: &mut Context<Self>) -> impl IntoElement {
@@ -792,15 +995,17 @@ impl Render for ModsTab {
                     ),
             );
         }
-        if let Some(plan) = &self.last_update {
-            let busy = self.busy(cx);
-            body = body.child(super::mod_undo::last_update(plan, &profile, busy, cx));
-        }
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("mods", problem, Some(&profile), cx));
         }
-        if let Some(plan) = &self.updates {
-            body = body.child(self.render_updates(plan, cx));
+        if let Some(found) = &self.updates {
+            body = body.child(self.render_updates(found, cx));
+        }
+        // Below the updates, whose buttons then stay in place when one of
+        // them was made.
+        if let Some(plan) = &self.last_update {
+            let busy = self.busy(cx);
+            body = body.child(super::mod_undo::last_update(plan, &profile, busy, cx));
         }
         if let Some(report) = &self.report {
             body = body.child(self.render_report(report, cx));
@@ -809,6 +1014,7 @@ impl Render for ModsTab {
             Some(_) => {
                 let busy = self.busy(cx);
                 self.rows.update(cx, |r, cx| r.set_locked(busy, cx));
+                self.offer_updates(cx);
                 body = body.child(self.render_list(cx));
             }
             None if self.loading => {
@@ -824,6 +1030,92 @@ impl Render for ModsTab {
         body.child(div().h(px(1.)).bg(theme.border))
             .child(self.render_overrides(&profile, cx))
             .into_any_element()
+    }
+}
+
+/// Ask before `title` is updated, with what else that does.
+fn open_update(
+    profile: &Profile,
+    title: String,
+    update: ModUpdate,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = s::update_mod(&title);
+    let view = cx.new(|_| UpdateView {
+        profile: profile.clone(),
+        title,
+        update,
+    });
+    window.open_dialog(cx, move |d, _, _| {
+        crate::widgets::enter_for_focused(d)
+            .title(name.clone())
+            .w(px(520.))
+            .child(view.clone())
+    });
+}
+
+struct UpdateView {
+    profile: Profile,
+    title: String,
+    update: ModUpdate,
+}
+
+impl Render for UpdateView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let update = &self.update;
+        let fits = update.problems.is_empty() && update.plan.missing.is_empty();
+        let problems = update.problems.iter().map(|p| {
+            let who = p.mod_id.as_deref().unwrap_or(&p.file);
+            div().child(format!("{who}: {}", p.message()))
+        });
+        v_flex()
+            .gap_3()
+            .when(!update.along.is_empty(), |d| {
+                let text = s::updated_along(&self.title, &update.along);
+                d.child(div().text_sm().child(text))
+            })
+            .child(plan_panel(&update.plan, cx))
+            .when(!update.problems.is_empty(), |d| {
+                d.child(
+                    v_flex()
+                        .gap_1()
+                        .text_sm()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .font_medium()
+                                .child(
+                                    Icon::new(IconName::TriangleAlert)
+                                        .small()
+                                        .text_color(theme.warning),
+                                )
+                                .child(s::MAY_NOT_START),
+                        )
+                        .children(problems),
+                )
+            })
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("update-cancel")
+                            .ghost()
+                            .label(s::CANCEL)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("update-mod")
+                            .label(if fits { s::UPDATE } else { s::UPDATE_ANYWAY })
+                            .map(|b| if fits { b.primary() } else { b.outline() })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                window.close_dialog(cx);
+                                start_apply(&this.profile, this.update.plan.clone(), cx);
+                            })),
+                    ),
+            )
     }
 }
 
@@ -953,5 +1245,146 @@ impl Render for RemoveView {
                             .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use ferrite_launcher::{LoaderSetting, ModLoader};
+    use ferrite_net::Client;
+    use ferrite_net::memory::MemoryTransport;
+    use gpui::TestAppContext;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::state::testing::{wait_for, window_with_net};
+
+    const MODRINTH: &str = "http://127.0.0.1:9/modrinth";
+
+    /// Version `n` of the mod `id`, which requires the mods `needs`.
+    fn version(id: &str, n: usize, needs: &[&str]) -> Value {
+        let need = |p: &&str| json!({"project_id": p, "dependency_type": "required"});
+        json!({
+            "id": format!("{id}{n}"), "project_id": id, "name": id, "version_number": n.to_string(),
+            "version_type": "release", "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "date_published": format!("2024-01-0{n}T00:00:00Z"),
+            "files": [{"url": format!("{MODRINTH}/{id}-{n}.jar"), "filename": format!("{id}-{n}.jar"),
+                "primary": true, "size": 3, "hashes": {}}],
+            "dependencies": needs.iter().map(need).collect::<Vec<_>>(),
+        })
+    }
+
+    fn serve(net: &MemoryTransport, id: &str, versions: &[Value]) {
+        let project = json!({"id": id, "slug": id, "title": id, "description": "",
+            "downloads": 1, "project_type": "mod"});
+        let project = project.to_string();
+        net.route(&format!("{MODRINTH}/project/{id}"), 200, project);
+        let query = "loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D";
+        let url = format!("{MODRINTH}/project/{id}/version?{query}");
+        net.route(&url, 200, json!(versions).to_string());
+        for n in 1..=versions.len() {
+            net.route(&format!("{MODRINTH}/{id}-{n}.jar"), 200, "jar");
+        }
+    }
+
+    fn jars(game: &Path) -> Vec<String> {
+        let names = fs::read_dir(game.join("mods")).unwrap();
+        let mut names: Vec<String> = names
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[gpui::test]
+    fn one_mod_is_updated_and_the_others_stay_on_offer(cx: &mut TestAppContext) {
+        let net = Arc::new(MemoryTransport::new());
+        for id in ["a", "b"] {
+            serve(&net, id, &[version(id, 1, &[]), version(id, 2, &[])]);
+        }
+        serve(&net, "c", &[version("c", 1, &[]), version("c", 2, &["d"])]);
+        serve(&net, "d", &[version("d", 1, &[])]);
+        let client = Client::new(net);
+        let (_dir, tab, mut cx) = window_with_net(&["P"], client, cx, |window, cx| {
+            let services = AppState::services(cx);
+            let mut p = services.profiles().get("p").unwrap();
+            p.loader = Some(LoaderSetting {
+                kind: ModLoader::Fabric,
+                version: None,
+            });
+            services.profiles().save(&p).unwrap();
+            let mods = services.launcher_for(&p).mods(&p).unwrap();
+            let entry = |id: &str| {
+                json!({"source": "modrinth", "project_id": id, "title": id,
+                    "version_id": format!("{id}1"), "version_number": "1", "channel": "release",
+                    "file_name": format!("{id}-1.jar"), "explicit": true,
+                    "target": {"game_version": "1.21.1", "loader": "fabric"}})
+            };
+            let manifest = json!({"schema": 1, "mods": (["a", "b", "c"].map(entry))});
+            mods.save_manifest(&serde_json::from_value(manifest).unwrap())
+                .unwrap();
+            fs::create_dir_all(mods.mods_dir()).unwrap();
+            for id in ["a", "b", "c"] {
+                fs::write(mods.mods_dir().join(format!("{id}-1.jar")), "old").unwrap();
+            }
+            let profiles = AppState::get(cx).profiles.clone();
+            profiles.update(cx, |m, cx| m.put(p.clone(), cx));
+            ModsTab::new(&p, window, cx)
+        });
+        let cx = &mut cx;
+        let game = cx.update(|_, cx| {
+            let services = AppState::services(cx);
+            services.launcher().layout().instance_dir("p")
+        });
+        let offered = |t: &ModsTab| -> Vec<String> {
+            let updates = t.updates.iter().flat_map(|f| &f.updates);
+            updates.map(|u| u.installed.title.clone()).collect()
+        };
+        wait_for(cx, |cx| !tab.read(cx).loading);
+        cx.update(|window, cx| tab.update(cx, |t, cx| t.check_updates(window, cx)));
+        wait_for(cx, |cx| !tab.read(cx).checking_updates);
+        tab.read_with(cx, |t, _| {
+            assert!(t.problem.is_none(), "{:?}", t.problem);
+            assert_eq!(offered(t), ["a", "b", "c"]);
+        });
+
+        // One click is enough for a mod that changes nothing else.
+        cx.update(|window, cx| tab.update(cx, |t, cx| t.update_one("a-1.jar".into(), window, cx)));
+        let done = |cx: &App| {
+            let t = tab.read(cx);
+            t.updating.is_none() && !t.busy(cx) && !t.loading && !t.updates_wait
+        };
+        wait_for(cx, |cx| done(cx) && offered(tab.read(cx)).len() == 2);
+        assert_eq!(jars(&game), ["a-2.jar", "b-1.jar", "c-1.jar"]);
+        tab.read_with(cx, |t, _| {
+            assert!(t.problem.is_none(), "{:?}", t.problem);
+            assert_eq!(offered(t), ["b", "c"]);
+            assert_eq!(
+                t.updates.as_ref().unwrap().all.as_ref().unwrap().mods.len(),
+                3
+            );
+        });
+        assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+
+        // This one brings another mod, so it asks first.
+        cx.update(|window, cx| tab.update(cx, |t, cx| t.update_one("c-1.jar".into(), window, cx)));
+        wait_for(cx, done);
+        assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
+        assert_eq!(jars(&game), ["a-2.jar", "b-1.jar", "c-1.jar"]);
+
+        // A mod that is gone is no more on offer.
+        cx.update(|_, cx| {
+            let services = AppState::services(cx);
+            let p = services.profiles().get("p").unwrap();
+            let mods = services.launcher_for(&p).mods(&p).unwrap();
+            mods.remove("b", None, false, false).unwrap();
+            tab.update(cx, |t, cx| t.reload(cx));
+        });
+        wait_for(cx, |cx| done(cx) && offered(tab.read(cx)).len() == 1);
+        tab.read_with(cx, |t, _| assert_eq!(offered(t), ["c"]));
     }
 }
