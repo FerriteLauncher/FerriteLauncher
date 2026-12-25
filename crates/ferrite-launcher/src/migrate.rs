@@ -19,6 +19,7 @@ use ferrite_migrate::version::Loader;
 use ferrite_mods::model::{InstalledMod, ModManifest, ModVersion, Project, is_safe_jar_name};
 use ferrite_net::download::CancelToken;
 use ferrite_packs::model::{InstalledPack, PackKind, PackManifest, is_safe_pack_name};
+use ferrite_profile::play_time;
 use ferrite_profile::store::now_unix;
 use ferrite_profile::{
     GameDir, LoaderSetting, MAX_NAME_LEN, MAX_RESOLUTION, MEMORY_RANGE_MB, ModLoader, MovedFrom,
@@ -216,6 +217,8 @@ pub struct Migrated {
     pub recorded: usize,
     /// Files that could not be read, and why.
     pub unreadable: Vec<(PathBuf, String)>,
+    /// Why the time it was played before could not be noted.
+    pub play_time_lost: Option<String>,
 }
 
 /// What the sources knew about the mods and packs of a profile.
@@ -250,21 +253,38 @@ impl Launcher {
         Ok(launchers::look_in(path).map_err(MigrateError::from)?)
     }
 
-    /// The names of the profiles that `instances` were moved to already,
-    /// in the same order.
+    /// The profiles that `instances` were moved to already, in the same
+    /// order.
     pub fn moved_already(
         &self,
         instances: &[Instance],
-    ) -> Result<Vec<Option<String>>, LauncherError> {
+    ) -> Result<Vec<Vec<Profile>>, LauncherError> {
         let profiles = self.profiles().list()?.profiles;
         let find = |i: &Instance| {
             let origin = moved_from(i);
-            profiles
-                .iter()
-                .find(|p| p.moved_from.as_ref() == Some(&origin))
-                .map(|p| p.name.clone())
+            let is_of = |p: &&Profile| p.moved_from.as_ref() == Some(&origin);
+            profiles.iter().filter(is_of).cloned().collect()
         };
         Ok(instances.iter().map(find).collect())
+    }
+
+    /// Count the time that `instance` was played in the profiles it was
+    /// moved to before, and return those that had less of it. The time takes
+    /// the place of what they had of that launcher, so doing this again adds
+    /// only what came since.
+    pub fn take_over_play_time(&self, instance: &Instance) -> Result<Vec<Profile>, LauncherError> {
+        let Some(seconds) = instance.played else {
+            return Ok(Vec::new());
+        };
+        let of = self.moved_already(std::slice::from_ref(instance))?;
+        let mut out = Vec::new();
+        for profile in of.into_iter().flatten() {
+            if lacks_play_time(instance, &profile) {
+                play_time::set_before(&self.layout, &profile.id, seconds)?;
+                out.push(self.profiles().get(&profile.id)?);
+            }
+        }
+        Ok(out)
     }
 
     /// The profile that `instance` becomes (not saved).
@@ -444,8 +464,14 @@ impl Launcher {
             not_open(open.first().map(String::as_str))?;
         }
         let recorded = self.record_origins(&plan, &copied, &game_dir)?;
-        let profile = self.profiles().create_with_files(plan.profile, &game_dir)?;
+        let mut profile = self.profiles().create_with_files(plan.profile, &game_dir)?;
+        // Everything else is there, so it is not worth failing for.
+        let noted = instance
+            .played
+            .map(|seconds| play_time::set_before(&self.layout, &profile.id, seconds));
+        profile.play_time = play_time::read(&self.layout, &profile.id);
         Ok(Migrated {
+            play_time_lost: noted.and_then(Result::err).map(|e| e.to_string()),
             profile,
             files: copied.files,
             bytes: copied.bytes,
@@ -746,6 +772,14 @@ fn is_that_file(origin: &Origin, hashes: &Hashes) -> bool {
         // the version in it as a rule.
         None => true,
     }
+}
+
+/// Whether `instance` was played for longer than `profile`, which it was moved
+/// to, counts of it.
+pub fn lacks_play_time(instance: &Instance, profile: &Profile) -> bool {
+    instance
+        .played
+        .is_some_and(|played| played > profile.play_time.before)
 }
 
 /// By which an instance is known again.

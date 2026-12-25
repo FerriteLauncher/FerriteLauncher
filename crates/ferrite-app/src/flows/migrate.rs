@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use ferrite_launcher::{
     CopyError, Install, Instance, Launcher, LauncherError, LauncherKind, MigrateChoice,
     MigrateError, MigrateEvent, MigratePlan, Migrated, NotCopied, NotCopiedReason, NotTaken,
-    Recognised,
+    PlayTime, Profile, Recognised, lacks_play_time,
 };
 use ferrite_net::download::CancelToken;
 
@@ -32,6 +32,8 @@ pub struct Offer {
     pub instance: Instance,
     /// The profile it was moved to before.
     pub already: Option<String>,
+    /// Whether it was played for longer than that profile counts of it.
+    pub lacks_time: bool,
     pub obstacle: Option<Obstacle>,
     /// How many others of its launcher use the same game directory. Each
     /// profile gets a copy of its own.
@@ -98,13 +100,14 @@ fn source(launcher: &Launcher, install: Install) -> Result<Source, LauncherError
             let obstacle = obstacle(i);
             let same = |o: &&Instance| o.game_dir == i.game_dir && o.key != i.key;
             Offer {
-                suggested: already.is_none()
+                suggested: already.is_empty()
                     && obstacle.is_none()
                     && i.game_dir.is_dir()
                     && is_first(i),
                 shared_with: install.instances.iter().filter(same).count(),
                 instance: i.clone(),
-                already,
+                lacks_time: already.iter().any(|p| lacks_play_time(i, p)),
+                already: already.into_iter().next().map(|p| p.name),
                 obstacle,
             }
         })
@@ -129,6 +132,25 @@ pub fn versions_text(instance: &Instance) -> String {
         Some(l) => format!("{minecraft}, {l}"),
         None => minecraft,
     }
+}
+
+/// How long it was played in its launcher: `12 h 5 min`.
+pub fn played_text(instance: &Instance) -> Option<String> {
+    let seconds = instance.played?;
+    Some(PlayTime::of_seconds(seconds).to_string())
+}
+
+/// Let the profiles that `offers` were copied to before count the time they
+/// were played in their launcher. Gives the profiles that count more now.
+pub fn take_over_play_time<'a>(
+    launcher: &Launcher,
+    offers: impl IntoIterator<Item = &'a Offer>,
+) -> Result<Vec<Profile>, LauncherError> {
+    let mut out = Vec::new();
+    for o in offers.into_iter().filter(|o| o.lacks_time) {
+        out.extend(launcher.take_over_play_time(&o.instance)?);
+    }
+    Ok(out)
 }
 
 /// A setting that a profile does not get, for people.

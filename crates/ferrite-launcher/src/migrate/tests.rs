@@ -25,7 +25,7 @@ fn prism(root: &Path, loader: &str, version: &str) {
     write(
         &one,
         "instance.cfg",
-        "[General]\nname=My pack\nJavaPath=/x\nOverrideJavaLocation=true\nlastLaunchTime=1735689600000\n",
+        "[General]\nname=My pack\nJavaPath=/x\nOverrideJavaLocation=true\nlastLaunchTime=1735689600000\ntotalTimePlayed=7200\n",
     );
     let pack = json!({"components": [
         {"uid": "net.minecraft", "version": "1.21.1"}, {"uid": loader, "version": version}]});
@@ -136,6 +136,8 @@ fn an_instance_becomes_a_profile_without_the_network() {
     assert_eq!(p.loader_label(), "Fabric 0.16.9");
     assert_eq!(p.max_memory_mb, Some(5000));
     assert_eq!(p.last_played, Some(1_735_689_600));
+    assert_eq!((p.play_time.before, p.play_time.games), (7200, 0));
+    assert_eq!(done.play_time_lost, None);
     assert_eq!(done.files, 6);
     assert_eq!(done.recorded, 1);
 
@@ -172,7 +174,9 @@ fn an_instance_becomes_a_profile_without_the_network() {
         .launcher
         .moved_already(std::slice::from_ref(&s.instance))
         .unwrap();
-    assert_eq!(already, [Some("My pack".to_owned())]);
+    assert_eq!(already.len(), 1);
+    assert_eq!(already[0].len(), 1);
+    assert_eq!(already[0][0].name, "My pack");
     let again = s
         .launcher
         .migrate(&s.instance, &choice, &cancel, &|_| {})
@@ -185,6 +189,42 @@ fn an_instance_becomes_a_profile_without_the_network() {
         taken,
         Err(LauncherError::Profiles(ProfilesError::NameTaken(_)))
     ));
+}
+
+#[test]
+fn play_time_for_profiles_that_were_copied_before() {
+    let mut s = setup(FABRIC, "0.16.9");
+    let choice = MigrateChoice::for_instance(&s.instance);
+    // As a Ferrite left it that did not know of the time.
+    let played = s.instance.played.take();
+    let cancel = CancelToken::new();
+    let done = s.launcher.migrate(&s.instance, &choice, &cancel, &|_| {});
+    let profile = done.unwrap().profile;
+    assert!(!profile.play_time.is_some());
+    assert!(
+        s.launcher
+            .take_over_play_time(&s.instance)
+            .unwrap()
+            .is_empty()
+    );
+
+    s.instance.played = played;
+    let times = |profiles: Vec<Profile>| -> Vec<(String, u64)> {
+        let time = |p: &Profile| (p.id.clone(), p.play_time.seconds);
+        profiles.iter().map(time).collect()
+    };
+    let take = |i: &Instance| times(s.launcher.take_over_play_time(i).unwrap());
+    assert!(lacks_play_time(&s.instance, &profile));
+    assert_eq!(take(&s.instance), [("my-pack".to_owned(), 7200)]);
+    assert_eq!(take(&s.instance), []);
+    // Played on in the other launcher.
+    let mut later = s.instance.clone();
+    later.played = Some(7300);
+    assert_eq!(take(&later), [("my-pack".to_owned(), 7300)]);
+    // An instance that is another one.
+    later.key = "Two".into();
+    later.played = Some(9000);
+    assert_eq!(take(&later), []);
 }
 
 #[test]
