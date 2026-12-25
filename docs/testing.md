@@ -117,10 +117,11 @@ was off before, and adds one to a profile that has some of its mods and
 removes it again.
 
 `tests/e2e/migrate.sh` makes folders as the official launcher, Prism
-Launcher, the Modrinth App and CurseForge have them, in a home of its own,
-and uses the same fake server. It lists them, copies one with a mod that the
-fake Modrinth knows and updates that mod, copies one with Forge without its
-mods, the rest in one go, one with a link followed, and one from a folder
+Launcher, the Modrinth App, CurseForge and Pandora Launcher have them, in a
+home of its own, and uses the same fake server. It lists them, copies one with
+a mod that the fake Modrinth knows and updates that mod, copies one with Forge
+without its mods, one of Pandora with a modpack that it then switches off and
+on, the rest in one go, one with a link followed, and one from a folder
 that says nothing about its version; adds the play time to a profile that
 was copied without it; refuses a copy that does not fit on the disk; and
 compares every file, time and inode of the other launchers with

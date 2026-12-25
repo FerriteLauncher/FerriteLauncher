@@ -718,8 +718,8 @@ target/release/ferrite migrate play-time                         # add the play 
 ```
 
 Ferrite looks for the official launcher, Prism Launcher (and PolyMC),
-MultiMC, CurseForge, the Modrinth App, ATLauncher and GDLauncher in their
-usual places. `--folder` takes any other place: the folder of a launcher, of
+MultiMC, CurseForge, the Modrinth App, ATLauncher, GDLauncher and Pandora
+Launcher in their usual places. `--folder` takes any other place: the folder of a launcher, of
 one of its profiles, or a game folder such as `.minecraft`.
 
 - Everything is copied: worlds, mods with their settings, resource packs and
@@ -730,10 +730,13 @@ one of its profiles, or a game folder such as `.minecraft`.
 - The Minecraft version, the loader and its version, the memory, plain Java
   tuning, the window size and the group come along. What does not is listed.
 - How long it was played comes along from Prism Launcher, MultiMC,
-  CurseForge, the Modrinth App and GDLauncher. The official launcher and
-  ATLauncher do not keep it. `migrate play-time` adds it to profiles that
+  CurseForge, the Modrinth App, GDLauncher and Pandora Launcher. The
+  official launcher and ATLauncher do not keep it. `migrate play-time` adds it to profiles that
   were copied without it; when you played on in the other launcher, it adds
   what came since.
+- A modpack of Pandora Launcher, which is one file there, becomes its mods,
+  and one item in the list of mods: it can be switched off or removed as a
+  whole. Mods that were off by themselves stay off.
 - Nothing of the other launcher is changed, and accounts are not taken over.
 - A copy that fails or is cancelled leaves nothing behind. The space on the
   disk is checked first.

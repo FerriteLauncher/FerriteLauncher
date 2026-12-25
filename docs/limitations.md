@@ -1433,6 +1433,7 @@ these sources, in December 2026:
 | ATLauncher | its source, 3.4.44.0 Beta, commit `085a025` |
 | Modrinth App | its source, commit `40db6f5`; a database made with its own migrations was read |
 | GDLauncher | its source, commit `68a3c6c` |
+| Pandora Launcher | its source, commit `736f05c` |
 | Official launcher | closed source: the Minecraft Wiki, and the importers of the launchers above |
 | CurseForge | closed source: the importers of the launchers above, and the CurseForge API's description of a file |
 
@@ -1482,6 +1483,15 @@ Functional limits:
   the importers of others know of a time it keeps. The unit in CurseForge's
   file is written down nowhere. It was worked out from published files of
   one instance, by how the time and the date it was last played went on.
+- **Pandora Launcher** downloads the files of a modpack when the game is
+  started. What it has not downloaded cannot be copied; the dialog and the
+  command say so before. A pack that was updated there and not started since
+  keeps the settings of the version before. Pandora notes which project a mod
+  is from but not which version, so Ferrite asks Modrinth and CurseForge as
+  for the others. The pack itself is noted by its name alone. Folders that its
+  instances share (worlds, for example) are copied into each profile. That an
+  instance runs in a sandbox is said and not taken over. The portable version
+  is found by choosing its folder.
 - **Icons and notes** are not taken over.
 - **Other launchers** (HMCL, XMCL, Technic, FTB, Lunar, the GDLauncher from
   before 2023 and more) are not looked for. Their game folders can be chosen

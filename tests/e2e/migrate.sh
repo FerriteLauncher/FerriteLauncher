@@ -121,6 +121,42 @@ put "$curse/minecraftinstance.json" <<'EOF'
 EOF
 echo cf | put "$curse/mods/cf-mod-1.0.jar"
 
+# Pandora Launcher, whose modpacks are single files that name what is in a
+# store of its own. Its worlds are in a folder that instances share.
+pandora="$data/PandoraLauncher"
+echo '{"token": "SECRET-TOKEN"}' | put "$pandora/accounts.json"
+box="$pandora/instances/Box"
+echo '{"minecraft_version": "1.21.1", "loader": "fabric", "preferred_loader_version": "0.16.14"}' | put "$box/info_v1.json"
+echo '{"total_playtime_secs": 4500, "session_count": 2, "last_played_unix_ms": 1735689600000}' | put "$box/stats_v1.json"
+echo level | put "$pandora/synced/saves/Shared/level.dat"
+mkdir -p "$box/.minecraft/mods"
+ln -s "$pandora/synced/saves" "$box/.minecraft/saves"
+echo own | put "$box/.minecraft/mods/own.jar"
+echo '{"disabled_children": {"disabled_filenames": ["mods/lib-1.0.jar"]}}' | put "$box/.minecraft/mods/.Boxed.aux.json"
+python3 -I - "$pandora" "$one/minecraft/mods/fastmod-1.0.jar" <<'EOF'
+import hashlib, json, os, sys, zipfile
+root, fast = sys.argv[1:]
+files = []
+def named(path, data, there=True):
+    sha1 = hashlib.sha1(data).hexdigest()
+    files.append({"path": path, "hashes": {"sha1": sha1, "sha512": "0" * 128},
+                  "downloads": ["https://cdn.modrinth.com/x"], "fileSize": len(data)})
+    if there:
+        folder = os.path.join(root, "contentlibrary", sha1[:2])
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, sha1 + ".jar"), "wb") as f:
+            f.write(data)
+with open(fast, "rb") as f:
+    named("mods/fastmod-1.0.jar", f.read())
+named("mods/lib-1.0.jar", b"lib")
+named("mods/gone.jar", b"gone", there=False)
+index = {"formatVersion": 1, "game": "minecraft", "versionId": "3.1", "name": "Boxed", "files": files,
+         "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.14"}}
+with zipfile.ZipFile(os.path.join(root, "instances/Box/.minecraft/mods/boxed.mrpack"), "w") as z:
+    z.writestr("modrinth.index.json", json.dumps(index))
+    z.writestr("overrides/config/boxed.txt", "x")
+EOF
+
 # What is in all of it, and when it was changed.
 state() {
     (cd "$HOME" && python3 -I - <<'EOF'
@@ -149,6 +185,8 @@ check "Sodium and co: Minecraft 1.21.1, Fabric 0.16.9"
 check "Curse Pack: Minecraft 1.21.1, Fabric 0.16.14"
 check "played for 2 h 5 min"
 check "played for 1 h 30 min"
+check "Box: Minecraft 1.21.1, Fabric 0.16.14"
+check "played for 1 h 15 min"
 run migrate list --from prism
 if grep -q "Friends" <<<"$out"; then echo "FAILED: another launcher is listed" >&2; exit 1; fi
 
@@ -188,6 +226,29 @@ run migrate copy Forged --without-mods --force
 check "lose the blocks and items of those mods"
 exists "$instances/forged/saves/Old/level.dat"
 absent "$instances/forged/mods"
+
+echo "== a modpack of Pandora Launcher"
+run migrate copy Box --from pandora --dry-run --force
+check "Modpack: Boxed 3.1"
+check "has not downloaded 1 file(s) of the modpack Boxed 3.1"
+check "Named by a modpack, but never downloaded: mods/gone.jar"
+run migrate copy Box --from pandora --force
+exists "$instances/box/mods/fastmod-1.0.jar"
+exists "$instances/box/mods/lib-1.0.jar.disabled"
+exists "$instances/box/mods/own.jar"
+exists "$instances/box/config/boxed.txt"
+exists "$instances/box/saves/Shared/level.dat"
+absent "$instances/box/mods/boxed.mrpack"
+run profile show box
+check "1 h 15 min, all in"
+run modpack status --profile box
+check "Boxed 3.1"
+run modpack off Boxed --profile box
+exists "$instances/box/mods/fastmod-1.0.jar.disabled"
+exists "$instances/box/mods/own.jar"
+run modpack on Boxed --profile box
+exists "$instances/box/mods/fastmod-1.0.jar"
+exists "$instances/box/mods/lib-1.0.jar.disabled"
 
 echo "== the rest in one go"
 run migrate copy --all --force

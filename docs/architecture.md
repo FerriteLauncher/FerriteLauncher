@@ -113,11 +113,12 @@ have nothing else in common need it:
 | `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |
 | `ferrite-worlds` | The singleplayer worlds of a game directory, read from `saves`: folder, name in the game, version, last played, icon; finds one by folder or name; whether one is open | Disk |
 | `ferrite-migrate` | Moving from other launchers | Disk |
-| `ferrite_migrate::launchers` | Find the official launcher, Prism Launcher, MultiMC, CurseForge, the Modrinth App, ATLauncher and GDLauncher, and read what their instances are made of, without accounts | Disk |
+| `ferrite_migrate::launchers` | Find the official launcher, Prism Launcher, MultiMC, CurseForge, the Modrinth App, ATLauncher, GDLauncher and Pandora Launcher, and read what their instances are made of, without accounts | Disk |
 | `ferrite_migrate::survey` | What is in an instance's game directory by part, and what is not taken over, each with the reason; links | Disk |
 | `ferrite_migrate::copy` | Copy it into a folder beside the profiles' with checksums; files that change meanwhile, the space on the disk, what an ended Ferrite left | Disk |
 | `ferrite_migrate::sqlite` | Read tables of an SQLite database and its write-ahead log without writing anything, which SQLite itself does | Disk |
 | `ferrite_launcher::migrate` | Make a profile of an instance: loader, version, settings, the records of its mods; ask Modrinth and CurseForge about the rest | Network, disk |
+| `ferrite_launcher::migrate::pandora` | Take the modpacks of Pandora Launcher apart, which are one file there, and record which mods belong to them | Disk |
 | `ferrite-sources` | The services that offer mods, resource packs, shaders and modpacks, behind the `ModProvider` and `PackProvider` traits | Network |
 | `ferrite_sources::modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
 | `ferrite_sources::curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |

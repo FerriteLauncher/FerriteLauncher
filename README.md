@@ -27,7 +27,7 @@ MOJANG OR MICROSOFT.**
   modpack or add one to a profile, and switch it off as a whole.
 - **From other launchers:** copy profiles with their worlds, mods and
   settings from the official launcher, Prism Launcher, MultiMC, CurseForge,
-  the Modrinth App, ATLauncher or GDLauncher.
+  the Modrinth App, ATLauncher, GDLauncher or Pandora Launcher.
 - **Skins and capes:** preview and change those of a signed-in account.
 - **Sandbox:** keep the game and its mods away from the rest of your files.
 - **Worlds and servers:** start the game straight into one of your worlds or
