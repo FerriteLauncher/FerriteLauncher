@@ -449,10 +449,10 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                     p.name,
                     p.version,
                     p.loader_label(),
-                    if p.play_time.games == 0 {
-                        "-".to_owned()
-                    } else {
+                    if p.play_time.is_some() {
                         p.play_time.to_string()
+                    } else {
+                        "-".to_owned()
                     },
                     p.id
                 );
@@ -821,6 +821,24 @@ fn warn_unknown_account(launcher: &Launcher, account: Option<&str>) {
     }
 }
 
+/// `3 h in 2 games`, and what of it was in the launcher it was copied from.
+fn play_time_text(time: &PlayTime) -> String {
+    let here = match time.games {
+        0 => None,
+        1 => Some(format!("{} in 1 game", time.here())),
+        n => Some(format!("{} in {n} games", time.here())),
+    };
+    let before = PlayTime::of_seconds(time.before);
+    match (here, time.before) {
+        (None, 0) => "none recorded".to_owned(),
+        (None, _) => format!("{before}, all in the launcher it was copied from"),
+        (Some(here), 0) => here,
+        (Some(here), _) => {
+            format!("{time}: {here}, and {before} in the launcher it was copied from")
+        }
+    }
+}
+
 /// A profile as JSON: its file, and how long it was played.
 #[derive(Serialize)]
 struct ProfileJson<'a> {
@@ -951,14 +969,7 @@ fn show(launcher: &Launcher, p: &Profile) {
                 .map(|t| format!("{t} (Unix time)"))
                 .unwrap_or_else(|| "never".to_owned()),
         ),
-        (
-            "Play time",
-            match p.play_time.games {
-                0 => "none recorded".to_owned(),
-                1 => format!("{} in 1 game", p.play_time),
-                n => format!("{} in {n} games", p.play_time),
-            },
-        ),
+        ("Play time", play_time_text(&p.play_time)),
     ];
     for (key, value) in rows {
         println!("{key:<12} {value}");

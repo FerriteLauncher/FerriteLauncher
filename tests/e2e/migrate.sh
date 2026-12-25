@@ -83,7 +83,7 @@ prism="$data/PrismLauncher"
 put "$prism/prismlauncher.cfg" <<<"[General]"
 echo SECRET-TOKEN | put "$prism/accounts.json"
 one="$prism/instances/One"
-printf '[General]\nname=Modded\nOverrideMemory=true\nMaxMemAlloc=4000\n' | put "$one/instance.cfg"
+printf '[General]\nname=Modded\nOverrideMemory=true\nMaxMemAlloc=4000\ntotalTimePlayed=7500\n' | put "$one/instance.cfg"
 put "$one/mmc-pack.json" <<'EOF'
 {"components": [{"uid": "net.minecraft", "version": "1.21.1"}, {"uid": "net.fabricmc.fabric-loader", "version": "0.16.14"}]}
 EOF
@@ -115,6 +115,7 @@ printf 'sodium jar' >"$modrinth/profiles/Sodium & co/mods/sodium.jar"
 curse="$HOME/Documents/curseforge/minecraft/Instances/Curse Pack"
 put "$curse/minecraftinstance.json" <<'EOF'
 {"name": "Curse Pack", "gameVersion": "1.21.1", "baseModLoader": {"name": "fabric-0.16.14-1.21.1"},
+ "playedCount": 4, "timePlayed": 5400000,
  "installedAddons": [{"addonID": 100, "name": "CF Mod", "fileNameOnDisk": "cf-mod-1.0.jar",
    "installedFile": {"id": 1001, "fileName": "cf-mod-1.0.jar", "displayName": "CF Mod 1.0", "releaseType": 1}}]}
 EOF
@@ -146,6 +147,8 @@ check "Modded: Minecraft 1.21.1, Fabric 0.16.14"
 check "Ferrite does not support Forge 47.2.0; copy it with --without-mods"
 check "Sodium and co: Minecraft 1.21.1, Fabric 0.16.9"
 check "Curse Pack: Minecraft 1.21.1, Fabric 0.16.14"
+check "played for 2 h 5 min"
+check "played for 1 h 30 min"
 run migrate list --from prism
 if grep -q "Friends" <<<"$out"; then echo "FAILED: another launcher is listed" >&2; exit 1; fi
 
@@ -153,6 +156,7 @@ echo "== what would be copied"
 run migrate copy modded --dry-run --force
 check 'becomes the profile "Modded", Minecraft 1.21.1, Fabric 0.16.14'
 check "mods and their settings: 3 file(s)"
+check "play time: 2 h 5 min"
 check "Links to other places: screenshots"
 check "Logs, caches and the launcher's own files: logs"
 absent "$work/root/profiles/modded.json"
@@ -167,6 +171,7 @@ absent "$instances/modded/screenshots"
 absent "$instances/modded/logs"
 run profile show modded
 check "4000"
+check "2 h 5 min, all in the launcher it was copied from"
 run mod list --profile modded
 check "fastmod-1.0.jar"
 run mod update --profile modded
@@ -200,6 +205,23 @@ run migrate copy --all --force
 check "There is nothing to copy"
 run migrate list
 check 'copied before, as "Friends"'
+if grep -q "does not count" <<<"$out"; then echo "FAILED: play time is missing" >&2; exit 1; fi
+
+echo "== play time of a profile that was copied by an older Ferrite"
+rm -r "$work/root/play-time/modded"
+echo '{"game":"1","started":1,"seconds":600}' | put "$work/root/play-time/modded/games.jsonl"
+run migrate list
+check "that profile does not count all of this time"
+run migrate play-time
+check '"Modded" counts 2 h 15 min of play now.'
+run migrate play-time Modded
+check "There is no play time to add."
+run profile show modded
+check "2 h 15 min: 10 min in 1 game, and 2 h 5 min in the launcher it was copied from"
+run profile show curse-pack
+check "1 h 30 min"
+run profile show sodium-and-co
+check "2 h, all in"
 
 echo "== the same again, with links, under another name"
 run migrate copy One --folder "$prism/instances" --name Again --follow-links --only screenshots --force

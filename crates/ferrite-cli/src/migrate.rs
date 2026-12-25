@@ -67,6 +67,16 @@ pub enum MigrateAction {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Take over how long profiles were played in the other launcher, for
+    /// those that were copied before. `copy` does this for new ones. Doing it
+    /// again adds only what was played there since.
+    PlayTime {
+        /// The other launcher's profiles, by name; all that were copied when
+        /// none is given.
+        names: Vec<String>,
+        #[command(flatten)]
+        place: Place,
+    },
     /// Look up again where the mods and packs of a copied profile are from,
     /// so that Ferrite can update them. `copy` does this too, but it needs
     /// the network.
@@ -106,6 +116,24 @@ pub fn run(cfg: LauncherConfig, action: MigrateAction) -> Result<()> {
     match action {
         MigrateAction::List { place } => {
             list(&place.sources(&launcher)?);
+            Ok(())
+        }
+        MigrateAction::PlayTime { names, place } => {
+            let sources = place.sources(&launcher)?;
+            let offers: Vec<&Offer> = match names.as_slice() {
+                [] => sources.iter().flat_map(|s| &s.offers).collect(),
+                names => names
+                    .iter()
+                    .map(|n| find(&sources, n))
+                    .collect::<Result<_>>()?,
+            };
+            let changed = migrate::take_over_play_time(&launcher, offers)?;
+            if changed.is_empty() {
+                println!("There is no play time to add.");
+            }
+            for p in changed {
+                println!("{:?} counts {} of play now.", p.name, p.play_time);
+            }
             Ok(())
         }
         MigrateAction::LookUp { profile } => {
@@ -225,8 +253,17 @@ fn list(sources: &[Source]) {
                 o.instance.name,
                 migrate::versions_text(&o.instance)
             );
+            if let Some(time) = migrate::played_text(&o.instance) {
+                println!("      played for {time}");
+            }
             if let Some(profile) = &o.already {
                 println!("      copied before, as {profile:?}");
+            }
+            if o.lacks_time {
+                println!(
+                    "      that profile does not count all of this time; `ferrite migrate \
+                     play-time` adds it"
+                );
             }
             match &o.obstacle {
                 Some(Obstacle::NoVersion) => {
@@ -319,6 +356,10 @@ fn copy(
         for (path, why) in &m.unreadable {
             eprintln!("warning: {} could not be read: {why}", path.display());
         }
+        if let Some(why) = &m.play_time_lost {
+            eprintln!("warning: how long it was played could not be noted: {why}");
+            eprintln!("  `ferrite migrate play-time` tries again.");
+        }
         if let Some(r) = &done.recognised {
             print_recognised(r);
         }
@@ -394,6 +435,9 @@ fn print_plan(plan: &MigratePlan) {
     }
     if let Some(mb) = p.max_memory_mb {
         eprintln!("  memory: {mb} MiB");
+    }
+    if let Some(time) = migrate::played_text(&plan.instance) {
+        eprintln!("  play time: {time}");
     }
     if !p.jvm_args.is_empty() {
         eprintln!("  Java arguments: {}", p.jvm_args.join(" "));
