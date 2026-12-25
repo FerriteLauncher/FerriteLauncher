@@ -537,6 +537,8 @@ class Handler(BaseHTTPRequestHandler):
             mid = int(p[1])
             if len(p) == 2:
                 return self.send(200, {"data": CF_MODS[mid]})
+            if p[2:] == ["description"] and mid in CF_DESCRIPTIONS:
+                return self.send(200, {"data": CF_DESCRIPTIONS[mid]})
             if p[2:] == ["files"]:
                 loader = CF_LOADER.get(q.get("modLoaderType", ""), "")
                 files = [f for f in CF_FILES[mid]
@@ -547,6 +549,35 @@ class Handler(BaseHTTPRequestHandler):
                 f = next((f for f in CF_FILES[mid] if str(f["id"]) == p[3]), None)
                 return self.send(200, {"data": f}) if f else self.send(404, b"", "text/plain")
         self.send(404, b"", "text/plain")
+
+
+# What the panel beside the search results shows (project_details.rs):
+# Fast Mod and CF Mod have everything, the others nothing but an empty
+# description. CurseForge has no description for Locked Mod, so its
+# look-up fails.
+MR_PROJECTS["P1"].update(
+    body="# Fast Mod\n\nMakes the game **fast**. See the [wiki][1] or the\n<a href=\"/mod/fablib\">library</a>.\n\n"
+         f"- Chunks\n- Entities\n\n![Chunks]({icon('gallery-chunks')})\n\n"
+         "![A badge](https://badges.example/badge.png)\n\n[1]: https://example.com/wiki \"Wiki\"\n",
+    source_url="https://example.com/fastmod", issues_url="https://example.com/fastmod/issues",
+    wiki_url=None, discord_url="https://example.com/chat",
+    donation_urls=[{"id": "ko-fi", "platform": "Ko-fi", "url": "https://example.com/coffee"}],
+    license={"id": "MIT", "name": "MIT License", "url": None},
+    published="2023-06-01T00:00:00Z", updated="2024-02-01T00:00:00Z",
+    categories=["optimization"], loaders=["fabric"], game_versions=["1.20.1", "1.21.1"],
+    gallery=[{"url": icon("gallery-chunks"), "title": "Chunks", "featured": True, "ordering": 0},
+             {"url": icon("gallery-entities"), "title": "Entities", "featured": False, "ordering": 1}])
+CF_MODS[100].update(
+    links=dict(CF_MODS[100]["links"], sourceUrl="https://example.com/cf-mod", issuesUrl="", wikiUrl=None),
+    categories=[{"id": 1, "name": "Performance"}],
+    screenshots=[{"id": 1, "title": "Screen", "description": "", "url": icon("cf-screen")}],
+    latestFilesIndexes=[{"gameVersion": "1.21.1", "fileId": 1001, "filename": "cf-mod-1.0.jar", "modLoader": 4}],
+    dateCreated="2023-01-01T00:00:00Z", dateModified="2024-03-01T00:00:00Z", dateReleased="2024-03-01T00:00:00Z")
+CF_DESCRIPTIONS = {mid: "" for mid in CF_MODS if mid != 300}
+CF_DESCRIPTIONS[100] = (
+    "<h2>CF Mod</h2><p>Does <strong>many</strong> things, says the "
+    "<a href=\"/linkout?remoteUrl=https%253a%252f%252fexample.com%252fcf\">site</a>.</p>"
+    f"<ul><li>One</li><li>Two</li></ul><p><img src=\"{icon('cf-screen')}\" alt=\"Screen\"></p>")
 
 
 # Modrinth icons; Bad Hash has none (Modrinth sends an empty string).
