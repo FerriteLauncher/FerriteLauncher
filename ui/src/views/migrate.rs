@@ -748,6 +748,9 @@ impl MigrateView {
                 .text_color(theme.muted_foreground)
                 .child(facts.join("  ·  ")),
         );
+        if let Some(packs) = migrate::modpacks_text(plan) {
+            card = card.child(help(packs, cx));
+        }
         for warning in migrate::warnings(plan) {
             card = card.child(div().text_xs().text_color(theme.warning).child(warning));
         }
