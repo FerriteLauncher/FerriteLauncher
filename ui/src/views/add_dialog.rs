@@ -8,10 +8,10 @@ use std::rc::Rc;
 use ferrite_app::Problem;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, LauncherError, ModSource, ModVersion, PackAddRequest,
-    PackKind, PackPlan, Profile, Project, SearchPage,
+    PackKind, PackPlan, PackRuns, Profile, Project, SearchPage,
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, prelude::FluentBuilder as _, px,
 };
@@ -19,12 +19,14 @@ use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::select::{Select, SelectState};
+use gpui_component::tab::{self, TabBar};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Selectable as _, Sizable as _,
     StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit_assets::IconName;
 
+use super::add_modpack::AddPackView;
 use super::mods_tab::{plan_panel, start_apply};
 use super::packs_tab::{pack_plan_panel, start_pack_apply};
 use super::problem::problem_panel;
@@ -79,10 +81,29 @@ impl Plan {
 }
 
 pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| AddView::new(profile, what, None, Vec::new(), window, cx));
+    let runs = match what {
+        Adding::Mods => PackRuns::Client,
+        Adding::ServerMods => PackRuns::Server,
+        Adding::Packs(_) => {
+            let view = cx.new(|cx| AddView::new(profile, what, None, Vec::new(), window, cx));
+            return show(what.title(), view, window, cx);
+        }
+    };
+    let profile = profile.clone();
+    let view = cx.new(|cx| {
+        let mods = cx.new(|cx| AddView::new(&profile, what, None, Vec::new(), window, cx));
+        let packs: MakePacks = Box::new(move |window, cx| {
+            cx.new(|cx| AddPackView::new(&profile, runs, None, Vec::new(), window, cx))
+        });
+        AddModsView::new(mods, packs, Tab::Mods, window, cx)
+    });
+    show(what.title(), view, window, cx);
+}
+
+fn show<V: Render>(title: &'static str, view: Entity<V>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |d, _, _| {
         crate::widgets::enter_for_focused(d)
-            .title(what.title())
+            .title(title)
             .w(px(680.))
             .child(view.clone())
     });
@@ -93,24 +114,120 @@ pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) 
 /// allowed.
 pub type Collect = Rc<dyn Fn(Vec<Project>, bool, &mut Window, &mut App)>;
 
-/// The dialog for picking projects to put into a template. It searches
-/// for `sample`'s Minecraft version and loader; `present` are the
-/// projects the template already has.
+/// A list of a template that gets what is picked.
+pub struct Collecting {
+    /// The projects the template already has.
+    pub present: Vec<(ModSource, String)>,
+    pub collect: Collect,
+}
+
+/// The dialog for picking resource packs or shaders to put into a template.
+/// It searches for `sample`'s Minecraft version and loader.
 pub fn open_collect(
     sample: &Profile,
     what: Adding,
-    present: Vec<(ModSource, String)>,
-    collect: Collect,
+    into: Collecting,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let Collecting { present, collect } = into;
     let view = cx.new(|cx| AddView::new(sample, what, Some(collect), present, window, cx));
-    window.open_dialog(cx, move |d, _, _| {
-        crate::widgets::enter_for_focused(d)
-            .title(what.title())
-            .w(px(680.))
-            .child(view.clone())
+    show(what.title(), view, window, cx);
+}
+
+/// The same for mods and modpacks. `tab` is what shows first.
+pub fn open_collect_mods(
+    sample: &Profile,
+    mods: Collecting,
+    packs: Collecting,
+    tab: Tab,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let sample = sample.clone();
+    let view = cx.new(|cx| {
+        let Collecting { present, collect } = mods;
+        let what = Adding::Mods;
+        let mods = cx.new(|cx| AddView::new(&sample, what, Some(collect), present, window, cx));
+        let packs: MakePacks = Box::new(move |window, cx| {
+            let Collecting { present, collect } = packs;
+            let runs = PackRuns::Client;
+            cx.new(|cx| AddPackView::new(&sample, runs, Some(collect), present, window, cx))
+        });
+        AddModsView::new(mods, packs, tab, window, cx)
     });
+    show(Adding::Mods.title(), view, window, cx);
+}
+
+/// The tabs of the Add mods dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Mods,
+    Modpacks,
+}
+
+type MakePacks = Box<dyn FnOnce(&mut Window, &mut App) -> Entity<AddPackView>>;
+
+/// The Add mods dialog: single mods, or a modpack.
+struct AddModsView {
+    tab: Tab,
+    mods: Entity<AddView>,
+    packs: Option<Entity<AddPackView>>,
+    /// Makes `packs` when it shows for the first time.
+    make_packs: Option<MakePacks>,
+}
+
+impl AddModsView {
+    fn new(
+        mods: Entity<AddView>,
+        packs: MakePacks,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self {
+            tab: Tab::Mods,
+            mods,
+            packs: None,
+            make_packs: Some(packs),
+        };
+        this.go(tab, window, cx);
+        this
+    }
+
+    fn go(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = tab;
+        if tab == Tab::Modpacks
+            && let Some(make) = self.make_packs.take()
+        {
+            self.packs = Some(make(window, cx));
+        }
+        match (&self.packs, tab) {
+            (Some(packs), Tab::Modpacks) => packs.update(cx, |p, cx| p.focus(window, cx)),
+            _ => self.mods.update(cx, |m, cx| {
+                m.query.update(cx, |q, cx| q.focus(window, cx));
+            }),
+        }
+        cx.notify();
+    }
+}
+
+impl Render for AddModsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = TabBar::new("add-mods-tabs")
+            .underline()
+            .selected_index(self.tab as usize)
+            .child(tab::Tab::new().label(s::TAB_MODS))
+            .child(tab::Tab::new().label(s::MODPACKS))
+            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                this.go([Tab::Mods, Tab::Modpacks][*index], window, cx)
+            }));
+        let shown = match (self.tab, &self.packs) {
+            (Tab::Modpacks, Some(packs)) => packs.clone().into_any_element(),
+            _ => self.mods.clone().into_any_element(),
+        };
+        v_flex().gap_4().child(tabs).child(shown)
+    }
 }
 
 /// A project in the selection.
@@ -145,6 +262,50 @@ impl Selected {
             None => false,
         }
     }
+}
+
+/// A project that a search found, with `action` at its end.
+pub fn project_row(p: &Project, selected: bool, action: AnyElement, cx: &mut App) -> AnyElement {
+    let icon = IconRequest::from_url(p.icon_url.as_deref());
+    let icon = project_icon(icon.as_ref(), &p.title, px(40.), cx);
+    let theme = cx.theme();
+    let mut meta = vec![s::downloads(p.downloads)];
+    if let Some(a) = &p.author {
+        meta.insert(0, s::by_author(a));
+    }
+    h_flex()
+        .gap_3()
+        .px_2()
+        .py_1p5()
+        .rounded(theme.radius)
+        .hover(|d| d.bg(theme.secondary))
+        .when(selected, |d| d.bg(theme.accent))
+        .child(icon)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().text_sm().font_medium().child(p.title.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(meta.join(" · ")),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(p.summary.replace(['\n', '\r'], " ")),
+                ),
+        )
+        .child(action)
+        .into_any_element()
 }
 
 pub struct AddView {
@@ -512,7 +673,7 @@ impl AddView {
         window.close_dialog(cx);
     }
 
-    fn render_results(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_results(&self, height: gpui::Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let mut list = v_flex().gap_0p5();
         if self.results.is_empty() && !self.searching && self.problem.is_none() {
@@ -529,13 +690,7 @@ impl AddView {
                 .installed
                 .iter()
                 .any(|(src, id)| *src == p.source && *id == p.id);
-            let mut meta = vec![s::downloads(p.downloads)];
-            if let Some(a) = &p.author {
-                meta.insert(0, s::by_author(a));
-            }
             let project = p.clone();
-            let icon = IconRequest::from_url(p.icon_url.as_deref());
-            let icon = project_icon(icon.as_ref(), &p.title, px(40.), cx);
             let selected = self.is_selected(p.source, &p.id);
             let action = if installed {
                 div()
@@ -566,40 +721,7 @@ impl AddView {
                     }))
                     .into_any_element()
             };
-            list = list.child(
-                h_flex()
-                    .gap_3()
-                    .px_2()
-                    .py_1p5()
-                    .rounded(theme.radius)
-                    .hover(|d| d.bg(theme.secondary))
-                    .when(selected, |d| d.bg(theme.accent))
-                    .child(icon)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(div().text_sm().font_medium().child(p.title.clone()))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child(meta.join(" · ")),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .truncate()
-                                    .child(p.summary.replace(['\n', '\r'], " ")),
-                            ),
-                    )
-                    .child(action),
-            );
+            list = list.child(project_row(p, selected, action, cx));
         }
         let more = self.total.is_some_and(|t| (self.results.len() as u64) < t)
             || (self.total.is_none()
@@ -630,7 +752,7 @@ impl AddView {
             .child(
                 div()
                     .id("mod-results")
-                    .h(px(340.))
+                    .h(height)
                     .overflow_y_scroll()
                     .child(list),
             )
@@ -928,7 +1050,10 @@ impl AddView {
 }
 
 impl Render for AddView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The buttons under the results stay in view in a low window.
+        let results = window.viewport_size().height - px(260.);
+        let results = results.clamp(px(160.), px(340.));
         let mut body = v_flex().gap_3();
         if let Some(plan) = &self.plan {
             body = body.child(self.render_plan(plan, cx));
@@ -985,7 +1110,7 @@ impl Render for AddView {
                             })),
                     )
                 })
-                .child(self.render_results(cx));
+                .child(self.render_results(results, cx));
         }
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("add-mods", problem, Some(&self.profile), cx));

@@ -21,6 +21,7 @@ pub mod installed;
 pub mod mod_list;
 mod mrpack;
 
+use ferrite_mods::ModSource;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,14 @@ pub enum PackFormat {
 }
 
 impl PackFormat {
+    /// The site whose packs have this format.
+    pub fn source(self) -> ModSource {
+        match self {
+            PackFormat::Modrinth => ModSource::Modrinth,
+            PackFormat::CurseForge => ModSource::CurseForge,
+        }
+    }
+
     /// The name in records.
     pub fn key(self) -> &'static str {
         match self {

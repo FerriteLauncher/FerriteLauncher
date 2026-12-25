@@ -5,10 +5,10 @@
 
 use std::path::PathBuf;
 
-use ferrite_launcher::modpacks::{AddPlan, Added};
+use ferrite_launcher::modpacks::{self, AddPlan, Added};
 use ferrite_launcher::{
-    FillReport, ImportEvent, ImportPlan, Launcher, LauncherError, ModManager, OpenedPack,
-    PackRecord, PackRuns, PackSource, Profile, VersionCheck,
+    FillReport, ImportEvent, ImportPlan, Launcher, LauncherError, ModManager, ModSource,
+    OpenedPack, PackRecord, PackRuns, PackSource, Profile, VersionCheck,
 };
 use ferrite_net::download::{CancelToken, Progress};
 
@@ -120,6 +120,18 @@ pub fn mods_of(
         PackRuns::Client => launcher.mods(profile),
         PackRuns::Server => launcher.server_mods(profile),
     }
+}
+
+/// The projects that the packs there came from, where that is known.
+pub fn projects_there(
+    launcher: &Launcher,
+    profile: &Profile,
+    runs: PackRuns,
+) -> Result<Vec<(ModSource, String)>, LauncherError> {
+    let packs = modpacks::modpacks(&mods_of(launcher, profile, runs)?)?;
+    let records = packs.into_iter().map(|p| p.record);
+    let projects = records.filter_map(|r| Some((r.format.source(), r.project_id?)));
+    Ok(projects.collect())
 }
 
 /// A pack read and planned for a profile or its server.

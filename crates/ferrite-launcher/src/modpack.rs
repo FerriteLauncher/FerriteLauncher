@@ -216,6 +216,20 @@ impl Launcher {
         Ok(versions.map_err(ModpackError::from)?)
     }
 
+    /// The versions of a modpack for `target` (all when `None`), the newest
+    /// first.
+    pub fn modpack_versions_for(
+        &self,
+        source: ModSource,
+        project_id: &str,
+        target: Option<&Target>,
+    ) -> Result<Vec<ModVersion>, LauncherError> {
+        let mut versions = self.modpack_versions(source, project_id)?;
+        versions.retain(|v| target.is_none_or(|t| fits(v, t)));
+        versions.sort_by(|a, b| b.published.cmp(&a.published));
+        Ok(versions)
+    }
+
     /// The version of a modpack that [`Self::open_modpack`] takes for
     /// `target`.
     pub fn modpack_version_for(

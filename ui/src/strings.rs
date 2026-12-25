@@ -567,6 +567,32 @@ pub fn remove_left_unused(title: &str, unused: &[String]) -> String {
     )
 }
 
+/// "2 mods off"
+pub fn mods_off(n: usize) -> String {
+    match n {
+        1 => "1 mod off".into(),
+        n => format!("{n} mods off"),
+    }
+}
+
+/// "A, B and 4 more", for a dialog that has to stay small.
+pub fn some_of(names: &[String]) -> String {
+    const MOST: usize = 5;
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        _ if names.len() <= MOST + 1 => {
+            let (last, rest) = names.split_last().expect("there are several");
+            format!("{} and {last}", rest.join(", "))
+        }
+        _ => format!(
+            "{} and {} more",
+            names[..MOST].join(", "),
+            names.len() - MOST
+        ),
+    }
+}
+
 pub fn mods_removed(titles: &[String]) -> String {
     format!("Removed {}.", titles.join(", "))
 }
@@ -875,6 +901,7 @@ pub const MANUAL_DOWNLOAD_ONLY: &str = "manual download only";
 
 pub fn results_count(total: Option<u64>, source: &str) -> String {
     match total {
+        Some(1) => format!("1 result on {source}"),
         Some(t) => format!("{t} results on {source}"),
         None => format!("Results on {source}"),
     }
@@ -1261,8 +1288,16 @@ pub const PACK_FILE: &str = "File";
 pub const PACK_FILE_PLACEHOLDER: &str = "Path of a .mrpack or CurseForge modpack .zip";
 pub const PACK_FILE_HELP: &str = "Choose the file, drop it onto this dialog, or type its path.";
 pub const CHOOSE_FILE: &str = "Choose…";
-pub const PACK_PROJECT_PLACEHOLDER: &str = "Project slug or id, e.g. fabulously-optimized";
-pub const PACK_VERSION_PLACEHOLDER: &str = "Version (optional; the newest release when empty)";
+pub const SEARCH_MODPACKS_PLACEHOLDER: &str = "Search, or paste a page's address";
+pub const CHOOSE_PACK: &str = "Choose";
+pub const PACK_VERSION: &str = "Version";
+pub const MODPACKS: &str = "Modpacks";
+pub const ADD_MODPACK: &str = "Add modpack";
+pub const ADD_MODPACKS: &str = "Add modpacks";
+pub const TEMPLATE_NO_MODPACKS: &str = "No modpacks.";
+pub const PROFILE_FROM_PACK: &str = "Make a profile of it instead";
+pub const NOTHING_REPLACED: &str = "Mods and settings that are already there stay as they are.";
+pub const SERVER_PACK_SIDES: &str = "CurseForge does not say which mods only run in the game. Those whose jar says so are left out; if the server does not start, switch off the ones it names.";
 pub const READ_PACK: &str = "Read pack";
 pub const READING_PACK: &str = "Getting and reading the pack…";
 pub const IMPORT_PROFILE_NAME: &str = "Profile name";
@@ -1315,11 +1350,62 @@ pub fn left_out(what: &str, why: &str) -> String {
 }
 
 pub const LEFT_OUT_SERVER: &str = "only for servers";
+pub const LEFT_OUT_CLIENT: &str = "only for the game";
 pub const LEFT_OUT_OPTIONAL: &str = "optional, left out";
 pub const LEFT_OUT_DISABLED: &str = "switched off by the pack's author";
 
 pub fn blocked_files(n: usize) -> String {
     format!("{n} file(s) have to be downloaded by hand from CurseForge after the import.")
+}
+
+/// "123 files are not installed (only for servers)."
+pub fn left_out_many(n: usize, why: &str) -> String {
+    format!("{n} files are not installed ({why})")
+}
+
+pub fn blocked_files_add(n: usize) -> String {
+    format!("{n} file(s) have to be downloaded by hand from CurseForge afterwards.")
+}
+
+pub fn recommended_memory_add(mb: u32) -> String {
+    format!("The pack recommends {mb} MiB of memory; you can set that in Settings.")
+}
+
+pub fn other_loader_version(pack: &str, own: &str) -> String {
+    format!("The pack was made with {pack}; this profile uses {own}.")
+}
+
+pub fn already_there(titles: &[String]) -> String {
+    let stays = if titles.len() == 1 { "stays" } else { "stay" };
+    format!("Already there, and {stays}: {}", some_of(titles))
+}
+
+pub fn title_off(title: &str) -> String {
+    format!("{title} (off)")
+}
+
+pub fn job_add_pack(pack: &str, place: &str) -> String {
+    format!("Add {pack} to {place}")
+}
+
+pub fn server_of(profile: &str) -> String {
+    format!("the server of {profile}")
+}
+
+pub fn pack_added(pack: &str, mods: usize) -> String {
+    let what = if mods == 1 { "mod" } else { "mods" };
+    format!("{pack} added with {mods} {what}.")
+}
+
+pub fn own_files_kept(paths: &[String]) -> String {
+    format!("Your own files stay: {}", some_of(paths))
+}
+
+pub fn client_only_left_out(titles: &[String]) -> String {
+    format!(
+        "Left out, because they only run in the game: {}",
+        some_of(titles)
+    )
 }
 
 pub fn recommended_memory(mb: u32) -> String {
@@ -1858,7 +1944,7 @@ pub fn skins_added(n: usize) -> String {
 pub const TEMPLATES: &str = "Templates";
 pub const TEMPLATE: &str = "Template";
 pub const NEW_TEMPLATE: &str = "New template";
-pub const TEMPLATES_HELP: &str = "A template is a mod loader with mods, resource packs, shader packs and settings. Pick one when you make a new profile: Ferrite picks the versions that fit the Minecraft version you choose, and the mods they require.";
+pub const TEMPLATES_HELP: &str = "A template is a mod loader with mods, modpacks, resource packs, shader packs and settings. Pick one when you make a new profile: Ferrite picks the versions that fit the Minecraft version you choose, and the mods they require.";
 pub const NO_TEMPLATES: &str = "No templates yet";
 pub const NO_TEMPLATES_HELP: &str =
     "Save a profile as a template from its page, or start an empty one here.";

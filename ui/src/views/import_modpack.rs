@@ -9,24 +9,27 @@ use std::sync::PoisonError;
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::{self, Imported, Prepared};
 use ferrite_app::jobs::CancelToken;
-use ferrite_launcher::{ImportEvent, LauncherError, LeftOutReason, PackSide, PackSource, Profile};
+use ferrite_launcher::{
+    ImportEvent, LauncherError, LeftOutReason, PackSide, PackSource, Profile, Project,
+};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::progress::Progress;
 use gpui_component::switch::Switch;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, Theme,
-    WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, Theme, WindowExt as _,
+    h_flex, v_flex,
 };
 use gpui_kit_assets::IconName;
 
 use super::new_profile::check_panel;
+use super::pack_picker::{PackPicker, PackVersions, Picked, VersionPicked, pack_facts, pack_head};
 use super::problem::problem_panel;
 use super::shell::Route;
 use crate::background;
@@ -35,13 +38,6 @@ use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::help;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum From {
-    File,
-    Modrinth,
-    CurseForge,
-}
 
 enum Done {
     Imported {
@@ -52,12 +48,13 @@ enum Done {
 }
 
 pub struct ImportView {
-    from: From,
-    path: Entity<InputState>,
-    project: Entity<InputState>,
-    version: Entity<InputState>,
+    picker: Entity<PackPicker>,
+    /// The chosen pack, and which reading of it is the newest.
+    source: Option<PackSource>,
+    readings: usize,
     reading: bool,
     prepared: Option<Prepared>,
+    versions: Option<Entity<PackVersions>>,
     optional: bool,
     replanning: bool,
     name: Entity<InputState>,
@@ -69,35 +66,27 @@ pub struct ImportView {
 
 impl ImportView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-        };
-        let path = input(s::PACK_FILE_PLACEHOLDER, window, cx);
-        let project = input(s::PACK_PROJECT_PLACEHOLDER, window, cx);
-        let version = input(s::PACK_VERSION_PLACEHOLDER, window, cx);
-        for i in [&path, &project, &version] {
-            // Read pack is enabled once something is typed; Enter reads.
-            cx.subscribe_in(i, window, |this, _, e: &InputEvent, window, cx| match e {
-                InputEvent::PressEnter { .. } => this.read(window, cx),
-                _ => cx.notify(),
-            })
-            .detach();
-        }
-        let name = input(s::IMPORT_PROFILE_NAME, window, cx);
+        let picker = cx.new(|cx| PackPicker::new(None, None, true, Vec::new(), window, cx));
+        cx.subscribe_in(&picker, window, |this, _, picked: &Picked, window, cx| {
+            this.versions = None;
+            this.read(picked.source.clone(), picked.project.clone(), window, cx)
+        })
+        .detach();
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(s::IMPORT_PROFILE_NAME));
         crate::widgets::on_enter(&name, window, cx, |this, _, cx| {
             // "Import anyway" takes a click.
             let fits = this.prepared.as_ref().is_some_and(|p| p.check.is_ok());
-            if fits && !this.replanning {
+            if fits && !this.replanning && !this.reading {
                 this.import(cx)
             }
         });
         Self {
-            from: From::File,
-            path,
-            project,
-            version,
+            picker,
+            source: None,
+            readings: 0,
             reading: false,
             prepared: None,
+            versions: None,
             optional: true,
             replanning: false,
             name,
@@ -114,53 +103,36 @@ impl ImportView {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = match (&self.prepared, self.from) {
-            (Some(_), _) => &self.name,
-            (None, From::File) => &self.path,
-            (None, From::Modrinth | From::CurseForge) => &self.project,
-        };
-        field.update(cx, |f, cx| f.focus(window, cx));
+        match &self.prepared {
+            Some(_) => self.name.update(cx, |f, cx| f.focus(window, cx)),
+            None => self.picker.update(cx, |p, cx| p.focus(window, cx)),
+        }
     }
 
     /// Read the pack in a file that was dropped on the dialog.
     pub fn take_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.job.is_none() {
             self.prepared = None;
-            self.set_path(path, window, cx);
+            self.picker
+                .update(cx, |p, cx| p.take_file(path, window, cx));
         }
     }
 
     #[cfg(test)]
-    pub fn typed_path(&self, cx: &App) -> String {
-        self.path.read(cx).value().to_string()
+    pub fn typed(&self, cx: &App) -> String {
+        self.picker.read(cx).typed(cx)
     }
 
-    fn source(&self, cx: &App) -> Option<PackSource> {
-        let text = |i: &Entity<InputState>| i.read(cx).value().trim().to_owned();
-        let version = Some(text(&self.version)).filter(|v| !v.is_empty());
-        match self.from {
-            From::File => {
-                let path = text(&self.path);
-                (!path.is_empty()).then(|| PackSource::File(PathBuf::from(path)))
-            }
-            From::Modrinth => Some(text(&self.project))
-                .filter(|p| !p.is_empty())
-                .map(|project| PackSource::Modrinth { project, version }),
-            From::CurseForge => {
-                Some(text(&self.project))
-                    .filter(|p| !p.is_empty())
-                    .map(|project| PackSource::CurseForge {
-                        project,
-                        file: version,
-                    })
-            }
-        }
-    }
-
-    fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = self.source(cx).filter(|_| !self.reading) else {
-            return;
-        };
+    /// Get the pack and plan the import. One that was searched for comes
+    /// with its `project`.
+    pub fn read(
+        &mut self,
+        source: PackSource,
+        project: Option<Project>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.source = Some(source.clone());
         let (services, skip_optional) = (AppState::services(cx), !self.optional);
         let work = background::run(move || {
             modpack::prepare(
@@ -172,17 +144,32 @@ impl ImportView {
                 &|_| {},
             )
         });
+        self.readings += 1;
+        let number = self.readings;
         self.reading = true;
         self.problem = None;
+        self.picker.update(cx, |p, cx| p.set_reading(true, cx));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             this.update_in(cx, |this, window, cx| {
+                if this.readings != number {
+                    return;
+                }
                 this.reading = false;
+                this.picker.update(cx, |p, cx| p.set_reading(false, cx));
                 match result {
                     Ok(Ok(prepared)) => {
-                        let name = prepared.profile.name.clone();
-                        this.name.update(cx, |n, cx| n.set_value(name, window, cx));
+                        // A name that was typed stays with another version.
+                        let typed = this.name.read(cx).value().to_string();
+                        let before = this.prepared.as_ref().map(|p| &p.profile.name);
+                        if typed.is_empty() || before == Some(&typed) || before.is_none() {
+                            let name = prepared.profile.name.clone();
+                            this.name.update(cx, |n, cx| n.set_value(name, window, cx));
+                        }
+                        if let Some(project) = project {
+                            this.offer_versions(&project, &prepared, window, cx);
+                        }
                         this.prepared = Some(prepared);
                     }
                     Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
@@ -193,6 +180,27 @@ impl ImportView {
             .ok();
         })
         .detach();
+    }
+
+    fn offer_versions(
+        &mut self,
+        project: &Project,
+        prepared: &Prepared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = prepared.plan.version_id.clone();
+        let (source, id) = (project.source, project.id.clone());
+        let versions = cx.new(|cx| PackVersions::new(source, id, None, current, window, cx));
+        cx.subscribe_in(
+            &versions,
+            window,
+            |this, _, picked: &VersionPicked, window, cx| {
+                this.read(picked.0.clone(), None, window, cx)
+            },
+        )
+        .detach();
+        self.versions = Some(versions);
     }
 
     fn set_optional(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -314,112 +322,9 @@ impl ImportView {
         cx.notify();
     }
 
-    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(s::WAY_MODPACK.into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = paths.await;
-            this.update_in(cx, |this, window, cx| match picked {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(p) = paths.into_iter().next() {
-                        this.set_path(p, window, cx);
-                    }
-                }
-                Ok(Err(e)) => window.push_notification(
-                    Notification::error(format!(
-                        "{} {}",
-                        s::file_picker_failed(&e.to_string()),
-                        s::PACK_FILE_HELP
-                    )),
-                    cx,
-                ),
-                _ => {}
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn set_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.from = From::File;
-        self.path.update(cx, |p, cx| {
-            p.set_value(path.display().to_string(), window, cx)
-        });
-        self.read(window, cx);
-    }
-
-    fn render_source(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let from = self.from;
-        let mut body = v_flex().gap_3().child(
-            ButtonGroup::new("pack-from")
-                .small()
-                .child(
-                    Button::new("from-file")
-                        .label(s::PACK_FILE)
-                        .selected(from == From::File),
-                )
-                .child(
-                    Button::new("from-modrinth")
-                        .label("Modrinth")
-                        .selected(from == From::Modrinth),
-                )
-                .child(
-                    Button::new("from-curseforge")
-                        .label("CurseForge")
-                        .selected(from == From::CurseForge),
-                )
-                .on_click(cx.listener(|this, sel: &Vec<usize>, _, cx| {
-                    if let Some(i) = sel.first() {
-                        this.from = [From::File, From::Modrinth, From::CurseForge][*i];
-                        cx.notify();
-                    }
-                })),
-        );
-        body = match from {
-            From::File => body
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(div().flex_1().child(Input::new(&self.path)))
-                        .child(
-                            Button::new("pick-pack")
-                                .outline()
-                                .label(s::CHOOSE_FILE)
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.pick_file(window, cx)),
-                                ),
-                        ),
-                )
-                .child(help(s::PACK_FILE_HELP, cx)),
-            From::Modrinth | From::CurseForge => body
-                .child(Input::new(&self.project))
-                .child(Input::new(&self.version)),
-        };
-        body.child(
-            h_flex().justify_end().child(
-                Button::new("read-pack")
-                    .primary()
-                    .label(s::READ_PACK)
-                    .loading(self.reading)
-                    .disabled(self.reading || self.source(cx).is_none())
-                    .on_click(cx.listener(|this, _, window, cx| this.read(window, cx))),
-            ),
-        )
-        .when(self.reading, |d| d.child(help(s::READING_PACK, cx)))
-    }
-
     fn render_preview(&self, prepared: &Prepared, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
         let plan = &prepared.plan;
         let info = &plan.info;
-        let loader = info
-            .loader
-            .as_ref()
-            .map_or(s::VANILLA.to_owned(), |l| l.to_string());
         let optional: Vec<String> = plan
             .files
             .iter()
@@ -433,54 +338,12 @@ impl ImportView {
             .map(|l| l.what.clone())
             .collect();
         let has_optional = !optional.is_empty() || !optional_left.is_empty();
-        let mut facts = v_flex()
-            .gap_1()
-            .text_sm()
-            .child(s::pack_downloads(plan.files.len(), plan.download_bytes()))
-            .child(s::pack_overrides(plan.override_files));
-        for l in &plan.left_out {
-            let why = match l.reason {
-                LeftOutReason::ServerOnly => s::LEFT_OUT_SERVER,
-                LeftOutReason::Optional => s::LEFT_OUT_OPTIONAL,
-                LeftOutReason::Disabled => s::LEFT_OUT_DISABLED,
-            };
-            facts = facts.child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child(s::left_out(&l.what, why)),
-            );
-        }
-        if let Some(mb) = plan.recommended_ram_mb {
-            facts = facts.child(s::recommended_memory(mb));
-        }
-        if !plan.blocked.is_empty() {
-            facts = facts.child(
-                div()
-                    .text_color(theme.warning)
-                    .child(s::blocked_files(plan.blocked.len())),
-            );
-        }
-        for n in &plan.notes {
-            facts = facts.child(div().text_color(theme.warning).child(n.clone()));
-        }
         let check_ok = prepared.check.is_ok();
         v_flex()
             .gap_3()
-            .child(
-                v_flex()
-                    .child(div().text_base().font_semibold().child(info.title()))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(s::pack_for(&info.minecraft, &loader))
-                            .when_some(info.author.clone(), |d, a| d.child(s::pack_by(&a))),
-                    )
-                    .when_some(info.summary.clone(), |d, summary| {
-                        d.child(div().text_sm().child(summary))
-                    }),
-            )
-            .child(facts)
+            .child(pack_head(info, cx))
+            .child(pack_facts(plan, true, cx))
+            .children(self.versions.clone())
             .when(has_optional, |d| {
                 d.child(
                     v_flex()
@@ -535,7 +398,8 @@ impl ImportView {
                             } else {
                                 s::IMPORT_ANYWAY
                             })
-                            .disabled(self.replanning)
+                            .loading(self.reading)
+                            .disabled(self.replanning || self.reading)
                             .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
                     ),
             )
@@ -630,7 +494,7 @@ impl Render for ImportView {
             body = body.child(self.render_preview(&prepared, cx));
             self.prepared = Some(prepared);
         } else {
-            body = body.child(self.render_source(cx));
+            body = body.child(self.picker.clone());
         }
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("import-problem", problem, None, cx));

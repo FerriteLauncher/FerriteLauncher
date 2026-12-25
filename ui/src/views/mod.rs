@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod add_dialog;
+pub mod add_modpack;
 pub mod add_profile;
 pub mod advanced_tab;
 pub mod appearance;
@@ -21,6 +22,7 @@ pub mod mods_tab;
 pub mod multiplayer_tab;
 pub mod new_profile;
 pub mod overview;
+pub mod pack_picker;
 pub mod packs_tab;
 pub mod play;
 pub mod problem;

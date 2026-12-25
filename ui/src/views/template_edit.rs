@@ -25,7 +25,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::add_dialog::{self, Adding};
+use super::add_dialog::{self, Adding, Collecting};
 use super::problem::problem_panel;
 use super::version_fields::{LATEST_RELEASE, label_row};
 use crate::background;
@@ -220,10 +220,6 @@ impl TemplateView {
     /// Search for mods or packs to put into the draft.
     fn add(&mut self, kind: TemplateItemKind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = &self.draft else { return };
-        let what = match flow::pack_kind(kind) {
-            None => Adding::Mods,
-            Some(k) => Adding::Packs(k),
-        };
         // Searches are for one Minecraft version: the one the template
         // was made for, or else the newest release.
         let version = t.made_for.clone().unwrap_or_else(|| LATEST_RELEASE.into());
@@ -232,33 +228,56 @@ impl TemplateView {
             kind,
             version: None,
         });
-        let present = t
-            .items(kind)
-            .iter()
-            .map(|i| (i.source, i.project_id.clone()))
-            .collect();
         let me = cx.entity().downgrade();
-        let collect: add_dialog::Collect = Rc::new(move |projects: Vec<Project>, any, _, cx| {
-            me.update(cx, |this, cx| {
-                this.change(cx, |t| {
-                    for p in &projects {
-                        let mut item = flow::item_of(p);
-                        item.any_version = any && kind != TemplateItemKind::Mod;
-                        // A pack added here is meant to be used.
-                        item.on = kind == TemplateItemKind::ResourcePack;
-                        t.add(kind, item);
-                    }
-                    if kind == TemplateItemKind::Shader
-                        && !t.shaders.iter().any(|s| s.on)
-                        && let Some(first) = projects.first()
-                    {
-                        t.set_shader_on(Some((first.source, &first.id)));
-                    }
-                });
-            })
-            .ok();
+        let into = |kind: TemplateItemKind| {
+            let items = t.items(kind).iter();
+            let me = me.clone();
+            Collecting {
+                present: items.map(|i| (i.source, i.project_id.clone())).collect(),
+                collect: Rc::new(move |projects: Vec<Project>, any, _, cx| {
+                    me.update(cx, |this, cx| this.take(kind, &projects, any, cx))
+                        .ok();
+                }),
+            }
+        };
+        match flow::pack_kind(kind) {
+            Some(pack) => {
+                add_dialog::open_collect(&sample, Adding::Packs(pack), into(kind), window, cx)
+            }
+            None => {
+                let tab = match kind {
+                    TemplateItemKind::Modpack => add_dialog::Tab::Modpacks,
+                    _ => add_dialog::Tab::Mods,
+                };
+                let (mods, packs) = (into(TemplateItemKind::Mod), into(TemplateItemKind::Modpack));
+                add_dialog::open_collect_mods(&sample, mods, packs, tab, window, cx)
+            }
+        }
+    }
+
+    /// Put what was picked in the dialog into the draft.
+    fn take(
+        &mut self,
+        kind: TemplateItemKind,
+        projects: &[Project],
+        any_version: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(cx, |t| {
+            for p in projects {
+                let mut item = flow::item_of(p);
+                item.any_version = any_version && flow::pack_kind(kind).is_some();
+                // A pack added here is meant to be used.
+                item.on = kind == TemplateItemKind::ResourcePack;
+                t.add(kind, item);
+            }
+            if kind == TemplateItemKind::Shader
+                && !t.shaders.iter().any(|s| s.on)
+                && let Some(first) = projects.first()
+            {
+                t.set_shader_on(Some((first.source, &first.id)));
+            }
         });
-        add_dialog::open_collect(&sample, what, present, collect, window, cx);
     }
 
     fn render_items(
@@ -273,6 +292,7 @@ impl TemplateView {
         if items.is_empty() {
             rows = rows.child(help(
                 match kind {
+                    TemplateItemKind::Modpack => s::TEMPLATE_NO_MODPACKS,
                     TemplateItemKind::Mod if t.loader.is_none() => s::NO_MODS_WITHOUT_LOADER,
                     TemplateItemKind::Mod => s::TEMPLATE_NO_MODS,
                     TemplateItemKind::ResourcePack => s::TEMPLATE_NO_RESOURCE_PACKS,
@@ -291,10 +311,13 @@ impl TemplateView {
             if item.any_version {
                 meta.push(s::ANY_MINECRAFT_VERSION.to_owned());
             }
+            if !item.off.is_empty() {
+                meta.push(s::mods_off(item.off.len()));
+            }
             let key = |what: &str| SharedString::from(format!("{}-{what}-{i}", kind.key()));
             let (source, id) = (item.source, item.project_id.clone());
             let on_switch = match kind {
-                TemplateItemKind::Mod => None,
+                TemplateItemKind::Modpack | TemplateItemKind::Mod => None,
                 TemplateItemKind::ResourcePack => {
                     let id = id.clone();
                     Some(
@@ -375,11 +398,12 @@ impl TemplateView {
             );
         }
         let heading = match kind {
+            TemplateItemKind::Modpack => s::MODPACKS,
             TemplateItemKind::Mod => s::TAB_MODS,
             TemplateItemKind::ResourcePack => s::TAB_RESOURCE_PACKS,
             TemplateItemKind::Shader => s::SHADER_PACKS,
         };
-        let can_add = kind != TemplateItemKind::Mod || t.loader.is_some();
+        let can_add = flow::pack_kind(kind).is_some() || t.loader.is_some();
         v_flex()
             .gap_2()
             .child(
@@ -398,6 +422,7 @@ impl TemplateView {
                             .outline()
                             .icon(Icon::new(IconName::Plus))
                             .label(match kind {
+                                TemplateItemKind::Modpack => s::ADD_MODPACKS,
                                 TemplateItemKind::Mod => s::ADD_MODS,
                                 TemplateItemKind::ResourcePack => s::ADD_RESOURCE_PACKS,
                                 TemplateItemKind::Shader => s::ADD_SHADER_PACKS,
@@ -610,6 +635,7 @@ impl Render for TemplateView {
                                     ))
                                     .child(help(s::TEMPLATE_LOADER_HELP, cx)),
                             )
+                            .child(self.render_items(&t, TemplateItemKind::Modpack, cx))
                             .child(self.render_items(&t, TemplateItemKind::Mod, cx))
                             .child(self.render_items(&t, TemplateItemKind::ResourcePack, cx))
                             .child(self.render_items(&t, TemplateItemKind::Shader, cx))

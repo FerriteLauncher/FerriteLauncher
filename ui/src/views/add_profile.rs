@@ -2,6 +2,7 @@
 //! another launcher. Each way is a view of its own, which stays as it is
 //! while another one shows, so that looking around loses nothing.
 
+use ferrite_launcher::PackSource;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
@@ -44,6 +45,16 @@ pub fn open(way: Way, window: &mut Window, cx: &mut App) {
 pub fn open_with_template(template: &str, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| AddProfileView::new(Way::New, Some(template), window, cx));
     show(view, window, cx);
+}
+
+/// The dialog for a new profile from the modpack `source`.
+pub fn open_with_pack(source: PackSource, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| AddProfileView::new(Way::Modpack, None, window, cx));
+    let modpack = view.read(cx).modpack.clone();
+    show(view, window, cx);
+    if let Some(modpack) = modpack {
+        modpack.update(cx, |v, cx| v.read(source, None, window, cx));
+    }
 }
 
 fn show(view: Entity<AddProfileView>, window: &mut Window, cx: &mut App) {
@@ -225,7 +236,7 @@ mod tests {
             let v = view.read(cx);
             assert_eq!(v.new.as_ref().unwrap().read(cx).typed_name(cx), "My world!");
             let modpack = v.modpack.as_ref().unwrap().read(cx);
-            assert_eq!(modpack.typed_path(cx), "/x/pack.zip");
+            assert_eq!(modpack.typed(cx), "/x/pack.zip");
             assert!(v.launcher.is_none(), "looked for launchers unasked");
         });
     }

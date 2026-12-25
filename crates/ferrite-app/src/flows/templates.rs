@@ -20,9 +20,9 @@ use std::collections::HashSet;
 
 use ferrite_launcher::{
     BlockedFile, Channel, GameDir, ImportEvent, InstallPlan, InstallRequest, InstalledPack,
-    Launcher, LauncherError, LocalPack, ModSource, ModVersion, ModsError, PackAddRequest,
-    PackFormat, PackKind, PackPath, PackPlan, PackRuns, PackSource, Profile, ProfileEdit, Project,
-    Template, TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck, modpacks,
+    Launcher, LauncherError, LocalPack, ModSource, ModVersion, ModsError, PackAddRequest, PackKind,
+    PackPath, PackPlan, PackRuns, PackSource, Profile, ProfileEdit, Project, Template,
+    TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck, modpacks,
 };
 use ferrite_net::download::{CancelToken, Progress};
 
@@ -122,10 +122,7 @@ pub fn from_profile(
             let off = pack.is_off();
             let file = |m: &modpacks::Member| format!("mods/{}", m.file).to_ascii_lowercase();
             let record = &pack.record;
-            let source = match record.format {
-                PackFormat::Modrinth => ModSource::Modrinth,
-                PackFormat::CurseForge => ModSource::CurseForge,
-            };
+            let source = record.format.source();
             match &record.project_id {
                 _ if off => switched_off.push(record.name.clone()),
                 Some(id) => {
