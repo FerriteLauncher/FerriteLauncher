@@ -18,6 +18,7 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferrite_paths::Layout;
@@ -174,7 +175,7 @@ impl GameClock {
             layout: layout.clone(),
             profile: id.to_owned(),
             game: Game {
-                game: format!("{:x}-{:x}", since_epoch.as_nanos(), std::process::id()),
+                game: game_id(since_epoch),
                 started: since_epoch.as_secs(),
                 seconds: 0,
             },
@@ -235,6 +236,16 @@ impl GameClock {
         line.push(b'\n');
         line
     }
+}
+
+/// A name for a game that started at this time. The count tells games apart
+/// that this process starts at once: the clock of macOS only moves on every
+/// microsecond.
+fn game_id(since_epoch: Duration) -> String {
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    let count = STARTED.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    format!("{:x}-{process:x}-{count:x}", since_epoch.as_nanos())
 }
 
 /// Add `line` to the file in one write, below a line that was cut off.
@@ -360,6 +371,12 @@ mod tests {
         let end = play(&mut clock, now, 5);
         clock.finish(end).unwrap();
         assert_eq!(total(&store), (95, 2));
+    }
+
+    #[test]
+    fn games_started_in_the_same_moment_are_told_apart() {
+        let moment = Duration::from_secs(1);
+        assert_ne!(game_id(moment), game_id(moment));
     }
 
     #[test]
