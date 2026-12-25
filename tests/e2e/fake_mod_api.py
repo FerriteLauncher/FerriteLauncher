@@ -157,6 +157,11 @@ MR_VERSIONS = [
     mr_version("mi2", "P9", "2.0", "2024-02-01T00:00:00Z", "mirror-2.0.jar", body=fabric_jar("mirror", "2.0")),
     mr_version("mo1", "P10", "1.0", "2024-01-01T00:00:00Z", "moss-1.0.jar"),
     mr_version("mo2", "P10", "2.0", "2024-02-01T00:00:00Z", "moss-2.0.jar", body=fabric_jar("moss", "2.0")),
+    # Not finished yet, and not for the Minecraft version that the tests use.
+    mr_version("mo3", "P10", "3.0-beta", "2024-03-01T00:00:00Z", "moss-3.0-beta.jar", vtype="beta",
+               body=fabric_jar("moss", "3.0-beta")),
+    mr_version("mo4", "P10", "4.0", "2024-04-01T00:00:00Z", "moss-4.0.jar", games=("1.21.4",),
+               body=fabric_jar("moss", "4.0", {"minecraft": "1.21.4"})),
 ]
 
 
@@ -455,6 +460,21 @@ class Handler(BaseHTTPRequestHandler):
                 for f in v["files"]:
                     if f["hashes"]["sha1"] in body["hashes"]:
                         out[f["hashes"]["sha1"]] = v
+            return self.send(200, out)
+        if parts == ["modrinth", "v2", "version_files", "update"]:
+            assert body["algorithm"] == "sha1"
+            out = {}
+            for v in MR_VERSIONS:
+                for f in v["files"]:
+                    if f["hashes"]["sha1"] not in body["hashes"]:
+                        continue
+                    newer = [n for n in MR_VERSIONS if n["project_id"] == v["project_id"]
+                             and n["version_type"] in body["version_types"]
+                             and any(l in body.get("loaders", n["loaders"]) for l in n["loaders"])
+                             and any(g in body.get("game_versions", n["game_versions"])
+                                     for g in n["game_versions"])]
+                    if newer:
+                        out[f["hashes"]["sha1"]] = max(newer, key=lambda n: n["date_published"])
             return self.send(200, out)
         if parts[:2] == ["cf", "v1"]:
             if self.headers.get("x-api-key") != CF_KEY:

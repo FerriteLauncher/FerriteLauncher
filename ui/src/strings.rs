@@ -501,9 +501,29 @@ pub const ALL_UP_TO_DATE: &str = "All mods are up to date.";
 pub const UPDATE_ALL: &str = "Update all";
 pub const UPDATE: &str = "Update";
 pub const UPDATE_ANYWAY: &str = "Update anyway";
-pub const NOT_ALL_AT_ONCE: &str =
-    "They cannot all be updated at once, but you can update them one by one.";
-pub const MAY_NOT_START: &str = "The game may not start after this update:";
+pub const MAY_NOT_START: &str = "The game may not start then:";
+pub const SHOW_UNSTABLE: &str = "Beta and alpha versions";
+pub const SHOW_UNFIT: &str = "Incompatible versions";
+pub const SHOW_UNFIT_HELP: &str =
+    "Versions for other Minecraft versions or mod loaders. The game may not start with them.";
+pub const SHOWN_FOR_ALL: &str = "Remembered for every mod you add, update or change.";
+pub const CHANGE_VERSION: &str = "Change version";
+pub const CHOOSE_VERSION: &str = "Choose version";
+pub const USE_THIS_VERSION: &str = "Use this version";
+pub const VERSION_INSTALLED: &str = "Installed";
+pub const VERSION_NEWEST: &str = "Newest";
+pub const NO_VERSION_SHOWS: &str = "No version to show. Tick a box above to see more.";
+pub const VERSIONS_LOADING: &str = "Loading versions";
+pub const CHANGE_ANYWAY: &str = "Change anyway";
+pub const CHANGE: &str = "Change";
+pub const HIDE_UPDATES: &str = "Hide list";
+pub const SHOW_UPDATES: &str = "Show list";
+
+pub fn n_mods(n: usize) -> String {
+    filtered_count(n, n, "mod", "mods")
+}
+
+pub const NOT_ASKED: &str = "Not everything could be looked up:";
 pub const DISMISS: &str = "Dismiss";
 pub const MODS_CHECK_CLEAN: &str = "The mods check found no problems.";
 pub const UNTRACKED_HELP: &str =
@@ -523,6 +543,9 @@ pub fn picked_for(target: &str) -> String {
     format!("Picked for {target}")
 }
 
+/// On the row of a mod in a version for another game.
+pub const UNFIT: &str = "Incompatible";
+
 pub fn updates_found(n: usize) -> String {
     match n {
         1 => "1 update found".into(),
@@ -530,12 +553,46 @@ pub fn updates_found(n: usize) -> String {
     }
 }
 
-/// On the row of a closed modpack.
-pub fn updates_inside(n: usize) -> String {
-    match n {
-        1 => "1 update".into(),
-        n => format!("{n} updates"),
-    }
+/// Newer versions that were found without the user asking.
+pub fn newer_versions(titles: &[String]) -> String {
+    let n = match titles.len() {
+        1 => "A newer version of".to_owned(),
+        n => format!("{n} newer versions:"),
+    };
+    format!("{n} {}", some_of(titles))
+}
+
+/// `what` is `Fabric 1.21.4`.
+pub fn made_for(what: &str) -> String {
+    format!("for {what}")
+}
+
+pub fn more_games(n: usize) -> String {
+    format!("+{n}")
+}
+
+pub fn change_version_of(title: &str) -> String {
+    format!("Change the version of {title}")
+}
+
+pub fn choose_version_of(title: &str) -> String {
+    format!("Choose a version of {title}")
+}
+
+pub fn change_to(version: &str) -> String {
+    format!("Change to {version}")
+}
+
+pub fn newer_is_out(version: &str) -> String {
+    format!("{version} is out. Click to choose a version.")
+}
+
+pub fn unfit_versions(titles: &[String], here: &str) -> String {
+    let are = if titles.len() == 1 { "is" } else { "are" };
+    format!(
+        "{} {are} not made for {here}. The game may not start, or the mod may not work.",
+        some_of(titles)
+    )
 }
 
 pub fn update_mod(title: &str) -> String {
@@ -789,7 +846,6 @@ pub fn undo_changes(title: &str, from: &str, to: &str) -> String {
 pub fn updated_before_failure(n: usize) -> String {
     format!("{} updated since the game last ran well.", mods_were(n))
 }
-
 pub fn job_undo(profile: &str, again: bool) -> String {
     let what = if again { REDO_UPDATE } else { UNDO_UPDATE };
     format!("{what} of {profile}")
@@ -1193,7 +1249,7 @@ pub fn selection_heading(n: usize, mods: bool) -> String {
         (false, 1) => "pack",
         (false, _) => "packs",
     };
-    format!("{n} {what} selected. Pick a version for each, or keep the newest that fits.")
+    format!("{n} {what} selected. Pick a version for each, or keep the newest.")
 }
 
 pub const SELECTION_BLOCKED: &str =

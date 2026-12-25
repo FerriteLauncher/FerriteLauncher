@@ -54,6 +54,8 @@ fn recorded(id: &str, file: &str, server: Option<ServerSupport>) -> InstalledMod
         icon_url: None,
         server,
         installed_at: 0,
+        published: None,
+        unfit: false,
         pack: None,
         off: false,
         extra: BTreeMap::new(),

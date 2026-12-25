@@ -10,3 +10,4 @@ pub mod pictures;
 pub mod profiles;
 pub mod servers;
 pub mod templates;
+pub mod updates;

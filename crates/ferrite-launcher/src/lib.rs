@@ -93,9 +93,9 @@ pub use ferrite_mods::overrides::{
 pub use ferrite_mods::switch;
 pub use ferrite_mods::undo::{UndoPlan, UndoStep, UpdateRun};
 pub use ferrite_mods::{
-    Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModFile, ModManager,
-    ModManifest, ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError, Removed,
-    SearchPage, Update, pick_version,
+    Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, Latest, ModFile,
+    ModManager, ModManifest, ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError,
+    Removed, SearchPage, ShownVersions, Update, UpdateCheck, is_update, pick_version,
 };
 pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, FolderCandidate, FolderProblem, FolderProblemKind,
@@ -182,8 +182,9 @@ pub use mod_list::{
 pub use mod_undo::ModUndo;
 pub use mod_update::ModUpdate;
 pub use modpack::{
-    BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
-    PackFormat, PackInfo, PackLoader, PackPath, PackSide, PackSource, pack_reference,
+    BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, ModpackUpdate,
+    OpenedPack, PackFile, PackFormat, PackInfo, PackLoader, PackPath, PackSide, PackSource,
+    pack_reference,
 };
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};
@@ -270,6 +271,8 @@ pub struct LauncherConfig {
     pub extra_jvm_args: Vec<String>,
     pub extra_game_args: Vec<String>,
     pub concurrency: usize,
+    /// Which versions of mods and modpacks there are to choose from.
+    pub shown_versions: ShownVersions,
     /// Isolation of the game process.
     pub sandbox: SandboxLevel,
     /// What [`Launcher::check_before_launch`] does.
@@ -306,6 +309,7 @@ impl LauncherConfig {
             extra_jvm_args: Vec::new(),
             extra_game_args: Vec::new(),
             concurrency: 16,
+            shown_versions: ShownVersions::default(),
             sandbox: SandboxLevel::Off,
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
@@ -1152,6 +1156,7 @@ impl Launcher {
             Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
         )
         .with_pack_files(packs.jars())
+        .with_shown(self.config.shown_versions)
         .with_cache_dir(self.layout.mod_cache_dir())
         .with_update_dir(self.layout.mod_update_dir(&profile.id)))
     }

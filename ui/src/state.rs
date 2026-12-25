@@ -4,11 +4,13 @@
 use std::path::PathBuf;
 
 use ferrite_app::{AppSettings, Mirrors, Services};
+use ferrite_launcher::ShownVersions;
 use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window};
 
 use crate::models::{
     accounts::AccountsModel, catalog::CatalogModel, downloads::DownloadsModel, icons::IconsModel,
     jobs::JobsModel, profiles::ProfilesModel, servers::ServersModel, templates::TemplatesModel,
+    updates::UpdatesModel,
 };
 use crate::views::shell::{Route, Shell};
 
@@ -27,6 +29,8 @@ pub struct AppState {
     pub servers: Entity<ServersModel>,
     /// The files of modpacks that are downloaded by hand.
     pub downloads: Entity<DownloadsModel>,
+    /// Mods and modpacks with a newer version.
+    pub updates: Entity<UpdatesModel>,
     /// The main window's layout, for navigation from anywhere.
     pub shell: Option<WeakEntity<Shell>>,
 }
@@ -46,6 +50,7 @@ impl AppState {
         let client = services.client().clone();
         let icons = cx.new(|cx| IconsModel::new(client, icon_cache, cx));
         let downloads = cx.new(|cx| DownloadsModel::new(&profiles, cx));
+        let updates = cx.new(|_| UpdatesModel::default());
         let launcher = services.launcher();
         drop(crate::background::run(move || {
             launcher.remove_half_copies()
@@ -63,6 +68,7 @@ impl AppState {
             icons,
             servers,
             downloads,
+            updates,
             shell: None,
         });
         profiles.update(cx, |m, cx| m.reload(cx));
@@ -128,6 +134,34 @@ impl AppState {
             let catalog = state.catalog.clone();
             catalog.update(cx, |c, cx| c.clear(cx));
         }
+        cx.refresh_windows();
+    }
+
+    pub fn updates(cx: &App) -> Entity<UpdatesModel> {
+        AppState::get(cx).updates.clone()
+    }
+
+    /// Which versions of mods there are to choose from.
+    pub fn shown_versions(cx: &App) -> ShownVersions {
+        AppState::get(cx).settings.shown_versions
+    }
+
+    /// Remember which versions to show, for every mod from now on.
+    pub fn show_versions(shown: ShownVersions, cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        if state.settings.shown_versions == shown {
+            return;
+        }
+        state.settings.shown_versions = shown;
+        if let Err(e) = state.settings.save(&state.root) {
+            eprintln!("warning: {}", ferrite_app::Problem::from_error(&e));
+        }
+        let mut config = state.services.base_config().clone();
+        config.shown_versions = shown;
+        state.services = state.services.reconfigured(config);
+        // Another version may be the newest now.
+        let updates = state.updates.clone();
+        updates.update(cx, |_, cx| cx.notify());
         cx.refresh_windows();
     }
 

@@ -391,8 +391,6 @@ impl ServerTab {
         cx.subscribe_in(&own, window, |this, _, event, window, cx| match event {
             ModListEvent::Changed => this.reload(cx),
             ModListEvent::Remove(row) => this.remove_own(&row.installed, window, cx),
-            // None are offered here.
-            ModListEvent::Update(_) => {}
         })
         .detach();
         let mut this = Self {

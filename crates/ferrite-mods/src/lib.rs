@@ -61,9 +61,9 @@ use crate::switch::{Place, disk_name, off_name, place};
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_paths::NOTES_DIR;
 pub use model::{
-    Channel, Dependency, DependencyKind, InstalledMod, ManifestError, ModFile, ModLoader,
+    Channel, Dependency, DependencyKind, InstalledMod, Latest, ManifestError, ModFile, ModLoader,
     ModManifest, ModProvider, ModRef, ModSource, ModVersion, Project, ProviderError, SearchPage,
-    SearchQuery, ServerSupport, Target, is_safe_jar_name, pick_version,
+    SearchQuery, ServerSupport, ShownVersions, Target, is_safe_jar_name, latest_of, pick_version,
 };
 
 /// File name of the installed-mods record inside the game directory.
@@ -115,6 +115,8 @@ pub enum ModsError {
     Incompatible { title: String, other: String },
     #[error("more than {0} mods would be installed at once")]
     PlanTooLarge(usize),
+    #[error("{title} has no version {version:?}")]
+    NoSuchVersion { title: String, version: String },
     #[error("no installed mod matches {0:?}")]
     NotInstalled(String),
     #[error("{key:?} matches several installed mods: {}; name the source or use the project id", matches.join(", "))]
@@ -163,9 +165,11 @@ pub struct InstallRequest {
     pub source: ModSource,
     /// Project id or slug.
     pub project: String,
-    /// A specific version (a file id on CurseForge); the newest fitting
-    /// one when `None`.
+    /// A specific version (a file id on CurseForge); the newest one that
+    /// may be taken when `None`.
     pub version: Option<String>,
+    /// Also take versions for another Minecraft version or loader.
+    pub unfit: bool,
     /// Least stable release channel to accept.
     pub channel: Channel,
     /// Also install required dependencies.
@@ -178,6 +182,7 @@ impl InstallRequest {
             source,
             project: project.into(),
             version: None,
+            unfit: false,
             channel: Channel::Release,
             dependencies: true,
         }
@@ -201,6 +206,9 @@ pub struct PlannedMod {
     pub needs: Vec<ModRef>,
     /// The installed one is switched off, and the new version will be too.
     pub off: bool,
+    /// Its author did not make this version for the Minecraft version and
+    /// loader it is going into.
+    pub unfit: bool,
 }
 
 /// An installed mod that is switched off and that a plan switches on.
@@ -278,11 +286,54 @@ impl InstallPlan {
     }
 }
 
-/// A newer version of an installed mod.
+/// An installed mod and the version to put in its place, as found by
+/// [`ModManager::check_updates`] or as the user chose it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
     pub installed: InstalledMod,
     pub latest: ModVersion,
+}
+
+/// What [`ModManager::look_for_updates`] found.
+#[derive(Debug, Default)]
+pub struct UpdateCheck {
+    /// What the sources have for each mod that was looked up, whether it is
+    /// an update or not.
+    pub latest: Vec<(InstalledMod, Latest)>,
+    /// The sources that could not be asked.
+    pub failed: Vec<ModsError>,
+}
+
+impl UpdateCheck {
+    /// The updates among them for a folder with `target`.
+    pub fn updates(&self, target: &Target) -> Vec<Update> {
+        let update = |(m, latest): &(InstalledMod, Latest)| {
+            let newest = latest.newest.as_ref()?;
+            is_update(m, latest.installed.as_deref(), newest, target).then(|| Update {
+                installed: m.clone(),
+                latest: newest.clone(),
+            })
+        };
+        self.latest.iter().filter_map(update).collect()
+    }
+}
+
+/// Whether `newest`, the newest version of `m` that shows, is an update for a
+/// folder with `target`. `since` is when the installed version was published,
+/// if the source told.
+pub fn is_update(
+    m: &InstalledMod,
+    since: Option<&str>,
+    newest: &ModVersion,
+    target: &Target,
+) -> bool {
+    if m.target != *target {
+        return true;
+    }
+    // The newest that shows can be older, such as the last release when a
+    // beta is installed.
+    let since = since.or(m.published.as_deref());
+    newest.id != m.version_id && since.is_none_or(|d| newest.published.as_str() > d)
 }
 
 /// What [`ModManager::remove`] removed.
@@ -301,6 +352,7 @@ pub struct ModManager {
     /// Where the last update is kept, to undo it (see [`undo`]).
     update_dir: Option<PathBuf>,
     target: Target,
+    shown: ShownVersions,
     providers: Vec<Arc<dyn ModProvider>>,
     downloader: Downloader,
     /// The key of the modpack that a jar came with, by its name in lower
@@ -321,10 +373,21 @@ impl ModManager {
             update_dir: None,
             game_dir,
             target,
+            shown: ShownVersions::default(),
             providers,
             downloader,
             pack_files: HashMap::new(),
         }
+    }
+
+    /// Which versions the user wants to choose from.
+    pub fn with_shown(mut self, shown: ShownVersions) -> Self {
+        self.shown = shown;
+        self
+    }
+
+    pub fn shown(&self) -> ShownVersions {
+        self.shown
     }
 
     /// The jars that modpacks brought, as pairs of a file name and the key of
@@ -406,7 +469,8 @@ impl ModManager {
         })
     }
 
-    /// Search one source for mods that fit the target.
+    /// Search one source for mods that have a version for the target, or for
+    /// all when versions for other games show too.
     pub fn search(
         &self,
         source: ModSource,
@@ -415,6 +479,7 @@ impl ModManager {
         offset: u32,
     ) -> Result<SearchPage> {
         let mut query = SearchQuery::new(text, self.target.clone());
+        query.unfit = self.shown.unfit;
         query.limit = limit;
         query.offset = offset;
         self.call(source, |p| p.search(&query))
@@ -423,9 +488,53 @@ impl ModManager {
     /// Compatible versions of a project, newest first.
     pub fn versions(&self, source: ModSource, project: &str) -> Result<(Project, Vec<ModVersion>)> {
         let project = self.call(source, |p| p.project(project))?;
-        let mut versions = self.call(source, |p| p.versions(&project.id, &self.target))?;
-        versions.sort_by(|a, b| b.published.cmp(&a.published));
+        let versions = self.versions_of(source, &project.id, false)?;
         Ok((project, versions))
+    }
+
+    /// The versions of the project with the id `project_id`, newest first:
+    /// those that fit the target, or `all`, for other games too.
+    pub fn versions_of(
+        &self,
+        source: ModSource,
+        project_id: &str,
+        all: bool,
+    ) -> Result<Vec<ModVersion>> {
+        let mut versions = self.call(source, |p| match all {
+            true => p.all_versions(project_id),
+            false => p.versions(project_id, &self.target),
+        })?;
+        versions.sort_by(|a, b| b.published.cmp(&a.published));
+        Ok(versions)
+    }
+
+    /// The installed mod `m` with the version to put in its place: the one
+    /// whose id or number is `version`, whatever it was made for, or the
+    /// newest that shows. `None` when there is none, or it is installed.
+    pub fn change_to(&self, m: &InstalledMod, version: Option<&str>) -> Result<Option<Update>> {
+        let all = version.is_some() || self.shown.unfit;
+        let mut versions = self.versions_of(m.source, &m.project_id, all)?;
+        let latest = match version {
+            None => self.shown.newest(&versions, &self.target).cloned(),
+            Some(text) => {
+                let id = versions.iter().position(|v| v.id == text);
+                // The same number is often used for each loader and game.
+                let fits = |v: &ModVersion| v.version_number == text && v.supports(&self.target);
+                let i = id
+                    .or_else(|| versions.iter().position(fits))
+                    .or_else(|| versions.iter().position(|v| v.version_number == text))
+                    .ok_or_else(|| ModsError::NoSuchVersion {
+                        title: m.title.clone(),
+                        version: text.to_owned(),
+                    })?;
+                Some(versions.swap_remove(i))
+            }
+        };
+        let new = latest.filter(|v| v.id != m.version_id || m.target != self.target);
+        Ok(new.map(|latest| Update {
+            installed: m.clone(),
+            latest,
+        }))
     }
 
     /// The record of installed mods (empty when there is none yet), with
@@ -598,7 +707,7 @@ impl ModManager {
             let version = match &request.version {
                 Some(id) => {
                     let v = self.call(source, |p| p.version(&project.id, id))?;
-                    if !v.supports(&self.target) {
+                    if !request.unfit && !v.supports(&self.target) {
                         return Err(ModsError::WrongTarget {
                             title: project.title,
                             version: v.version_number,
@@ -606,6 +715,17 @@ impl ModManager {
                         });
                     }
                     v
+                }
+                None if request.unfit => {
+                    let versions = self.versions_of(source, &project.id, true)?;
+                    let fits = |v: &ModVersion| v.channel <= request.channel;
+                    versions.into_iter().find(fits).ok_or_else(|| {
+                        ModsError::NoCompatibleVersion {
+                            title: project.title.clone(),
+                            target: self.target.clone(),
+                            channel: request.channel,
+                        }
+                    })?
                 }
                 None => self.newest(&project, request.channel)?,
             };
@@ -622,28 +742,46 @@ impl ModManager {
         planner.finish()
     }
 
-    /// Installed mods with a newer fitting version, or that were picked
-    /// for another target. Each mod keeps its own release channel.
+    /// Installed mods for which there is a newer version among those that
+    /// show ([`Self::with_shown`]), or that were picked for another target.
+    /// The mods of modpacks are left out: a pack is updated as a whole.
     pub fn check_updates(&self) -> Result<Vec<Update>> {
+        let mut check = self.look_for_updates()?;
+        match check.failed.is_empty() {
+            true => Ok(check.updates(&self.target)),
+            false => Err(check.failed.remove(0)),
+        }
+    }
+
+    /// The same, but a source that cannot be asked does not keep what the
+    /// others have back.
+    pub fn look_for_updates(&self) -> Result<UpdateCheck> {
         let manifest = self.manifest()?;
-        let mut out = Vec::new();
-        for m in &manifest.mods {
-            let versions = self.call(m.source, |p| p.versions(&m.project_id, &self.target))?;
-            let Some(latest) = pick_version(&versions, &self.target, m.channel) else {
+        let own = || manifest.mods.iter().filter(|m| m.pack.is_none());
+        let mut out = UpdateCheck::default();
+        for source in ModSource::ALL {
+            let mods: Vec<&InstalledMod> = own().filter(|m| m.source == source).collect();
+            if mods.is_empty() {
                 continue;
-            };
-            if latest.id != m.version_id || m.target != self.target {
-                out.push(Update {
-                    installed: m.clone(),
-                    latest: latest.clone(),
-                });
+            }
+            match self.call(source, |p| p.latest(&mods, &self.target, self.shown)) {
+                Ok(latest) => {
+                    let mods = mods.into_iter().cloned();
+                    out.latest.extend(mods.zip(latest));
+                }
+                Err(e) => out.failed.push(e),
             }
         }
+        let place = |m: &InstalledMod| {
+            let is = |o: &InstalledMod| o.is(m.source, &m.project_id);
+            manifest.mods.iter().position(is)
+        };
+        out.latest.sort_by_cached_key(|(m, _)| place(m));
         Ok(out)
     }
 
-    /// Plan updating the given updates (from [`Self::check_updates`]),
-    /// with any new required dependencies.
+    /// Plan putting the given versions in place of the installed ones, with
+    /// any new required dependencies.
     pub fn plan_update(&self, updates: &[Update]) -> Result<InstallPlan> {
         let manifest = self.manifest()?;
         let mut planner = Planner::new(self, &manifest);
@@ -667,7 +805,7 @@ impl ModManager {
                 planner.skip_dependencies(i);
             }
         }
-        planner.resolve_dependencies(Channel::Release)?;
+        planner.resolve_dependencies(self.shown.channel)?;
         planner.finish()
     }
 
@@ -1196,6 +1334,7 @@ impl<'a> Planner<'a> {
             return Err(ModsError::PlanTooLarge(self.limit));
         }
         self.plan.mods.push(PlannedMod {
+            unfit: !version.supports(&self.manager.target),
             project,
             version,
             explicit,
@@ -1344,7 +1483,18 @@ impl<'a> Planner<'a> {
             };
             let version = match pinned {
                 Some(v) => v,
-                None => self.newest_for_dependency(&project, channel, &parent)?,
+                None => match self.newest_for_dependency(&project, channel, &parent) {
+                    // Nobody promised that this version works here.
+                    Err(ModsError::NoCompatibleVersion { title, target, .. })
+                        if self.plan.mods[i].unfit =>
+                    {
+                        self.note(format!(
+                            "{parent} needs {title}, which has no version for {target}"
+                        ));
+                        continue;
+                    }
+                    found => found?,
+                },
             };
             // The same mod may already be there from another source or
             // as a jar the user added.

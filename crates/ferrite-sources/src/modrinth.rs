@@ -8,8 +8,9 @@
 //! User-Agent that names the application; the launcher's `Client` sets it.
 
 use ferrite_mods::model::{
-    Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
-    ProviderError, SearchPage, SearchQuery, ServerSupport, Target,
+    Channel, Dependency, DependencyKind, InstalledMod, Latest, ModFile, ModProvider, ModSource,
+    ModVersion, Project, ProviderError, SearchPage, SearchQuery, ServerSupport, ShownVersions,
+    Target, latest_of,
 };
 use ferrite_packs::model::{PackKind, PackProvider, PackQuery};
 use std::collections::BTreeMap;
@@ -244,9 +245,77 @@ impl Modrinth {
     /// Every version of a modpack (by project id), in any order. The
     /// file of each is its `.mrpack`.
     pub fn modpack_versions(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError> {
+        self.every_version(project_id)
+    }
+
+    fn every_version(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError> {
         let url = self.url(&["project", project_id, "version"]).build();
         let raw: Vec<RawVersion> = self.get(url, &format!("Modrinth versions of {project_id}"))?;
         raw.into_iter().map(|v| self.convert(v)).collect()
+    }
+
+    /// For the files with these SHA-1 hashes, the newest version of their
+    /// projects that `shown` shows, by hash. Hashes without one are left out.
+    fn newest_by_sha1(
+        &self,
+        hashes: &[String],
+        target: &Target,
+        shown: ShownVersions,
+    ) -> Result<BTreeMap<String, ModVersion>, ProviderError> {
+        let mut out = BTreeMap::new();
+        for chunk in hashes.chunks(BATCH) {
+            let url = self.url(&["version_files", "update"]).build();
+            let mut body = serde_json::json!({"hashes": chunk, "algorithm": "sha1"});
+            // A version for another loader could not run; see
+            // `ShownVersions::newest`.
+            body["loaders"] = serde_json::json!([target.loader.key()]);
+            if !shown.unfit {
+                body["game_versions"] = serde_json::json!([target.game_version]);
+            }
+            let channels = Channel::ALL.into_iter().filter(|c| *c <= shown.channel);
+            body["version_types"] = channels.map(Channel::key).collect();
+            let raw: BTreeMap<String, RawVersion> =
+                self.post(url, &body, "Modrinth's newest versions of files")?;
+            for (hash, version) in raw {
+                let version = self.convert(version)?;
+                if shown.shows(&version, target) {
+                    out.insert(hash.to_ascii_lowercase(), version);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// What there is for the mods that Modrinth knows by their files, in two
+    /// requests for a hundred of them. `None` for the others.
+    fn latest_by_file(
+        &self,
+        mods: &[&InstalledMod],
+        target: &Target,
+        shown: ShownVersions,
+    ) -> Result<Vec<Option<Latest>>, ProviderError> {
+        let hash = |m: &InstalledMod| m.sha1.as_ref().map(|h| h.to_ascii_lowercase());
+        let hashes: Vec<String> = mods.iter().filter_map(|m| hash(m)).collect();
+        if hashes.is_empty() {
+            return Ok(vec![None; mods.len()]);
+        }
+        let known = self.versions_by_sha1(&hashes)?;
+        let mut newest = self.newest_by_sha1(&hashes, target, shown)?;
+        let one = |m: &&InstalledMod| {
+            let hash = hash(m)?;
+            // The same file can be in more than one project.
+            let of_project = |v: &ModVersion| v.project_id == m.project_id;
+            let installed = known.get(&hash).filter(|v| of_project(v))?;
+            let newest = newest.remove(&hash);
+            if newest.as_ref().is_some_and(|v| !of_project(v)) {
+                return None;
+            }
+            Some(Latest {
+                newest,
+                installed: Some(installed.published.clone()),
+            })
+        };
+        Ok(mods.iter().map(one).collect())
     }
 
     /// The versions that published files with these SHA-1 hashes, by
@@ -395,11 +464,11 @@ impl ModProvider for Modrinth {
 
     fn search(&self, query: &SearchQuery) -> Result<SearchPage, ProviderError> {
         // Facets: an outer list is AND, an inner list is OR.
-        let facets = [
-            vec!["project_type:mod".to_owned()],
-            vec![format!("categories:{}", query.target.loader.key())],
-            vec![format!("versions:{}", query.target.game_version)],
-        ];
+        let mut facets = vec![vec!["project_type:mod".to_owned()]];
+        if !query.unfit {
+            facets.push(vec![format!("categories:{}", query.target.loader.key())]);
+            facets.push(vec![format!("versions:{}", query.target.game_version)]);
+        }
         let page = (query.limit, query.offset);
         self.search_projects("mod", &query.text, &facets, page, "Modrinth search")
     }
@@ -430,6 +499,28 @@ impl ModProvider for Modrinth {
             .map(|v| self.convert(v))
             .filter(|v| v.as_ref().map_or(true, |v| v.supports(target)))
             .collect()
+    }
+
+    fn all_versions(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError> {
+        self.every_version(project_id)
+    }
+
+    fn latest(
+        &self,
+        mods: &[&InstalledMod],
+        target: &Target,
+        shown: ShownVersions,
+    ) -> Result<Vec<Latest>, ProviderError> {
+        // A mirror may not know these requests.
+        let found = self
+            .latest_by_file(mods, target, shown)
+            .unwrap_or_else(|_| vec![None; mods.len()]);
+        let each = mods.iter().zip(found);
+        each.map(|(m, found)| match found {
+            Some(latest) => Ok(latest),
+            None => latest_of(self, m, target, shown),
+        })
+        .collect()
     }
 
     fn version(&self, project_id: &str, version_id: &str) -> Result<ModVersion, ProviderError> {
@@ -1083,6 +1174,82 @@ mod tests {
         ));
         let versions = m.modpack_versions("P8").unwrap();
         assert_eq!(versions[0].file.file_name, "Fab Opt 1.0.mrpack");
+    }
+
+    fn installed(project: &str, version: &str, sha1: Option<&str>) -> InstalledMod {
+        let m = json!({"source": "modrinth", "project_id": project, "title": project,
+            "version_id": version, "version_number": version, "channel": "release",
+            "file_name": format!("{project}.jar"), "sha1": sha1, "explicit": true,
+            "target": {"game_version": "1.21.1", "loader": "fabric"}});
+        serde_json::from_value(m).unwrap()
+    }
+
+    #[test]
+    fn asks_for_the_newest_versions_of_many_mods_at_once() {
+        let (t, m) = provider();
+        let release = |id: &str, project: &str, date: &str| {
+            version_json(id, project, "release", date, json!([]))
+        };
+        let known = json!({"aa": release("a1", "A", "2024-01"), "bb": release("b1", "B", "2024-01"),
+            "cc": release("c1", "ELSE", "2024-01")});
+        t.route(&format!("{API}/version_files"), 200, known.to_string());
+        let newest =
+            json!({"aa": release("a2", "A", "2024-02"), "cc": release("c2", "ELSE", "2024-02")});
+        let url = format!("{API}/version_files/update");
+        t.route(&url, 200, newest.to_string());
+        // The file of `C` is known by another project, and `D` has no hash.
+        for id in ["C", "D"] {
+            let query = "loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D";
+            let list = json!([release("x1", id, "2024-01"), release("x2", id, "2024-03")]);
+            let url = format!("{API}/project/{id}/version?{query}");
+            t.route(&url, 200, list.to_string());
+        }
+        let mods = [
+            installed("A", "a1", Some("AA")),
+            installed("B", "b1", Some("bb")),
+            installed("C", "x1", Some("cc")),
+            installed("D", "x1", None),
+        ];
+        let mods: Vec<&InstalledMod> = mods.iter().collect();
+        let target = Target::new("1.21.1", ModLoader::Fabric);
+        let latest = m.latest(&mods, &target, ShownVersions::default()).unwrap();
+        let found = |l: &Latest| {
+            let newest = l.newest.as_ref().map(|v| v.id.clone());
+            (newest, l.installed.clone())
+        };
+        let found: Vec<_> = latest.iter().map(found).collect();
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            found,
+            [
+                (some("a2"), some("2024-01")),
+                (None, some("2024-01")),
+                (some("x2"), some("2024-01")),
+                (some("x2"), some("2024-01")),
+            ]
+        );
+        assert_eq!(t.requests().len(), 4);
+        let body = |i: usize| {
+            let Body::Json(body) = &t.requests()[i].body else {
+                panic!("JSON body expected")
+            };
+            serde_json::from_slice::<serde_json::Value>(body).unwrap()
+        };
+        assert_eq!(
+            body(1),
+            json!({"hashes": ["aa", "bb", "cc"], "algorithm": "sha1", "loaders": ["fabric"],
+                "game_versions": ["1.21.1"], "version_types": ["release"]})
+        );
+        let all = ShownVersions {
+            channel: Channel::Alpha,
+            unfit: true,
+        };
+        m.latest(&mods[..1], &target, all).unwrap();
+        assert_eq!(
+            body(5),
+            json!({"hashes": ["aa"], "algorithm": "sha1", "loaders": ["fabric"],
+            "version_types": ["release", "beta", "alpha"]})
+        );
     }
 
     #[test]

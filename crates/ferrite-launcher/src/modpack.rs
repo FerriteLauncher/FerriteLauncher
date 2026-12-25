@@ -20,7 +20,7 @@ use ferrite_modpack::import::{
 };
 use ferrite_modpack::installed::{AddPlan, Added, PackRecords, RemovePlan, plan_add, target_text};
 use ferrite_mods::model::{
-    Channel, ModSource, ModVersion, Project, ProviderError, SearchPage, Target,
+    Channel, ModSource, ModVersion, Project, ProviderError, SearchPage, ShownVersions, Target,
 };
 use ferrite_mods::{ModManager, ModsError};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
@@ -76,6 +76,51 @@ impl PackSource {
             },
         }
     }
+}
+
+/// A version of a pack of a directory that is newer than the one it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModpackUpdate {
+    /// See [`PackRecord::key`].
+    pub key: String,
+    pub source: ModSource,
+    pub project_id: String,
+    pub name: String,
+    /// The version that is there.
+    pub from: Option<String>,
+    pub latest: ModVersion,
+    /// It is for the Minecraft version and loader that the directory has.
+    pub fits: bool,
+}
+
+/// The newer version of the pack of `record` in `versions`, if there is one
+/// among those that `shown` shows. One that fits `target` comes before a
+/// later one that does not.
+fn newer_pack(
+    record: &PackRecord,
+    versions: Vec<ModVersion>,
+    target: &Target,
+    shown: ShownVersions,
+) -> Option<ModpackUpdate> {
+    let there = record.version_id.as_ref();
+    let since = there.and_then(|id| versions.iter().find(|v| v.id == *id));
+    let since = since.map(|v| v.published.clone());
+    let newer = versions.into_iter().filter(|v| {
+        v.channel <= shown.channel
+            && Some(&v.id) != there
+            && since.as_ref().is_none_or(|s| v.published > *s)
+            && (shown.unfit || fits(v, target))
+    });
+    let latest = newer.max_by_key(|v| (fits(v, target), v.published.clone()))?;
+    Some(ModpackUpdate {
+        key: record.key(),
+        source: record.format.source(),
+        project_id: record.project_id.clone()?,
+        name: record.name.clone(),
+        from: record.version.clone(),
+        fits: fits(&latest, target),
+        latest,
+    })
 }
 
 /// The pack that `text` names: the address of its page, or
@@ -230,6 +275,29 @@ impl Launcher {
             ModSource::CurseForge => self.curseforge().modpack_files(project_id),
         };
         Ok(versions.map_err(ModpackError::from)?)
+    }
+
+    /// The modpacks of the directory of `mods` that have a newer version, and
+    /// why some could not be looked up. One that was added from a file is not
+    /// in it: nothing says where it came from.
+    pub fn check_modpacks(
+        &self,
+        mods: &ModManager,
+    ) -> Result<(Vec<ModpackUpdate>, Vec<LauncherError>), LauncherError> {
+        let records = PackRecords::read(mods.game_dir())?;
+        let (mut updates, mut failed) = (Vec::new(), Vec::new());
+        for record in records.iter() {
+            let Some(id) = &record.project_id else {
+                continue;
+            };
+            match self.modpack_versions(record.format.source(), id) {
+                Ok(versions) => {
+                    updates.extend(newer_pack(record, versions, mods.target(), mods.shown()))
+                }
+                Err(e) => failed.push(e),
+            }
+        }
+        Ok((updates, failed))
     }
 
     /// The versions of a modpack for `target` (all when `None`), the newest
@@ -767,5 +835,51 @@ mod tests {
         let plan = ferrite_modpack::installed::plan_remove(&mods, &packs[0].key).unwrap();
         launcher.remove_modpack(&profile, &mods, &plan).unwrap();
         assert!(!game.join("mods/a.jar").exists() && !game.join("options.txt").exists());
+    }
+
+    #[test]
+    fn a_newer_version_of_a_pack_is_found_and_one_that_fits_comes_first() {
+        let version = |id: &str, date: &str, channel: Channel, game: &str| ModVersion {
+            source: ModSource::Modrinth,
+            project_id: "PK".into(),
+            id: id.into(),
+            name: id.into(),
+            version_number: id.into(),
+            channel,
+            game_versions: vec![game.into()],
+            loaders: vec!["fabric".into()],
+            published: date.into(),
+            file: ferrite_mods::ModFile {
+                file_name: "pack.mrpack".into(),
+                url: None,
+                sha1: None,
+                size: None,
+            },
+            dependencies: Vec::new(),
+        };
+        let versions = [
+            version("1", "2024-01", Channel::Release, "1.21.1"),
+            version("2", "2024-02", Channel::Release, "1.21.1"),
+            version("3", "2024-03", Channel::Beta, "1.21.1"),
+            version("4", "2024-04", Channel::Release, "1.21.4"),
+        ];
+        let target = Target::new("1.21.1", ModLoader::Fabric);
+        let record = |id: &str| -> PackRecord {
+            let record = json!({"format": "modrinth", "name": "Pack", "version": id,
+                "version_id": id, "project_id": "PK", "minecraft": "1.21.1"});
+            serde_json::from_value(record).unwrap()
+        };
+        let found = |id: &str, channel, unfit| {
+            let shown = ShownVersions { channel, unfit };
+            let update = newer_pack(&record(id), versions.to_vec(), &target, shown)?;
+            Some((update.latest.id, update.fits))
+        };
+        let is = |id: &str, fits| Some((id.to_owned(), fits));
+        assert_eq!(found("1", Channel::Release, false), is("2", true));
+        assert_eq!(found("1", Channel::Alpha, false), is("3", true));
+        assert_eq!(found("1", Channel::Release, true), is("2", true));
+        assert_eq!(found("2", Channel::Release, false), None);
+        assert_eq!(found("2", Channel::Release, true), is("4", false));
+        assert_eq!(found("4", Channel::Alpha, true), None);
     }
 }

@@ -6,8 +6,8 @@ use clap::{Args, Subcommand};
 use ferrite_launcher::modpacks;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModListError,
-    ModListFormat, ModManager, ModSource, ModpackError, ModsError, PacksError, Profile,
-    ProviderError,
+    ModListFormat, ModManager, ModSource, ModUpdate, ModpackError, ModsError, PacksError, Profile,
+    ProviderError, ShownVersions, Update,
 };
 use ferrite_net::download::CancelToken;
 
@@ -41,6 +41,9 @@ pub enum ModAction {
         project: String,
         #[command(flatten)]
         common: Common,
+        /// Also those for other Minecraft versions and loaders.
+        #[arg(long)]
+        incompatible: bool,
     },
     /// Download mods (and their required dependencies) into the profile.
     Add {
@@ -54,9 +57,8 @@ pub enum ModAction {
         /// instead of the newest fitting one. Only with one project.
         #[arg(long)]
         version: Option<String>,
-        /// Least stable versions to accept: release, beta or alpha.
-        #[arg(long, default_value = "release", value_parser = parse_channel)]
-        channel: Channel,
+        #[command(flatten)]
+        shown: Shown,
         /// Do not install required dependencies.
         #[arg(long)]
         no_deps: bool,
@@ -72,14 +74,34 @@ pub enum ModAction {
         #[arg(long)]
         json: bool,
     },
-    /// Update installed mods to the newest fitting version.
+    /// Update installed mods to the newest version. The mods of a modpack
+    /// are left out: `ferrite modpack update` updates the pack.
     Update {
         /// Only these mods (name, slug, project id or file name), and those
         /// that do not fit their new versions otherwise.
         mods: Vec<String>,
         #[arg(long)]
         profile: Option<String>,
+        #[command(flatten)]
+        shown: Shown,
         /// Only show available updates.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Put another version of an installed mod in its place, a newer or an
+    /// older one. Works for the mods of a modpack too.
+    Change {
+        /// Name, slug, project id or file name of the installed mod.
+        r#mod: String,
+        /// The version: its id or number, as `versions` lists them. The
+        /// newest one by default.
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        profile: Option<String>,
+        #[command(flatten)]
+        shown: Shown,
+        /// Only show what would change.
         #[arg(long)]
         check: bool,
     },
@@ -192,6 +214,27 @@ pub struct Common {
     source: ModSource,
 }
 
+/// Which versions the newest is picked from.
+#[derive(Args, Clone, Copy)]
+pub struct Shown {
+    /// Least stable versions to accept: release, beta or alpha.
+    #[arg(long, default_value = "release", value_parser = parse_channel)]
+    channel: Channel,
+    /// Also accept versions for another Minecraft version or loader. The
+    /// game may not start with them.
+    #[arg(long)]
+    incompatible: bool,
+}
+
+impl From<Shown> for ShownVersions {
+    fn from(shown: Shown) -> Self {
+        ShownVersions {
+            channel: shown.channel,
+            unfit: shown.incompatible,
+        }
+    }
+}
+
 #[derive(Args)]
 pub struct SwitchArgs {
     /// Name, slug, project id or file name of the mods.
@@ -229,7 +272,10 @@ pub(crate) fn split_source(spec: &str, default: ModSource) -> (ModSource, &str) 
     (default, spec)
 }
 
-pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
+pub fn run(mut cfg: LauncherConfig, action: ModAction) -> Result<()> {
+    if let ModAction::Update { shown, .. } | ModAction::Change { shown, .. } = &action {
+        cfg.shown_versions = (*shown).into();
+    }
     let launcher = Launcher::new(cfg);
     let result = match action {
         ModAction::Search {
@@ -239,12 +285,16 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
             offset,
             json,
         } => search(&launcher, &common, &query.join(" "), limit, offset, json),
-        ModAction::Versions { project, common } => versions(&launcher, &common, &project),
+        ModAction::Versions {
+            project,
+            common,
+            incompatible,
+        } => versions(&launcher, &common, &project, incompatible),
         ModAction::Add {
             projects,
             common,
             version,
-            channel,
+            shown,
             no_deps,
             dry_run,
         } => {
@@ -263,7 +313,8 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
                         source,
                         project: project.to_owned(),
                         version: version.clone(),
-                        channel,
+                        unfit: shown.incompatible,
+                        channel: shown.channel,
                         dependencies: !no_deps,
                     }
                 })
@@ -279,8 +330,22 @@ pub fn run(cfg: LauncherConfig, action: ModAction) -> Result<()> {
         ModAction::Update {
             mods: names,
             profile,
+            shown: _,
             check,
         } => update(&launcher, profile.as_deref(), &names, check),
+        ModAction::Change {
+            r#mod,
+            version,
+            profile,
+            shown: _,
+            check,
+        } => change(
+            &launcher,
+            profile.as_deref(),
+            &r#mod,
+            version.as_deref(),
+            check,
+        ),
         ModAction::Off(args) => switch(&launcher, &args, false),
         ModAction::On(args) => switch(&launcher, &args, true),
         ModAction::Undo(args) => crate::undo::run(&launcher, &args, false),
@@ -496,19 +561,25 @@ fn search(
     Ok(())
 }
 
-fn versions(launcher: &Launcher, common: &Common, spec: &str) -> Result<()> {
+fn versions(launcher: &Launcher, common: &Common, spec: &str, all: bool) -> Result<()> {
     let (_, mods) = open(launcher, common.profile.as_deref())?;
     let (source, project) = split_source(spec, common.source);
-    let (project, versions) = mods.versions(source, project)?;
+    let (project, mut versions) = mods.versions(source, project)?;
+    if all {
+        versions = mods.versions_of(source, &project.id, true)?;
+    }
     if versions.is_empty() {
         println!("{} has no version for {}.", project.title, mods.target());
     }
     for v in versions {
-        let note = if v.file.url.is_none() {
-            "  (manual download only)"
-        } else {
-            ""
-        };
+        let mut note = String::new();
+        if !v.supports(mods.target()) {
+            let made_for = [v.loaders.join(", "), v.game_versions.join(", ")].join(" ");
+            note = format!("  (for {made_for})");
+        }
+        if v.file.url.is_none() {
+            note.push_str("  (manual download only)");
+        }
         println!(
             "{:<12} {:<8} {:<28} {}{note}",
             v.id,
@@ -537,6 +608,10 @@ pub(crate) fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Res
             .as_deref()
             .map(|t| format!(" (required by {t})"))
             .unwrap_or_default();
+        let why = match m.unfit {
+            true => format!(" (not made for {}){why}", mods.target()),
+            false => why,
+        };
         println!(
             "{action}{} [{}] {}{why}",
             m.version.version_number, m.version.channel, m.version.file.file_name
@@ -587,6 +662,9 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
         if !row.required_by.is_empty() {
             notes.push(format!("required by {}", row.required_by.join(", ")));
         }
+        if m.unfit {
+            notes.push(format!("not made for {}", list.target));
+        }
         if row.other_target {
             notes.push(format!("picked for {}; run `ferrite mod update`", m.target));
         }
@@ -624,10 +702,44 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
 
 fn update(launcher: &Launcher, profile: Option<&str>, names: &[String], check: bool) -> Result<()> {
     let (profile, mods) = open(launcher, profile)?;
-    let Some(update) = flows::mods::updates(launcher, &profile, names)? else {
+    let Some(updating) = flows::mods::updates(launcher, &profile, names)? else {
         println!("All mods of {} are up to date.", profile.name);
         return Ok(());
     };
+    for Update { installed, latest } in &updating.by_hand {
+        eprintln!(
+            "warning: {} {} is left out: its author wants it to be downloaded by hand",
+            installed.title, latest.version_number
+        );
+    }
+    make_update(&profile, &mods, updating.update, check)
+}
+
+fn change(
+    launcher: &Launcher,
+    profile: Option<&str>,
+    name: &str,
+    version: Option<&str>,
+    check: bool,
+) -> Result<()> {
+    let (profile, mods) = open(launcher, profile)?;
+    let manifest = mods.manifest()?;
+    let installed = match manifest.find(name, None)[..] {
+        [one] => one,
+        [] => bail!("no installed mod matches {name:?}"),
+        _ => bail!("{name:?} matches several installed mods; use the project id"),
+    };
+    let Some(update) = mods.change_to(installed, version)? else {
+        let (title, version) = (&installed.title, &installed.version_number);
+        println!("{title} {version} is installed; there is no other version to take.");
+        return Ok(());
+    };
+    let update = launcher.plan_mod_update(&profile, &[update], &[])?;
+    make_update(&profile, &mods, update, check)
+}
+
+/// Say what `update` does and, unless this is only a `check`, do it.
+fn make_update(profile: &Profile, mods: &ModManager, update: ModUpdate, check: bool) -> Result<()> {
     if !update.along.is_empty() {
         println!(
             "To fit the new versions, these are updated too: {}",
@@ -639,7 +751,7 @@ fn update(launcher: &Launcher, profile: Option<&str>, names: &[String], check: b
         eprintln!("warning: then {who} {}", p.message());
     }
     let plan = update.plan;
-    let n = apply(&mods, &plan, check)?;
+    let n = apply(mods, &plan, check)?;
     if !check {
         println!("{n} mod(s) updated or added in {}.", profile.name);
         let another = |m| matches!(flows::mods::action(m), PlanAction::Update { .. });

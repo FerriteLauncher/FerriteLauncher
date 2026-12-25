@@ -96,6 +96,12 @@ pub enum Channel {
 }
 
 impl Channel {
+    pub const ALL: [Channel; 3] = [Channel::Release, Channel::Beta, Channel::Alpha];
+
+    pub fn is_release(&self) -> bool {
+        *self == Channel::Release
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Channel::Release => "release",
@@ -115,7 +121,7 @@ impl FromStr for Channel {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        [Channel::Release, Channel::Beta, Channel::Alpha]
+        Channel::ALL
             .into_iter()
             .find(|c| c.key().eq_ignore_ascii_case(s))
             .ok_or_else(|| {
@@ -125,11 +131,13 @@ impl FromStr for Channel {
 }
 
 /// What a search asks for. Results only include mods with a file for
-/// `target`.
+/// `target`, unless it says otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchQuery {
     pub text: String,
     pub target: Target,
+    /// Also mods without a file for `target`.
+    pub unfit: bool,
     pub limit: u32,
     pub offset: u32,
 }
@@ -139,6 +147,7 @@ impl SearchQuery {
         Self {
             text: text.into(),
             target,
+            unfit: false,
             limit: 20,
             offset: 0,
         }
@@ -289,6 +298,49 @@ impl ModVersion {
     }
 }
 
+/// Which versions of a mod there are to choose from. The user sets it once,
+/// for every download of a mod. Releases that fit always show.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShownVersions {
+    /// The least stable channel that shows.
+    #[serde(skip_serializing_if = "Channel::is_release")]
+    pub channel: Channel,
+    /// Also versions for another Minecraft version or loader.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unfit: bool,
+}
+
+impl ShownVersions {
+    /// Whether betas and alphas show.
+    pub fn unstable(self) -> bool {
+        !self.channel.is_release()
+    }
+
+    pub fn set_unstable(&mut self, unstable: bool) {
+        self.channel = match unstable {
+            true => Channel::Alpha,
+            false => Channel::Release,
+        };
+    }
+
+    pub fn shows(self, version: &ModVersion, target: &Target) -> bool {
+        version.channel <= self.channel && (self.unfit || version.supports(target))
+    }
+
+    /// The newest of `versions` that shows, which is the one to suggest. One
+    /// for another loader is that only when there is none for this one: it
+    /// cannot run, while one for another Minecraft version may.
+    pub fn newest<'a>(self, versions: &'a [ModVersion], target: &Target) -> Option<&'a ModVersion> {
+        let same_loader = |v: &ModVersion| {
+            let loader = target.loader.key();
+            v.loaders.is_empty() || v.loaders.iter().any(|l| l.eq_ignore_ascii_case(loader))
+        };
+        newest_of(versions, |v| self.shows(v, target) && same_loader(v))
+            .or_else(|| newest_of(versions, |v| self.shows(v, target)))
+    }
+}
+
 /// The newest version that supports `target` and is at least as stable as
 /// `channel`. Newer means a later publication time; ties keep the order
 /// the source returned.
@@ -297,16 +349,26 @@ pub fn pick_version<'a>(
     target: &Target,
     channel: Channel,
 ) -> Option<&'a ModVersion> {
+    newest_of(versions, |v| v.channel <= channel && v.supports(target))
+}
+
+fn newest_of(versions: &[ModVersion], counts: impl Fn(&ModVersion) -> bool) -> Option<&ModVersion> {
     let mut best: Option<&ModVersion> = None;
-    for v in versions {
-        if !v.supports(target) || v.channel > channel {
-            continue;
-        }
+    for v in versions.iter().filter(|v| counts(v)) {
         if best.is_none_or(|b| v.published > b.published) {
             best = Some(v);
         }
     }
     best
+}
+
+/// What a source has for an installed mod.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Latest {
+    /// The newest version that shows, whether it is installed or not.
+    pub newest: Option<ModVersion>,
+    /// When the installed version was published, if the source told.
+    pub installed: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -345,8 +407,43 @@ pub trait ModProvider: Send + Sync {
     fn versions(&self, project_id: &str, target: &Target)
     -> Result<Vec<ModVersion>, ProviderError>;
 
+    /// Every version of a project (by id), in any order.
+    fn all_versions(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError>;
+
+    /// What there is for each of the installed `mods`, which are all from
+    /// this source, in their order. A source that can answer for many mods at
+    /// once does so here.
+    fn latest(
+        &self,
+        mods: &[&InstalledMod],
+        target: &Target,
+        shown: ShownVersions,
+    ) -> Result<Vec<Latest>, ProviderError> {
+        mods.iter()
+            .map(|m| latest_of(self, m, target, shown))
+            .collect()
+    }
+
     /// One version of a project by its id.
     fn version(&self, project_id: &str, version_id: &str) -> Result<ModVersion, ProviderError>;
+}
+
+/// What `provider` has for the installed mod `m`, by its list of versions.
+pub fn latest_of(
+    provider: &(impl ModProvider + ?Sized),
+    m: &InstalledMod,
+    target: &Target,
+    shown: ShownVersions,
+) -> Result<Latest, ProviderError> {
+    let versions = match shown.unfit {
+        true => provider.all_versions(&m.project_id)?,
+        false => provider.versions(&m.project_id, target)?,
+    };
+    let installed = versions.iter().find(|v| v.id == m.version_id);
+    Ok(Latest {
+        installed: installed.map(|v| v.published.clone()),
+        newest: shown.newest(&versions, target).cloned(),
+    })
 }
 
 /// Whether `name` can be used as a file name directly inside the `mods`
@@ -446,6 +543,13 @@ pub struct InstalledMod {
     /// Unix time (seconds) of the install or last update.
     #[serde(default)]
     pub installed_at: u64,
+    /// When the version was published, as the source gave it. `None` in
+    /// records from before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
+    /// The user chose a version that its author did not make for `target`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unfit: bool,
     /// Key of the modpack that it came with (see `ferrite_modpack`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pack: Option<String>,
@@ -481,6 +585,8 @@ impl InstalledMod {
                 .collect(),
             needs: Vec::new(),
             installed_at: 0,
+            published: Some(version.published.clone()).filter(|p| !p.is_empty()),
+            unfit: !version.supports(target),
             pack: None,
             off: false,
             extra: BTreeMap::new(),
@@ -706,10 +812,47 @@ mod tests {
             icon_url: None,
             server: None,
             installed_at: 0,
+            published: None,
+            unfit: false,
             pack: None,
             off: false,
             extra: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn a_version_for_another_loader_is_the_last_choice() {
+        let target = Target::new("1.21.1", ModLoader::Fabric);
+        let all = ShownVersions {
+            channel: Channel::Release,
+            unfit: true,
+        };
+        let versions = [
+            version(
+                "neo",
+                "2024-03",
+                Channel::Release,
+                &["1.21.4"],
+                &["neoforge"],
+            ),
+            version(
+                "later",
+                "2024-02",
+                Channel::Release,
+                &["1.21.4"],
+                &["fabric"],
+            ),
+            version(
+                "fits",
+                "2024-01",
+                Channel::Release,
+                &["1.21.1"],
+                &["fabric"],
+            ),
+        ];
+        let newest = |versions: &[ModVersion]| all.newest(versions, &target).unwrap().id.clone();
+        assert_eq!(newest(&versions), "later");
+        assert_eq!(newest(&versions[..1]), "neo");
     }
 
     #[test]

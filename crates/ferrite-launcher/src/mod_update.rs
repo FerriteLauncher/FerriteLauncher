@@ -1,16 +1,18 @@
-//! Updating some mods of a profile while the others stay as they are: which
-//! of the others have to be updated too, and what would not fit any more.
+//! Putting other versions of some mods of a profile, or of its server, in
+//! place while the others stay as they are: which of the others have to be
+//! updated too, and what would not fit any more.
 
 use std::mem::discriminant;
 
-use ferrite_mods::check::{Found, Issue, Problem, Report, Severity, check_with};
+use ferrite_modpack::Runs;
+use ferrite_mods::check::{Environment, Found, Issue, Problem, Report, Severity, check_with};
 use ferrite_mods::scan::{ModIndex, ScanError, scan_dir};
 use ferrite_mods::{InstallPlan, ModManager, Update};
 use ferrite_profile::Profile;
 
 use crate::{Launcher, LauncherError};
 
-/// What updating the chosen mods does.
+/// What putting the chosen versions in place does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModUpdate {
     /// For [`ModManager::apply`].
@@ -24,11 +26,13 @@ pub struct ModUpdate {
 }
 
 impl ModUpdate {
-    /// Whether it updates the one mod that was chosen and does nothing else
-    /// that has to be told first.
+    /// Whether it does nothing but what was chosen, for one mod or several,
+    /// and nothing has to be told first.
     pub fn is_plain(&self) -> bool {
         let plan = &self.plan;
-        plan.mods.len() <= 1
+        plan.mods
+            .iter()
+            .all(|m| m.required_by.is_none() && !m.unfit)
             && plan.switch_on.is_empty()
             && plan.missing.is_empty()
             && self.along.is_empty()
@@ -47,20 +51,59 @@ impl Launcher {
         chosen: &[Update],
         other: &[Update],
     ) -> Result<ModUpdate, LauncherError> {
-        let mods = self.mods(profile)?;
-        let env = self.expected_mod_environment(profile)?;
+        self.plan_mod_change(Runs::Client, profile, chosen, other)
+    }
+
+    /// The same for the mods of `profile` or for those of its server alone.
+    pub fn plan_mod_change(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+        chosen: &[Update],
+        other: &[Update],
+    ) -> Result<ModUpdate, LauncherError> {
+        let (mods, env) = match runs {
+            Runs::Client => {
+                let env = self.expected_mod_environment(profile)?;
+                (self.mods(profile)?, Some(env))
+            }
+            Runs::Server => {
+                let record = self.server_dir(profile).record()?;
+                let env = record.and_then(|r| self.server_mod_environment(profile, &r, None));
+                (self.server_mods(profile)?, env)
+            }
+        };
+        // What a server will run is known once it is installed.
+        let Some(env) = env else {
+            return Ok(ModUpdate {
+                plan: mods.plan_update(chosen)?,
+                along: Vec::new(),
+                problems: Vec::new(),
+            });
+        };
+        self.plan_checked(&mods, &env, profile, chosen, other)
+    }
+
+    fn plan_checked(
+        &self,
+        mods: &ModManager,
+        env: &Environment,
+        profile: &Profile,
+        chosen: &[Update],
+        other: &[Update],
+    ) -> Result<ModUpdate, LauncherError> {
         let overrides = profile.overrides();
         let dir = mods.mods_dir();
         let (index, unreadable): (ModIndex, Vec<(String, ScanError)>) = scan_dir(&dir, env.loader)
             .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
-        let check = |index: &ModIndex| check_with(index, &unreadable, &env, &overrides);
+        let check = |index: &ModIndex| check_with(index, &unreadable, env, &overrides);
         let now = check(&index);
 
         let mut chosen = chosen.to_vec();
         let mut along: Vec<Along> = Vec::new();
         loop {
             let mut plan = mods.plan_update(&chosen)?;
-            let mut then = after(&index, &plan, &mods);
+            let mut then = after(&index, &plan, mods);
             let new = new_errors(&now, &check(&then));
             let before = along.len();
             for problem in &new {
@@ -69,7 +112,9 @@ impl Launcher {
                     continue;
                 }
                 let left = |u: &&Update| {
-                    !u.installed.off && !chosen.iter().any(|c| c.installed == u.installed)
+                    !u.installed.off
+                        && u.latest.supports(mods.target())
+                        && !chosen.iter().any(|c| c.installed == u.installed)
                 };
                 for update in other.iter().filter(left) {
                     if !is_about(problem, &update.installed.file_name) {

@@ -436,6 +436,8 @@ fn plan_for(
         let mods = launcher.mods(&out.profile)?;
         let target = mods.target().clone();
         let mut requests = Vec::new();
+        // What the template asks for, or what is taken for every mod.
+        let least = |channel: Channel| channel.max(mods.shown().channel);
         for i in &template.mods {
             if cancel.is_cancelled() {
                 return Err(LauncherError::Cancelled);
@@ -443,7 +445,7 @@ fn plan_for(
             let fit = match mods.versions(i.source, &i.project_id) {
                 Err(e) => Fit::Failed(e.to_string()),
                 Ok((project, versions)) => {
-                    match ferrite_launcher::pick_version(&versions, &target, i.channel) {
+                    match ferrite_launcher::pick_version(&versions, &target, least(i.channel)) {
                         None => Fit::NoVersion,
                         Some(v) => match version_fit(v, project.page_url.as_deref()) {
                             fit @ Fit::Version(_) => {
@@ -451,7 +453,8 @@ fn plan_for(
                                     source: i.source,
                                     project: project.id.clone(),
                                     version: Some(v.id.clone()),
-                                    channel: i.channel,
+                                    unfit: false,
+                                    channel: least(i.channel),
                                     dependencies: true,
                                 });
                                 fit

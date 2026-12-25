@@ -9,6 +9,7 @@ use super::*;
 
 mod switch;
 mod undo;
+mod versions;
 
 /// In-memory mod source.
 struct FakeProvider {
@@ -109,6 +110,12 @@ impl ModProvider for FakeProvider {
             .filter(|v| v.project_id == project_id && v.supports(target))
             .cloned()
             .collect())
+    }
+
+    fn all_versions(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError> {
+        let versions = self.versions.lock().unwrap();
+        let of = versions.iter().filter(|v| v.project_id == project_id);
+        Ok(of.cloned().collect())
     }
 
     fn version(&self, project_id: &str, version_id: &str) -> Result<ModVersion, ProviderError> {

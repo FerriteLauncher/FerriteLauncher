@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 
 use ferrite_mods::model::{
-    Channel, Dependency, DependencyKind, ModFile, ModProvider, ModSource, ModVersion, Project,
-    ProviderError, SearchPage, SearchQuery, Target,
+    Channel, Dependency, DependencyKind, InstalledMod, Latest, ModFile, ModProvider, ModSource,
+    ModVersion, Project, ProviderError, SearchPage, SearchQuery, ShownVersions, Target, latest_of,
 };
 use ferrite_net::url::UrlBuilder;
 use ferrite_net::{Body, Client, Request};
@@ -526,6 +526,78 @@ impl CurseForge {
     }
 }
 
+impl CurseForge {
+    /// What there is for the mods of which CurseForge lists the newest file
+    /// for each game, in two requests for a hundred of them. `None` for the
+    /// others.
+    fn latest_by_index(
+        &self,
+        mods: &[&InstalledMod],
+        target: &Target,
+        shown: ShownVersions,
+    ) -> Result<Vec<Option<Latest>>, ProviderError> {
+        let ids: Vec<u64> = mods
+            .iter()
+            .filter_map(|m| m.project_id.parse().ok())
+            .collect();
+        let mut newest: HashMap<String, u64> = HashMap::new();
+        let mut listed = Vec::new();
+        for chunk in ids.chunks(BATCH) {
+            let url = self.url(&["v1", "mods"]).build();
+            let body = serde_json::json!({ "modIds": chunk });
+            let raw: Data<Vec<RawMod>> = self.post(url, &body, "CurseForge projects")?;
+            for m in raw.data {
+                if m.latest_files_indexes.is_empty() {
+                    continue;
+                }
+                let id = m.id.to_string();
+                let shows = |f: &&RawIndex| {
+                    let fits = f.game_version == target.game_version
+                        && f.mod_loader == Some(loader_type(target.loader));
+                    channel(f.release_type) <= shown.channel && (shown.unfit || fits)
+                };
+                // A later file has a higher number. See also
+                // `ShownVersions::newest`.
+                let runs =
+                    |f: &RawIndex| f.mod_loader.is_none_or(|l| l == loader_type(target.loader));
+                let files = m.latest_files_indexes.iter().filter(shows);
+                if let Some((_, file)) = files.map(|f| (runs(f), f.file_id)).max() {
+                    newest.insert(id.clone(), file);
+                }
+                listed.push(id);
+            }
+        }
+        let installed = mods.iter().filter_map(|m| m.version_id.parse().ok());
+        let mut wanted: Vec<u64> = newest.values().copied().chain(installed).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let files = self.files(&wanted)?.into_iter();
+        let files: HashMap<String, ModVersion> = files.map(|v| (v.id.clone(), v)).collect();
+        let one = |m: &&InstalledMod| {
+            if !listed.contains(&m.project_id) {
+                return None;
+            }
+            let newest = match newest.get(&m.project_id) {
+                Some(id) => Some(files.get(&id.to_string())?.clone()),
+                None => None,
+            };
+            Some(Latest {
+                newest: newest.filter(|v| shown.shows(v, target)),
+                installed: files.get(&m.version_id).map(|v| v.published.clone()),
+            })
+        };
+        Ok(mods.iter().map(one).collect())
+    }
+}
+
+fn channel(release_type: u32) -> Channel {
+    match release_type {
+        2 => Channel::Beta,
+        3 => Channel::Alpha,
+        _ => Channel::Release,
+    }
+}
+
 /// CurseForge's fingerprint of a file, by which it finds files it knows:
 /// 32-bit MurmurHash2 with seed 1 over the file's bytes with every tab,
 /// line feed, carriage return and space left out.
@@ -624,11 +696,7 @@ fn convert(raw: RawFile) -> ModVersion {
         id: raw.id.to_string(),
         name: raw.display_name.clone(),
         version_number: raw.display_name,
-        channel: match raw.release_type {
-            2 => Channel::Beta,
-            3 => Channel::Alpha,
-            _ => Channel::Release,
-        },
+        channel: channel(raw.release_type),
         game_versions,
         loaders,
         published: raw.file_date,
@@ -665,14 +733,14 @@ impl ModProvider for CurseForge {
             .limit
             .clamp(1, MAX_PAGE_SIZE)
             .min(MAX_RESULT_WINDOW - index);
-        let url = self
-            .search_url()
-            .query("searchFilter", &query.text)
-            .query("gameVersion", &query.target.game_version)
-            .query(
-                "modLoaderType",
-                loader_type(query.target.loader).to_string(),
-            )
+        let mut url = self.search_url().query("searchFilter", &query.text);
+        if !query.unfit {
+            let loader = loader_type(query.target.loader).to_string();
+            url = url
+                .query("gameVersion", &query.target.game_version)
+                .query("modLoaderType", loader);
+        }
+        let url = url
             // 2 = popularity.
             .query("sortField", "2")
             .query("sortOrder", "desc")
@@ -713,6 +781,26 @@ impl ModProvider for CurseForge {
             "mod",
         )?;
         Ok(files.into_iter().filter(|v| v.supports(target)).collect())
+    }
+
+    fn all_versions(&self, project_id: &str) -> Result<Vec<ModVersion>, ProviderError> {
+        numeric_id(project_id, "mod")?;
+        self.available_files(project_id, None, None, "mod")
+    }
+
+    fn latest(
+        &self,
+        mods: &[&InstalledMod],
+        target: &Target,
+        shown: ShownVersions,
+    ) -> Result<Vec<Latest>, ProviderError> {
+        let found = self.latest_by_index(mods, target, shown)?;
+        let each = mods.iter().zip(found);
+        each.map(|(m, found)| match found {
+            Some(latest) => Ok(latest),
+            None => latest_of(self, m, target, shown),
+        })
+        .collect()
     }
 
     fn version(&self, project_id: &str, version_id: &str) -> Result<ModVersion, ProviderError> {
@@ -766,6 +854,21 @@ struct RawMod {
     links: Option<RawLinks>,
     #[serde(default)]
     logo: Option<RawLogo>,
+    #[serde(default)]
+    latest_files_indexes: Vec<RawIndex>,
+}
+
+/// The newest file for a Minecraft version, a loader and a release type.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawIndex {
+    file_id: u64,
+    #[serde(default)]
+    game_version: String,
+    #[serde(default)]
+    release_type: u32,
+    #[serde(default)]
+    mod_loader: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -1146,6 +1249,63 @@ mod tests {
             .pack_versions(PackKind::Shader, "30", Some("1.21.1"))
             .unwrap();
         assert_eq!(fit.len(), 1, "a file without the version is left out");
+    }
+
+    #[test]
+    fn asks_for_the_newest_files_of_many_mods_at_once() {
+        let (t, c) = provider(Some("k"));
+        let index = |file: u64, game: &str, release: u32, loader: Option<u32>| {
+            json!({"fileId": file, "gameVersion": game, "releaseType": release,
+                "modLoader": loader, "filename": "x.jar"})
+        };
+        let mut listed = mod_json(10, "jei");
+        listed["latestFilesIndexes"] = json!([
+            index(14, "1.21.4", 1, Some(4)),
+            index(13, "1.21.1", 2, Some(4)),
+            index(12, "1.21.1", 1, Some(4)),
+            index(15, "1.21.1", 1, Some(6)),
+        ]);
+        let mods = json!({"data": [listed, mod_json(30, "plain")]});
+        t.route(&format!("{API}/v1/mods"), 200, mods.to_string());
+        let file = |id: u64, release: u32, game: &str, date: &str| {
+            let mut f = file_json(id, release, date, Some("https://edge/x.jar"));
+            f["gameVersions"] = json!([game, "Fabric"]);
+            f
+        };
+        let files = json!({"data": [file(11, 1, "1.21.1", "2024-01"), file(12, 1, "1.21.1", "2024-02"),
+            file(13, 2, "1.21.1", "2024-03"), file(14, 1, "1.21.4", "2024-04")]});
+        t.route(&format!("{API}/v1/mods/files"), 200, files.to_string());
+        // The other one says nothing about its newest files.
+        let url = format!(
+            "{API}/v1/mods/30/files?gameVersion=1.21.1&modLoaderType=4&index=0&pageSize=50"
+        );
+        let own =
+            json!({"data": [file(31, 1, "1.21.1", "2024-01")], "pagination": {"totalCount": 1}});
+        t.route(&url, 200, own.to_string());
+        let installed = |project: &str, version: &str| -> InstalledMod {
+            let m = json!({"source": "curseforge", "project_id": project, "title": project,
+                "version_id": version, "version_number": version, "channel": "release",
+                "file_name": format!("{project}.jar"), "explicit": true,
+                "target": {"game_version": "1.21.1", "loader": "fabric"}});
+            serde_json::from_value(m).unwrap()
+        };
+        let mods = [installed("10", "11"), installed("30", "31")];
+        let mods: Vec<&InstalledMod> = mods.iter().collect();
+        let target = Target::new("1.21.1", ModLoader::Fabric);
+        let newest = |mods: &[&InstalledMod], channel, unfit| {
+            let shown = ShownVersions { channel, unfit };
+            let latest = c.latest(mods, &target, shown).unwrap();
+            let of = |l: Latest| (l.newest.unwrap().id, l.installed.unwrap());
+            latest.into_iter().map(of).collect::<Vec<_>>()
+        };
+        let is = |id: &str| (id.to_owned(), "2024-01".to_owned());
+        assert_eq!(newest(&mods, Channel::Release, false), [is("12"), is("31")]);
+        assert_eq!(t.requests().len(), 3);
+        assert_eq!(newest(&mods[..1], Channel::Beta, false), [is("13")]);
+        // The highest number of all is one that CurseForge did not send.
+        let url = format!("{API}/v1/mods/10/files?index=0&pageSize=50");
+        t.route(&url, 200, files.to_string());
+        assert_eq!(newest(&mods[..1], Channel::Release, true), [is("14")]);
     }
 
     #[test]

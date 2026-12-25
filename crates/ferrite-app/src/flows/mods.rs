@@ -5,10 +5,14 @@
 //! the mods folder changes until [`ModManager::apply`] runs the plan, so a
 //! front end can always show the plan first.
 
+use std::collections::HashMap;
+
+use ferrite_launcher::modpacks::PackRecords;
 use ferrite_launcher::switch::{Place, disk_name, place};
 use ferrite_launcher::{
-    InstallPlan, InstalledMod, Launcher, LauncherError, ModManager, ModManifest, ModUpdate,
-    Modpack, ModpackError, ModsError, PlannedMod, Profile, Target, Update, modpacks,
+    InstalledMod, Latest, Launcher, LauncherError, ModManager, ModManifest, ModSource, ModUpdate,
+    ModVersion, Modpack, ModpackError, ModpackUpdate, ModsError, PlannedMod, Profile, Target,
+    Update, is_update, modpacks,
 };
 
 use crate::Problem;
@@ -159,28 +163,41 @@ pub enum UpdateError {
     NotInstalled(String),
     #[error("{0:?} matches several installed mods; use the project id")]
     Ambiguous(String),
+    #[error("{0} came with a modpack and is updated together with it")]
+    InModpack(String),
     #[error(transparent)]
     Mods(#[from] ModsError),
     #[error(transparent)]
     Launcher(#[from] LauncherError),
 }
 
+/// What updating mods does, for a front end without a list of what was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Updating {
+    pub update: ModUpdate,
+    /// The ones that are left out: their authors want them to be downloaded
+    /// from their pages.
+    pub by_hand: Vec<Update>,
+}
+
 /// What updating the mods that `names` mean does to `profile`, or updating
 /// all when there are none. `None` when they are up to date.
 ///
 /// The other mods stay as they are, except those that have to be updated
-/// too for the new versions to fit ([`ModUpdate::along`]).
+/// too for the new versions to fit ([`ModUpdate::along`]). Mods that came with
+/// a modpack are updated with the pack.
 pub fn updates(
     launcher: &Launcher,
     profile: &Profile,
     names: &[String],
-) -> Result<Option<ModUpdate>, UpdateError> {
+) -> Result<Option<Updating>, UpdateError> {
     let mods = launcher.mods(profile)?;
     let manifest = mods.manifest()?;
     for name in names {
-        match manifest.find(name, None).len() {
-            0 => return Err(UpdateError::NotInstalled(name.clone())),
-            1 => {}
+        match manifest.find(name, None)[..] {
+            [] => return Err(UpdateError::NotInstalled(name.clone())),
+            [m] if m.pack.is_some() => return Err(UpdateError::InModpack(m.title.clone())),
+            [_] => {}
             _ => return Err(UpdateError::Ambiguous(name.clone())),
         }
     }
@@ -190,72 +207,125 @@ pub fn updates(
     if chosen.is_empty() {
         return Ok(None);
     }
-    if names.is_empty() {
-        return Ok(Some(ModUpdate {
-            plan: mods.plan_update(&chosen)?,
-            along: Vec::new(),
-            problems: Vec::new(),
-        }));
-    }
-    Ok(Some(launcher.plan_mod_update(profile, &chosen, &others)?))
+    let (chosen, by_hand): (Vec<_>, Vec<_>) = match names {
+        // One that is named says itself what is wrong with it.
+        [_, ..] => (chosen, Vec::new()),
+        [] => chosen.into_iter().partition(is_downloadable),
+    };
+    Ok(Some(Updating {
+        update: launcher.plan_mod_update(profile, &chosen, &others)?,
+        by_hand,
+    }))
 }
 
-/// The updates that a check found, for a front end that lets the user make
-/// them one by one or all at once.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a check found for a mods folder, for a front end that lets the user
+/// choose what to do about each. It holds what the sources have for the other
+/// mods too, so that it stays right when versions are changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FoundUpdates {
-    pub updates: Vec<Update>,
-    /// Makes all of them, or says why that does not work. One mod is enough
-    /// for that, such as one that has to be downloaded by hand; the others
-    /// can still be updated by themselves.
-    pub all: Result<InstallPlan, Problem>,
-    /// The installed mods that this was found for.
-    installed: Vec<InstalledMod>,
+    pub mods: Vec<Update>,
+    pub packs: Vec<ModpackUpdate>,
+    /// Why some of them could not be looked up.
+    pub failed: Vec<Problem>,
+    /// What there is for each mod, with the version it had then.
+    latest: HashMap<(ModSource, String), (String, Latest)>,
+    /// The keys of the modpacks, with the versions that were there.
+    asked_packs: Vec<(String, Option<String>)>,
+    /// The versions that were chosen in place of the newest.
+    chosen: HashMap<(ModSource, String), ModVersion>,
+}
+
+fn project(m: &InstalledMod) -> (ModSource, String) {
+    (m.source, m.project_id.clone())
 }
 
 impl FoundUpdates {
-    /// Look for newer versions of all mods. `None` when there are none.
-    pub fn find(mods: &ModManager) -> Result<Option<Self>, ModsError> {
-        let installed = mods.manifest()?.mods;
-        Ok(Self::new(mods, mods.check_updates()?, installed))
-    }
-
-    /// Those of them that are left after the mods folder changed, without
-    /// looking for newer versions again: a mod that was updated, removed or
-    /// put back to another version is out of it.
-    pub fn left(self, mods: &ModManager) -> Result<Option<Self>, ModsError> {
-        let installed = mods.manifest()?.mods;
-        if installed == self.installed {
-            return Ok(Some(self));
-        }
-        let updates = self.updates.into_iter().filter_map(|u| {
-            let same = |m: &&InstalledMod| {
-                m.is(u.installed.source, &u.installed.project_id)
-                    && m.version_id == u.installed.version_id
-                    && m.target == u.installed.target
-            };
-            Some(Update {
-                installed: installed.iter().find(same)?.clone(),
-                latest: u.latest,
-            })
-        });
-        let updates = updates.collect();
-        Ok(Self::new(mods, updates, installed))
-    }
-
-    fn new(mods: &ModManager, updates: Vec<Update>, installed: Vec<InstalledMod>) -> Option<Self> {
-        (!updates.is_empty()).then(|| Self {
-            all: mods
-                .plan_update(&updates)
-                .map_err(|e| Problem::from_error(&e)),
-            updates,
-            installed,
+    /// Look for newer versions of the mods and the modpacks.
+    pub fn find(launcher: &Launcher, mods: &ModManager) -> Result<Self, LauncherError> {
+        let check = mods.look_for_updates()?;
+        let asked_packs = PackRecords::read(mods.game_dir())
+            .map_err(LauncherError::from)?
+            .iter()
+            .map(|r| (r.key(), r.version_id.clone()))
+            .collect();
+        let (packs, failed) = launcher.check_modpacks(mods)?;
+        let failed_mods = check.failed.iter().map(|e| Problem::from_error(e));
+        let failed_packs = failed.iter().map(|e| Problem::from_error(e));
+        Ok(Self {
+            mods: check.updates(mods.target()),
+            packs,
+            failed: failed_mods.chain(failed_packs).collect(),
+            latest: check
+                .latest
+                .into_iter()
+                .map(|(m, latest)| (project(&m), (m.version_id, latest)))
+                .collect(),
+            asked_packs,
+            chosen: HashMap::new(),
         })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.mods.is_empty() && self.packs.is_empty()
+    }
+
+    /// What of it holds for the mods folder as it is in `list`, without
+    /// asking the sources again.
+    pub fn look_at(&mut self, list: &InstalledMods) {
+        let own = list.rows.iter().map(|r| &r.installed);
+        let update = |m: &InstalledMod| {
+            let (version, latest) = self.latest.get(&project(m))?;
+            let since = latest.installed.as_deref();
+            let since = since.filter(|_| *version == m.version_id);
+            let newest = latest.newest.as_ref()?;
+            is_update(m, since, newest, &list.target).then(|| Update {
+                installed: m.clone(),
+                latest: newest.clone(),
+            })
+        };
+        self.mods = own
+            .filter(|m| m.pack.is_none())
+            .filter_map(update)
+            .map(|mut u| {
+                let chosen = self.chosen.get(&project(&u.installed));
+                if let Some(v) = chosen.filter(|v| v.id != u.installed.version_id) {
+                    u.latest = v.clone();
+                }
+                u
+            })
+            .collect();
+        self.packs.retain(|u| {
+            let there = list.packs.iter().find(|p| p.key == u.key);
+            there.is_some_and(|p| p.record.version == u.from)
+        });
+    }
+
+    /// Whether every mod of `list` that updates are looked for was looked up,
+    /// and every modpack in the version it has.
+    pub fn covers(&self, list: &InstalledMods) -> bool {
+        let mut own = list.rows.iter().map(|r| &r.installed);
+        let mut packs = list.packs.iter().map(|p| (&p.key, &p.record.version_id));
+        own.all(|m| m.pack.is_some() || self.latest.contains_key(&project(m)))
+            && packs.all(|(key, v)| self.asked_packs.iter().any(|(k, w)| k == key && w == v))
     }
 
     /// The update of the mod in the jar `file`.
     pub fn of_file(&self, file: &str) -> Option<&Update> {
-        self.updates.iter().find(|u| u.installed.file_name == file)
+        self.mods.iter().find(|u| u.installed.file_name == file)
+    }
+
+    /// The update of the modpack `key`.
+    pub fn of_pack(&self, key: &str) -> Option<&ModpackUpdate> {
+        self.packs.iter().find(|p| p.key == key)
+    }
+
+    /// Have the update of a mod lead to `version` and not to the newest.
+    pub fn choose(&mut self, installed: &InstalledMod, version: ModVersion) {
+        let same = |u: &&mut Update| u.installed == *installed;
+        if let Some(u) = self.mods.iter_mut().find(same) {
+            u.latest = version.clone();
+            self.chosen.insert(project(installed), version);
+        }
     }
 }
 
@@ -378,7 +448,6 @@ mod tests {
             fs::write(mods.mods_dir().join(format!("{id}.jar")), b"").unwrap();
             net.route(&format!("https://cdn/{id}-2.jar"), 200, "new");
         }
-        let installed = mods.manifest().unwrap().mods;
         let update = |m: &InstalledMod| Update {
             installed: m.clone(),
             latest: ModVersion {
@@ -402,34 +471,57 @@ mod tests {
                 dependencies: Vec::new(),
             },
         };
-        let updates = installed.iter().map(update).collect();
-        let found = FoundUpdates::new(&mods, updates, installed).unwrap();
-        // That one keeps all from being made at once, but not one alone.
-        assert!(found.all.is_err());
+        let list = || super::installed(&mods).unwrap();
+        let mut found = FoundUpdates::default();
+        for m in mods.manifest().unwrap().mods {
+            let latest = Latest {
+                newest: Some(update(&m).latest),
+                installed: Some("2024".into()),
+            };
+            found
+                .latest
+                .insert(project(&m), (m.version_id.clone(), latest));
+        }
+        assert!(found.covers(&list()) && !FoundUpdates::default().covers(&list()));
+        found.look_at(&list());
         assert!(!is_downloadable(found.of_file("page.jar").unwrap()));
         let app = found.of_file("app.jar").unwrap().clone();
         assert!(is_downloadable(&app));
-        let same = found.clone().left(&mods).unwrap();
-        assert_eq!(same.as_ref(), Some(&found), "nothing changed yet");
 
-        let plan = launcher.plan_mod_update(&profile, &[app], &found.updates);
+        let old_app = app.installed.clone();
+        let plan = launcher.plan_mod_update(&profile, &[app], &found.mods);
         let plan = plan.unwrap().plan;
         mods.apply(&plan, &CancelToken::new(), &|_| {}).unwrap();
         mods.switch(&["lib.jar".to_owned()], false).unwrap();
-        let left = found.left(&mods).unwrap().unwrap();
+        found.look_at(&list());
         let titles = |f: &FoundUpdates| -> Vec<String> {
-            let updates = f.updates.iter();
+            let updates = f.mods.iter();
             updates.map(|u| u.installed.title.clone()).collect()
         };
-        assert_eq!(titles(&left), ["LIB", "PAGE"]);
+        assert_eq!(titles(&found), ["LIB", "PAGE"]);
         // It is off now, and so will the new one be.
-        assert!(left.of_file("lib.jar").unwrap().installed.off);
+        let lib = found.of_file("lib.jar").unwrap().clone();
+        assert!(lib.installed.off);
+        let plan = launcher
+            .plan_mod_update(&profile, std::slice::from_ref(&lib), &[])
+            .unwrap();
+        assert!(plan.plan.mods[0].off);
 
         mods.remove("page", None, false, false).unwrap();
-        let left = left.left(&mods).unwrap().unwrap();
-        assert_eq!(titles(&left), ["LIB"]);
-        assert!(left.all.as_ref().unwrap().mods[0].off);
-        mods.remove("lib", None, false, false).unwrap();
-        assert_eq!(left.left(&mods).unwrap(), None);
+        found.look_at(&list());
+        assert_eq!(titles(&found), ["LIB"]);
+        // Another version than the newest, which stays chosen.
+        let mut older = lib.latest.clone();
+        (older.id, older.version_number) = ("lib-v1.5".into(), "1.5".into());
+        found.choose(&lib.installed, older);
+        found.look_at(&list());
+        let update = found.of_file("lib.jar").unwrap();
+        assert_eq!(update.latest.version_number, "1.5");
+        // One that goes back to an old version can be updated again.
+        let mut manifest = mods.manifest().unwrap();
+        manifest.upsert(old_app);
+        mods.save_manifest(&manifest).unwrap();
+        found.look_at(&list());
+        assert_eq!(titles(&found), ["APP", "LIB"]);
     }
 }

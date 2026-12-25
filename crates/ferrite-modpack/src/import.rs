@@ -411,6 +411,8 @@ fn record(
     file: &PackFile,
 ) -> InstalledMod {
     let mut entry = InstalledMod::new(project, version, target, true);
+    // Its author chose it for this game, whatever the mod's page says.
+    entry.unfit = false;
     entry.file_name = file.path.file_name().to_owned();
     entry.sha1 = file.sha1.clone();
     entry.installed_at = now_unix();

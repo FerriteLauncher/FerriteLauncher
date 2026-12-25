@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ferrite_launcher::{LauncherConfig, group_key};
+use ferrite_launcher::{LauncherConfig, ShownVersions, group_key};
 use serde::{Deserialize, Serialize};
 
 /// File name of the settings under the data root.
@@ -231,6 +231,9 @@ pub struct AppSettings {
     pub theme: ThemeSetting,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowSize>,
+    /// Which versions of mods and modpacks there are to choose from,
+    /// wherever one is added, updated or changed.
+    pub shown_versions: ShownVersions,
     /// Profile groups that are folded in the sidebar, by their
     /// [`group_key`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -315,16 +318,19 @@ impl AppSettings {
         client_id_or_default(self.microsoft_client_id.as_deref())
     }
 
-    /// Apply the mirrors (with `env` taking precedence) and the
-    /// concurrency to `config`.
+    /// Apply the mirrors (with `env` taking precedence), the concurrency and
+    /// which versions show to `config`.
     pub fn apply(&self, config: &mut LauncherConfig, env: &Mirrors) {
         self.mirrors.overridden_by(env).apply(config);
         config.concurrency = self.concurrency_or_default();
+        config.shown_versions = self.shown_versions;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use ferrite_launcher::Channel;
+
     use super::*;
 
     #[test]
@@ -359,6 +365,10 @@ mod tests {
                 width: 1100,
                 height: 720,
             }),
+            shown_versions: ShownVersions {
+                channel: Channel::Alpha,
+                unfit: true,
+            },
             folded_groups: vec!["modded".into()],
             mirrors: Mirrors {
                 modrinth_url: Some("http://127.0.0.1:1/".into()),

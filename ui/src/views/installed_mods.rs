@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
-use ferrite_app::flows::mods::{InstalledMods, InstalledRow};
+use ferrite_app::flows::mods::{InstalledMods, InstalledRow, is_downloadable};
 use ferrite_launcher::modpacks::{
     self, Member, Modpack, Outside, PackState, PackSwitch, RemovePlan,
 };
@@ -28,9 +28,11 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::mod_change::{self, Subject, Then};
 use super::problem::problem_panel;
 use crate::background;
 use crate::icons::IconRequest;
+use crate::models::updates::Preparing;
 use crate::rows::rows;
 use crate::state::AppState;
 use crate::strings as s;
@@ -49,8 +51,6 @@ pub enum ModListEvent {
     Changed,
     /// The user wants to remove this mod.
     Remove(Box<InstalledRow>),
-    /// The user wants to update the mod in this jar.
-    Update(String),
 }
 
 /// A row of the list.
@@ -134,12 +134,6 @@ pub struct ModList {
     locked: bool,
     /// Jars and modpacks that are being switched, with what they become.
     switching: HashMap<String, bool>,
-    /// The new versions of the mods that can be updated, by their jars.
-    updates: HashMap<String, String>,
-    /// The updates cannot be made now.
-    updates_wait: bool,
-    /// The jar whose update is looked at.
-    updating: Option<String>,
     problem: Option<Problem>,
 }
 
@@ -152,6 +146,18 @@ impl ModList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe(&AppState::updates(cx), |_, _, cx| cx.notify())
+            .detach();
+        // Other versions count as newer once a box for them is ticked.
+        let mut shown = AppState::shown_versions(cx);
+        cx.observe_global::<AppState>(move |this, cx| {
+            let before = std::mem::replace(&mut shown, AppState::shown_versions(cx));
+            if let Some(profile) = this.profile(cx).filter(|_| before != shown) {
+                let runs = this.runs;
+                AppState::updates(cx).update(cx, |m, cx| m.ask_if_old(&profile, runs, cx));
+            }
+        })
+        .detach();
         Self {
             profile,
             runs,
@@ -161,15 +167,16 @@ impl ModList {
             filter: Filter::new(s::MODS_WORD, window, cx),
             locked: false,
             switching: HashMap::new(),
-            updates: HashMap::new(),
-            updates_wait: false,
-            updating: None,
             problem: None,
         }
     }
 
     /// Show `list`, the mods in `dir`.
     pub fn show(&mut self, list: InstalledMods, dir: PathBuf, cx: &mut Context<Self>) {
+        if let Some(profile) = self.profile(cx) {
+            let runs = self.runs;
+            AppState::updates(cx).update(cx, |m, cx| m.read(&profile, runs, &list, cx));
+        }
         self.list = Some(list);
         self.dir = Some(dir);
         self.switching.clear();
@@ -183,28 +190,18 @@ impl ModList {
         }
     }
 
-    /// Offer to update the mods in the jars `updates`, to those versions.
-    /// Nothing can be clicked while they `wait`, or one is looked at.
-    pub fn offer_updates(
-        &mut self,
-        updates: HashMap<String, String>,
-        wait: bool,
-        updating: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if (&self.updates, self.updates_wait, &self.updating) != (&updates, wait, &updating) {
-            self.updates = updates;
-            self.updates_wait = wait;
-            self.updating = updating;
-            cx.notify();
-        }
-    }
-
     /// Whether there is anything to list.
     pub fn is_empty(&self) -> bool {
         let empty =
             |l: &InstalledMods| l.rows.is_empty() && l.untracked.is_empty() && l.packs.is_empty();
         self.list.as_ref().is_none_or(empty)
+    }
+
+    /// What is being prepared for this folder.
+    fn preparing(&self, cx: &App) -> Option<Preparing> {
+        let updates = AppState::updates(cx);
+        let entry = updates.read(cx).get(&self.profile, self.runs);
+        entry.and_then(|e| e.preparing.clone())
     }
 
     fn busy(&self) -> bool {
@@ -503,6 +500,7 @@ impl ModList {
                     off: jar.off,
                     badges: Vec::new(),
                     version: String::new(),
+                    newer: None,
                     source: s::HAND_ADDED_SOURCE,
                     required_by: String::new(),
                 };
@@ -526,18 +524,30 @@ impl ModList {
         let icon = project_icon(icon.as_ref(), &m.title, columns.icon(inside), cx);
         let theme = cx.theme();
         let mut badges = Vec::new();
+        if m.unfit {
+            badges.push((s::UNFIT.to_owned(), theme.warning));
+        }
         if row.other_target {
             badges.push((s::picked_for(&m.target.to_string()), theme.warning));
         }
         if row.file_missing {
             badges.push((s::FILE_MISSING.to_owned(), theme.danger));
         }
+        let updates = AppState::updates(cx);
+        let entry = updates.read(cx).get(&self.profile, self.runs);
+        let update = entry.and_then(|e| e.found.of_file(&m.file_name));
+        let target = self.list.as_ref().map(|l| &l.target);
         let about = About {
             file: &m.file_name,
             title: &m.title,
             off: m.off,
             badges,
             version: m.version_number.clone(),
+            newer: update.map(|u| Newer {
+                version: u.latest.version_number.clone(),
+                fits: target.is_none_or(|t| u.latest.supports(t)),
+                downloadable: is_downloadable(u),
+            }),
             source: m.source.name(),
             required_by: row.required_by.join(", "),
         };
@@ -589,19 +599,56 @@ impl ModList {
                     cx.emit(ModListEvent::Remove(Box::new(row.clone())))
                 }))
         });
-        let update = self.updates.get(about.file).map(|to| {
+        let newer = about.newer.as_ref();
+        let update = newer.filter(|n| n.downloadable).map(|newer| {
             let file = about.file.to_owned();
+            let preparing = self.preparing(cx);
             Button::new(id("update-mod"))
                 .xsmall()
-                .outline()
+                .map(|b| if newer.fits { b.primary() } else { b.outline() })
                 .label(s::UPDATE)
-                .tooltip(s::update_mod_to(to))
-                .loading(self.updating.as_ref() == Some(&file))
-                .disabled(busy || self.updates_wait || self.updating.is_some())
-                .on_click(
-                    cx.listener(move |_, _, _, cx| cx.emit(ModListEvent::Update(file.clone()))),
-                )
+                .tooltip(s::update_mod_to(&newer.version))
+                .loading(preparing == Some(Preparing::Mod(file.clone())))
+                .disabled(busy || preparing.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(p) = this.profile(cx) {
+                        mod_change::update(&p, this.runs, Some(file.clone()), window, cx);
+                    }
+                }))
         });
+        // A click on the version leads to the others.
+        let version = installed.map(|row| {
+            let subject = Subject::installed(&row.installed);
+            let tip = match &about.newer {
+                Some(newer) => s::newer_is_out(&newer.version),
+                None => s::CHANGE_VERSION.to_owned(),
+            };
+            div()
+                .id(id("change-version"))
+                .cursor_pointer()
+                .rounded(px(4.))
+                .px_1()
+                .hover(|d| d.bg(theme.secondary))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(p) = this.profile(cx) {
+                        let subject = subject.clone();
+                        mod_change::open_versions(&p, this.runs, subject, Then::Change, window, cx);
+                    }
+                }))
+                .child(version_text(
+                    &about.version,
+                    about.newer.as_ref(),
+                    true,
+                    &theme,
+                ))
+        });
+        let version = match version {
+            Some(version) => version.into_any_element(),
+            None => div().into_any_element(),
+        };
         let name = h_flex()
             .gap_1p5()
             .child(
@@ -629,8 +676,9 @@ impl ModList {
                     .when(!on, |d| d.opacity(0.55))
                     .child(icon)
                     .child(div().flex_1().min_w_0().child(name))
-                    .children(columns.texts(
-                        [about.version, about.source.to_owned(), about.required_by],
+                    .children(columns.cells(
+                        version,
+                        [about.source.to_owned(), about.required_by],
                         &theme,
                     )),
             )
@@ -652,8 +700,13 @@ impl ModList {
         let on = switching.unwrap_or(state != PackState::Off);
         let off = pack.members.iter().filter(|m: &&Member| m.off).count();
         let is_open = self.open.contains(key);
-        let has_update = |m: &&Member| self.updates.contains_key(&m.file);
-        let updates = pack.members.iter().filter(has_update).count();
+        let updates = AppState::updates(cx);
+        let entry = updates.read(cx).get(&self.profile, self.runs);
+        let newer = entry.and_then(|e| e.found.of_pack(key)).map(|u| Newer {
+            version: u.latest.version_number.clone(),
+            fits: u.fits,
+            downloadable: u.latest.file.url.is_some(),
+        });
         let count = s::filtered_count(pack.members.len(), pack.members.len(), "mod", "mods");
         // Switched off, all are.
         let off = if state == PackState::Partly { off } else { 0 };
@@ -668,31 +721,25 @@ impl ModList {
             true => IconName::ChevronDown,
             false => IconName::ChevronRight,
         };
+        let title = div()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .font_semibold()
+            .child(record.name.clone());
+        let small = div().text_xs().text_color(theme.muted_foreground);
         let name = h_flex()
             .gap_1p5()
             .child(Icon::new(chevron).small().flex_none())
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .font_semibold()
-                    .child(record.name.clone()),
-            )
-            .child(badge(count, theme.primary))
+            .child(v_flex().min_w_0().child(title).child(small.child(count)))
             .when(!on, |d| d.child(badge(s::MOD_OFF, theme.muted_foreground)));
-        let updates = (updates > 0).then(|| {
-            div()
-                .text_xs()
-                .text_color(theme.success)
-                .child(s::updates_inside(updates))
-        });
         let tip = if is_open {
             s::HIDE_PACK_MODS
         } else {
             s::SHOW_PACK_MODS
         };
         let version = record.version.clone().unwrap_or_default();
+        let version = version_text(&version, newer.as_ref(), false, &theme);
         line_frame(&theme)
             .bg(theme.secondary.opacity(0.5))
             .child(
@@ -729,9 +776,13 @@ impl ModList {
                     .when(!on, |d| d.opacity(0.55))
                     .child(icon)
                     .child(div().flex_1().min_w_0().child(name))
-                    .children(columns.texts([version, source.to_owned(), String::new()], &theme)),
+                    .children(columns.cells(
+                        version.px_1().into_any_element(),
+                        [source.to_owned(), String::new()],
+                        &theme,
+                    )),
             )
-            .children(columns.update(updates))
+            .children(columns.update(None::<Button>))
             .child(
                 div().w(px(22.)).child(
                     Button::new(id("remove-pack"))
@@ -756,8 +807,47 @@ struct About<'a> {
     off: bool,
     badges: Vec<(String, Hsla)>,
     version: String,
+    newer: Option<Newer>,
     source: &'static str,
     required_by: String,
+}
+
+/// The newer version of a mod or modpack.
+struct Newer {
+    version: String,
+    /// It is for the Minecraft version and loader that are there.
+    fits: bool,
+    downloadable: bool,
+}
+
+/// The version that is installed, and under it the newer one. `opens` says
+/// that a click on it leads to a choice.
+fn version_text(
+    installed: &str,
+    newer: Option<&Newer>,
+    opens: bool,
+    theme: &gpui_component::Theme,
+) -> gpui::Div {
+    let color = |n: &Newer| if n.fits { theme.success } else { theme.warning };
+    let newer = newer.map(|n| {
+        h_flex()
+            .gap_0p5()
+            .font_medium()
+            .text_color(color(n))
+            .child(Icon::new(IconName::ArrowUp).xsmall().flex_none())
+            .child(div().min_w_0().truncate().child(n.version.clone()))
+    });
+    let chevron = Icon::new(IconName::ChevronDown).xsmall().flex_none();
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .child(
+            h_flex()
+                .gap_0p5()
+                .child(div().min_w_0().truncate().child(installed.to_owned()))
+                .when(opens, |d| d.child(chevron)),
+        )
+        .children(newer)
 }
 
 /// The columns after the name, by the width of the window.
@@ -780,24 +870,34 @@ impl Columns {
     }
 
     /// The cells for the version, the source and what requires the mod.
-    fn texts(&self, texts: [String; 3], theme: &gpui_component::Theme) -> Vec<gpui::Div> {
-        let widths = match self.window {
-            w if w >= px(WIDE) => [Some(150.), Some(90.), Some(150.)],
-            w if w >= px(MIDDLE) => [Some(110.), Some(80.), None],
-            _ => [Some(80.), None, None],
+    fn cells(
+        &self,
+        version: AnyElement,
+        texts: [String; 2],
+        theme: &gpui_component::Theme,
+    ) -> Vec<gpui::Div> {
+        let cell = |width: f32| {
+            div()
+                .w(px(width))
+                .flex_none()
+                .truncate()
+                .text_xs()
+                .text_color(theme.muted_foreground)
         };
-        let cell = |(text, width): (String, Option<f32>)| {
-            Some(
-                div()
-                    .w(px(width?))
-                    .flex_none()
-                    .truncate()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(text),
-            )
-        };
-        texts.into_iter().zip(widths).filter_map(cell).collect()
+        let (first, widths) = self.widths();
+        let texts = texts.into_iter().zip(widths);
+        let texts = texts.filter_map(|(text, width)| Some(cell(width?).child(text)));
+        let version = cell(first).child(version);
+        [version].into_iter().chain(texts).collect()
+    }
+
+    /// Of the version, and of the source and what requires the mod.
+    fn widths(&self) -> (f32, [Option<f32>; 2]) {
+        match self.window {
+            w if w >= px(WIDE) => (170., [Some(80.), Some(140.)]),
+            w if w >= px(MIDDLE) => (140., [Some(80.), None]),
+            _ => (120., [None, None]),
+        }
     }
 }
 
@@ -833,7 +933,11 @@ impl Render for ModList {
         };
         let columns = Columns {
             window: window.viewport_size().width,
-            updates: !self.updates.is_empty(),
+            updates: {
+                let updates = AppState::updates(cx);
+                let entry = updates.read(cx).get(&self.profile, self.runs);
+                entry.is_some_and(|e| !e.found.is_empty())
+            },
         };
         let header = h_flex()
             .gap_3()
@@ -851,8 +955,9 @@ impl Render for ModList {
                     .gap_3()
                     .child(div().w(px(32.)))
                     .child(div().flex_1().child(s::COL_NAME))
-                    .children(columns.texts(
-                        [s::COL_VERSION, s::COL_SOURCE, s::COL_REQUIRED_BY].map(str::to_owned),
+                    .children(columns.cells(
+                        div().px_1().child(s::COL_VERSION).into_any_element(),
+                        [s::COL_SOURCE, s::COL_REQUIRED_BY].map(str::to_owned),
                         &theme,
                     )),
             )

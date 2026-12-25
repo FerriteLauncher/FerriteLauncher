@@ -244,4 +244,31 @@ PY
 run mod update moss --check --profile one
 check "warning: then old_friend requires moss"
 
+rm "$one/old-friend.jar"
+
+echo "== choosing a version: newer, older, unfinished, and for another Minecraft"
+run mod versions moss --profile one
+check "^mo3 .*beta"
+lacks "^mo4"
+run mod versions moss --incompatible --profile one
+check "^mo4 .*(for fabric 1.21.4)"
+run mod update moss --channel beta --check --profile one
+check "Update Moss 1.0 -> 3.0-beta"
+run mod change moss --version 3.0-beta --profile one
+jars lantern-1.0.jar mirror-1.0.jar moss-3.0-beta.jar
+# The last release is older than that.
+run mod update moss --profile one
+check "up to date"
+run mod change moss --version 1.0 --profile one
+jars lantern-1.0.jar mirror-1.0.jar moss-1.0.jar
+run mod change moss --incompatible --check --profile one
+check "Update Moss 1.0 -> 4.0 .*(not made for Fabric 1.21.1)"
+check "warning: then moss requires minecraft"
+run mod change moss --profile one
+jars lantern-1.0.jar mirror-1.0.jar moss-2.0.jar
+fails mod change moss --version 9 --profile one
+check 'Moss has no version "9"'
+fails mod add moss --version mo4
+check "does not support Fabric 1.21.1"
+
 echo "mods e2e: OK"

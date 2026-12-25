@@ -181,7 +181,7 @@ pub fn plan(
             f.version
         } else {
             let (_, versions) = mods.versions(source, &id)?;
-            let pick = pick_version(&versions, &target, Channel::Release)
+            let pick = pick_version(&versions, &target, mods.shown().channel)
                 .or_else(|| pick_version(&versions, &target, Channel::Alpha));
             let Some(pick) = pick else {
                 plan.unavailable.push(f.project.title.clone());
@@ -206,6 +206,7 @@ pub fn plan(
             source,
             project: id,
             version: Some(version.id),
+            unfit: false,
             channel: Channel::Release,
             dependencies: true,
         });

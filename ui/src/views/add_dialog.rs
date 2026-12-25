@@ -638,6 +638,7 @@ impl AddView {
                             source,
                             project,
                             version,
+                            unfit: false,
                             channel,
                             dependencies,
                         })

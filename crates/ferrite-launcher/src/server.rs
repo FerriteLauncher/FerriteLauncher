@@ -364,6 +364,7 @@ impl Launcher {
             Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
         )
         .with_pack_files(packs.jars())
+        .with_shown(self.config.shown_versions)
         .with_cache_dir(self.layout.mod_cache_dir()))
     }
 
@@ -375,9 +376,29 @@ impl Launcher {
         record: &ServerRecord,
         java_major: Option<u32>,
     ) -> Result<Option<Report>, LauncherError> {
-        let Some(loader) = &record.loader else {
+        let Some(env) = self.server_mod_environment(profile, record, java_major) else {
             return Ok(None);
         };
+        let mods = self.server_dir(profile).mods_dir();
+        let (index, unreadable) = ferrite_mods::scan::scan_dir(&mods, env.loader)
+            .map_err(|source| LauncherError::ModsFolder { path: mods, source })?;
+        Ok(Some(ferrite_mods::check::check_with(
+            &index,
+            &unreadable,
+            &env,
+            &profile.overrides(),
+        )))
+    }
+
+    /// The server that is installed as `record` says, as far as mods care.
+    /// `None` without a loader.
+    pub(crate) fn server_mod_environment(
+        &self,
+        profile: &Profile,
+        record: &ServerRecord,
+        java_major: Option<u32>,
+    ) -> Option<Environment> {
+        let loader = record.loader.as_ref()?;
         let dir = self.server_dir(profile);
         // The arguments the installer wrote say which FancyModLoader runs.
         let fml_version = match &record.launch {
@@ -394,7 +415,7 @@ impl Launcher {
             ModLoader::NeoForge => dir.path().join("libraries"),
         };
         let mixin_extras = crate::mod_check::mixin_extras(&libraries, loader.kind, &loader.version);
-        let env = Environment {
+        Some(Environment {
             loader: loader.kind,
             minecraft: Some(record.minecraft.clone()),
             loader_version: Some(loader.version.clone()),
@@ -402,16 +423,7 @@ impl Launcher {
             mixin_extras,
             java: java_major,
             side: Side::Server,
-        };
-        let mods = dir.mods_dir();
-        let (index, unreadable) = ferrite_mods::scan::scan_dir(&mods, loader.kind)
-            .map_err(|source| LauncherError::ModsFolder { path: mods, source })?;
-        Ok(Some(ferrite_mods::check::check_with(
-            &index,
-            &unreadable,
-            &env,
-            &profile.overrides(),
-        )))
+        })
     }
 
     /// Delete the server directory of `profile`, world included.

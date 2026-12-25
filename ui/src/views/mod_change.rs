@@ -1,0 +1,1065 @@
+//! Putting other versions of installed mods in place: the dialog to choose a
+//! version from, the two boxes that say which versions there are to choose
+//! from, and what is told before more changes than was asked for.
+
+use std::future::Future;
+use std::ops::Range;
+use std::rc::Rc;
+
+use ferrite_app::Problem;
+use ferrite_app::flows::modpack::mods_of;
+use ferrite_launcher::{
+    InstallPlan, InstalledMod, LauncherError, ModLoader, ModSource, ModUpdate, ModVersion,
+    PackRuns, Profile, ShownVersions, Target, Update,
+};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::checkbox::Checkbox;
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
+    v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use super::mods_tab::{plan_panel, start_apply};
+use super::problem::problem_panel;
+use super::server_tab::{server_key, start_server_apply};
+use crate::background;
+use crate::models::updates::Preparing;
+use crate::rows::rows;
+use crate::state::AppState;
+use crate::strings as s;
+use crate::widgets::{badge, help};
+
+/// How high a version is in the list, and how many show before they scroll.
+/// The half one says that there are more.
+const LINE: f32 = 32.;
+const LINES: f32 = 8.5;
+
+/// Two boxes for which versions show. What is ticked counts for all mods.
+/// `explained` says so below them.
+pub fn shown_boxes(explained: bool, cx: &App) -> impl IntoElement {
+    let shown = AppState::shown_versions(cx);
+    let change = |change: fn(&mut ShownVersions, bool)| {
+        move |on: &bool, _: &mut Window, cx: &mut App| {
+            let mut shown = AppState::shown_versions(cx);
+            change(&mut shown, *on);
+            AppState::show_versions(shown, cx);
+        }
+    };
+    v_flex()
+        .gap_1()
+        .child(
+            h_flex()
+                .gap_x_4()
+                .gap_y_1()
+                .flex_wrap()
+                .child(
+                    Checkbox::new("show-unstable")
+                        .label(s::SHOW_UNSTABLE)
+                        .checked(shown.unstable())
+                        .on_click(change(ShownVersions::set_unstable)),
+                )
+                .child(
+                    Checkbox::new("show-unfit")
+                        .label(s::SHOW_UNFIT)
+                        .tooltip(s::SHOW_UNFIT_HELP)
+                        .checked(shown.unfit)
+                        .on_click(change(|shown, on| shown.unfit = on)),
+                ),
+        )
+        .when(explained, |d| d.child(help(s::SHOWN_FOR_ALL, cx)))
+}
+
+/// What a version was made for, as `Fabric 1.21.4`.
+pub fn made_for(version: &ModVersion) -> String {
+    let games = &version.game_versions;
+    let mut last: Vec<&str> = games.iter().rev().take(2).map(String::as_str).collect();
+    last.reverse();
+    let loaders: Vec<String> = version.loaders.iter().map(|l| loader_name(l)).collect();
+    let mut text = [loaders.join("/"), last.join(", ")].join(" ");
+    if games.len() > 2 {
+        text = format!("{text} {}", s::more_games(games.len() - 2));
+    }
+    text.trim().to_owned()
+}
+
+/// Sites give the loaders in small letters.
+fn loader_name(loader: &str) -> String {
+    match loader.parse::<ModLoader>() {
+        Ok(known) => known.name().to_owned(),
+        Err(_) => {
+            let mut rest = loader.chars();
+            let first = rest.next().map(|c| c.to_ascii_uppercase());
+            first.into_iter().chain(rest).collect()
+        }
+    }
+}
+
+/// Whether other work keeps the mods of a folder from being changed.
+pub fn is_busy(profile: &Profile, runs: PackRuns, cx: &App) -> bool {
+    let key = match runs {
+        PackRuns::Client => profile.id.clone(),
+        PackRuns::Server => server_key(&profile.id),
+    };
+    AppState::get(cx).jobs.read(cx).profile_busy(&key, cx)
+}
+
+fn start(profile: &Profile, runs: PackRuns, plan: InstallPlan, cx: &mut App) {
+    match runs {
+        PackRuns::Client => drop(start_apply(profile, plan, cx)),
+        PackRuns::Server => drop(start_server_apply(profile, plan, cx)),
+    }
+}
+
+/// Make updates that were found: the one of the mod in the jar `file`, or
+/// all. When more changes than that, or something would not fit any more, a
+/// dialog says so first.
+pub fn update(
+    profile: &Profile,
+    runs: PackRuns,
+    file: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let updates = AppState::updates(cx);
+    let entry = updates.read(cx).get(&profile.id, runs);
+    let Some(entry) = entry.filter(|e| e.preparing.is_none()) else {
+        return;
+    };
+    if is_busy(profile, runs, cx) {
+        return;
+    }
+    let found = entry.found.mods.clone();
+    let can = |u: &&Update| ferrite_app::flows::mods::is_downloadable(u);
+    let chosen: Vec<Update> = match &file {
+        Some(file) => {
+            let one = found.iter().find(|u| u.installed.file_name == *file);
+            one.into_iter().cloned().collect()
+        }
+        None => found.iter().filter(can).cloned().collect(),
+    };
+    let title = match chosen.as_slice() {
+        [] => return,
+        [one] => one.installed.title.clone(),
+        more => s::n_mods(more.len()),
+    };
+    let preparing = match file {
+        Some(file) => Preparing::Mod(file),
+        None => Preparing::AllMods,
+    };
+    let id = profile.id.clone();
+    updates.update(cx, |m, cx| {
+        let prepare = |e: &mut crate::models::updates::Entry| {
+            e.preparing = Some(preparing);
+            e.problem = None;
+        };
+        m.with(&id, runs, prepare, cx);
+    });
+    let work = plan(profile, runs, chosen, found, cx);
+    let profile = profile.clone();
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let result = work.await;
+        cx.update(|cx| {
+            let problem = result.as_ref().err().cloned();
+            updates.update(cx, |m, cx| {
+                let done = |e: &mut crate::models::updates::Entry| {
+                    e.preparing = None;
+                    e.problem = problem;
+                };
+                m.with(&profile.id, runs, done, cx);
+            });
+            let Ok(update) = result else { return };
+            if is_busy(&profile, runs, cx) {
+                // Other work began meanwhile.
+                return;
+            }
+            if update.is_plain() {
+                return start(&profile, runs, update.plan, cx);
+            }
+            let open = |_, window: &mut Window, cx: &mut App| {
+                open_review(&profile, runs, title, update, window, cx)
+            };
+            handle.update(cx, open).ok();
+        });
+    })
+    .detach();
+}
+
+/// Plan putting `chosen` in place, off the UI thread.
+fn plan(
+    profile: &Profile,
+    runs: PackRuns,
+    chosen: Vec<Update>,
+    others: Vec<Update>,
+    cx: &App,
+) -> impl Future<Output = Result<ModUpdate, Problem>> + use<> {
+    let (services, profile) = (AppState::services(cx), profile.clone());
+    let work = background::run(move || -> Result<ModUpdate, LauncherError> {
+        let launcher = services.launcher_for(&profile);
+        launcher.plan_mod_change(runs, &profile, &chosen, &others)
+    });
+    async move {
+        match work.await {
+            Ok(result) => result.map_err(|e| Problem::from_error(&e)),
+            Err(e) => Err(Problem::new(e)),
+        }
+    }
+}
+
+/// What a plan does besides what was asked for, and what it breaks.
+fn review(title: &str, here: &str, update: &ModUpdate, cx: &App) -> impl IntoElement {
+    let theme = cx.theme().clone();
+    let planned = update.plan.mods.iter();
+    let unfit: Vec<String> = planned
+        .filter(|m| m.unfit)
+        .map(|m| format!("{} {}", m.project.title, m.version.version_number))
+        .collect();
+    let problems = update.problems.iter().map(|p| {
+        let who = p.mod_id.as_deref().unwrap_or(&p.file);
+        div().child(format!("{who}: {}", p.message()))
+    });
+    let warning = |text: String| {
+        h_flex()
+            .gap_2()
+            .items_start()
+            .text_sm()
+            .font_medium()
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .small()
+                    .mt_0p5()
+                    .text_color(theme.warning),
+            )
+            .child(div().flex_1().min_w_0().child(text))
+    };
+    v_flex()
+        .gap_3()
+        .when(!unfit.is_empty(), |d| {
+            d.child(warning(s::unfit_versions(&unfit, here)))
+        })
+        .when(!update.along.is_empty(), |d| {
+            let text = s::updated_along(title, &update.along);
+            d.child(div().text_sm().child(text))
+        })
+        .child(plan_panel(&update.plan, cx))
+        .when(!update.problems.is_empty(), |d| {
+            d.child(
+                v_flex()
+                    .gap_1()
+                    .text_sm()
+                    .child(warning(s::MAY_NOT_START.into()))
+                    .children(problems),
+            )
+        })
+}
+
+/// Whether the game can be expected to run with it.
+fn is_sound(update: &ModUpdate) -> bool {
+    let plan = &update.plan;
+    update.problems.is_empty() && plan.missing.is_empty() && !plan.mods.iter().any(|m| m.unfit)
+}
+
+/// How high what scrolls in a dialog may be, for its buttons to stay in view.
+fn body_height(window: &Window) -> gpui::Pixels {
+    (window.viewport_size().height - px(300.)).clamp(px(140.), px(420.))
+}
+
+/// Ask before `title` is updated, with what else that does.
+fn open_review(
+    profile: &Profile,
+    runs: PackRuns,
+    title: String,
+    update: ModUpdate,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = s::update_mod(&title);
+    let view = cx.new(|_| Review {
+        profile: profile.clone(),
+        runs,
+        title,
+        update,
+    });
+    window.open_dialog(cx, move |d, _, _| {
+        crate::widgets::enter_for_focused(d)
+            .title(name.clone())
+            .w(px(520.))
+            .child(view.clone())
+    });
+}
+
+struct Review {
+    profile: Profile,
+    runs: PackRuns,
+    title: String,
+    update: ModUpdate,
+}
+
+impl Render for Review {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sound = is_sound(&self.update);
+        let here = target_text(&self.profile, self.runs, cx);
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .id("review-update")
+                    .max_h(body_height(window))
+                    .overflow_y_scroll()
+                    .child(review(&self.title, &here, &self.update, cx)),
+            )
+            .child(
+                h_flex().justify_end().gap_2().child(cancel_button()).child(
+                    Button::new("update-mod")
+                        .label(if sound { s::UPDATE } else { s::UPDATE_ANYWAY })
+                        .map(|b| if sound { b.primary() } else { b.outline() })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            window.close_dialog(cx);
+                            start(&this.profile, this.runs, this.update.plan.clone(), cx);
+                        })),
+                ),
+            )
+    }
+}
+
+fn cancel_button() -> Button {
+    Button::new("change-cancel")
+        .ghost()
+        .label(s::CANCEL)
+        .on_click(|_, window, cx| window.close_dialog(cx))
+}
+
+/// The Minecraft version and loader of a folder, as `Fabric 1.21.1`.
+fn target_text(profile: &Profile, runs: PackRuns, cx: &App) -> String {
+    let updates = AppState::updates(cx);
+    let target = updates.read(cx).target(&profile.id, runs);
+    target.map(|t| t.to_string()).unwrap_or_default()
+}
+
+type Told = Rc<dyn Fn(ModVersion, &mut Window, &mut App)>;
+
+/// What is done with the version that is chosen.
+pub enum Then {
+    /// It takes the place of the installed one.
+    Change,
+    /// This is told.
+    Tell(Told),
+}
+
+/// The mod whose version is chosen.
+#[derive(Clone)]
+pub struct Subject {
+    pub source: ModSource,
+    pub project_id: String,
+    pub title: String,
+    /// The id of the version to begin with. The newest one otherwise.
+    pub chosen: Option<String>,
+    pub installed: Option<InstalledMod>,
+}
+
+impl Subject {
+    pub fn installed(m: &InstalledMod) -> Self {
+        Self {
+            source: m.source,
+            project_id: m.project_id.clone(),
+            title: m.title.clone(),
+            chosen: None,
+            installed: Some(m.clone()),
+        }
+    }
+}
+
+/// The dialog to choose a version of a mod.
+pub fn open_versions(
+    profile: &Profile,
+    runs: PackRuns,
+    subject: Subject,
+    then: Then,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = match then {
+        Then::Change => s::change_version_of(&subject.title),
+        Then::Tell(_) => s::choose_version_of(&subject.title),
+    };
+    let view = cx.new(|cx| VersionsView::new(profile.clone(), runs, subject, then, cx));
+    window.open_dialog(cx, move |d, _, _| {
+        crate::widgets::enter_for_focused(d)
+            .title(title.clone())
+            .w(px(600.))
+            .child(view.clone())
+    });
+}
+
+struct VersionsView {
+    profile: Profile,
+    runs: PackRuns,
+    subject: Subject,
+    then: Then,
+    target: Option<Target>,
+    /// Newest first.
+    versions: Vec<ModVersion>,
+    /// Whether those for other games are among them; `None` before any are
+    /// there.
+    has_all: Option<bool>,
+    loading: Option<bool>,
+    /// The id of the version that was clicked.
+    selected: Option<String>,
+    planning: bool,
+    review: Option<ModUpdate>,
+    problem: Option<Problem>,
+}
+
+impl VersionsView {
+    fn new(
+        profile: Profile,
+        runs: PackRuns,
+        subject: Subject,
+        then: Then,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // The boxes count for every mod, and may be ticked elsewhere.
+        cx.observe_global::<AppState>(|this, cx| this.load(cx))
+            .detach();
+        let mut this = Self {
+            profile,
+            runs,
+            selected: subject.chosen.clone(),
+            subject,
+            then,
+            target: None,
+            versions: Vec::new(),
+            has_all: None,
+            loading: None,
+            planning: false,
+            review: None,
+            problem: None,
+        };
+        this.load(cx);
+        this
+    }
+
+    /// Get the versions, unless they are there or on their way.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let all = AppState::shown_versions(cx).unfit;
+        let enough = |have: Option<bool>| have.is_some_and(|have| have || !all);
+        if enough(self.has_all) || enough(self.loading) {
+            return;
+        }
+        self.loading = Some(all);
+        self.problem = None;
+        let (services, profile, runs) = (AppState::services(cx), self.profile.clone(), self.runs);
+        let (source, id) = (self.subject.source, self.subject.project_id.clone());
+        type Loaded = (Target, Vec<ModVersion>);
+        let work = background::run(move || -> Result<Loaded, LauncherError> {
+            let mods = mods_of(&services.launcher_for(&profile), &profile, runs)?;
+            let versions = mods.versions_of(source, &id, all)?;
+            Ok((mods.target().clone(), versions))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                if this.loading != Some(all) {
+                    // More are on their way.
+                    return;
+                }
+                this.loading = None;
+                match result {
+                    Ok(Ok((target, versions))) => {
+                        this.target = Some(target);
+                        this.versions = versions;
+                        this.has_all = Some(all);
+                    }
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn is_installed(&self, v: &ModVersion) -> bool {
+        let installed = self.subject.installed.as_ref();
+        installed.is_some_and(|m| m.version_id == v.id)
+    }
+
+    /// Those to choose from, with the installed one in any case.
+    fn shown(&self, cx: &App) -> Vec<&ModVersion> {
+        let Some(target) = &self.target else {
+            return Vec::new();
+        };
+        let shown = AppState::shown_versions(cx);
+        let shows = |v: &&ModVersion| shown.shows(v, target) || self.is_installed(v);
+        self.versions.iter().filter(shows).collect()
+    }
+
+    fn newest(&self, cx: &App) -> Option<&ModVersion> {
+        let shown = AppState::shown_versions(cx);
+        shown.newest(&self.versions, self.target.as_ref()?)
+    }
+
+    /// The one that is clicked, as long as it shows, or the newest.
+    fn current(&self, cx: &App) -> Option<&ModVersion> {
+        let clicked = self.selected.as_ref()?;
+        let shown = self.shown(cx);
+        shown.into_iter().find(|v| v.id == *clicked)
+    }
+
+    fn selection(&self, cx: &App) -> Option<ModVersion> {
+        self.current(cx).or_else(|| self.newest(cx)).cloned()
+    }
+
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(version) = self.selection(cx) else {
+            return;
+        };
+        let installed = match (&self.then, &self.subject.installed) {
+            (Then::Tell(tell), _) => {
+                let tell = tell.clone();
+                window.close_dialog(cx);
+                return tell(version, window, cx);
+            }
+            (Then::Change, Some(m)) => m.clone(),
+            (Then::Change, None) => return,
+        };
+        let updates = AppState::updates(cx);
+        let others = updates.read(cx).get(&self.profile.id, self.runs);
+        let others = others.map(|e| e.found.mods.clone()).unwrap_or_default();
+        let chosen = vec![Update {
+            installed,
+            latest: version,
+        }];
+        let work = plan(&self.profile, self.runs, chosen, others, cx);
+        self.planning = true;
+        self.problem = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            this.update_in(cx, |this, window, cx| {
+                this.planning = false;
+                match result {
+                    Ok(update) if update.is_plain() => this.go(update, window, cx),
+                    Ok(update) => this.review = Some(update),
+                    Err(problem) => this.problem = Some(problem),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn go(&mut self, update: ModUpdate, window: &mut Window, cx: &mut Context<Self>) {
+        if is_busy(&self.profile, self.runs, cx) {
+            self.problem = Some(Problem::new(s::MODS_LOCKED));
+            return;
+        }
+        window.close_dialog(cx);
+        start(&self.profile, self.runs, update.plan, cx);
+    }
+
+    fn lines(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let current = self.selection(cx).map(|v| v.id);
+        let newest = self.newest(cx).map(|v| v.id.clone());
+        let shown = self.shown(cx);
+        let line = |(i, v): (usize, &&ModVersion)| {
+            let is_current = current.as_ref() == Some(&v.id);
+            let fits = self.target.as_ref().is_none_or(|t| v.supports(t));
+            let id = v.id.clone();
+            let date = v.published.get(..10).unwrap_or(&v.published).to_owned();
+            let manual = v.file.url.is_none();
+            let mut badges = Vec::new();
+            if self.is_installed(v) {
+                badges.push(badge(s::VERSION_INSTALLED, theme.primary));
+            }
+            if newest.as_ref() == Some(&v.id) {
+                badges.push(badge(s::VERSION_NEWEST, theme.success));
+            }
+            if !v.channel.is_release() {
+                badges.push(badge(v.channel.key(), theme.warning));
+            }
+            if !fits {
+                let text = s::made_for(&made_for(v));
+                badges.push(badge(text, theme.danger).max_w(px(210.)).truncate());
+            }
+            if manual {
+                badges.push(badge(s::MANUAL_DOWNLOAD_ONLY, theme.muted_foreground));
+            }
+            h_flex()
+                .id(("version", i))
+                .h(px(LINE))
+                .w_full()
+                .gap_2()
+                .pl_2()
+                // Room for the scrollbar, which lies on top.
+                .pr_4()
+                .text_sm()
+                .cursor_pointer()
+                .rounded(theme.radius)
+                .map(|d| match is_current {
+                    true => d.bg(theme.accent),
+                    false => d.hover(|d| d.bg(theme.secondary)),
+                })
+                .child(
+                    div()
+                        .w(px(16.))
+                        .flex_none()
+                        .when(is_current, |d| d.child(Icon::new(IconName::Check).small())),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(is_current, |d| d.font_medium())
+                        .child(v.version_number.clone()),
+                )
+                .children(badges)
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(date),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected = Some(id.clone());
+                    this.problem = None;
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let in_view = shown.iter().enumerate().skip(range.start).take(range.len());
+        in_view.map(line).collect()
+    }
+
+    fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let n = self.shown(cx).len();
+        let height = body_height(window).min(px(LINE * LINES));
+        if n == 0 {
+            let text = match (self.loading, &self.problem) {
+                (Some(_), _) => s::VERSIONS_LOADING,
+                (None, Some(_)) => s::VERSIONS_NOT_LOADED,
+                (None, None) => s::NO_VERSION_SHOWS,
+            };
+            return div()
+                .p_4()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(text)
+                .into_any_element();
+        }
+        let build = cx.processor(|this, range: Range<usize>, _, cx| this.lines(range, cx));
+        v_flex()
+            .h(px(LINE * n as f32).min(height))
+            .overflow_y_scrollbar()
+            .id("versions")
+            .child(rows(n, px(LINE), build))
+            .into_any_element()
+    }
+}
+
+impl Render for VersionsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = is_busy(&self.profile, self.runs, cx);
+        let theme = cx.theme().clone();
+        let problem = self.problem.clone();
+        let problem = problem
+            .map(|p| problem_panel("versions", &p, Some(&self.profile), cx).into_any_element());
+        if let Some(update) = &self.review {
+            let sound = is_sound(update);
+            let here = self.target.as_ref().map(Target::to_string);
+            let here = here.unwrap_or_default();
+            return v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .id("review-change")
+                        .max_h(body_height(window))
+                        .overflow_y_scroll()
+                        .child(review(&self.subject.title, &here, update, cx)),
+                )
+                .children(problem)
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("back-to-versions")
+                                .ghost()
+                                .icon(Icon::new(IconName::ChevronLeft))
+                                .label(s::BACK)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.review = None;
+                                    this.problem = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("change-anyway")
+                                .label(if sound { s::CHANGE } else { s::CHANGE_ANYWAY })
+                                .map(|b| if sound { b.primary() } else { b.outline() })
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(update) = this.review.clone() {
+                                        this.go(update, window, cx);
+                                    }
+                                })),
+                        ),
+                );
+        }
+        let selection = self.selection(cx);
+        let same = selection.as_ref().is_some_and(|v| self.is_installed(v));
+        let manual = selection.as_ref().is_some_and(|v| v.file.url.is_none());
+        let change = matches!(self.then, Then::Change);
+        let label = match &selection {
+            Some(v) if change && !same => s::change_to(&v.version_number),
+            _ if change => s::CHANGE_VERSION.to_owned(),
+            _ => s::USE_THIS_VERSION.to_owned(),
+        };
+        v_flex()
+            .gap_3()
+            .child(shown_boxes(true, cx))
+            .child(
+                div()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .p_1()
+                    .child(self.render_list(window, cx)),
+            )
+            .children(problem)
+            .when(busy && change, |d| {
+                let locked = div().text_xs().text_color(theme.warning);
+                d.child(locked.child(s::MODS_LOCKED))
+            })
+            .child(
+                h_flex().justify_end().gap_2().child(cancel_button()).child(
+                    Button::new("take-version")
+                        .primary()
+                        .label(label)
+                        .loading(self.planning)
+                        .disabled(
+                            selection.is_none()
+                                || self.planning
+                                || (change && (same || busy || manual)),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                ),
+            )
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use ferrite_launcher::{LoaderSetting, ModLoader};
+    use ferrite_net::Client;
+    use ferrite_net::memory::MemoryTransport;
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::models::updates::Entry;
+    use crate::state::testing::{MODRINTH, wait_for, window_with_net};
+    use crate::views::mods_tab::ModsTab;
+
+    /// Version `n` of the mod `id`, which requires the mods `needs`. The
+    /// third is a beta, and the fourth for another Minecraft version.
+    pub fn version(id: &str, n: usize, needs: &[&str]) -> Value {
+        let need = |p: &&str| json!({"project_id": p, "dependency_type": "required"});
+        json!({
+            "id": format!("{id}{n}"), "project_id": id, "name": id, "version_number": n.to_string(),
+            "version_type": if n == 3 { "beta" } else { "release" },
+            "game_versions": [if n == 4 { "1.21.4" } else { "1.21.1" }], "loaders": ["fabric"],
+            "date_published": format!("2024-01-0{n}T00:00:00Z"),
+            "files": [{"url": format!("{MODRINTH}/{id}-{n}.jar"), "filename": format!("{id}-{n}.jar"),
+                "primary": true, "size": 3, "hashes": {}}],
+            "dependencies": needs.iter().map(need).collect::<Vec<_>>(),
+        })
+    }
+
+    pub fn serve(net: &MemoryTransport, id: &str, versions: &[Value]) {
+        let project = json!({"id": id, "slug": id, "title": id, "description": "",
+            "downloads": 1, "project_type": "mod"});
+        let project = project.to_string();
+        net.route(&format!("{MODRINTH}/project/{id}"), 200, project);
+        let fits = |v: &&Value| v["game_versions"][0] == "1.21.1";
+        let fitting: Vec<&Value> = versions.iter().filter(fits).collect();
+        let query = "loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D";
+        let url = format!("{MODRINTH}/project/{id}/version?{query}");
+        net.route(&url, 200, json!(fitting).to_string());
+        let url = format!("{MODRINTH}/project/{id}/version");
+        net.route(&url, 200, json!(versions).to_string());
+        for n in 1..=versions.len() {
+            net.route(&format!("{MODRINTH}/{id}-{n}.jar"), 200, "jar");
+        }
+    }
+
+    fn jars(game: &Path) -> Vec<String> {
+        let names = fs::read_dir(game.join("mods")).unwrap();
+        let mut names: Vec<String> = names
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The Mods tab of the profile `p`, which has version 1 of the mods
+    /// `ids`.
+    pub fn tab(
+        net: MemoryTransport,
+        ids: &[&str],
+        cx: &mut TestAppContext,
+    ) -> (tempfile::TempDir, Entity<ModsTab>, VisualTestContext) {
+        let client = Client::new(Arc::new(net));
+        let (dir, tab, mut cx) = window_with_net(&["P"], client, cx, |window, cx| {
+            let services = AppState::services(cx);
+            let mut p = services.profiles().get("p").unwrap();
+            p.loader = Some(LoaderSetting {
+                kind: ModLoader::Fabric,
+                version: None,
+            });
+            services.profiles().save(&p).unwrap();
+            let mods = services.launcher_for(&p).mods(&p).unwrap();
+            let entry = |id: &&str| {
+                json!({"source": "modrinth", "project_id": id, "title": id,
+                    "version_id": format!("{id}1"), "version_number": "1", "channel": "release",
+                    "file_name": format!("{id}-1.jar"), "explicit": true,
+                    "target": {"game_version": "1.21.1", "loader": "fabric"}})
+            };
+            let entries: Vec<Value> = ids.iter().map(entry).collect();
+            let manifest = json!({"schema": 1, "mods": entries});
+            mods.save_manifest(&serde_json::from_value(manifest).unwrap())
+                .unwrap();
+            fs::create_dir_all(mods.mods_dir()).unwrap();
+            for id in ids {
+                fs::write(mods.mods_dir().join(format!("{id}-1.jar")), "old").unwrap();
+            }
+            let profiles = AppState::get(cx).profiles.clone();
+            profiles.update(cx, |m, cx| m.put(p.clone(), cx));
+            ModsTab::new(&p, window, cx)
+        });
+        wait_for(&mut cx, |cx| {
+            entry(cx, |e| e.is_some_and(Entry::has_answer))
+        });
+        (dir, tab, cx)
+    }
+
+    fn entry<R>(cx: &App, look: impl FnOnce(Option<&Entry>) -> R) -> R {
+        look(AppState::updates(cx).read(cx).get("p", PackRuns::Client))
+    }
+
+    /// What is on offer, as `a 2`.
+    fn offered(cx: &App) -> Vec<String> {
+        let name = |u: &Update| format!("{} {}", u.installed.title, u.latest.version_number);
+        entry(cx, |e| e.unwrap().found.mods.iter().map(name).collect())
+    }
+
+    pub fn profile(cx: &App) -> Profile {
+        let services = AppState::services(cx);
+        services.profiles().get("p").unwrap()
+    }
+
+    fn installed(cx: &App, id: &str) -> InstalledMod {
+        entry(cx, |e| {
+            let there = e.unwrap().installed(ModSource::Modrinth, id);
+            there.unwrap().clone()
+        })
+    }
+
+    /// Nothing is going on, and the list was read since.
+    fn settled(tab: &Entity<ModsTab>, cx: &App) -> bool {
+        let quiet = entry(cx, |e| e.unwrap().preparing.is_none());
+        quiet && !tab.read(cx).is_working(cx)
+    }
+
+    fn game(cx: &App) -> std::path::PathBuf {
+        let services = AppState::services(cx);
+        services.launcher().layout().instance_dir("p")
+    }
+
+    #[gpui::test]
+    fn one_mod_is_updated_and_the_others_stay_on_offer(cx: &mut TestAppContext) {
+        let net = MemoryTransport::new();
+        for id in ["a", "b"] {
+            serve(&net, id, &[version(id, 1, &[]), version(id, 2, &[])]);
+        }
+        serve(&net, "c", &[version("c", 1, &[]), version("c", 2, &["d"])]);
+        serve(&net, "d", &[version("d", 1, &[])]);
+        // What is newer is found without asking for it.
+        let (_dir, tab, mut cx) = tab(net, &["a", "b", "c"], cx);
+        let cx = &mut cx;
+        let game = cx.update(|_, cx| game(cx));
+        cx.update(|_, cx| {
+            assert_eq!(offered(cx), ["a 2", "b 2", "c 2"]);
+            entry(cx, |e| assert!(!e.unwrap().open));
+        });
+
+        // One click is enough for a mod that changes nothing else.
+        let update_one = |file: &str, cx: &mut VisualTestContext| {
+            let file = Some(file.to_owned());
+            cx.update(|w, cx| update(&profile(cx), PackRuns::Client, file, w, cx));
+        };
+        update_one("a-1.jar", cx);
+        wait_for(cx, |cx| settled(&tab, cx) && offered(cx).len() == 2);
+        assert_eq!(jars(&game), ["a-2.jar", "b-1.jar", "c-1.jar"]);
+        cx.update(|_, cx| assert_eq!(offered(cx), ["b 2", "c 2"]));
+        assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+
+        // This one brings another mod, so it asks first.
+        update_one("c-1.jar", cx);
+        wait_for(cx, |cx| settled(&tab, cx));
+        assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
+        assert_eq!(jars(&game), ["a-2.jar", "b-1.jar", "c-1.jar"]);
+
+        // A mod that is gone is no more on offer.
+        cx.update(|_, cx| {
+            let p = profile(cx);
+            let services = AppState::services(cx);
+            let mods = services.launcher_for(&p).mods(&p).unwrap();
+            mods.remove("b", None, false, false).unwrap();
+            tab.update(cx, |t, cx| t.reload(cx));
+        });
+        wait_for(cx, |cx| settled(&tab, cx) && offered(cx).len() == 1);
+        cx.update(|_, cx| assert_eq!(offered(cx), ["c 2"]));
+    }
+
+    #[gpui::test]
+    fn what_is_on_offer_follows_the_boxes_and_the_choice(cx: &mut TestAppContext) {
+        let net = MemoryTransport::new();
+        let all = |id: &str| [1, 2, 3, 4].map(|n| version(id, n, &[]));
+        serve(&net, "a", &all("a"));
+        serve(&net, "b", &all("b"));
+        let (dir, tab, mut cx) = tab(net, &["a", "b"], cx);
+        let cx = &mut cx;
+        let game = cx.update(|_, cx| game(cx));
+        cx.update(|_, cx| assert_eq!(offered(cx), ["a 2", "b 2"]));
+
+        // Betas count too now, for every mod and after a restart.
+        let mut shown = ShownVersions::default();
+        shown.set_unstable(true);
+        cx.update(|_, cx| AppState::show_versions(shown, cx));
+        wait_for(cx, |cx| settled(&tab, cx) && offered(cx)[0] == "a 3");
+        cx.update(|_, cx| assert_eq!(offered(cx), ["a 3", "b 3"]));
+        let saved = ferrite_app::AppSettings::load(dir.path()).unwrap();
+        assert_eq!(saved.shown_versions, shown);
+
+        // The user would rather have version 2 of one of them.
+        cx.update(|window, cx| {
+            let p = profile(cx);
+            let launcher = AppState::services(cx).launcher_for(&p);
+            let versions = mods_of(&launcher, &p, PackRuns::Client).unwrap();
+            let versions = versions.versions_of(ModSource::Modrinth, "a", false);
+            let two = versions
+                .unwrap()
+                .iter()
+                .find(|v| v.id == "a2")
+                .unwrap()
+                .clone();
+            let updates = AppState::updates(cx);
+            let a = installed(cx, "a");
+            updates.update(cx, |m, cx| m.choose("p", PackRuns::Client, &a, two, cx));
+            assert_eq!(offered(cx), ["a 2", "b 3"]);
+            update(&profile(cx), PackRuns::Client, None, window, cx);
+        });
+        wait_for(cx, |cx| {
+            settled(&tab, cx) && installed(cx, "b").version_number == "3"
+        });
+        assert_eq!(jars(&game), ["a-2.jar", "b-3.jar"]);
+        // The newest one is still there to have.
+        wait_for(cx, |cx| settled(&tab, cx) && offered(cx) == ["a 3"]);
+
+        // A version for another game shows only with its box ticked, and is
+        // not put in place without a word.
+        shown.unfit = true;
+        cx.update(|_, cx| AppState::show_versions(shown, cx));
+        wait_for(cx, |cx| settled(&tab, cx) && offered(cx) == ["a 4", "b 4"]);
+        let file = Some("a-2.jar".to_owned());
+        cx.update(|w, cx| update(&profile(cx), PackRuns::Client, file, w, cx));
+        wait_for(cx, |cx| settled(&tab, cx));
+        assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
+        assert_eq!(jars(&game), ["a-2.jar", "b-3.jar"]);
+    }
+
+    #[gpui::test]
+    fn an_older_version_is_chosen_from_the_list(cx: &mut TestAppContext) {
+        let net = MemoryTransport::new();
+        serve(&net, "a", &[1, 2, 3, 4].map(|n| version("a", n, &[])));
+        let (_dir, tab, mut cx) = tab(net, &["a"], cx);
+        let cx = &mut cx;
+        let game = cx.update(|_, cx| game(cx));
+        let open = |cx: &mut VisualTestContext| {
+            let view = cx.update(|_, cx| {
+                let subject = Subject::installed(&installed(cx, "a"));
+                let (p, then) = (profile(cx), Then::Change);
+                cx.new(|cx| VersionsView::new(p, PackRuns::Client, subject, then, cx))
+            });
+            wait_for(cx, |cx| view.read(cx).loading.is_none());
+            view
+        };
+        let numbers = |view: &Entity<VersionsView>, cx: &App| -> Vec<String> {
+            let shown = view.read(cx).shown(cx);
+            shown.iter().map(|v| v.version_number.clone()).collect()
+        };
+        let view = open(cx);
+        cx.update(|window, cx| {
+            // The newest that shows is the one to begin with.
+            assert_eq!(numbers(&view, cx), ["2", "1"]);
+            let chosen = view.read(cx).selection(cx).unwrap();
+            assert_eq!(chosen.version_number, "2");
+            view.update(cx, |v, cx| v.accept(window, cx));
+        });
+        wait_for(cx, |cx| {
+            settled(&tab, cx) && installed(cx, "a").version_number == "2"
+        });
+        assert_eq!(jars(&game), ["a-2.jar"]);
+
+        // And back again.
+        let view = open(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.selected = Some("a1".into());
+                v.accept(window, cx);
+            });
+        });
+        wait_for(cx, |cx| {
+            settled(&tab, cx) && installed(cx, "a").version_number == "1"
+        });
+        assert_eq!(jars(&game), ["a-1.jar"]);
+
+        // The boxes bring the others into the open list.
+        let view = open(cx);
+        let mut shown = ShownVersions::default();
+        shown.set_unstable(true);
+        cx.update(|_, cx| AppState::show_versions(shown, cx));
+        cx.update(|_, cx| assert_eq!(numbers(&view, cx), ["3", "2", "1"]));
+        shown.unfit = true;
+        cx.update(|_, cx| AppState::show_versions(shown, cx));
+        wait_for(cx, |cx| numbers(&view, cx) == ["4", "3", "2", "1"]);
+
+        // One for another Minecraft version is told about first.
+        cx.update(|window, cx| view.update(cx, |v, cx| v.accept(window, cx)));
+        wait_for(cx, |cx| !view.read(cx).planning);
+        view.read_with(cx, |v, _| {
+            assert!(v.problem.is_none(), "{:?}", v.problem);
+            assert!(v.review.as_ref().unwrap().plan.mods[0].unfit);
+        });
+        assert_eq!(jars(&game), ["a-1.jar"]);
+    }
+}

@@ -575,6 +575,8 @@ impl Launcher {
                         icon_url: None,
                         server: None,
                         installed_at: now,
+                        published: None,
+                        unfit: false,
                         pack: None,
                         off: false,
                         extra: BTreeMap::new(),

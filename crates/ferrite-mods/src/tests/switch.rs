@@ -329,8 +329,13 @@ fn mods_of_a_pack_say_so_also_after_an_update() {
     e.fake
         .version(e2("A", "a9", &[("NEW", DependencyKind::Required)]));
     e.fake.version(e2("NEW", "n1", &[]));
-    let updates = manager.check_updates().unwrap();
-    let plan = manager.plan_update(&updates).unwrap();
+    let installed = manager.manifest().unwrap();
+    let installed = installed.get(ModSource::Modrinth, "A").unwrap().clone();
+    let latest = (e.fake.as_ref() as &dyn ModProvider).version("A", "a9");
+    let latest = latest.unwrap();
+    let plan = manager
+        .plan_update(&[Update { installed, latest }])
+        .unwrap();
     manager.apply(&plan, &CancelToken::new(), &|_| {}).unwrap();
     // Under its new name, and with what only it needs.
     assert_eq!(pack("A").as_deref(), Some("modrinth:PK"));
