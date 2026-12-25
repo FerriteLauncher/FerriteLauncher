@@ -10,6 +10,8 @@
 //!   launcher that started the game writes it, again and again, so when the
 //!   launcher is killed the time up to then stays. It counts like a line
 //!   of `games.jsonl`; when both are there the longer time does.
+//! * `before.json` is the time it was played in another launcher, from which
+//!   it was copied. Those tell the sum only, so it is not of any game.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -36,9 +38,36 @@ const RUNNING: &str = "running";
 /// How long a profile was played, over all its games.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct PlayTime {
+    /// All of it, that in another launcher included.
     pub seconds: u64,
-    /// How many games that was.
+    /// How many games Ferrite started.
     pub games: u64,
+    /// The seconds of it in the launcher it was copied from.
+    pub before: u64,
+}
+
+impl PlayTime {
+    /// So many seconds, with nothing known of the games.
+    pub fn of_seconds(seconds: u64) -> Self {
+        Self {
+            seconds,
+            ..Self::default()
+        }
+    }
+
+    /// Whether it was played at all.
+    pub fn is_some(&self) -> bool {
+        self.games > 0 || self.before > 0
+    }
+
+    /// The part of it that Ferrite measured.
+    pub fn here(&self) -> Self {
+        Self {
+            seconds: self.seconds.saturating_sub(self.before),
+            games: self.games,
+            before: 0,
+        }
+    }
 }
 
 /// The time in words: `under 1 min`, `45 min` or `12 h 5 min`.
@@ -64,6 +93,20 @@ struct Game {
     seconds: u64,
 }
 
+/// The time in another launcher.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Before {
+    seconds: u64,
+}
+
+/// Note that the profile `id` was played for `seconds` in another launcher
+/// before it was copied. This takes the place of what was noted before.
+pub fn set_before(layout: &Layout, id: &str, seconds: u64) -> Result<(), ProfilesError> {
+    let mut bytes = serde_json::to_vec(&Before { seconds }).expect("serializable");
+    bytes.push(b'\n');
+    write_atomic(&layout.play_time_before_file(id), &bytes)
+}
+
 /// The play time of the profile `id`. What cannot be read counts as
 /// nothing.
 pub fn read(layout: &Layout, id: &str) -> PlayTime {
@@ -85,9 +128,14 @@ pub fn read(layout: &Layout, id: &str) -> PlayTime {
         }
     }
     add(&fs::read(layout.play_time_file(id)).unwrap_or_default());
+    let before = fs::read(layout.play_time_before_file(id)).unwrap_or_default();
+    let before = serde_json::from_slice::<Before>(&before).unwrap_or_default();
     PlayTime {
-        seconds: games.values().fold(0, |sum, s| sum.saturating_add(*s)),
+        seconds: games
+            .values()
+            .fold(before.seconds, |sum, s| sum.saturating_add(*s)),
         games: games.len() as u64,
+        before: before.seconds,
     }
 }
 
@@ -244,7 +292,7 @@ mod tests {
 
     #[test]
     fn in_words() {
-        let words = |seconds| PlayTime { seconds, games: 1 }.to_string();
+        let words = |seconds| PlayTime::of_seconds(seconds).to_string();
         assert_eq!(words(59), "under 1 min");
         assert_eq!(words(60), "1 min");
         assert_eq!(words(3599), "59 min");
@@ -268,6 +316,34 @@ mod tests {
         // Only the list of games is left.
         let files = fs::read_dir(store.layout().play_time_dir("pvp")).unwrap();
         assert_eq!(files.count(), 1);
+    }
+
+    #[test]
+    fn time_in_another_launcher_is_added() {
+        let (_d, store) = setup();
+        let read = || store.get("pvp").unwrap().play_time;
+        assert!(!read().is_some());
+        set_before(store.layout(), "pvp", 7200).unwrap();
+        let time = read();
+        assert_eq!((time.seconds, time.games, time.before), (7200, 0, 7200));
+        assert!(time.is_some());
+        assert!(!is_running(store.layout(), "pvp"));
+
+        let now = Instant::now();
+        let mut clock = GameClock::start(store.layout(), "pvp", now);
+        let end = play(&mut clock, now, 50);
+        clock.finish(end).unwrap();
+        // Noted once more, it does not count twice.
+        set_before(store.layout(), "pvp", 7300).unwrap();
+        let time = read();
+        assert_eq!((time.seconds, time.games, time.before), (7350, 1, 7300));
+        assert_eq!((time.here().seconds, time.here().games), (50, 1));
+
+        assert!(!store.duplicate("pvp", "Copy").unwrap().play_time.is_some());
+        fs::write(store.layout().play_time_before_file("pvp"), "{").unwrap();
+        assert_eq!(total(&store), (50, 1));
+        store.delete("pvp", false).unwrap();
+        assert!(!store.layout().play_time_dir("pvp").exists());
     }
 
     #[test]

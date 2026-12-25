@@ -291,6 +291,11 @@ impl Layout {
         self.play_time_dir(id).join("games.jsonl")
     }
 
+    /// How long profile `id` was played in the launcher it was copied from.
+    pub fn play_time_before_file(&self, id: &str) -> PathBuf {
+        self.play_time_dir(id).join("before.json")
+    }
+
     /// Directory holding the dedicated servers of profiles.
     pub fn servers_dir(&self) -> PathBuf {
         self.root.join("servers")
