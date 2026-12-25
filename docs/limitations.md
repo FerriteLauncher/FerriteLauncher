@@ -488,19 +488,21 @@ Functional limits:
   game start.
 - **Versions are ordered by publication date**, not by version number. A
   backported fix published after a newer major version can be picked as
-  "newest".
-- **Updates replace without asking per mod.** `update` takes every listed
-  update; there is no pinning to keep one mod at a version (use
-  `update <mod>`, or the Update button of one mod in the window, to limit
+  "newest". An update is offered only when it was published after the
+  installed version.
+- **No pinning.** `update` takes every listed update; nothing keeps one mod at
+  a version, so a mod that was put back to an older version is on offer again
+  (use `update <mod>`, or the Update button of one mod in the window, to limit
   it, and `undo` to go back, stage 1v). Updates do not remove dependencies
   that the new version no longer needs (`remove` does).
 - **What has to be updated along with one mod** is known from what the jars
   declare. A mod that uses another one without saying which versions of it
   work can still fail at game start. `update` without names, and "Update
   all", do not look for it: `mod check` and the launch do.
-- **The mods that a server has alone are not updated.** Neither the Server
-  tab nor a command looks for newer versions of them; adding one again
-  gets its newest version.
+- **Mods that were added by hand have no choice of versions.** Nothing says
+  which project they are from.
+- **The mods that a server has alone** are updated in the Server tab. There is
+  no command for it.
 - **No data packs.** Resource packs and shaders have their own commands
   (stage 1k); modpacks are imported with `ferrite modpack` (stage 1j).
 - **No locking.** Two launcher processes changing the mods of the same
@@ -816,12 +818,20 @@ Functional limits:
   cannot be read.
 - **Files put in place this way are listed as added by hand** in the Mods
   tab, so `mod update` does not update them.
-- **A pack is imported once, into a new profile.** There is no update
-  of an imported pack to a newer version of it, and no export of a
-  profile as a full pack (Stage 1l exports and imports mod lists, which
-  carry mods only). `ferrite mod
-  update` updates single mods, which moves the profile away from the
-  pack's versions.
+- **No export of a profile as a full pack.** Stage 1l exports and imports mod
+  lists, which carry mods only.
+- **An update of a pack leaves every changed file as it is.** Many mods write
+  their settings again when the game runs, so a file can count as changed by
+  you though you did not touch it. The dialog and `--check` list the files
+  that the pack has another version of, and offer the pack's. Settings are
+  taken or left as whole files; nothing is merged.
+- **When the old version of a pack can no longer be downloaded**, only the mods
+  and what the record names are known to be the pack's. Every other file that
+  differs counts as yours then, and the dialog says so.
+- **A pack goes to another Minecraft version only as a new profile.** Worlds
+  and mods of your own have to be taken there by hand.
+- **One update of a pack is kept to undo**, the last one, and the old files
+  take space until the next.
 - **Optional files are all or nothing.** `--no-optional` leaves out every
   optional file; there is no choice per file.
 - **SHA-1 only.** Modrinth packs also publish SHA-512; the launcher checks
@@ -1566,8 +1576,6 @@ with a pack that is partly off, macOS and Windows.
 
 Functional limits:
 
-- **A pack is not updated as a whole.** Its mods are updated one by one like
-  others. For a newer version of the pack, remove it and add it again.
 - **Two packs, or a pack and your own mods, can disagree.** What is there
   first stays, so a pack may get another version of a mod than its author
   tried. The mods check says when versions do not fit together.

@@ -18,13 +18,16 @@ MOJANG OR MICROSOFT.**
   check for missing or incompatible mods before the game starts.
 - **Crashes explained:** when the game crashes, see which mod it was, why,
   and what to try, as far as the crash tells; what is only a guess says so.
+- **Any version:** choose which version of a mod to add, update to or go back
+  to, with betas and incompatible ones on request.
 - **Updates undone:** when the game fails after an update of mods, go back to
   the mods from before with one button. Worlds and settings stay as they are.
 - **Problem mods:** when the game crashes or something is wrong, start it
   with parts of the mods until the ones behind it are found. This happens in
   a copy of the game folder.
 - **Modpacks:** search Modrinth and CurseForge, start a profile from a
-  modpack or add one to a profile, and switch it off as a whole.
+  modpack or add one to a profile, switch it off as a whole, and update it
+  without losing what you changed.
 - **From other launchers:** copy profiles with their worlds, mods and
   settings from the official launcher, Prism Launcher, MultiMC, CurseForge,
   the Modrinth App, ATLauncher, GDLauncher or Pandora Launcher.

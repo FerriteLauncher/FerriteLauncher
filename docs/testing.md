@@ -6,6 +6,7 @@ bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 bash tests/e2e/offline.sh     # offline play only with a signed-in owner of the game
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
+bash tests/e2e/modpack_update.sh  # updating modpacks against the same fake APIs
 bash tests/e2e/migrate.sh     # copying profiles of other launchers from made-up folders
 bash tests/e2e/packs.sh       # end-to-end resource pack and shader commands against the same fake APIs
 bash tests/e2e/modlist.sh     # end-to-end mod list export and import against the same fake APIs
@@ -95,9 +96,17 @@ by a jar added by hand, one found on Modrinth, one found only on
 CurseForge and one found nowhere; switches mods off and on, refused while others need
 them, and updates one that is off; updates one mod of three by itself, then
 one whose new version needs a newer version of another, which goes along, and
-warns of a mod that the update would break. It also runs `ferrite mod check` on a
+warns of a mod that the update would break; puts older, beta and incompatible
+versions in place. It also runs `ferrite mod check` on a
 jar added by hand that misses a mod, needs a newer Minecraft and breaks
 an installed mod, in text and as JSON. It needs only python3 and cargo.
+
+`tests/e2e/modpack_update.sh` updates packs of that server: a mod that was
+changed, one that is off, one of the user's own and changed settings stay, and
+the update is undone and made again, with everything as it was each time. It
+also covers a version for another Minecraft version, a server that does not
+answer, a pack from a file, one that was added beside other mods, and a
+CurseForge pack with a file to download by hand.
 
 `tests/e2e/modpack.sh` uses the same fake server, which also serves a
 Modrinth pack and a CurseForge pack. It imports the Modrinth pack by slug

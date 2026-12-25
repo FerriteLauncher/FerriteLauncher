@@ -367,13 +367,14 @@ Mods (for profiles with a mod loader):
 ```sh
 target/release/ferrite mod search sodium                    # Modrinth, selected profile
 target/release/ferrite mod search jei --source curseforge --profile "Modded 1.21"
-target/release/ferrite mod versions sodium                  # fitting versions, newest first
+target/release/ferrite mod versions sodium                  # fitting versions, newest first; --incompatible lists all
 target/release/ferrite mod add sodium lithium               # newest release + required dependencies
 target/release/ferrite mod add curseforge:jei --channel beta
 target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
 target/release/ferrite mod update sodium                    # only this one, and what does not fit it then
+target/release/ferrite mod change sodium --version 0.6.0    # put that one in place, newer or older
 target/release/ferrite mod undo                             # back to the mods from before the update (see below)
 target/release/ferrite mod off sodium                       # keep it, but do not load it; `mod on` loads it again
 target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
@@ -388,7 +389,8 @@ target/release/ferrite mod import friends.mrpack --dry-run  # add a list's mods 
 
 Mods are looked up for the profile's Minecraft version and loader
 (`latest-release` is resolved through the version manifest first), so
-search results and the picked file always fit the profile. A project is
+search results and the picked file always fit the profile, unless
+`--incompatible` also lets versions for others in. A project is
 named by its id or slug; `modrinth:` or `curseforge:` in front picks the
 source (default: `--source`, which defaults to Modrinth). Without
 `--version`, the newest version in the `--channel` (release by default)
@@ -445,8 +447,17 @@ pulled in by Iris) are ones you use on their own. `remove` refuses to
 remove a mod that another installed mod requires (unless `--force`). It
 keeps the mods that only the removed one still needed and names them;
 `--with-unused` removes those too. `update` moves every mod to the
-newest version in its own channel, also after the profile's Minecraft
-version changed.
+newest version, also after the profile's Minecraft version changed. That is
+a release, unless `--channel beta` or `alpha` lets others in, also for a mod
+of which a beta is installed. A mod never goes back to an older version by
+itself. Mods that came with a modpack are not updated one by one: the pack is
+updated as a whole (see Modpacks below), and `mod change` moves one of them
+alone.
+
+`mod change <mod>` puts another version of an installed mod in place, a newer
+or an older one, by its number or id, and the newest without `--version`. A
+version for another Minecraft version or loader has to be let in with
+`--incompatible`; the game may not start with it.
 
 `update <mod>` updates only the mods you name. Before that it runs the mods
 check on the `mods` folder as it would be then. When a new version does not
@@ -830,12 +841,44 @@ target/release/ferrite modpack remove "Fabulously Optimized" --profile "My world
   of the pack need stay on, unless `--with-needed` switches the others off
   too. `modpack on` leaves those off that were off by themselves before.
   Resource packs, shaders and settings of the pack are not touched.
+- `modpack update` puts a newer version of the pack in place, see below.
 - `modpack remove` takes the pack's mods and files away, but not a file
   that was changed since, a mod that others need or one that another pack
   has too. `--dry-run` names them. When the profile was made from the pack,
   the pack's settings stay, because nothing says which of them you changed.
 - With `--server` all of them are about the packs of the profile's server.
   It gets the pack's server files and no mods that only run in the game.
+
+**To a newer version of the pack:**
+
+```sh
+target/release/ferrite modpack update --check               # what is newer, and what would change
+target/release/ferrite modpack update                       # all packs of the profile
+target/release/ferrite modpack update "Fabulously Optimized" --version 12.2.0
+target/release/ferrite modpack undo                         # back to the version from before
+target/release/ferrite modpack redo                         # and there again
+```
+
+- What the pack brought is updated, added and removed: mods, resource packs,
+  settings and other files. The loader version of the profile follows when it
+  still was the pack's.
+- **What you did stays.** A mod that you moved to another version, switched
+  off, removed or added stays that way, and so does every file that is not as
+  the pack left it. To know which these are, Ferrite downloads the version
+  that is there once more and compares. `--take-mods` and `--take-files` take
+  the pack's instead. `options.txt`, the server list and worlds are never
+  replaced.
+- A mod that the new version dropped stays when a mod of yours needs it.
+- Everything is downloaded before the first file changes. When something
+  fails or is cancelled, nothing has changed.
+- Files that have to be downloaded by hand are listed as for `import`.
+- A version for another Minecraft version or loader is not put into the
+  profile. `--incompatible` tells about it, with the command that makes a new
+  profile of it.
+- A pack that was added from a file cannot be looked up.
+- `modpack undo` puts back what the update replaced and removed, without a
+  download. What you changed since stays. The last update is kept, in
+  `<root>/mod-updates/<profile>`.
 
 Packs that cannot be imported stop with a message before anything is
 created: a loader Ferrite does not run (Forge, Quilt, NeoForge for

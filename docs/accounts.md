@@ -100,7 +100,7 @@ analytics. It contacts these, over HTTPS, when the feature is used:
 | `login.microsoftonline.com`, `user.auth.xboxlive.com`, `xsts.auth.xboxlive.com`, `api.minecraftservices.com` | Signing in, checking ownership, skins and capes |
 | `textures.minecraft.net` | The account's skin and cape pictures |
 | `meta.fabricmc.net`, `maven.fabricmc.net`, `maven.neoforged.net` | Mod loaders and their libraries |
-| `api.modrinth.com`, `api.curseforge.com` and the download addresses they give | Mods, packs and modpacks (CurseForge only with your own API key) |
+| `api.modrinth.com`, `api.curseforge.com` and the download addresses they give | Mods, packs and modpacks (CurseForge only with your own API key). When the list of a profile's mods is opened, the window asks for newer versions of them, at most every half an hour |
 
 NeoForge's installer tools fetch Mojang's mappings from
 `launchermeta.mojang.com`. A modpack may name files on GitHub or GitLab, a
