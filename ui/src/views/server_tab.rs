@@ -13,7 +13,7 @@ use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
 use ferrite_launcher::{
     InstalledMod, LauncherError, ModCheck, ModsError, Profile, ServerEvent, ServerSetting,
-    ServerState, ServerStep, Severity,
+    ServerState, ServerStep,
 };
 use ferrite_server::mods::{Basis, SharedMod};
 use gpui::{
@@ -34,7 +34,7 @@ use gpui_kit_assets::IconName;
 use super::add_dialog::{self, Adding};
 use super::console::Console;
 use super::history_tab::HistoryTab;
-use super::play::report_lines;
+use super::play::report_list;
 use super::problem::problem_panel;
 use super::version_fields::label_row;
 use crate::background;
@@ -1007,38 +1007,28 @@ impl ServerTab {
             }
             if let Some(report) = &j.mod_check {
                 let p = profile.clone();
-                body =
-                    body.child(
-                        v_flex()
-                            .gap_1()
-                            .p_3()
-                            .rounded(theme.radius)
-                            .border_1()
-                            .border_color(theme.border)
-                            .children(report_lines(report).into_iter().take(30).map(
-                                |(sev, line)| {
-                                    div()
-                                        .text_xs()
-                                        .text_color(if sev == Severity::Error {
-                                            theme.danger
-                                        } else {
-                                            theme.warning
-                                        })
-                                        .child(line)
-                                },
-                            ))
-                            .child(
-                                h_flex().pt_1().child(
-                                    Button::new("server-start-anyway")
-                                        .small()
-                                        .outline()
-                                        .label(s::START_ANYWAY)
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            start_server(&p, Some(ModCheck::Off), cx);
-                                        })),
-                                ),
+                body = body.child(
+                    v_flex()
+                        .flex_none()
+                        .gap_2()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        // Above the list, to be in sight however long it is.
+                        .child(
+                            h_flex().flex_none().child(
+                                Button::new("server-start-anyway")
+                                    .small()
+                                    .outline()
+                                    .label(s::START_ANYWAY)
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        start_server(&p, Some(ModCheck::Off), cx);
+                                    })),
                             ),
-                    );
+                        )
+                        .child(report_list("server-report", report, cx)),
+                );
             }
         }
         if !j.warnings.is_empty() {

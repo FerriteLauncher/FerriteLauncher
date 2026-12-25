@@ -5,9 +5,7 @@ use std::time::Instant;
 use ferrite_app::LogBuffer;
 use ferrite_app::flows::history::HistoryKind;
 use ferrite_app::jobs::JobId;
-use ferrite_launcher::{
-    CrashBasis, CulpritProblem, ModCheck, PackKind, Profile, ProfileTab, Severity,
-};
+use ferrite_launcher::{CrashBasis, CulpritProblem, ModCheck, PackKind, Profile, ProfileTab};
 use ferrite_process::crash::StartLog;
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
@@ -35,7 +33,9 @@ use super::mod_undo;
 use super::mods_tab::ModsTab;
 use super::multiplayer_tab::{Join, MultiplayerTab};
 use super::packs_tab::PacksTab;
-use super::play::{report_lines, start_install, start_play, stop_button, stop_or_cancel};
+use super::play::{
+    report_lines, report_list, start_install, start_play, stop_button, stop_or_cancel,
+};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
 use super::server_tab::ServerTab;
@@ -500,7 +500,12 @@ impl ProfileView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme().clone();
-        let mut body = v_flex().size_full().gap_3();
+        // It scrolls as a whole when the window is too low for its parts.
+        let mut body = v_flex()
+            .id("log-scroll")
+            .size_full()
+            .gap_3()
+            .overflow_y_scroll();
         let Some(job) = job else {
             return body.child(empty_console(cx)).into_any_element();
         };
@@ -583,65 +588,66 @@ impl ProfileView {
             {
                 let (p, destination) = (profile.clone(), job.destination.clone());
                 let offered = way_back.is_some();
-                body =
-                    body.child(
-                        v_flex()
-                            .gap_1()
-                            .p_3()
-                            .rounded(theme.radius)
-                            .border_1()
-                            .border_color(theme.border)
-                            .children(report_lines(report).into_iter().take(30).map(
-                                |(sev, line)| {
-                                    div()
-                                        .text_xs()
-                                        .text_color(if sev == Severity::Error {
-                                            theme.danger
-                                        } else {
-                                            theme.warning
+                // A long list gives way in a low window, but not to nothing.
+                let height = match offered {
+                    true => 280.,
+                    false => 200.,
+                };
+                let long = report_lines(report).len() > 5;
+                body = body.child(
+                    v_flex()
+                        .when(long, |d| d.min_h(px(height)))
+                        .when(!long, |d| d.flex_none())
+                        .p_3()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .gap_2()
+                        // Above the list, to be in sight however long it is.
+                        .children(way_back.take())
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .gap_2()
+                                .child(
+                                    Button::new("open-mods")
+                                        .small()
+                                        .map(|b| match offered {
+                                            true => b.outline(),
+                                            false => b.primary(),
                                         })
-                                        .child(line)
-                                },
-                            ))
-                            .children(way_back.take())
-                            .child(
-                                h_flex()
-                                    .pt_1()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("open-mods")
-                                            .small()
-                                            .map(|b| match offered {
-                                                true => b.outline(),
-                                                false => b.primary(),
-                                            })
-                                            .label(s::OPEN_MODS)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.tab = ProfileTab::Mods;
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("start-anyway")
-                                            .small()
-                                            .outline()
-                                            .label(s::START_ANYWAY)
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                start_play(
-                                                    &p,
-                                                    Some(ModCheck::Off),
-                                                    destination.clone(),
-                                                    cx,
-                                                );
-                                            })),
-                                    ),
-                            ),
-                    );
+                                        .label(s::OPEN_MODS)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.tab = ProfileTab::Mods;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("start-anyway")
+                                        .small()
+                                        .outline()
+                                        .label(s::START_ANYWAY)
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            start_play(
+                                                &p,
+                                                Some(ModCheck::Off),
+                                                destination.clone(),
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                        )
+                        .child(report_list("play-report", report, cx)),
+                );
             }
         }
         if !job.warnings.is_empty() {
             body = body.child(
                 v_flex()
+                    .id("job-warnings")
+                    .flex_none()
+                    .max_h(px(120.))
+                    .overflow_y_scroll()
                     .gap_0p5()
                     .p_2()
                     .rounded(theme.radius)

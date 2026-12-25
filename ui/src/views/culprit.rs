@@ -15,7 +15,7 @@ use ferrite_app::{Hint, LogStream, Problem};
 use ferrite_launcher::{
     CulpritAttempt, CulpritNext, CulpritOptions, CulpritOutcome, CulpritPart, CulpritProblem,
     CulpritPurpose, CulpritRules, CulpritSearch, CulpritVerdict, LauncherError, ModCheck, Profile,
-    Severity, World,
+    World,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -35,7 +35,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::mods_tab::{FileState, ModsTab, open_remove};
-use super::play::{PlayMsg, fold_play, report_lines};
+use super::play::{PlayMsg, fold_play, report_list};
 use super::problem::problem_panel;
 use super::version_fields::label_row;
 use crate::background;
@@ -549,7 +549,7 @@ impl CulpritPanel {
                 actions = match &report {
                     // Only a search that has not begun is checked.
                     Some(report) => {
-                        body = body.child(self.render_report(report, cx));
+                        body = body.child(report_list("culprit-report", report, cx));
                         actions.child(
                             Button::new("culprit-anyway")
                                 .small()
@@ -713,25 +713,6 @@ impl CulpritPanel {
             )
             .child(action)
             .into_any_element()
-    }
-
-    fn render_report(
-        &self,
-        report: &ferrite_launcher::ModCheckReport,
-        cx: &App,
-    ) -> impl IntoElement {
-        let theme = cx.theme();
-        let lines = report_lines(report).into_iter().take(30);
-        v_flex().gap_1().children(lines.map(|(severity, line)| {
-            div()
-                .text_xs()
-                .text_color(if severity == Severity::Error {
-                    theme.danger
-                } else {
-                    theme.warning
-                })
-                .child(line)
-        }))
     }
 
     /// The starts already made, behind a toggle.

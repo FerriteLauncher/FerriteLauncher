@@ -9,7 +9,9 @@ use ferrite_app::jobs::CancelToken;
 use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
 use ferrite_launcher::{ModCheck, ModCheckReport, Profile, QuickPlay, Severity};
-use gpui::{App, Entity};
+use gpui::{App, Entity, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{ActiveTheme as _, v_flex};
 use gpui_kit_assets::IconName;
 
 use super::multiplayer_tab::shown_name;
@@ -242,6 +244,27 @@ pub fn report_lines(report: &ModCheckReport) -> Vec<(Severity, String)> {
             (p.severity, format!("{who}: {}", p.message()))
         })
         .collect()
+}
+
+/// What the mods check found, errors and warnings, in a list of its own that
+/// scrolls: a pack can have hundreds, and what stands below it has to stay
+/// in reach. In a column too low for all, it gives way down to a few lines.
+pub fn report_list(id: &'static str, report: &ModCheckReport, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    v_flex()
+        .gap_1()
+        .max_h(px(260.))
+        .min_h_0()
+        .overflow_y_scrollbar()
+        .id(id)
+        .children(report_lines(report).into_iter().map(|(severity, line)| {
+            let color = match severity {
+                Severity::Error => theme.danger,
+                _ => theme.warning,
+            };
+            // Room for the scrollbar, which lies on top.
+            div().pr_3().text_xs().text_color(color).child(line)
+        }))
 }
 
 /// The button that ends the running `job`: its icon and label, and whether

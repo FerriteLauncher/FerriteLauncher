@@ -7,7 +7,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
 use ferrite_launcher::{
     CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModsError,
-    Profile, Severity, UndoPlan, overrides_file_for,
+    Profile, UndoPlan, overrides_file_for,
 };
 use ferrite_net::download::Progress;
 use gpui::{
@@ -25,7 +25,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::culprit::{Begin, CulpritPanel, open_setup};
-use super::play::report_lines;
+use super::play::{report_lines, report_list};
 use super::problem::problem_panel;
 use crate::background;
 use crate::icons::IconRequest;
@@ -604,16 +604,7 @@ impl ModsTab {
                             })),
                     ),
             )
-            .children(lines.into_iter().take(50).map(|(sev, line)| {
-                div()
-                    .text_xs()
-                    .text_color(if sev == Severity::Error {
-                        theme.danger
-                    } else {
-                        theme.warning
-                    })
-                    .child(line)
-            }))
+            .child(report_list("mods-report", report, cx))
     }
 
     fn render_row(

@@ -613,7 +613,7 @@ The CLI's confirmation-style flags map to explicit steps:
 | --- | --- |
 | `--dry-run` | a preview step in the dialog (plan or new profile shown first, then Confirm). Always shown for mod, pack and modpack plans. |
 | `--force` after a failed version check | the errors are listed, Save stays the main button only when the check passed; otherwise a secondary "Save anyway" |
-| Mods check `Strict` failing before launch | a dialog with the report grouped by mod, "Open Mods", and "Start anyway" (once, like `--skip-mod-check`) |
+| Mods check `Strict` failing before launch | on the Log tab: "Open Mods" and "Start anyway" (once, like `--skip-mod-check`), and under them every error and warning in a list that scrolls, so that the buttons are in sight however long it is. The server's check has the same on the Server tab |
 | `mod remove` of a mod others require | a confirmation naming the mods that need it |
 | `mod remove --with-unused` | an unchecked "Also remove Sodium, which no other mod needs without Iris", naming the mods only this one still needed; shown only when there are any. Mods pulled in as dependencies carry no tag in the list and stay by default, since players use many of them (Sodium with Iris) on their own |
 | `profile delete` | a confirmation with an unchecked "Also delete the game folder (saves, mods, options)" when the profile has its own folder |
