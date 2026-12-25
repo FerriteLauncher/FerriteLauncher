@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use ferrite_java::JavaInstall;
+use ferrite_loaders::{fml_version_in_args, javafml_version};
 use ferrite_mods::check::{Environment, Report};
 use ferrite_mods::scan::Side;
 use ferrite_mods::{ModManager, ModSource, ServerSupport};
@@ -13,7 +14,9 @@ use ferrite_process::{LaunchSpec, Stream};
 use ferrite_profile::{ModLoader, Profile, ServerSetting};
 use ferrite_server::mods::{SharedMod, SyncReport};
 use ferrite_server::properties::Properties;
-use ferrite_server::{InstalledLoader, ServerDir, ServerRecord, StartOptions, eula, install};
+use ferrite_server::{
+    InstalledLoader, Launch, ServerDir, ServerRecord, StartOptions, eula, install,
+};
 use ferrite_sources::modrinth::Modrinth;
 
 use crate::{JavaChoice, LaunchEvent, Launcher, LauncherError};
@@ -369,17 +372,24 @@ impl Launcher {
         let Some(loader) = &record.loader else {
             return Ok(None);
         };
+        let dir = self.server_dir(profile);
+        // The arguments the installer wrote say which FancyModLoader runs.
+        let fml_version = match &record.launch {
+            Launch::ArgsFile { file } => {
+                let args = std::fs::read_to_string(ferrite_paths::join_relative(dir.path(), file));
+                let fml = args.ok().as_deref().and_then(fml_version_in_args);
+                fml.map(|fml| javafml_version(&dir.path().join("libraries"), &fml))
+            }
+            _ => None,
+        };
         let env = Environment {
             loader: loader.kind,
             minecraft: Some(record.minecraft.clone()),
             loader_version: Some(loader.version.clone()),
-            // NeoForge's FancyModLoader version is not recorded for
-            // servers; language loader ranges are not checked then.
-            fml_version: None,
+            fml_version,
             java: java_major,
             side: Side::Server,
         };
-        let dir = self.server_dir(profile);
         let mods = dir.mods_dir();
         let (index, unreadable) = ferrite_mods::scan::scan_dir(&mods, loader.kind)
             .map_err(|source| LauncherError::ModsFolder { path: mods, source })?;

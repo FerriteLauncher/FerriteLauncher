@@ -467,6 +467,21 @@ fn a_language_loader_can_come_from_a_library() {
     );
 }
 
+#[test]
+fn newer_loaders_ignore_what_lowcodefml_asks_for() {
+    let mut data = jar(vec![entry("data", "1")], Vec::new());
+    data.language = Some(LanguageLoader {
+        name: "lowcodefml".into(),
+        range: VersionRange::Maven("[1,2)".into()),
+    });
+    let mut index = ModIndex::default();
+    index.insert("data.jar", data);
+    let mut env = neoforge_env("1.21.1");
+    assert!(check(&index, &[], &env).has_errors());
+    env.fml_version = Some("11.0".into());
+    assert_eq!(kinds(&check(&index, &[], &env)), []);
+}
+
 fn neoforge_env(minecraft: &str) -> Environment {
     Environment {
         loader: ModLoader::NeoForge,

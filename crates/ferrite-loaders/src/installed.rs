@@ -2,9 +2,11 @@
 //! to, and the installed version id for a loader and Minecraft version.
 
 use std::fs;
+use std::path::Path;
 
+use ferrite_jar::{Jar, manifest_attribute};
 use ferrite_meta::{Argument, VersionJson};
-use ferrite_paths::Layout;
+use ferrite_paths::{Layout, join_relative};
 
 use crate::LoaderKind;
 
@@ -35,16 +37,54 @@ fn game_arg<'a>(json: &'a VersionJson, flag: &str) -> Option<&'a str> {
     None
 }
 
+/// The version of the library `group:artifact` in `json`.
+fn library_version<'a>(json: &'a VersionJson, group: &str, artifact: &str) -> Option<&'a str> {
+    json.libraries.iter().find_map(|l| {
+        let mut parts = l.name.split(':');
+        (parts.next()? == group && parts.next()? == artifact)
+            .then(|| parts.next())
+            .flatten()
+    })
+}
+
+/// The FancyModLoader version that a game started with `args` has: it
+/// follows `--fml.fmlVersion` or, from NeoForge 21.10 on, stands only in
+/// the path of its jar. `args` are those of a NeoForge server's
+/// `unix_args.txt` or `win_args.txt`.
+pub fn fml_version_in_args(args: &str) -> Option<String> {
+    let mut words = args.split_whitespace();
+    if words.any(|w| w == "--fml.fmlVersion") {
+        return words.next().map(str::to_owned);
+    }
+    let (_, rest) = args.split_once("net/neoforged/fancymodloader/loader/")?;
+    rest.split('/').next().map(str::to_owned)
+}
+
+/// The version that a mod's `loaderVersion` for `javafml` is compared
+/// with when FancyModLoader `fml`, installed in `libraries`, runs.
+///
+/// That is its own version up to FancyModLoader 9. Later ones are started
+/// without a module of their own and then answer with the
+/// `Implementation-Version` of their jar, which is `11.0` for 11.0.15.
+pub fn javafml_version(libraries: &Path, fml: &str) -> String {
+    let mut parts = fml.split('.');
+    let (major, minor) = (parts.next().unwrap_or(fml), parts.next().unwrap_or("0"));
+    if major.parse::<u32>().is_ok_and(|major| major < 10) {
+        return fml.to_owned();
+    }
+    let path = format!("net/neoforged/fancymodloader/loader/{fml}/loader-{fml}.jar");
+    Jar::open(&join_relative(libraries, &path))
+        .and_then(|mut jar| jar.read_limited("META-INF/MANIFEST.MF", 1 << 20))
+        .ok()
+        .and_then(|m| manifest_attribute(&String::from_utf8_lossy(&m), "Implementation-Version"))
+        .unwrap_or_else(|| format!("{major}.{minor}"))
+}
+
 /// Which loader `json` (a version JSON, merged with its parents or not)
 /// runs: Fabric from its `net.fabricmc:fabric-loader` library, NeoForge
 /// from its `--fml.*` game arguments. `None` for vanilla versions.
 pub fn installed_loader(json: &VersionJson) -> Option<InstalledLoader> {
-    if let Some(version) = json.libraries.iter().find_map(|l| {
-        let mut parts = l.name.split(':');
-        (parts.next()? == "net.fabricmc" && parts.next()? == "fabric-loader")
-            .then(|| parts.next())
-            .flatten()
-    }) {
+    if let Some(version) = library_version(json, "net.fabricmc", "fabric-loader") {
         return Some(InstalledLoader {
             kind: LoaderKind::Fabric,
             version: version.to_owned(),
@@ -57,7 +97,10 @@ pub fn installed_loader(json: &VersionJson) -> Option<InstalledLoader> {
     Some(InstalledLoader {
         kind: LoaderKind::NeoForge,
         version: version.to_owned(),
-        fml_version: game_arg(json, "--fml.fmlVersion").map(str::to_owned),
+        // The argument is gone since NeoForge 21.10.
+        fml_version: game_arg(json, "--fml.fmlVersion")
+            .or_else(|| library_version(json, "net.neoforged.fancymodloader", "loader"))
+            .map(str::to_owned),
         minecraft: game_arg(json, "--fml.mcVersion")
             .map(str::to_owned)
             .or_else(|| json.inherits_from.clone()),
@@ -142,6 +185,60 @@ mod tests {
         assert_eq!(l.minecraft.as_deref(), Some("1.21.1"));
 
         assert_eq!(installed_loader(&json(r#"{"id":"1.21.1"}"#)), None);
+
+        // As installed by NeoForge 26.1.2.130.
+        let neo = json(
+            r#"{"id":"neoforge-26.1.2.130","inheritsFrom":"26.1.2",
+                "arguments":{"game":["--fml.neoForgeVersion","26.1.2.130",
+                    "--fml.mcVersion","26.1.2","--fml.neoFormVersion","1"]},
+                "libraries":[
+                    {"name":"net.neoforged.fancymodloader:earlydisplay:11.0.14"},
+                    {"name":"net.neoforged.fancymodloader:loader:11.0.15"}]}"#,
+        );
+        let l = installed_loader(&neo).unwrap();
+        assert_eq!(l.version, "26.1.2.130");
+        assert_eq!(l.fml_version.as_deref(), Some("11.0.15"));
+    }
+
+    #[test]
+    fn finds_the_fml_version_of_a_server() {
+        let version = |args: &str| fml_version_in_args(args);
+        assert_eq!(
+            version(
+                "-DlibraryDirectory=libraries\n--\n--fml.neoForgeVersion 21.1.200 \
+                 --fml.fmlVersion 4.0.41 --fml.mcVersion 1.21.1"
+            )
+            .as_deref(),
+            Some("4.0.41")
+        );
+        let library = "libraries/net/neoforged/fancymodloader";
+        for between in [':', ';'] {
+            let args = format!(
+                "-classpath\n{library}/earlydisplay/11.0.14/earlydisplay-11.0.14.jar{between}\
+                 {library}/loader/11.0.15/loader-11.0.15.jar\nnet.neoforged.fml.startup.Server"
+            );
+            assert_eq!(version(&args).as_deref(), Some("11.0.15"));
+        }
+        assert_eq!(version("nogui"), None);
+    }
+
+    #[test]
+    fn javafml_answers_with_the_version_of_its_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(javafml_version(dir.path(), "4.0.41"), "4.0.41");
+        // Without the jar, what the jars seen so far say.
+        assert_eq!(javafml_version(dir.path(), "11.0.26-11.x"), "11.0");
+        let folder = dir
+            .path()
+            .join("net/neoforged/fancymodloader/loader/11.0.15");
+        fs::create_dir_all(&folder).unwrap();
+        let mut zip =
+            zip::ZipWriter::new(fs::File::create(folder.join("loader-11.0.15.jar")).unwrap());
+        zip.start_file::<_, ()>("META-INF/MANIFEST.MF", Default::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, b"Implementation-Version: 11.0.9\n").unwrap();
+        zip.finish().unwrap();
+        assert_eq!(javafml_version(dir.path(), "11.0.15"), "11.0.9");
     }
 
     #[test]

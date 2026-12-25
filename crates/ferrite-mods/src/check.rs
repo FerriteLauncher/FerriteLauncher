@@ -49,8 +49,8 @@ pub struct Environment {
     pub minecraft: Option<String>,
     /// Fabric Loader or NeoForge version.
     pub loader_version: Option<String>,
-    /// FancyModLoader version (NeoForge only), which `javafml` and
-    /// `lowcodefml` language loader ranges are checked against.
+    /// The version `javafml` answers with (NeoForge only), which language
+    /// loader ranges are checked against. FancyModLoader 11.0.15 says 11.0.
     pub fml_version: Option<String>,
     /// Java major version.
     pub java: Option<u32>,
@@ -884,6 +884,9 @@ impl Checker<'_> {
             });
             let fit = match &self.env.fml_version {
                 _ if lang.range.is_any() => Fit::Fits,
+                // Since Minecraft 1.21.5 javafml stands in for it, and what
+                // the file asks for is ignored.
+                Some(v) if name == "lowcodefml" && compare(v, "7").is_ge() => Fit::Fits,
                 Some(v) => match lang.range.matches(v) {
                     Some(true) => Fit::Fits,
                     Some(false) => Fit::Outside,

@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use ferrite_loaders::LoaderKind;
+use ferrite_loaders::{InstalledLoader, LoaderKind};
 use ferrite_meta::VersionJson;
 use ferrite_mods::check::{Environment, Report};
 use ferrite_profile::{ModCheck, ModLoader, Overrides, Profile};
@@ -37,6 +37,13 @@ fn check_dir(
     ))
 }
 
+/// The version that `javafml` answers with when `loader` runs with the
+/// libraries in `libraries`.
+fn javafml_version(libraries: &Path, loader: &InstalledLoader) -> Option<String> {
+    let fml = loader.fml_version.as_deref()?;
+    Some(ferrite_loaders::javafml_version(libraries, fml))
+}
+
 impl Launcher {
     /// The game a launch of `prepared` runs, as far as mods care. `None`
     /// for a version without a mod loader.
@@ -44,10 +51,10 @@ impl Launcher {
         let installed = &prepared.installed;
         let loader = ferrite_loaders::installed_loader(&installed.version)?;
         Some(Environment {
+            fml_version: javafml_version(&self.layout.libraries_dir(), &loader),
             loader: mod_loader(loader.kind),
             minecraft: loader.minecraft.or_else(|| installed.chain.last().cloned()),
             loader_version: Some(loader.version),
-            fml_version: loader.fml_version,
             java: Some(prepared.java.major),
             side: ferrite_mods::scan::Side::Client,
         })
@@ -102,10 +109,10 @@ impl Launcher {
             pinned.as_deref(),
         )
         .and_then(|id| ferrite_loaders::read_installed_loader(&self.layout, &id));
-        let (loader_version, fml_version) = match installed {
-            Some(l) => (Some(l.version), l.fml_version),
-            None => (pinned, None),
-        };
+        let fml_version = installed
+            .as_ref()
+            .and_then(|l| javafml_version(&self.layout.libraries_dir(), l));
+        let loader_version = installed.map(|l| l.version).or(pinned);
         Ok(Environment {
             loader: mod_loader(kind),
             java: self.java_for_check(&minecraft),

@@ -35,7 +35,8 @@ pub mod neoforge;
 pub mod processors;
 
 pub use installed::{
-    InstalledLoader, installed_loader, installed_version_id, read_installed_loader,
+    InstalledLoader, fml_version_in_args, installed_loader, installed_version_id, javafml_version,
+    read_installed_loader,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

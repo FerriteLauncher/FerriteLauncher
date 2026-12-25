@@ -545,6 +545,9 @@ Functional limits:
   Versions of ids the loader provides besides Minecraft, the loader,
   FancyModLoader and Java (`mixinextras`, `forge` on NeoForge) are
   unknown.
+- **`javafml` is compared as NeoForge does it.** From NeoForge 21.10 on it
+  answers with the `Implementation-Version` of FancyModLoader's jar, `11.0`
+  for 11.0.15, so a mod that asks for `[11.0.1,)` is refused.
 - **Java and FancyModLoader are known only after an install.** Before a
   version was installed, `mod check` reports Java and `javafml`
   requirements as unchecked. The Java version is the one the launcher
