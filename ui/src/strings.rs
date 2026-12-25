@@ -1162,6 +1162,20 @@ pub fn copied_before(profile: &str) -> String {
     format!("Copied before, as {profile}")
 }
 
+/// The button that adds the time a profile was played in its launcher to the
+/// one it was copied to before.
+pub fn add_play_time(time: &str) -> String {
+    format!("Add its play time ({time})")
+}
+
+pub fn play_time_added(profiles: &[String]) -> String {
+    format!("Play time added to {}", profiles.join(", "))
+}
+
+pub fn play_time_lost(why: &str) -> String {
+    format!("How long it was played could not be noted: {why}")
+}
+
 pub fn loader_not_supported(loader: &str, is_quilt: bool) -> String {
     match is_quilt {
         true => format!(

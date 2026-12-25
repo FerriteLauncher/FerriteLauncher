@@ -387,7 +387,7 @@ impl ProfileView {
             Some(t) => s::last_played(&s::ago(t, ferrite_accounts::auth::now_unix())),
             None => s::NEVER_PLAYED.to_owned(),
         };
-        if profile.play_time.games > 0 {
+        if profile.play_time.is_some() {
             let time = s::time_played(&profile.play_time.to_string());
             played.push_str(&format!(" · {time}"));
         }

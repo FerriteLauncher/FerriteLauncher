@@ -166,7 +166,7 @@ impl Overview {
                             .min_w_0()
                             .text_xs()
                             .child(div().text_color(color).truncate().child(status))
-                            .when(p.play_time.games > 0, |d| {
+                            .when(p.play_time.is_some(), |d| {
                                 d.child(
                                     div()
                                         .text_color(muted)

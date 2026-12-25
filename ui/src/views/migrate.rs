@@ -1,6 +1,6 @@
 //! Profiles of other launchers, a way of the New profile dialog: find the
-//! launchers on this computer (or look in a folder), choose profiles, see what is copied and
-//! what is not, and copy them as one job.
+//! launchers on this computer (or look in a folder), choose profiles, see
+//! what is copied and what is not, and copy them as one job.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -185,6 +185,43 @@ impl MigrateView {
                 None => self.sources.push(source),
             }
         }
+    }
+
+    /// Let the profile that an offer was copied to before count the time it
+    /// was played in its launcher.
+    fn add_play_time(&mut self, at: (usize, usize), window: &mut Window, cx: &mut Context<Self>) {
+        let offer = self.sources[at.0].offers[at.1].clone();
+        let instance = offer.instance.clone();
+        let services = AppState::services(cx);
+        let work =
+            background::run(move || migrate::take_over_play_time(&services.launcher(), [&offer]));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(Ok(changed)) => {
+                        let mut offers = this.sources.iter_mut().flat_map(|s| &mut s.offers);
+                        if let Some(o) = offers.find(|o| o.instance == instance) {
+                            o.lacks_time = false;
+                        }
+                        let names: Vec<String> = changed.into_iter().map(|p| p.name).collect();
+                        if !names.is_empty() {
+                            window.push_notification(
+                                Notification::success(s::play_time_added(&names)),
+                                cx,
+                            );
+                        }
+                        let profiles = AppState::get(cx).profiles.clone();
+                        profiles.update(cx, |m, cx| m.reload(cx));
+                    }
+                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
+                    Err(e) => this.problem = Some(Problem::new(e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -464,6 +501,12 @@ impl MigrateView {
             notes.push((s::shares_folder(offer.shared_with), false));
         }
         let group = offer.instance.group.clone();
+        let mut facts = migrate::versions_text(&offer.instance);
+        let played = migrate::played_text(&offer.instance);
+        if let Some(time) = &played {
+            facts.push_str(&format!("  ·  {}", s::time_played(time)));
+        }
+        let missing = played.filter(|_| offer.lacks_time);
         h_flex()
             .items_start()
             .gap_2()
@@ -502,7 +545,7 @@ impl MigrateView {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(migrate::versions_text(&offer.instance)),
+                            .child(facts),
                     )
                     .children(notes.into_iter().map(|(text, is_warning)| {
                         div()
@@ -512,7 +555,20 @@ impl MigrateView {
                                 false => theme.muted_foreground,
                             })
                             .child(text)
-                    })),
+                    }))
+                    .when_some(missing, |d, time| {
+                        d.child(
+                            h_flex().pt_1().child(
+                                Button::new(SharedString::from(format!("time-{}-{}", at.0, at.1)))
+                                    .outline()
+                                    .xsmall()
+                                    .label(s::add_play_time(&time))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.add_play_time(at, window, cx)
+                                    })),
+                            ),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -682,6 +738,9 @@ impl MigrateView {
         facts.push(size_text(plan.needed));
         if let Some(mb) = plan.profile.max_memory_mb {
             facts.push(s::memory_of(mb));
+        }
+        if let Some(time) = migrate::played_text(&plan.instance) {
+            facts.push(s::time_played(&time));
         }
         card = card.child(
             div()
@@ -922,6 +981,9 @@ impl MigrateView {
                 let path = path.display().to_string();
                 lines.push(s::unreadable_files(m.unreadable.len(), &path));
             }
+            if let Some(why) = &m.play_time_lost {
+                lines.push(s::play_time_lost(why));
+            }
             if let Some(r) = &done.recognised {
                 if !r.unknown.is_empty() {
                     lines.push(s::unknown_mods(&r.unknown));
@@ -1091,6 +1153,52 @@ mod tests {
             assert!(game.join("options.txt").is_file());
             assert!(!game.join("saves").exists());
             assert!(layout.profile_file("other").is_file());
+        });
+    }
+
+    #[gpui::test]
+    fn play_time_for_one_that_was_copied_before(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("prism");
+        write(&root, "prismlauncher.cfg", "[General]\n");
+        let one = "instances/One";
+        write(&root, &format!("{one}/instance.cfg"), "name=Mine\n");
+        write(
+            &root,
+            &format!("{one}/mmc-pack.json"),
+            r#"{"components": [{"uid": "net.minecraft", "version": "1.21.1"}]}"#,
+        );
+        write(&root, &format!("{one}/minecraft/options.txt"), "x");
+        let (_dir, view, mut cx) = window_with(&[], cx, |_, cx| MigrateView::new(cx));
+        let cx = &mut cx;
+        cx.update(|_, cx| {
+            let launcher = AppState::services(cx).launcher();
+            let source = migrate::look_in(&launcher, &root).unwrap();
+            let instance = &source.offers[0].instance;
+            let choice = MigrateChoice::for_instance(instance);
+            launcher
+                .migrate(instance, &choice, &CancelToken::new(), &|_| {})
+                .unwrap();
+        });
+        write(
+            &root,
+            &format!("{one}/instance.cfg"),
+            "name=Mine\ntotalTimePlayed=7200\n",
+        );
+        view.update(cx, |v, cx| v.look_in(root, cx));
+        wait_for(cx, |cx| !view.read(cx).looking);
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                assert!(v.sources[0].offers[0].lacks_time);
+                v.add_play_time((0, 0), window, cx);
+            })
+        });
+        wait_for(cx, |cx| !view.read(cx).sources[0].offers[0].lacks_time);
+        cx.update(|_, cx| {
+            assert!(view.read(cx).problem.is_none());
+            let launcher = AppState::services(cx).launcher();
+            let profile = launcher.profiles().get("mine").unwrap();
+            assert_eq!(profile.play_time.before, 7200);
         });
     }
 }
