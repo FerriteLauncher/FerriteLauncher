@@ -33,7 +33,7 @@ use crate::{Launcher, LauncherError};
 
 pub use ferrite_modpack::import::{
     BlockedFile, ImportError as ModpackError, LeftOut, LeftOutReason, PackFile, PackFormat,
-    PackInfo, PackLoader, RECORD_FILE as MODPACK_RECORD_FILE, Side as PackSide,
+    PackInfo, PackLoader, PackPath, RECORD_FILE as MODPACK_RECORD_FILE, Side as PackSide,
 };
 
 /// Where a pack comes from.
@@ -58,15 +58,20 @@ pub enum PackSource {
 impl PackSource {
     /// A pack at one of the sources, its newest version.
     pub fn newest(source: ModSource, project: impl Into<String>) -> Self {
-        let project = project.into();
+        Self::at(source, project.into(), None)
+    }
+
+    /// One version (or file) of a pack, by its id.
+    pub fn version(source: ModSource, project: impl Into<String>, version: String) -> Self {
+        Self::at(source, project.into(), Some(version))
+    }
+
+    fn at(source: ModSource, project: String, version: Option<String>) -> Self {
         match source {
-            ModSource::Modrinth => PackSource::Modrinth {
-                project,
-                version: None,
-            },
+            ModSource::Modrinth => PackSource::Modrinth { project, version },
             ModSource::CurseForge => PackSource::CurseForge {
                 project,
-                file: None,
+                file: version,
             },
         }
     }
@@ -177,12 +182,8 @@ impl Launcher {
         query: &ModpackQuery,
     ) -> Result<SearchPage, LauncherError> {
         if let Some((source, project)) = pack_reference(&query.text) {
-            let project = match source {
-                ModSource::Modrinth => self.modrinth().modpack(&project),
-                ModSource::CurseForge => self.curseforge().modpack(&project),
-            };
             return Ok(SearchPage {
-                hits: vec![project.map_err(ModpackError::from)?],
+                hits: vec![self.modpack_project(source, &project)?],
                 total: Some(1),
             });
         }
@@ -191,6 +192,40 @@ impl Launcher {
             ModSource::CurseForge => self.curseforge().search_modpacks(query),
         };
         Ok(page.map_err(ModpackError::from)?)
+    }
+
+    /// A modpack by its id or slug at `source`.
+    pub fn modpack_project(&self, source: ModSource, id: &str) -> Result<Project, LauncherError> {
+        let project = match source {
+            ModSource::Modrinth => self.modrinth().modpack(id),
+            ModSource::CurseForge => self.curseforge().modpack(id),
+        };
+        Ok(project.map_err(ModpackError::from)?)
+    }
+
+    /// The versions of a modpack (by its project id) that can be imported.
+    fn modpack_versions(
+        &self,
+        source: ModSource,
+        project_id: &str,
+    ) -> Result<Vec<ModVersion>, LauncherError> {
+        let versions = match source {
+            ModSource::Modrinth => self.modrinth().modpack_versions(project_id),
+            ModSource::CurseForge => self.curseforge().modpack_files(project_id),
+        };
+        Ok(versions.map_err(ModpackError::from)?)
+    }
+
+    /// The version of a modpack that [`Self::open_modpack`] takes for
+    /// `target`.
+    pub fn modpack_version_for(
+        &self,
+        source: ModSource,
+        project_id: &str,
+        target: &Target,
+    ) -> Result<Option<ModVersion>, LauncherError> {
+        let versions = self.modpack_versions(source, project_id)?;
+        Ok(newest(&versions, Some(target)).cloned())
     }
 
     /// Get the pack and read its index. A pack from a source is
@@ -214,11 +249,8 @@ impl Launcher {
                 });
             }
             PackSource::Modrinth { project, version } => {
-                let modrinth = self.modrinth();
-                let project = modrinth.modpack(project).map_err(ModpackError::from)?;
-                let versions = modrinth
-                    .modpack_versions(&project.id)
-                    .map_err(ModpackError::from)?;
+                let project = self.modpack_project(ModSource::Modrinth, project)?;
+                let versions = self.modpack_versions(ModSource::Modrinth, &project.id)?;
                 let chosen = match version {
                     Some(v) => versions
                         .iter()
@@ -233,19 +265,16 @@ impl Launcher {
                 (project, chosen)
             }
             PackSource::CurseForge { project, file } => {
-                let curseforge = self.curseforge();
-                let project = curseforge.modpack(project).map_err(ModpackError::from)?;
+                let project = self.modpack_project(ModSource::CurseForge, project)?;
                 let chosen = match file {
                     Some(id) => {
                         use ferrite_mods::model::ModProvider;
-                        curseforge
+                        self.curseforge()
                             .version(&project.id, id)
                             .map_err(ModpackError::from)?
                     }
                     None => {
-                        let files = curseforge
-                            .modpack_files(&project.id)
-                            .map_err(ModpackError::from)?;
+                        let files = self.modpack_versions(ModSource::CurseForge, &project.id)?;
                         newest(&files, target)
                             .ok_or_else(|| no_version(&project.title, target))?
                             .clone()

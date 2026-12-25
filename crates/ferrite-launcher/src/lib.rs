@@ -180,7 +180,7 @@ pub use mod_list::{
 pub use mod_undo::ModUndo;
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
-    PackFormat, PackInfo, PackLoader, PackSide, PackSource, pack_reference,
+    PackFormat, PackInfo, PackLoader, PackPath, PackSide, PackSource, pack_reference,
 };
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};

@@ -16,19 +16,23 @@
 //! A mod or pack without a version for the Minecraft version is left out
 //! and named in the plan, so the profile can still be made.
 
+use std::collections::HashSet;
+
 use ferrite_launcher::{
-    Channel, GameDir, InstallPlan, InstallRequest, InstalledPack, Launcher, LauncherError,
-    ModSource, ModVersion, ModsError, PackAddRequest, PackKind, PackPlan, Profile, ProfileEdit,
-    Project, Template, TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck,
+    BlockedFile, Channel, GameDir, ImportEvent, InstallPlan, InstallRequest, InstalledPack,
+    Launcher, LauncherError, LocalPack, ModSource, ModVersion, ModsError, PackAddRequest,
+    PackFormat, PackKind, PackPath, PackPlan, PackRuns, PackSource, Profile, ProfileEdit, Project,
+    Template, TemplateItem, TemplateItemKind, TemplateSettings, VersionCheck, modpacks,
 };
 use ferrite_net::download::{CancelToken, Progress};
 
+use super::modpack;
 use super::profile::{SaveError, check_versions};
 
-/// The pack kind of a template list (`None` for mods).
+/// The pack kind of a template list (`None` for mods and modpacks).
 pub fn pack_kind(kind: TemplateItemKind) -> Option<PackKind> {
     match kind {
-        TemplateItemKind::Mod => None,
+        TemplateItemKind::Modpack | TemplateItemKind::Mod => None,
         TemplateItemKind::ResourcePack => Some(PackKind::ResourcePack),
         TemplateItemKind::Shader => Some(PackKind::Shader),
     }
@@ -94,8 +98,8 @@ fn pack_item(p: &InstalledPack) -> TemplateItem {
     i
 }
 
-/// Make a template named `name` from `profile`: its mod loader, the mods
-/// added on purpose, the recorded resource and shader packs (with which
+/// Make a template named `name` from `profile`: its mod loader, its
+/// modpacks, the mods added on purpose besides those, the recorded resource and shader packs (with which
 /// are on), and its memory, arguments, sandbox and mods check.
 pub fn from_profile(
     launcher: &Launcher,
@@ -110,9 +114,51 @@ pub fn from_profile(
     let mut dependencies = Vec::new();
     let mut switched_off = Vec::new();
 
+    // The jars and other files that come with the modpacks.
+    let mut of_packs: HashSet<String> = HashSet::new();
     if loader.is_some() {
         let mods = launcher.mods(profile)?;
+        for pack in modpacks::modpacks(&mods)? {
+            let off = pack.is_off();
+            let file = |m: &modpacks::Member| format!("mods/{}", m.file).to_ascii_lowercase();
+            let record = &pack.record;
+            let source = match record.format {
+                PackFormat::Modrinth => ModSource::Modrinth,
+                PackFormat::CurseForge => ModSource::CurseForge,
+            };
+            match &record.project_id {
+                _ if off => switched_off.push(record.name.clone()),
+                Some(id) => {
+                    let icon = record.icon_url.as_deref();
+                    let slug = record
+                        .page_url
+                        .as_deref()
+                        .and_then(|p| p.rsplit('/').next());
+                    let channel = Channel::Release;
+                    let mut i = item(source, id, slug, &record.name, channel, icon);
+                    let alone = pack.members.iter().filter(|m| m.off);
+                    i.off = alone.map(|m| m.key.clone()).collect();
+                    template.add(TemplateItemKind::Modpack, i);
+                    let files = record.files.iter().map(PackPath::key);
+                    of_packs.extend(files.chain(record.written.iter().map(|w| w.path.key())));
+                }
+                // Its mods are kept one by one.
+                None => {
+                    left_out.push(LeftOut {
+                        kind: TemplateItemKind::Modpack,
+                        name: record.name.clone(),
+                    });
+                    continue;
+                }
+            }
+            of_packs.extend(pack.members.iter().map(file));
+        }
+        let with_pack =
+            |file: &str| of_packs.contains(&format!("mods/{file}").to_ascii_lowercase());
         for m in mods.manifest()?.mods {
+            if with_pack(&m.file_name) {
+                continue;
+            }
             if m.off {
                 switched_off.push(m.title);
                 continue;
@@ -133,18 +179,25 @@ pub fn from_profile(
                 ),
             );
         }
-        left_out.extend(mods.untracked_files()?.into_iter().map(|name| LeftOut {
+        let own = |file: &String| !with_pack(file);
+        let by_hand = mods.untracked_files()?.into_iter().filter(own);
+        left_out.extend(by_hand.map(|name| LeftOut {
             kind: TemplateItemKind::Mod,
             name,
         }));
-        switched_off.extend(mods.untracked_off_files()?);
+        switched_off.extend(mods.untracked_off_files()?.into_iter().filter(own));
     }
 
     let packs = launcher.packs(profile)?;
     let manifest = packs.manifest()?;
     // Resource packs that are on first, highest priority first.
     let enabled = launcher.enabled_resource_packs(profile)?;
-    let mut resource: Vec<&InstalledPack> = manifest.of_kind(PackKind::ResourcePack).collect();
+    let own = |p: &&InstalledPack| {
+        let path = format!("{}/{}", p.kind.folder(), p.file_name);
+        !of_packs.contains(&path.to_ascii_lowercase())
+    };
+    let resource = manifest.of_kind(PackKind::ResourcePack);
+    let mut resource: Vec<&InstalledPack> = resource.filter(own).collect();
     resource.sort_by_key(|p| {
         enabled
             .iter()
@@ -158,13 +211,18 @@ pub fn from_profile(
     }
     let shader = launcher.shader_selection(profile)?;
     let picked = shader.pack.filter(|_| shader.enabled);
-    for p in manifest.of_kind(PackKind::Shader) {
+    for p in manifest.of_kind(PackKind::Shader).filter(own) {
         let mut i = pack_item(p);
         i.on = picked.as_deref() == Some(p.file_name.as_str());
         template.add(TemplateItemKind::Shader, i);
     }
     for kind in [PackKind::ResourcePack, PackKind::Shader] {
-        left_out.extend(packs.local_packs(kind)?.into_iter().map(|l| LeftOut {
+        let own = |l: &LocalPack| {
+            let path = format!("{}/{}", kind.folder(), l.name);
+            !of_packs.contains(&path.to_ascii_lowercase())
+        };
+        let local = packs.local_packs(kind)?.into_iter().filter(own);
+        left_out.extend(local.map(|l| LeftOut {
             kind: item_kind(kind),
             name: l.name,
         }));
@@ -197,6 +255,9 @@ pub fn look_up(
     source: ModSource,
     id: &str,
 ) -> Result<Project, LauncherError> {
+    if kind == TemplateItemKind::Modpack {
+        return launcher.modpack_project(source, id);
+    }
     let found = match pack_kind(kind) {
         None => launcher
             .mod_providers()
@@ -264,6 +325,8 @@ pub struct TemplatePlan {
     pub check: VersionCheck,
     /// The Minecraft version mods and packs were picked for.
     pub minecraft: Option<String>,
+    /// The modpacks that fit, each with its place in the template.
+    pub modpacks: Vec<(usize, PackSource)>,
     /// The mods that fit, with the mods they require.
     pub mods: InstallPlan,
     /// The resource and shader packs that fit.
@@ -337,6 +400,7 @@ fn plan_for(
         minecraft: check.minecraft.clone(),
         profile,
         check,
+        modpacks: Vec::new(),
         mods: InstallPlan::default(),
         packs: PackPlan::default(),
         fits: Vec::new(),
@@ -349,6 +413,27 @@ fn plan_for(
     if !out.check.is_ok() && !force {
         out.items_unchecked = has_items;
         return Ok(out);
+    }
+    if !template.modpacks.is_empty() {
+        let target = launcher.mod_target(&out.profile)?;
+        for (n, i) in template.modpacks.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(LauncherError::Cancelled);
+            }
+            let fit = match launcher.modpack_version_for(i.source, &i.project_id, &target) {
+                Err(e) => Fit::Failed(e.to_string()),
+                Ok(None) => Fit::NoVersion,
+                Ok(Some(v)) => {
+                    let fit = version_fit(&v, None);
+                    if matches!(fit, Fit::Version(_)) {
+                        let source = PackSource::version(i.source, &i.project_id, v.id);
+                        out.modpacks.push((n, source));
+                    }
+                    fit
+                }
+            };
+            out.fits.push(fit_of(TemplateItemKind::Modpack, i, fit));
+        }
     }
     if !template.mods.is_empty() {
         let mods = launcher.mods(&out.profile)?;
@@ -430,7 +515,7 @@ fn plan_for(
         .fits
         .iter()
         .any(|f| f.kind == TemplateItemKind::Shader && f.fits());
-    if shaders_fit && !plans_shader_mod(&out.mods) {
+    if shaders_fit && out.modpacks.is_empty() && !plans_shader_mod(&out.mods) {
         out.notes.push(
             "shader packs only load with a shader mod (Iris or Oculus), and the template has none"
                 .to_owned(),
@@ -520,6 +605,9 @@ pub enum CreateError {
 /// What [`install`] put into the profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Installed {
+    pub modpacks: usize,
+    /// Files of the modpacks that have to be downloaded by hand.
+    pub missing: Vec<BlockedFile>,
     /// Mods downloaded, dependencies included.
     pub mods: usize,
     pub packs: usize,
@@ -546,13 +634,42 @@ pub fn install(
             .apply(&plan.mods, cancel, on_progress)?
             .len();
     }
-    if plan.packs.is_empty() {
-        return Ok(out);
-    }
-    let installed = launcher
-        .packs(profile)?
-        .apply(&plan.packs, cancel, on_progress)?;
+    let installed = match plan.packs.is_empty() {
+        true => Vec::new(),
+        false => launcher
+            .packs(profile)?
+            .apply(&plan.packs, cancel, on_progress)?,
+    };
     out.packs = installed.len();
+    // After the mods and packs, so that these stay the user's own when a
+    // modpack has them too, and before anything is switched on, so that the
+    // options of the modpack are what that changes.
+    for (n, source) in &plan.modpacks {
+        let runs = PackRuns::Client;
+        let mut prepared =
+            modpack::prepare_add(launcher, source, profile, runs, false, cancel, on_progress)?;
+        let on_event = |e| {
+            if let ImportEvent::Download(p) = e {
+                on_progress(&p);
+            }
+        };
+        let (added, _) = modpack::add(launcher, &mut prepared, profile, &[], cancel, &on_event)?;
+        out.modpacks += 1;
+        out.missing.extend(added.record.blocked.iter().cloned());
+        let off = template.modpacks.get(*n).map(|i| i.off.as_slice());
+        let off = off.unwrap_or_default();
+        if !off.is_empty() {
+            let mods = launcher.mods(profile)?;
+            let packs = modpacks::modpacks(&mods)?;
+            let members = packs.iter().filter(|p| p.key == added.record.key());
+            let members = members.flat_map(|p| &p.members);
+            let files: Vec<String> = members
+                .filter(|m| off.contains(&m.key))
+                .map(|m| m.file.clone())
+                .collect();
+            modpacks::switch_mods(&mods, &files, false)?;
+        }
+    }
     let file_of = |kind: TemplateItemKind, i: &TemplateItem| {
         let kind = pack_kind(kind)?;
         installed

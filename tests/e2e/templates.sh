@@ -155,6 +155,27 @@ check "Pixel Pack 3.0"
 check "Installed 0 mods and 1 packs (1 switched on)"
 exists "newest/resourcepacks/Pixel Pack 3.0.zip"
 
+echo "== a template holds modpacks, and a profile made from it gets them"
+run profile create "With pack" 1.21.1 --loader fabric
+run modpack add modrinth:mr-pack --profile with-pack
+run mod add modrinth:cloth-config --profile with-pack
+run mod off "Fast Mod" --profile with-pack
+run template new "Pack and more" --from with-pack
+check "1 modpack · 1 mod"
+run template show pack-and-more
+check "MR Pack .* modrinth:mr-pack"
+if grep -q "Fast Mod" <<<"$out"; then
+    echo "FAILED: a mod of the modpack is listed by itself" >&2
+    exit 1
+fi
+run profile create "From pack" 1.21.1 --template "Pack and more"
+check "Installed 1 modpack(s)"
+run modpack status --profile from-pack
+check "MR Pack 1.0 in From pack"
+check "1 of them off"
+run profile create "Too old" 1.20.1 --template "Pack and more" --dry-run
+check "MR Pack: no version for Minecraft 1.20.1 with Fabric; left out"
+
 echo "== deleting a template leaves its profiles alone"
 run template delete my-fabric
 run profile list

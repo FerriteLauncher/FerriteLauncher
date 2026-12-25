@@ -1,4 +1,4 @@
-//! Profile templates: a mod loader, mods, resource packs, shader packs and
+//! Profile templates: a mod loader, modpacks, mods, resource packs, shader packs and
 //! a few settings, kept apart from any Minecraft version, to start new
 //! profiles from.
 //!
@@ -55,20 +55,27 @@ pub enum TemplateError {
     SeveralShadersOn,
 }
 
-/// The three lists a template holds.
+/// The lists a template holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ItemKind {
+    Modpack,
     Mod,
     ResourcePack,
     Shader,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 3] = [ItemKind::Mod, ItemKind::ResourcePack, ItemKind::Shader];
+    pub const ALL: [ItemKind; 4] = [
+        ItemKind::Modpack,
+        ItemKind::Mod,
+        ItemKind::ResourcePack,
+        ItemKind::Shader,
+    ];
 
     /// Plural, for messages ("mods", "resource packs", "shader packs").
     pub fn plural(self) -> &'static str {
         match self {
+            ItemKind::Modpack => "modpacks",
             ItemKind::Mod => "mods",
             ItemKind::ResourcePack => "resource packs",
             ItemKind::Shader => "shader packs",
@@ -78,6 +85,7 @@ impl ItemKind {
     /// Singular, for messages.
     pub fn singular(self) -> &'static str {
         match self {
+            ItemKind::Modpack => "modpack",
             ItemKind::Mod => "mod",
             ItemKind::ResourcePack => "resource pack",
             ItemKind::Shader => "shader pack",
@@ -87,6 +95,7 @@ impl ItemKind {
     /// The key used on the command line.
     pub fn key(self) -> &'static str {
         match self {
+            ItemKind::Modpack => "modpack",
             ItemKind::Mod => "mod",
             ItemKind::ResourcePack => "resource-pack",
             ItemKind::Shader => "shader",
@@ -105,13 +114,14 @@ impl FromStr for ItemKind {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().as_str() {
+            "modpack" | "modpacks" => Ok(ItemKind::Modpack),
             "mod" | "mods" => Ok(ItemKind::Mod),
             "resource-pack" | "resource-packs" | "resourcepack" | "pack" => {
                 Ok(ItemKind::ResourcePack)
             }
             "shader" | "shaders" | "shader-pack" => Ok(ItemKind::Shader),
             _ => Err(format!(
-                "unknown kind {s:?} (expected mod, resource-pack or shader)"
+                "unknown kind {s:?} (expected modpack, mod, resource-pack or shader)"
             )),
         }
     }
@@ -148,6 +158,10 @@ pub struct Item {
     /// shader pack picked).
     #[serde(default, skip_serializing_if = "is_false")]
     pub on: bool,
+    /// Modpacks: the mods that are off in a new profile, by
+    /// [`ferrite_profile::shared_mod_key`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
     /// Fields written by a newer launcher, kept as they are.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -164,6 +178,7 @@ impl Item {
             icon_url: None,
             any_version: false,
             on: false,
+            off: Vec::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -266,6 +281,8 @@ pub struct Template {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader: Option<ModLoader>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modpacks: Vec<Item>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mods: Vec<Item>,
     /// Resource packs; those that are on come first, highest priority
     /// first.
@@ -299,6 +316,7 @@ impl Template {
             name: name.into(),
             description: String::new(),
             loader,
+            modpacks: Vec::new(),
             mods: Vec::new(),
             resource_packs: Vec::new(),
             shaders: Vec::new(),
@@ -320,7 +338,7 @@ impl Template {
         if self.description.chars().count() > MAX_DESCRIPTION_LEN {
             return Err(TemplateError::DescriptionTooLong);
         }
-        if self.loader.is_none() && !self.mods.is_empty() {
+        if self.loader.is_none() && !(self.mods.is_empty() && self.modpacks.is_empty()) {
             return Err(TemplateError::ModsWithoutLoader);
         }
         for kind in ItemKind::ALL {
@@ -351,6 +369,7 @@ impl Template {
 
     pub fn items(&self, kind: ItemKind) -> &[Item] {
         match kind {
+            ItemKind::Modpack => &self.modpacks,
             ItemKind::Mod => &self.mods,
             ItemKind::ResourcePack => &self.resource_packs,
             ItemKind::Shader => &self.shaders,
@@ -359,6 +378,7 @@ impl Template {
 
     pub fn items_mut(&mut self, kind: ItemKind) -> &mut Vec<Item> {
         match kind {
+            ItemKind::Modpack => &mut self.modpacks,
             ItemKind::Mod => &mut self.mods,
             ItemKind::ResourcePack => &mut self.resource_packs,
             ItemKind::Shader => &mut self.shaders,
@@ -393,12 +413,14 @@ impl Template {
         self.items(kind).iter().filter(|i| i.matches(key)).collect()
     }
 
-    /// Change the mod loader. A template without one cannot hold mods,
-    /// so they are returned and dropped.
+    /// Change the mod loader. A template without one cannot hold mods or
+    /// modpacks, so they are returned and dropped.
     pub fn set_loader(&mut self, loader: Option<ModLoader>) -> Vec<Item> {
         self.loader = loader;
         if loader.is_none() {
-            std::mem::take(&mut self.mods)
+            let mut dropped = std::mem::take(&mut self.modpacks);
+            dropped.append(&mut self.mods);
+            dropped
         } else {
             Vec::new()
         }

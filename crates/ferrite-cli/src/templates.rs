@@ -205,7 +205,7 @@ pub fn run(cfg: LauncherConfig, action: TemplateAction) -> Result<()> {
                     let made = flow::from_profile(&launcher, &profile, &name)?;
                     for l in &made.left_out {
                         eprintln!(
-                            "note: {} {} was added by hand; templates only hold mods and packs from Modrinth or CurseForge",
+                            "note: {} {} was added by hand; templates only hold what is on Modrinth or CurseForge",
                             l.kind, l.name
                         );
                     }
@@ -261,7 +261,7 @@ pub fn run(cfg: LauncherConfig, action: TemplateAction) -> Result<()> {
             if let Some(l) = loader {
                 for m in t.set_loader(l.get()) {
                     eprintln!(
-                        "Removed {} (a template without a loader holds no mods)",
+                        "Removed {} (a template without a loader holds no mods or modpacks)",
                         m.title
                     );
                 }
@@ -301,14 +301,15 @@ pub fn run(cfg: LauncherConfig, action: TemplateAction) -> Result<()> {
             on,
         } => {
             let mut t = store.find(&template)?;
-            if kind == TemplateItemKind::Mod && t.loader.is_none() {
+            let of_loader = matches!(kind, TemplateItemKind::Mod | TemplateItemKind::Modpack);
+            if of_loader && t.loader.is_none() {
                 bail!(
                     "template {:?} has no mod loader; set one with `ferrite template edit {} --loader fabric`",
                     t.name,
                     t.id
                 );
             }
-            if kind == TemplateItemKind::Mod && (any_version || on) {
+            if of_loader && (any_version || on) {
                 bail!("--any-version and --on are for resource and shader packs");
             }
             for spec in &projects {
@@ -484,6 +485,17 @@ pub fn create_profile(
             profile.name
         ))
     })?;
+    if installed.modpacks > 0 {
+        println!("Installed {} modpack(s)", installed.modpacks);
+    }
+    if !installed.missing.is_empty() {
+        println!(
+            "{} file(s) of them have to be downloaded by hand: see `ferrite modpack status \
+             --profile {}`",
+            installed.missing.len(),
+            profile.id
+        );
+    }
     println!(
         "Installed {} mods and {} packs{}",
         installed.mods,
