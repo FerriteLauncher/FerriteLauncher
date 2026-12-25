@@ -11,7 +11,7 @@ use ferrite_launcher::{
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -27,6 +27,7 @@ use gpui_kit_assets::IconName;
 
 use super::add_dialog::project_row;
 use super::problem::problem_panel;
+use super::project_details::{DetailsPanel, list_height, with_details};
 use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
@@ -66,6 +67,7 @@ pub struct PackPicker {
     problem: Option<Problem>,
     /// The chosen pack is being read.
     reading: bool,
+    details: Entity<DetailsPanel>,
 }
 
 impl EventEmitter<Picked> for PackPicker {}
@@ -105,7 +107,9 @@ impl PackPicker {
             search_number: 0,
             problem: None,
             reading: false,
+            details: cx.new(DetailsPanel::new),
         };
+        cx.observe(&this.details, |_, _, cx| cx.notify()).detach();
         // An empty search lists the most popular ones.
         this.search(false, cx);
         this
@@ -130,6 +134,11 @@ impl PackPicker {
         cx.notify();
     }
 
+    /// The results show again after a look at a pack.
+    pub fn came_back(&self, cx: &mut Context<Self>) {
+        self.details.update(cx, |d, cx| d.scroll_to_top(cx));
+    }
+
     /// Take the pack in the file at `path`.
     pub fn take_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.from = From::File;
@@ -140,12 +149,22 @@ impl PackPicker {
     }
 
     #[cfg(test)]
+    pub fn has_results(&self) -> bool {
+        !self.results.is_empty()
+    }
+
+    #[cfg(test)]
     pub fn typed(&self, cx: &App) -> String {
         let field = match self.from {
             From::Site(_) => &self.query,
             From::File => &self.path,
         };
         field.read(cx).value().to_string()
+    }
+
+    /// What the found packs are about; `None` while a file is chosen.
+    pub fn details(&self) -> Option<&Entity<DetailsPanel>> {
+        matches!(self.from, From::Site(_)).then_some(&self.details)
     }
 
     fn typed_path(&self, cx: &App) -> Option<PathBuf> {
@@ -248,7 +267,44 @@ impl PackPicker {
         .detach();
     }
 
-    fn render_results(&self, source: ModSource, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The button that chooses `p`, or that it is there already. `i` tells
+    /// the buttons apart.
+    fn render_action(&self, i: usize, p: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let is_there = |(src, id): &(ModSource, String)| *src == p.source && *id == p.id;
+        if self.present.iter().any(is_there) {
+            return div()
+                .text_xs()
+                .text_color(cx.theme().success)
+                .child(self.present_label)
+                .into_any_element();
+        }
+        let project = p.clone();
+        Button::new(("choose-pack", i))
+            .small()
+            .outline()
+            .label(s::CHOOSE_PACK)
+            .disabled(self.reading)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // Not a click on the row around it.
+                cx.stop_propagation();
+                this.details.update(cx, |d, cx| {
+                    d.show(&project, cx);
+                    d.scroll_to_top(cx);
+                });
+                cx.emit(Picked {
+                    source: PackSource::newest(project.source, &project.id),
+                    project: Some(project.clone()),
+                })
+            }))
+            .into_any_element()
+    }
+
+    fn render_results(
+        &self,
+        source: ModSource,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let mut list = v_flex().gap_0p5();
         if self.results.is_empty() && !self.searching && self.problem.is_none() {
@@ -261,29 +317,8 @@ impl PackPicker {
             );
         }
         for (i, p) in self.results.iter().enumerate() {
-            let is_there = |(src, id): &(ModSource, String)| *src == p.source && *id == p.id;
-            let action = if self.present.iter().any(is_there) {
-                div()
-                    .text_xs()
-                    .text_color(theme.success)
-                    .child(self.present_label)
-                    .into_any_element()
-            } else {
-                let project = p.clone();
-                Button::new(SharedString::from(format!("choose-pack-{i}")))
-                    .small()
-                    .outline()
-                    .label(s::CHOOSE_PACK)
-                    .disabled(self.reading)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(Picked {
-                            source: PackSource::newest(project.source, &project.id),
-                            project: Some(project.clone()),
-                        })
-                    }))
-                    .into_any_element()
-            };
-            list = list.child(project_row(p, false, action, cx));
+            let action = self.render_action(i, p, cx);
+            list = list.child(project_row(p, false, &self.details, action, cx));
         }
         let shown = self.results.len() as u64;
         if self.total.is_some_and(|t| shown < t) {
@@ -306,7 +341,7 @@ impl PackPicker {
         v_flex().gap_1().child(help(count, cx)).child(
             div()
                 .id("pack-results")
-                .h(px(300.))
+                .h(height)
                 .overflow_y_scroll()
                 .child(list),
         )
@@ -343,7 +378,7 @@ impl PackPicker {
 }
 
 impl Render for PackPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut ways = vec![
             From::Site(ModSource::Modrinth),
             From::Site(ModSource::CurseForge),
@@ -390,12 +425,25 @@ impl Render for PackPicker {
                 .when_some(self.problem.clone(), |d, p| {
                     d.child(problem_panel("pack-search", &p, None, cx))
                 })
-                .child(self.render_results(source, cx)),
+                .child(self.render_results(source, list_height(window), cx)),
             From::File => body
                 .child(h_flex().child(ways_shown))
                 .child(self.render_file(cx)),
         };
-        body.when(self.reading, |d| d.child(help(s::READING_PACK, cx)))
+        let mut body = body.into_any_element();
+        if self.details().is_some() {
+            if !self.searching {
+                self.details
+                    .update(cx, |d, cx| d.follow(&self.results, window, cx));
+            }
+            let shown = self.details.read(cx).shown().cloned();
+            let action = shown.map(|p| self.render_action(usize::MAX, &p, cx));
+            body = with_details(body, &self.details, action, window, cx);
+        }
+        v_flex()
+            .gap_3()
+            .child(body)
+            .when(self.reading, |d| d.child(help(s::READING_PACK, cx)))
     }
 }
 

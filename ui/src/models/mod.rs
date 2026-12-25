@@ -6,6 +6,7 @@ pub mod culprit;
 pub mod downloads;
 pub mod icons;
 pub mod jobs;
+pub mod pictures;
 pub mod profiles;
 pub mod servers;
 pub mod templates;

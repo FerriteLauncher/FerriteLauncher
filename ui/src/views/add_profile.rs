@@ -6,7 +6,7 @@ use ferrite_launcher::PackSource;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{WindowExt as _, v_flex};
@@ -14,6 +14,7 @@ use gpui_component::{WindowExt as _, v_flex};
 use super::import_modpack::ImportView;
 use super::migrate::MigrateView;
 use super::new_profile::NewProfileView;
+use super::project_details;
 use crate::strings as s;
 
 /// Where the new profile comes from.
@@ -59,10 +60,14 @@ pub fn open_with_pack(source: PackSource, window: &mut Window, cx: &mut App) {
 
 fn show(view: Entity<AddProfileView>, window: &mut Window, cx: &mut App) {
     let shown = view.clone();
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, window, cx| {
+        let width = match shown.read(cx).has_details(cx) {
+            true => project_details::dialog_width(window),
+            false => project_details::NARROW,
+        };
         crate::widgets::enter_for_focused(d)
             .title(s::NEW_PROFILE)
-            .w(px(680.))
+            .w(width)
             .child(shown.clone())
     });
     // A dialog takes the focus when it opens.
@@ -153,6 +158,11 @@ impl AddProfileView {
                 .is_some_and(|v| v.read(cx).is_started()),
         };
         !is_started
+    }
+
+    fn has_details(&self, cx: &App) -> bool {
+        let modpack = self.modpack.as_ref().filter(|_| self.way == Way::Modpack);
+        modpack.is_some_and(|v| v.read(cx).has_details(cx))
     }
 
     /// A folder is a launcher's, and a file a modpack.

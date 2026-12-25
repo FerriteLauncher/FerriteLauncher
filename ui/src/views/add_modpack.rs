@@ -27,6 +27,7 @@ use gpui_kit_assets::IconName;
 use super::add_dialog::Collect;
 use super::pack_picker::{PackPicker, PackVersions, Picked, VersionPicked, pack_facts, pack_head};
 use super::problem::problem_panel;
+use super::project_details::beside;
 use super::server_tab::server_key;
 use crate::background;
 use crate::models::jobs::{JobKind, JobSpec, JobState, Reporter};
@@ -291,6 +292,7 @@ impl AddPackView {
                             .icon(Icon::new(IconName::ChevronLeft))
                             .label(s::BACK)
                             .on_click(cx.listener(|this, _, _, cx| {
+                                this.picker.update(cx, |p, cx| p.came_back(cx));
                                 this.prepared = None;
                                 this.problem = None;
                                 cx.notify();
@@ -318,12 +320,9 @@ fn titles(already: &[AlreadyThere]) -> Vec<String> {
 }
 
 impl Render for AddPackView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = v_flex().gap_3();
-        body = match &self.prepared {
-            Some(prepared) => body.child(self.render_preview(prepared, cx)),
-            None => body.child(self.picker.clone()),
-        };
+        // Above everything: the results and the details fill the window.
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("add-pack", problem, Some(&self.profile), cx));
         }
@@ -340,7 +339,14 @@ impl Render for AddPackView {
                 ),
             );
         }
-        body
+        match &self.prepared {
+            Some(prepared) => {
+                let preview = self.render_preview(prepared, cx).into_any_element();
+                let details = self.picker.read(cx).details().cloned();
+                body.child(beside(preview, details.as_ref(), window, cx))
+            }
+            None => body.child(self.picker.clone()),
+        }
     }
 }
 

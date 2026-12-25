@@ -156,6 +156,9 @@ pub mod testing {
         window_with_net(profiles, ferrite_app::services::default_client(), cx, build)
     }
 
+    /// Where the Modrinth of [`window_with_net`] is.
+    pub const MODRINTH: &str = "http://127.0.0.1:9/modrinth";
+
     /// The same, with `net` for what it asks the network.
     pub fn window_with_net<V: gpui::Render>(
         profiles: &[&str],
@@ -168,7 +171,7 @@ pub mod testing {
         let mut config = LauncherConfig::new(dir.path());
         // Nothing answers there.
         config.endpoints.manifest_url = "http://127.0.0.1:9/manifest.json".into();
-        config.mod_endpoints.modrinth_url = "http://127.0.0.1:9/modrinth".into();
+        config.mod_endpoints.modrinth_url = MODRINTH.into();
         let services = Services::with_stores(
             config,
             net,

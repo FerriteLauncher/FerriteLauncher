@@ -30,6 +30,7 @@ use super::add_modpack::AddPackView;
 use super::mods_tab::{plan_panel, start_apply};
 use super::packs_tab::{pack_plan_panel, start_pack_apply};
 use super::problem::problem_panel;
+use super::project_details::{self, DetailsPanel, with_details};
 use crate::background;
 use crate::icons::IconRequest;
 use crate::state::AppState;
@@ -101,10 +102,10 @@ pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) 
 }
 
 fn show<V: Render>(title: &'static str, view: Entity<V>, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, window, _| {
         crate::widgets::enter_for_focused(d)
             .title(title)
-            .w(px(680.))
+            .w(project_details::dialog_width(window))
             .child(view.clone())
     });
 }
@@ -264,8 +265,16 @@ impl Selected {
     }
 }
 
-/// A project that a search found, with `action` at its end.
-pub fn project_row(p: &Project, selected: bool, action: AnyElement, cx: &mut App) -> AnyElement {
+/// A project that a search found, with `action` at its end. A click elsewhere
+/// on it shows its `details`.
+pub fn project_row(
+    p: &Project,
+    selected: bool,
+    details: &Entity<DetailsPanel>,
+    action: AnyElement,
+    cx: &mut App,
+) -> AnyElement {
+    let is_shown = details.read(cx).is_shown(p);
     let icon = IconRequest::from_url(p.icon_url.as_deref());
     let icon = project_icon(icon.as_ref(), &p.title, px(40.), cx);
     let theme = cx.theme();
@@ -273,11 +282,21 @@ pub fn project_row(p: &Project, selected: bool, action: AnyElement, cx: &mut App
     if let Some(a) = &p.author {
         meta.insert(0, s::by_author(a));
     }
+    let (details, project) = (details.clone(), p.clone());
     h_flex()
+        .id(SharedString::from(format!("{}-{}", p.source.key(), p.id)))
+        .debug_selector(|| format!("result-{}", p.id))
+        .cursor_pointer()
+        .on_click(move |_, _, cx| details.update(cx, |d, cx| d.open(&project, cx)))
         .gap_3()
         .px_2()
         .py_1p5()
         .rounded(theme.radius)
+        .border_1()
+        .border_color(match is_shown {
+            true => theme.primary,
+            false => gpui::transparent_black(),
+        })
         .hover(|d| d.bg(theme.secondary))
         .when(selected, |d| d.bg(theme.accent))
         .child(icon)
@@ -288,9 +307,19 @@ pub fn project_row(p: &Project, selected: bool, action: AnyElement, cx: &mut App
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(div().text_sm().font_medium().child(p.title.clone()))
                         .child(
                             div()
+                                .max_w_full()
+                                .flex_none()
+                                .truncate()
+                                .text_sm()
+                                .font_medium()
+                                .child(p.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
                                 .child(meta.join(" · ")),
@@ -336,6 +365,7 @@ pub struct AddView {
     problem: Option<Problem>,
     /// Set when the selection goes into a template instead.
     collect: Option<Collect>,
+    details: Entity<DetailsPanel>,
 }
 
 impl AddView {
@@ -374,7 +404,9 @@ impl AddView {
             planning: false,
             problem: None,
             collect,
+            details: cx.new(DetailsPanel::new),
         };
+        cx.observe(&this.details, |_, _, cx| cx.notify()).detach();
         // An empty search lists the most popular ones that fit.
         this.search(false, cx);
         this
@@ -673,6 +705,42 @@ impl AddView {
         window.close_dialog(cx);
     }
 
+    /// The button that puts `p` into the selection, or that it is there
+    /// already. `i` tells the buttons apart.
+    fn render_action(&self, i: usize, p: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let is_there = |(src, id): &(ModSource, String)| *src == p.source && *id == p.id;
+        if self.installed.iter().any(is_there) {
+            return div()
+                .text_xs()
+                .text_color(cx.theme().success)
+                .child(match self.collect {
+                    Some(_) => s::IN_TEMPLATE,
+                    None => s::INSTALLED,
+                })
+                .into_any_element();
+        }
+        let button = Button::new(("select", i)).small();
+        let button = if self.is_selected(p.source, &p.id) {
+            button
+                .primary()
+                .icon(Icon::new(IconName::Check))
+                .label(s::SELECTED)
+        } else {
+            button
+                .outline()
+                .icon(Icon::new(IconName::Plus))
+                .label(s::SELECT)
+        };
+        let project = p.clone();
+        button
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // Not a click on the row around it.
+                cx.stop_propagation();
+                this.toggle(project.clone(), window, cx)
+            }))
+            .into_any_element()
+    }
+
     fn render_results(&self, height: gpui::Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let mut list = v_flex().gap_0p5();
@@ -686,42 +754,9 @@ impl AddView {
             );
         }
         for (i, p) in self.results.iter().enumerate() {
-            let installed = self
-                .installed
-                .iter()
-                .any(|(src, id)| *src == p.source && *id == p.id);
-            let project = p.clone();
             let selected = self.is_selected(p.source, &p.id);
-            let action = if installed {
-                div()
-                    .text_xs()
-                    .text_color(theme.success)
-                    .child(if self.collect.is_some() {
-                        s::IN_TEMPLATE
-                    } else {
-                        s::INSTALLED
-                    })
-                    .into_any_element()
-            } else {
-                let button = Button::new(SharedString::from(format!("select-{i}"))).small();
-                let button = if selected {
-                    button
-                        .primary()
-                        .icon(Icon::new(IconName::Check))
-                        .label(s::SELECTED)
-                } else {
-                    button
-                        .outline()
-                        .icon(Icon::new(IconName::Plus))
-                        .label(s::SELECT)
-                };
-                button
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle(project.clone(), window, cx)
-                    }))
-                    .into_any_element()
-            };
-            list = list.child(project_row(p, selected, action, cx));
+            let action = self.render_action(i, p, cx);
+            list = list.child(project_row(p, selected, &self.details, action, cx));
         }
         let more = self.total.is_some_and(|t| (self.results.len() as u64) < t)
             || (self.total.is_none()
@@ -856,6 +891,7 @@ impl AddView {
                     .child(s::VERSIONS_NOT_LOADED),
             };
             let (source, id) = (project.source, project.id.clone());
+            let read = project.clone();
             rows = rows.child(
                 h_flex()
                     .gap_3()
@@ -866,6 +902,11 @@ impl AddView {
                     .child(icon)
                     .child(
                         v_flex()
+                            .id(("selected", i))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.details.update(cx, |d, cx| d.open(&read, cx))
+                            }))
                             .flex_1()
                             .min_w_0()
                             .child(
@@ -1051,9 +1092,12 @@ impl AddView {
 
 impl Render for AddView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The buttons under the results stay in view in a low window.
-        let results = window.viewport_size().height - px(260.);
-        let results = results.clamp(px(160.), px(340.));
+        let results = project_details::list_height(window);
+        let is_searching = !self.reviewing && self.plan.is_none();
+        if is_searching && !self.searching {
+            self.details
+                .update(cx, |d, cx| d.follow(&self.results, window, cx));
+        }
         let mut body = v_flex().gap_3();
         if let Some(plan) = &self.plan {
             body = body.child(self.render_plan(plan, cx));
@@ -1115,6 +1159,8 @@ impl Render for AddView {
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("add-mods", problem, Some(&self.profile), cx));
         }
-        body
+        let shown = self.details.read(cx).shown().cloned();
+        let action = shown.map(|p| self.render_action(usize::MAX, &p, cx));
+        with_details(body.into_any_element(), &self.details, action, window, cx)
     }
 }

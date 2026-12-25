@@ -1261,9 +1261,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::state::testing::{wait_for, window_with_net};
-
-    const MODRINTH: &str = "http://127.0.0.1:9/modrinth";
+    use crate::state::testing::{MODRINTH, wait_for, window_with_net};
 
     /// Version `n` of the mod `id`, which requires the mods `needs`.
     fn version(id: &str, n: usize, needs: &[&str]) -> Value {

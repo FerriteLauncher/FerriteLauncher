@@ -1067,6 +1067,80 @@ pub fn downloads(n: u64) -> String {
     }
 }
 
+// The details of a project beside the results of a search
+pub const DETAILS_HINT: &str = "Click a result to read about it here.";
+pub const LOADING_DETAILS: &str = "Loading the details…";
+pub const NO_DESCRIPTION: &str = "Its author wrote no description.";
+pub const UNREADABLE_DESCRIPTION: &str =
+    "The description is too tangled to show here. Its page has it.";
+pub const TRY_AGAIN: &str = "Try again";
+pub const BACK_TO_LIST: &str = "Back to the list";
+pub const LINK_SOURCE: &str = "Source code";
+pub const LINK_ISSUES: &str = "Issues";
+pub const LINK_WIKI: &str = "Wiki";
+pub const LINK_DISCORD: &str = "Discord";
+pub const LINK_DONATE: &str = "Donate";
+pub const FACT_LICENSE: &str = "License";
+pub const FACT_UPDATED: &str = "Updated";
+pub const FACT_PUBLISHED: &str = "Published";
+pub const FACT_WORKS_WITH: &str = "Works with";
+pub const FACT_MINECRAFT: &str = "Minecraft";
+pub const FACT_CATEGORIES: &str = "Categories";
+pub const PREVIOUS_PICTURE: &str = "Previous picture";
+pub const NEXT_PICTURE: &str = "Next picture";
+pub const PICTURE_FAILED: &str = "The picture could not be loaded.";
+pub const PICTURES_LEFT_OUT: &str = "Pictures from other sites are not loaded, because those sites would see that you look at this.";
+pub const LOAD_PICTURES: &str = "Load them";
+
+pub fn page_at(source: &str) -> String {
+    format!("Open on {source}")
+}
+
+pub fn donate_at(platform: &str) -> String {
+    match platform.trim() {
+        "" | "Other" => LINK_DONATE.to_owned(),
+        platform => format!("{LINK_DONATE} ({platform})"),
+    }
+}
+
+pub fn picture_of(n: usize, total: usize, title: Option<&str>) -> String {
+    match title {
+        Some(title) => format!("{n} of {total} · {title}"),
+        None => format!("{n} of {total}"),
+    }
+}
+
+/// Minecraft versions, the newest first: the first few by name.
+pub fn versions_list(versions: &[&str]) -> String {
+    const NAMED: usize = 5;
+    let named = versions[..versions.len().min(NAMED)].join(", ");
+    match versions.len().saturating_sub(NAMED) {
+        0 => named,
+        older => format!("{named} and {older} older"),
+    }
+}
+
+/// What a project of this loader key works with, as the loader writes its
+/// name.
+pub fn loader_name(key: &str) -> String {
+    match key {
+        "neoforge" => "NeoForge".into(),
+        "optifine" => "OptiFine".into(),
+        "liteloader" => "LiteLoader".into(),
+        "datapack" => "data packs".into(),
+        _ => capitalized(&key.replace('-', " ")),
+    }
+}
+
+/// `text` with a capital at its start.
+pub fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 pub fn plan_add(title: &str, version: &str) -> String {
     format!("Add {title} {version}")
 }

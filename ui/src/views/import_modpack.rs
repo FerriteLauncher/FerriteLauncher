@@ -31,6 +31,7 @@ use gpui_kit_assets::IconName;
 use super::new_profile::check_panel;
 use super::pack_picker::{PackPicker, PackVersions, Picked, VersionPicked, pack_facts, pack_head};
 use super::problem::problem_panel;
+use super::project_details::beside;
 use super::shell::Route;
 use crate::background;
 use crate::models::downloads::{DownloadsModel, HandFile};
@@ -116,6 +117,11 @@ impl ImportView {
             self.picker
                 .update(cx, |p, cx| p.take_file(path, window, cx));
         }
+    }
+
+    /// Whether what the packs are about shows beside them.
+    pub fn has_details(&self, cx: &App) -> bool {
+        self.job.is_none() && self.picker.read(cx).details().is_some()
     }
 
     #[cfg(test)]
@@ -385,6 +391,7 @@ impl ImportView {
                             .icon(Icon::new(IconName::ChevronLeft))
                             .label(s::BACK)
                             .on_click(cx.listener(|this, _, _, cx| {
+                                this.picker.update(cx, |p, cx| p.came_back(cx));
                                 this.prepared = None;
                                 cx.notify();
                             })),
@@ -486,18 +493,21 @@ impl ImportView {
 }
 
 impl Render for ImportView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = v_flex().gap_3();
+        // Above everything: the results and the details fill the window.
+        if let Some(problem) = &self.problem {
+            body = body.child(problem_panel("import-problem", problem, None, cx));
+        }
         if let Some(job) = self.job.clone() {
             body = body.child(self.render_job(&job, cx));
         } else if let Some(prepared) = self.prepared.take() {
-            body = body.child(self.render_preview(&prepared, cx));
+            let preview = self.render_preview(&prepared, cx).into_any_element();
+            let details = self.picker.read(cx).details().cloned();
+            body = body.child(beside(preview, details.as_ref(), window, cx));
             self.prepared = Some(prepared);
         } else {
             body = body.child(self.picker.clone());
-        }
-        if let Some(problem) = &self.problem {
-            body = body.child(problem_panel("import-problem", problem, None, cx));
         }
         body
     }
