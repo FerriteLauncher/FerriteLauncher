@@ -3,7 +3,8 @@
 //! An instance is a folder in `instances` that is the game directory, with
 //! an `instance.json`. That file is the version's JSON of Mojang with a part
 //! `launcher` added, which has the name, the loader and the mods. Mods that
-//! are switched off are moved to a folder `disabledmods`.
+//! are switched off are moved to a folder `disabledmods`. It counts how often
+//! an instance was played, but the time it only tells its server.
 //!
 //! Checked against the source of 3.4.44.0 Beta (commit `085a025`, December
 //! 2026).

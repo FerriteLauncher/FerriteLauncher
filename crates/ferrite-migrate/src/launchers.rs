@@ -135,6 +135,9 @@ pub struct Instance {
     pub resolution: Option<(u32, u32)>,
     /// In seconds since 1970.
     pub last_played: Option<u64>,
+    /// For how many seconds it was played, over all games, when its launcher
+    /// keeps that.
+    pub played: Option<u64>,
     /// Where its mods and packs come from, as far as its launcher noted it.
     pub origins: Vec<Origin>,
     /// Settings that are not taken over.
@@ -161,6 +164,7 @@ impl Instance {
             java: Arguments::default(),
             resolution: None,
             last_played: None,
+            played: None,
             origins: Vec::new(),
             not_taken: Vec::new(),
         }
@@ -367,6 +371,15 @@ fn folder_name(path: &Path) -> String {
 /// before that stand for never.
 fn seconds(milliseconds: i64) -> Option<u64> {
     u64::try_from(milliseconds / 1000).ok().filter(|s| *s > 0)
+}
+
+/// The number in `value`, without its fraction, when it is above zero.
+/// Nothing else about an instance depends on it, so anything else is just not
+/// known.
+fn count(value: Option<&serde_json::Value>) -> Option<u64> {
+    let value = value?;
+    let whole = value.as_u64().or_else(|| value.as_f64().map(|n| n as u64));
+    whole.filter(|n| *n > 0)
 }
 
 /// A time such as `2024-03-04T05:06:07.123Z` in seconds since 1970.

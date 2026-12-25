@@ -70,6 +70,8 @@ CREATE TABLE instances (
     name TEXT NOT NULL, icon_path TEXT NULL,
     created INTEGER NOT NULL, modified INTEGER NOT NULL,
     last_played INTEGER NULL,
+    submitted_time_played INTEGER NOT NULL DEFAULT 0,
+    recent_time_played INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (id), UNIQUE (path)
 );
 CREATE TABLE instance_groups (
@@ -110,7 +112,7 @@ SODIUM = "b9742036ed8a6811f53b899e19fc630a395b7e4c"
 
 def instance(db, id, path, name, version, loader, loader_version, played, overrides):
     db.execute(
-        "INSERT INTO instances VALUES (?, ?, ?, 'installed', ?, NULL, 1, 1, ?)",
+        "INSERT INTO instances VALUES (?, ?, ?, 'installed', ?, NULL, 1, 1, ?, 0, 0)",
         (id, path, id + ":set", name, played),
     )
     db.execute(
@@ -162,6 +164,12 @@ def modrinth(path):
             "INSERT INTO instance_content_entries VALUES ('e', 'a', 'a:set', 'f', 'mod', 'AANobbMI', 'u1OEbNKx')"
         )
         db.execute("UPDATE instances SET name = 'Sodium and co' WHERE id = 'a'")
+        db.execute(
+            "UPDATE instances SET submitted_time_played = 7000, recent_time_played = 200"
+            " WHERE id = 'a'"
+        )
+        # The app counted down once when the clock was set.
+        db.execute("UPDATE instances SET recent_time_played = -5 WHERE id = 'b'")
         path.mkdir(exist_ok=True)
         shutil.copy(live, path / "app.db")
         log = Path(f"{live}-wal").read_bytes()

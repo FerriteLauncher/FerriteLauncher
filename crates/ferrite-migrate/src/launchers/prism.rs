@@ -250,6 +250,7 @@ fn read_instance(
     instance.last_played = config
         .number("lastLaunchTime")
         .and_then(|ms| seconds(ms as i64));
+    instance.played = config.number("totalTimePlayed").filter(|s| *s > 0);
     for dir in ["mods", "resourcepacks", "shaderpacks"] {
         instance
             .origins

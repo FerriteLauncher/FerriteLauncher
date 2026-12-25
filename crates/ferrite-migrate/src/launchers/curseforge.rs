@@ -8,6 +8,10 @@
 //! Modrinth App (commit `40db6f5`, December 2026) and GDLauncher (`68a3c6c`,
 //! December 2026) read it, and its list of mods as the CurseForge API
 //! describes the same objects.
+//!
+//! None of them knows of `timePlayed`, which newer files have. It is in
+//! milliseconds: in files of one instance that were published one after the
+//! other, it grew by 9 986 359 while `lastPlayed` went on by 13 180 000 ms.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +19,7 @@ use ferrite_mods::model::ModSource;
 use serde::Deserialize;
 
 use super::{
-    Hash, Install, Instance, Kind, Origin, channel_of_number, folder_name, folders_in,
+    Hash, Install, Instance, Kind, Origin, channel_of_number, count, folder_name, folders_in,
     seconds_of_text, set_java,
 };
 use crate::places::Places;
@@ -106,6 +110,7 @@ struct InstanceFile {
     game_version: Option<String>,
     base_mod_loader: Option<BaseLoader>,
     last_played: Option<String>,
+    time_played: Option<serde_json::Value>,
     allocated_memory: Option<u64>,
     #[serde(default)]
     is_memory_override: Option<bool>,
@@ -184,6 +189,9 @@ fn convert(folder: &Path, file: InstanceFile) -> Instance {
         .filter(|n| !n.is_empty())
         .map(|n| loader(&n, instance.minecraft.as_deref()));
     instance.last_played = file.last_played.as_deref().and_then(seconds_of_text);
+    instance.played = count(file.time_played.as_ref())
+        .map(|ms| ms / 1000)
+        .filter(|s| *s > 0);
     let memory = file
         .allocated_memory
         .filter(|_| file.is_memory_override == Some(true));

@@ -104,6 +104,13 @@ fn read_database(db: &mut Database, root: &Path) -> io::Result<Vec<Instance>> {
                 .int("last_played")
                 .and_then(|s| u64::try_from(s).ok())
                 .filter(|s| *s > 0);
+            // In seconds. What was told to Modrinth, for the statistics of
+            // its projects, moves from the one to the other.
+            let played = ["submitted_time_played", "recent_time_played"]
+                .iter()
+                .filter_map(|column| u64::try_from(row.int(column)?).ok())
+                .fold(0u64, u64::saturating_add);
+            instance.played = Some(played).filter(|s| *s > 0);
             Some(instance)
         };
     let set = |instance: &mut Instance, o: &serde_json::Value| {

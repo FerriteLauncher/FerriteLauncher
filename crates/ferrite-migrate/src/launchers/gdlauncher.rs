@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use super::{
-    Install, Instance, Kind, NotTaken, folder_name, folders_in, seconds_of_text, set_java,
+    Install, Instance, Kind, NotTaken, count, folder_name, folders_in, seconds_of_text, set_java,
 };
 use crate::places::{GDLAUNCHER_VARIABLE, Places};
 use crate::version::Loader;
@@ -80,6 +80,7 @@ fn is_instance(folder: &Path) -> bool {
 struct InstanceFile {
     name: Option<String>,
     last_played: Option<String>,
+    seconds_played: Option<serde_json::Value>,
     game_configuration: Configuration,
     pre_launch_hook: Option<String>,
     post_exit_hook: Option<String>,
@@ -151,5 +152,6 @@ fn convert(folder: &Path, file: InstanceFile) -> Instance {
         instance.not_taken.push(NotTaken::Commands);
     }
     instance.last_played = file.last_played.as_deref().and_then(seconds_of_text);
+    instance.played = count(file.seconds_played.as_ref());
     instance
 }

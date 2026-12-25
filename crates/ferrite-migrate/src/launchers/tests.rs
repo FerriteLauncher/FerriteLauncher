@@ -138,7 +138,7 @@ fn prism(root: &Path) {
         "instances/Fabulous/instance.cfg",
         "[General]\nConfigVersion=1.3\nInstanceType=OneSix\nname=\\x3086\\x3046\\x3053 pack\n\
          OverrideMemory=true\nMaxMemAlloc=8192\nMinMemAlloc=1024\nOverrideJavaLocation=true\n\
-         JavaPath=/usr/bin/java\nOverrideCommands=true\nPreLaunchCommand=rm x\nlastLaunchTime=1735689600123\n\
+         JavaPath=/usr/bin/java\nOverrideCommands=true\nPreLaunchCommand=rm x\nlastLaunchTime=1735689600123\ntotalTimePlayed=5400\nlastTimePlayed=60\n\
          OverrideWindow=true\nMinecraftWinWidth=1000\nMinecraftWinHeight=600\n",
     );
     write(root, "instances/Fabulous/mmc-pack.json", PACK);
@@ -187,6 +187,7 @@ fn prism_instances() {
     assert_eq!(i.java.kept, ["-XX:+UseZGC"]);
     assert_eq!(i.resolution, Some((1000, 600)));
     assert_eq!(i.last_played, Some(1_735_689_600));
+    assert_eq!(i.played, Some(5400));
     assert_eq!(
         i.not_taken,
         [
@@ -217,7 +218,11 @@ fn multimc_instances() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     write(root, "multimc.cfg", "InstanceDir=my\nMaxMemAlloc=3000\n");
-    write(root, "my/A/instance.cfg", "name=A=B\nJvmArgs=-Xss1M\n");
+    write(
+        root,
+        "my/A/instance.cfg",
+        "name=A=B\nJvmArgs=-Xss1M\ntotalTimePlayed=-30\n",
+    );
     write(
         root,
         "my/A/mmc-pack.json",
@@ -229,6 +234,7 @@ fn multimc_instances() {
     assert_eq!(install.kind, Kind::MultiMc);
     let i = &install.instances[0];
     assert_eq!(i.name, "A=B");
+    assert_eq!(i.played, None);
     assert!(i.game_dir.ends_with("A/.minecraft"));
     assert_eq!(i.java.max_memory_mb, Some(3000));
     // Its own arguments are switched off.
@@ -245,6 +251,7 @@ fn curseforge(root: &Path, name: &str, loader: &str) {
         &format!(
             r#"{{"baseModLoader": {{"name": "{loader}", "minecraftVersion": "1.21.1", "type": 6}},
               "isUnlocked": true, "javaArgsOverride": null, "lastPlayed": "2025-01-01T09:00:00+09:00",
+              "playedCount": 3, "timePlayed": 5400999,
               "allocatedMemory": 6000, "isMemoryOverride": true, "gameVersion": "1.21.1", "name": "{name}",
               "installedAddons": [
                 {{"addonID": 238222, "name": "JEI", "fileNameOnDisk": "jei.jar.disabled",
@@ -280,6 +287,7 @@ fn curseforge_profiles() {
     let i = &install.instances[0];
     assert_eq!(i.java.max_memory_mb, Some(6000));
     assert_eq!(i.last_played, Some(1_735_689_600));
+    assert_eq!(i.played, Some(5400));
     assert_eq!(i.origins.len(), 1);
     let jei = &i.origins[0];
     assert_eq!(jei.file_name, "jei.jar");
@@ -319,6 +327,8 @@ fn modrinth_instances() {
     assert_eq!(i.loader.as_ref().unwrap().to_string(), "Fabric 0.16.9");
     assert_eq!(i.group.as_deref(), Some("Survival"));
     assert_eq!(i.java.max_memory_mb, Some(6144));
+    assert_eq!(i.played, Some(7200));
+    assert_eq!(install.instances[0].played, None);
     assert_eq!(i.origins.len(), 1);
     assert_eq!(i.origins[0].file_name, "sodium.jar");
     assert_eq!(i.origins[0].project_id, "AANobbMI");
@@ -400,6 +410,7 @@ fn gdlauncher_instances() {
     assert_eq!(i.java.min_memory_mb, Some(1024));
     assert_eq!(i.java.max_memory_mb, Some(7000));
     assert_eq!(i.resolution, Some((1920, 1080)));
+    assert_eq!(i.played, Some(5));
     assert!(i.not_taken.contains(&NotTaken::Java("/j".into())));
     assert!(i.not_taken.contains(&NotTaken::Commands));
     assert!(read(Kind::AtLauncher, &root.join("data")).is_none());
@@ -474,6 +485,11 @@ fn a_folder_chosen_by_hand() {
 
 #[test]
 fn times() {
+    let count_of = |text| count(serde_json::from_str(text).ok().as_ref());
+    for odd in ["-5", "0", "0.5", "\"60\"", "null"] {
+        assert_eq!(count_of(odd), None, "{odd}");
+    }
+    assert_eq!(count_of("61.9"), Some(61));
     assert_eq!(seconds_of_text("1970-01-01T00:00:00.000Z"), None);
     assert_eq!(seconds_of_text("2024-02-29T12:00:00Z"), Some(1_709_208_000));
     assert_eq!(
