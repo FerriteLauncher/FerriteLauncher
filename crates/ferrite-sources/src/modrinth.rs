@@ -19,6 +19,8 @@ use ferrite_net::{Body, Client, Request};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::ModpackQuery;
+
 /// Public API base URL.
 pub const API_URL: &str = "https://api.modrinth.com/v2";
 /// Website base URL, for project pages.
@@ -165,6 +167,64 @@ impl Modrinth {
         self.get(url, &format!("Modrinth project {id_or_slug:?}"))
     }
 
+    /// Search for projects whose type is `kind`, as Modrinth's pages name it.
+    /// `page` is the size of the page and what comes before it.
+    fn search_projects(
+        &self,
+        kind: &str,
+        text: &str,
+        facets: &[Vec<String>],
+        (limit, offset): (u32, u32),
+        what: &str,
+    ) -> Result<SearchPage, ProviderError> {
+        let facets = serde_json::to_string(facets).expect("strings serialize");
+        let url = self
+            .url(&["search"])
+            .query("query", text)
+            .query("facets", facets)
+            .query("index", "relevance")
+            .query("limit", limit.clamp(1, MAX_LIMIT).to_string())
+            .query("offset", offset.to_string())
+            .build();
+        let raw: RawSearch = self.get(url, what)?;
+        let project = |h: RawHit| Project {
+            source: ModSource::Modrinth,
+            page_url: Some(format!(
+                "{SITE_URL}/{kind}/{}",
+                ferrite_net::url::encode_component(&h.slug)
+            )),
+            id: h.project_id,
+            slug: Some(h.slug),
+            title: h.title,
+            summary: h.description,
+            author: h.author,
+            downloads: h.downloads,
+            icon_url: icon_url(h.icon_url),
+            server: h
+                .server_side
+                .as_deref()
+                .and_then(ServerSupport::from_modrinth),
+        };
+        Ok(SearchPage {
+            total: raw.total_hits,
+            hits: raw.hits.into_iter().map(project).collect(),
+        })
+    }
+
+    /// Modpacks that match `query`.
+    pub fn search_modpacks(&self, query: &ModpackQuery) -> Result<SearchPage, ProviderError> {
+        let mut facets = vec![vec!["project_type:modpack".to_owned()]];
+        if let Some(loader) = query.loader {
+            facets.push(vec![format!("categories:{}", loader.key())]);
+        }
+        if let Some(game) = &query.game_version {
+            facets.push(vec![format!("versions:{game}")]);
+        }
+        let page = (query.limit, query.offset);
+        let what = "Modrinth modpack search";
+        self.search_projects("modpack", &query.text, &facets, page, what)
+    }
+
     /// A modpack project by id or slug.
     pub fn modpack(&self, id_or_slug: &str) -> Result<Project, ProviderError> {
         let raw = self.raw_project(id_or_slug)?;
@@ -278,13 +338,6 @@ fn json_list(items: &[&str]) -> String {
     serde_json::to_string(items).expect("strings serialize")
 }
 
-fn page_url(slug: &str) -> String {
-    format!(
-        "{SITE_URL}/mod/{}",
-        ferrite_net::url::encode_component(slug)
-    )
-}
-
 impl ModProvider for Modrinth {
     fn source(&self) -> ModSource {
         ModSource::Modrinth
@@ -292,43 +345,13 @@ impl ModProvider for Modrinth {
 
     fn search(&self, query: &SearchQuery) -> Result<SearchPage, ProviderError> {
         // Facets: an outer list is AND, an inner list is OR.
-        let facets = serde_json::to_string(&[
+        let facets = [
             vec!["project_type:mod".to_owned()],
             vec![format!("categories:{}", query.target.loader.key())],
             vec![format!("versions:{}", query.target.game_version)],
-        ])
-        .expect("strings serialize");
-        let url = self
-            .url(&["search"])
-            .query("query", &query.text)
-            .query("facets", facets)
-            .query("index", "relevance")
-            .query("limit", query.limit.clamp(1, MAX_LIMIT).to_string())
-            .query("offset", query.offset.to_string())
-            .build();
-        let raw: RawSearch = self.get(url, "Modrinth search")?;
-        Ok(SearchPage {
-            total: raw.total_hits,
-            hits: raw
-                .hits
-                .into_iter()
-                .map(|h| Project {
-                    source: ModSource::Modrinth,
-                    page_url: Some(page_url(&h.slug)),
-                    id: h.project_id,
-                    slug: Some(h.slug),
-                    title: h.title,
-                    summary: h.description,
-                    author: h.author,
-                    downloads: h.downloads,
-                    icon_url: icon_url(h.icon_url),
-                    server: h
-                        .server_side
-                        .as_deref()
-                        .and_then(ServerSupport::from_modrinth),
-                })
-                .collect(),
-        })
+        ];
+        let page = (query.limit, query.offset);
+        self.search_projects("mod", &query.text, &facets, page, "Modrinth search")
     }
 
     fn project(&self, id_or_slug: &str) -> Result<Project, ProviderError> {
@@ -404,43 +427,9 @@ impl PackProvider for Modrinth {
         if let Some(game) = &query.game_version {
             facets.push(vec![format!("versions:{game}")]);
         }
-        let url = self
-            .url(&["search"])
-            .query("query", &query.text)
-            .query(
-                "facets",
-                serde_json::to_string(&facets).expect("strings serialize"),
-            )
-            .query("index", "relevance")
-            .query("limit", query.limit.clamp(1, MAX_LIMIT).to_string())
-            .query("offset", query.offset.to_string())
-            .build();
-        let raw: RawSearch = self.get(url, &format!("Modrinth {} search", query.kind))?;
-        Ok(SearchPage {
-            total: raw.total_hits,
-            hits: raw
-                .hits
-                .into_iter()
-                .map(|h| Project {
-                    source: ModSource::Modrinth,
-                    page_url: Some(format!(
-                        "{SITE_URL}/{kind}/{}",
-                        ferrite_net::url::encode_component(&h.slug)
-                    )),
-                    id: h.project_id,
-                    slug: Some(h.slug),
-                    title: h.title,
-                    summary: h.description,
-                    author: h.author,
-                    downloads: h.downloads,
-                    icon_url: icon_url(h.icon_url),
-                    server: h
-                        .server_side
-                        .as_deref()
-                        .and_then(ServerSupport::from_modrinth),
-                })
-                .collect(),
-        })
+        let page = (query.limit, query.offset);
+        let what = format!("Modrinth {} search", query.kind);
+        self.search_projects(kind, &query.text, &facets, page, &what)
     }
 
     fn pack_project(&self, kind: PackKind, id_or_slug: &str) -> Result<Project, ProviderError> {
@@ -818,6 +807,34 @@ mod tests {
         t.route(&rp_url, 200, json!({"hits": []}).to_string());
         let q = PackQuery::new(PackKind::ResourcePack, "", None);
         assert!(m.search_packs(&q).unwrap().hits.is_empty());
+    }
+
+    #[test]
+    fn searches_modpacks() {
+        let (t, m) = provider();
+        let url = |text: &str, facets: &str| {
+            format!(
+                "{API}/search?query={text}&facets={}&index=relevance&limit=20&offset=0",
+                ferrite_net::url::encode_component(facets)
+            )
+        };
+        t.route(
+            &url("fab", r#"[["project_type:modpack"]]"#),
+            200,
+            json!({"hits": [{"project_id": "PK", "slug": "fo", "title": "Fabulous"}],
+                "total_hits": 1})
+            .to_string(),
+        );
+        let mut q = ModpackQuery::new("fab");
+        let page = m.search_modpacks(&q).unwrap();
+        let page_url = page.hits[0].page_url.as_deref();
+        assert_eq!(page_url, Some("https://modrinth.com/modpack/fo"));
+
+        let facets = r#"[["project_type:modpack"],["categories:neoforge"],["versions:1.21.1"]]"#;
+        t.route(&url("fab", facets), 200, json!({"hits": []}).to_string());
+        q.loader = Some(ModLoader::NeoForge);
+        q.game_version = Some("1.21.1".into());
+        assert!(m.search_modpacks(&q).unwrap().hits.is_empty());
     }
 
     #[test]

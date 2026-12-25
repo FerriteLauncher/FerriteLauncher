@@ -23,6 +23,8 @@ use ferrite_packs::model::{PackKind, PackProvider, PackQuery};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::ModpackQuery;
+
 /// Core API base URL.
 pub const API_URL: &str = "https://api.curseforge.com";
 /// Game id of Minecraft.
@@ -330,6 +332,37 @@ pub struct ClassifiedProject {
 
 /// Modpacks and batch lookups, used to import modpacks.
 impl CurseForge {
+    /// Modpacks that match `query`, the most popular first.
+    pub fn search_modpacks(&self, query: &ModpackQuery) -> Result<SearchPage, ProviderError> {
+        let index = query.offset.min(MAX_RESULT_WINDOW - 1);
+        let size = query
+            .limit
+            .clamp(1, MAX_PAGE_SIZE)
+            .min(MAX_RESULT_WINDOW - index);
+        let mut url = self
+            .class_search_url(MODPACKS_CLASS_ID)
+            .query("searchFilter", &query.text);
+        if let Some(game) = &query.game_version {
+            url = url.query("gameVersion", game);
+            // The API takes a loader only together with a version.
+            if let Some(loader) = query.loader {
+                url = url.query("modLoaderType", loader_type(loader).to_string());
+            }
+        }
+        let url = url
+            // 2 = popularity.
+            .query("sortField", "2")
+            .query("sortOrder", "desc")
+            .query("index", index.to_string())
+            .query("pageSize", size.to_string())
+            .build();
+        let raw: Paged<RawMod> = self.get(url, "CurseForge modpack search")?;
+        Ok(SearchPage {
+            total: raw.pagination.and_then(|p| p.total_count),
+            hits: raw.data.into_iter().map(project).collect(),
+        })
+    }
+
     /// A modpack project by id or slug.
     pub fn modpack(&self, id_or_slug: &str) -> Result<Project, ProviderError> {
         let raw = if numeric_id(id_or_slug, "modpack").is_ok() {
@@ -839,6 +872,30 @@ mod tests {
         let err = c.project("10").unwrap_err();
         assert!(matches!(err, ProviderError::NotConfigured { .. }), "{err}");
         assert!(t.requests().is_empty(), "nothing is sent without a key");
+    }
+
+    #[test]
+    fn searches_modpacks() {
+        let (t, c) = provider(Some("secret"));
+        let url = |filter: &str| {
+            format!(
+                "{API}/v1/mods/search?gameId=432&classId=4471&searchFilter=all%20mods{filter}\
+                 &sortField=2&sortOrder=desc&index=0&pageSize=20"
+            )
+        };
+        let found = json!({"data": [mod_json(10, "atm")], "pagination": {"index": 0,
+            "pageSize": 20, "resultCount": 1, "totalCount": 1}});
+        t.route(&url(""), 200, found.to_string());
+        let mut q = ModpackQuery::new("all mods");
+        // Without a version there is no filtering by loader.
+        q.loader = Some(ModLoader::NeoForge);
+        assert_eq!(c.search_modpacks(&q).unwrap().hits[0].id, "10");
+
+        let none = json!({"data": []});
+        let filtered = url("&gameVersion=1.21.1&modLoaderType=6");
+        t.route(&filtered, 200, none.to_string());
+        q.game_version = Some("1.21.1".into());
+        assert!(c.search_modpacks(&q).unwrap().hits.is_empty());
     }
 
     #[test]
