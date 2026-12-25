@@ -1612,10 +1612,19 @@ What was verified:
   history with commits and a push to a local bare repository.
 - `packaging/linux/install.sh` into a temporary prefix and with `DESTDIR`.
 
+- The details beside the results of a search, against the real Modrinth, in
+  the light and the dark theme, at 1100x720 and at the smallest window size:
+  mods, modpacks, resource packs and shaders, the longest description among
+  Modrinth's 400 most downloaded projects, and a pack Ferrite cannot run.
+  Against the fake APIs: CurseForge, projects without a description, a
+  failed look-up, links and pictures of other sites.
+
 Not tried:
 
+- **The details of a project of the real CurseForge.** They need an API key;
+  only the fake API was tried.
 - **No real game was started from the window**, only the fake one, and
-  the window never talked to the real Mojang, Modrinth or CurseForge
+  the window installed nothing from the real Mojang, Modrinth or CurseForge
   servers. It uses the same `ferrite-app` flows as the command, which was
   tried against them (see the earlier stages).
 - **Finishing a Microsoft sign-in in the test session.** The window showed a
@@ -1646,6 +1655,11 @@ Functional limits:
 - **Linux needs Wayland.** There is no X11 backend, so an X11-only session
   cannot run the window (the command still works).
 - **English only**, though every text is in `ui/src/strings.rs`.
+- **A description is not shown as on its page.** Videos and other embedded
+  pages, colors, centered text and animation are left out, and pictures are
+  scaled down to the panel. One that is nested very deeply is not shown at all;
+  the panel then points to the project's page. CurseForge's API names no
+  license, so none shows for its projects.
 - **No live link with the command.** Lists are read again after the
   window's own changes, when a job ends and when a tab is opened; a change
   made with `ferrite` while the window is open may not show until then (the
@@ -1661,6 +1675,12 @@ Functional limits:
 
 Limits that come from a dependency rather than from this code:
 
+- **A picture whose alternative text has a line break ends a debug build of
+  the window** (gpui 0.3 asserts that such a text is one line). Release
+  builds, which are what is installed, show it.
+- **gpui-component 1.0 drops the targets of Markdown reference links**
+  (`[text][1]`). Ferrite reads them from the description itself and finds
+  the target by the link's title or label.
 - **`keyring` 3.6** stores the account tokens. Version 4 needs Rust 1.88,
   above this workspace's 1.85. On Linux it uses its blocking D-Bus
   Secret Service client with a vendored libdbus (built from C sources, so

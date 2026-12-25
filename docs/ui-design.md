@@ -215,6 +215,7 @@ ui/                   its own workspace (see section 2), not under crates/
       jobs.rs         JobsModel, Job (progress, log, state), per-profile busy check
       catalog.rs      CatalogModel: version manifest, loader versions (cached per session)
       icons.rs        IconsModel: pictures loaded by worker threads (per session)
+      pictures.rs     PicturesModel: the pictures of a project's details (per dialog)
     views/
       shell.rs        window layout: title bar, sidebar, content, status bar
       overview.rs     every profile as a card
@@ -228,6 +229,7 @@ ui/                   its own workspace (see section 2), not under crates/
       add_dialog.rs   search and plan for mods, resource packs and shaders
       add_modpack.rs  the Modpacks tab of Add mods
       pack_picker.rs  choosing a modpack: search, address or file, and its version
+      project_details.rs  the panel beside the results of a search: description, links, pictures
       import_modpack.rs  import dialog and the missing-files dialog
       problem.rs      error dialog with the hint's button
       console/        the output of a game or a server, and searching it
@@ -251,6 +253,28 @@ lays out only the rows that show and paints them itself. The log lives in
 memory and the others in a file. A search (`search.rs`) keeps no list of its
 matches, which may not fit in memory: it counts them
 per chunk on a thread, and looks for the next one from where it is.
+
+The description of a project is Markdown with HTML in it (Modrinth) or
+HTML (CurseForge), written by strangers. gpui-component's `TextView` lays it
+out as text; it runs no script and loads nothing by itself. What Ferrite
+adds in `ferrite_sources::details`:
+
+- Only `http` and `https` addresses become links (`web_address`), a tooltip
+  shows the address, and the browser opens only on a click. Relative
+  addresses belong to the project's site, and CurseForge's `/linkout`
+  addresses are replaced with the ones they lead to.
+- Pictures of the source's own servers (`cdn.modrinth.com`,
+  `media.forgecdn.net`) load by themselves, as the icons do. Any other server
+  would learn who looks at the project, so its pictures wait for "Load them",
+  which counts for that project until the dialog closes.
+- `TextView` goes one call deeper for each element inside another, so a
+  description made for it could use up the stack and end Ferrite. One nested
+  deeper than any real one (`Description::is_too_deep`; the 400 most
+  downloaded projects of Modrinth reach 37 of the 64 allowed) is not laid out,
+  and the panel points to the project's page.
+
+`PicturesModel` loads those pictures with four threads, up to 12 MiB each,
+scales them to what the panel can show, and keeps 96 MiB of them at most.
 
 Icons of mods and packs (Mods tab, Resource packs and Shaders tabs, the
 add dialog) come from the address the source gave (Modrinth's `icon_url`,
@@ -507,6 +531,20 @@ place that shows its progress in full.
   stays "asked for", and nothing is downloaded unless every project can
   be installed. The plan lists what is added ("required by …") and
   Install runs it as one job.
+- **Details beside the results** (`views/project_details.rs`): wherever
+  Ferrite searches Modrinth or CurseForge (Add mods and its Modpacks tab,
+  resource packs, shaders, templates, the server's mods, New profile from a
+  modpack), a panel right of the list tells about one result: name, author,
+  summary, links (its page, source code, issues, wiki, Discord, donations),
+  when it was updated, loaders, Minecraft versions, categories, license,
+  gallery and the whole description. The first result shows by itself; a
+  click on another row shows that one, and only the button picks it. The
+  panel stays beside the versions, the plan and the preview of a modpack.
+  Below 1000 px of window width there is no room for both: a click on a row
+  then puts the details in the place of the list, with "Back to the list"
+  and the row's button. The look-up runs beside the search, so the list
+  never waits for it, and stays known until the dialog closes; a failed one
+  says why, with "Try again".
 - **Add mods, Modpacks** (`views/add_modpack.rs`): the second tab of Add mods
   for a profile, its server and a template. The search shows packs that fit
   the profile and marks those it has. Choose reads the pack and shows what

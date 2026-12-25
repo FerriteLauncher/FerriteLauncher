@@ -123,6 +123,7 @@ have nothing else in common need it:
 | `ferrite-sources` | The services that offer mods, resource packs, shaders and modpacks, behind the `ModProvider` and `PackProvider` traits | Network |
 | `ferrite_sources::modrinth` | Modrinth API v2: search, project, versions filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their versions, versions by file hash, projects by id | Network |
 | `ferrite_sources::curseforge` | CurseForge Core API (with an API key): search, mod, files filtered by loader and Minecraft version (mods, resource packs, shaders); modpacks and their files, files and projects (with their class) by id | Network |
+| `ferrite_sources::details` | What a project's page tells about it (`ProjectDetails`): description, links, license, versions, pictures; which addresses in a description may be opened, which pictures load without asking, and which descriptions are nested too deeply to lay out | None; `modrinth` and `curseforge` look them up |
 | `ferrite-multiplayer` | The multiplayer servers a player can join: address, list, status | Network, disk |
 | `ferrite_multiplayer::address` | Addresses of multiplayer servers as the game reads them; refuses what could be taken for a command-line option | No |
 | `ferrite_multiplayer::list` | The game's list of servers to join, `servers.dat`: read, add, edit, move and remove entries, keeping icons, Direct Connect entries and unknown values; refuses damaged files, symbolic links and files changed meanwhile | Disk |

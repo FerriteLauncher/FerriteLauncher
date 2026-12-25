@@ -69,6 +69,15 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   mods" has a Modpacks tab, for a profile, its server and a template, which
   searches Modrinth and CurseForge and takes the address of a pack's page or
   a file. What is in the profile already stays as it is.
+- **Read about a mod before adding it**: the searches for mods, modpacks,
+  resource packs and shaders show the details of a result on the right: its
+  description, pictures, license, versions and links to its page, source
+  code, issues, wiki and Discord. Click another result to read about that
+  one; only "Select" or "Choose" picks it. In a window narrower than 1000
+  pixels the details take the place of the list, with "Back to the list".
+  Links open in the browser. Pictures from sites other than Modrinth and
+  CurseForge are left out until you click "Load them", because those sites
+  would see that you look at the project.
 - **The field above a list finds what is in it**: mods (also those in a
   modpack that is closed), resource packs, shader packs, worlds and the
   servers of the Multiplayer tab. Several words narrow it further.
