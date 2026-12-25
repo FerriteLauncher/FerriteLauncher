@@ -3,22 +3,27 @@
 //! settings, the profile mods it shares (each can be left out or put on)
 //! and the mods it has alone.
 
+use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Arc;
 
 use ferrite_app::flows::history::HistoryKind;
+use ferrite_app::flows::mods::{self, InstalledMods};
 use ferrite_app::flows::server::{
     self as flow, ServerControl, ServerExit, ServerProperties, ServerRunError, ServerRunEvent,
 };
 use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
+use ferrite_launcher::modpacks::{self, Modpack};
 use ferrite_launcher::{
-    InstalledMod, LauncherError, ModCheck, ModsError, Profile, ServerEvent, ServerSetting,
-    ServerState, ServerStep,
+    InstalledMod, LauncherError, ModCheck, ModsError, PackRuns, Profile, ServerEvent,
+    ServerSetting, ServerState, ServerStep,
 };
 use ferrite_server::mods::{Basis, SharedMod};
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -34,15 +39,17 @@ use gpui_kit_assets::IconName;
 use super::add_dialog::{self, Adding};
 use super::console::Console;
 use super::history_tab::HistoryTab;
+use super::installed_mods::{ModList, ModListEvent};
 use super::play::report_list;
 use super::problem::problem_panel;
 use super::version_fields::label_row;
 use crate::background;
 use crate::icons::IconRequest;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
+use crate::rows::rows;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::{help, project_icon};
+use crate::widgets::{Filter, badge, has_words, help, nothing_matches, project_icon};
 
 /// The key server jobs of profile `id` carry, so they do not block
 /// changes to the profile's own game folder.
@@ -302,7 +309,9 @@ struct Loaded {
     state: ServerState,
     props: ServerProperties,
     shared: Vec<SharedMod>,
-    own: Vec<InstalledMod>,
+    /// The modpacks of the profile, for the list of its mods.
+    packs: Vec<Modpack>,
+    own: Option<InstalledMods>,
     look_up_failed: bool,
     dir: std::path::PathBuf,
     client_mods: std::path::PathBuf,
@@ -331,6 +340,12 @@ pub struct ServerTab {
     filled: bool,
     /// The server's own git history.
     history: Entity<HistoryTab>,
+    /// The mods of the server alone.
+    own: Entity<ModList>,
+    /// For the mods of the profile.
+    filter: Filter,
+    /// The keys of the modpacks that show their mods there.
+    open: HashSet<String>,
 }
 
 impl ServerTab {
@@ -371,8 +386,18 @@ impl ServerTab {
             }
         })
         .detach();
+        let runs = PackRuns::Server;
+        let own = cx.new(|cx| ModList::new(profile.id.clone(), runs, window, cx));
+        cx.subscribe_in(&own, window, |this, _, event, window, cx| match event {
+            ModListEvent::Changed => this.reload(cx),
+            ModListEvent::Remove(row) => this.remove_own(&row.installed, window, cx),
+        })
+        .detach();
         let mut this = Self {
             id: profile.id.clone(),
+            own,
+            filter: Filter::new(s::MODS_WORD, window, cx),
+            open: HashSet::new(),
             loaded: None,
             loading: false,
             problem: None,
@@ -440,15 +465,18 @@ impl ServerTab {
         let work = background::run(move || -> Result<Loaded, LauncherError> {
             let launcher = services.launcher_for(&profile);
             let (shared, failed) = flow::shared_mods(&launcher, &profile)?;
-            let own = if profile.loader.is_some() {
-                launcher.server_mods(&profile)?.manifest()?.mods
-            } else {
-                Vec::new()
+            let (packs, own) = match profile.loader.is_some() {
+                true => (
+                    modpacks::modpacks(&launcher.mods(&profile)?)?,
+                    Some(mods::installed(&launcher.server_mods(&profile)?)?),
+                ),
+                false => (Vec::new(), None),
             };
             Ok(Loaded {
                 state: launcher.server_state(&profile)?,
                 props: flow::properties(&launcher, &profile)?,
                 shared,
+                packs,
                 own,
                 look_up_failed: failed.is_some(),
                 dir: launcher.server_dir(&profile).path().to_owned(),
@@ -463,6 +491,10 @@ impl ServerTab {
                 this.loading = false;
                 match result {
                     Ok(Ok(l)) => {
+                        if let Some(own) = &l.own {
+                            let (own, dir) = (own.clone(), l.dir.join("mods"));
+                            this.own.update(cx, |list, cx| list.show(own, dir, cx));
+                        }
                         this.loaded = Some(l);
                         this.problem = None;
                         this.filled = false;
@@ -1163,129 +1195,180 @@ impl ServerTab {
                     .child(s::LOOK_UP_FAILED),
             );
         }
-        let busy = self.busy(cx);
-        let mut list = v_flex().gap_1();
-        for (i, m) in l.shared.iter().enumerate() {
-            let file = Some(l.client_mods.join(&m.file_name));
-            let icon = IconRequest::new(m.icon_url.as_deref(), file);
-            let icon = project_icon(icon.as_ref(), &m.title, px(32.), cx);
-            let reason = match (m.runs_on_server, m.basis) {
-                (Some(true), Basis::Source) => s::WORKS_ON_SERVERS_SOURCE,
-                (Some(false), Basis::Source) => s::CLIENT_ONLY_SOURCE,
-                (Some(true), Basis::Jar) => s::WORKS_ON_SERVERS_JAR,
-                (Some(false), Basis::Jar) => s::CLIENT_ONLY_JAR,
-                _ => s::SERVER_UNKNOWN,
-            };
-            let reason_color = theme.muted_foreground;
-            let mut name = h_flex()
-                .gap_1p5()
-                .child(div().text_sm().font_medium().child(m.title.clone()));
-            if !m.explicit {
-                name = name.child(
-                    div()
-                        .px_1p5()
-                        .rounded(px(4.))
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .bg(theme.muted_foreground.opacity(0.12))
-                        .child(s::DEPENDENCY_BADGE),
-                );
-            }
-            let row = m.clone();
-            list = list.child(
-                h_flex()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .when(!m.included, |d| d.opacity(0.7))
-                    .child(icon)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(name)
-                            .child(div().text_xs().text_color(reason_color).child(reason))
-                            .when(!m.needs_left_out.is_empty(), |d| {
-                                d.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .text_xs()
-                                        .text_color(theme.warning)
-                                        .child(Icon::new(IconName::TriangleAlert).xsmall())
-                                        .child(s::needs_left_out(&m.needs_left_out.join(", "))),
-                                )
-                            }),
-                    )
-                    .child(
-                        Switch::new(SharedString::from(format!("shared-{i}")))
-                            .small()
-                            .checked(m.included)
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, on: &bool, window, cx| {
-                                this.toggle(&row, *on, window, cx)
-                            })),
-                    ),
-            );
+        if l.shared.is_empty() {
+            return section.into_any_element();
         }
-        section.child(list).into_any_element()
+        let words = self.filter.words(cx);
+        let lines = shared_lines(&l.shared, &l.packs, &self.open, &words);
+        let is_mod = |l: &&SharedLine| matches!(l, SharedLine::Mod { .. });
+        let found = match words.is_empty() {
+            true => l.shared.len(),
+            false => lines.iter().filter(is_mod).count(),
+        };
+        let count = s::filtered_count(found, l.shared.len(), "mod", "mods");
+        let n = lines.len();
+        let build = cx.processor(move |this, range: Range<usize>, _, cx| {
+            let lines = lines[range].iter();
+            lines
+                .map(|l| this.render_shared_line(*l, cx))
+                .collect::<Vec<_>>()
+        });
+        section
+            .child(self.filter.render(count, cx))
+            .map(|d| match n {
+                0 => d.child(nothing_matches(cx)),
+                _ => d.child(rows(n, px(SHARED_HEIGHT), build)),
+            })
+            .into_any_element()
     }
 
-    fn render_own(&self, profile: &Profile, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = cx.theme().clone();
+    fn render_shared_line(&self, line: SharedLine, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = &self.loaded else {
             return div().into_any_element();
         };
-        if profile.loader.is_none() {
+        let card = match line {
+            SharedLine::Mod { at, inside } => {
+                let row = self.render_shared_mod(&l.shared[at], &l.client_mods, cx);
+                div().size_full().when(inside, |d| d.pl(px(28.))).child(row)
+            }
+            SharedLine::Pack(at) => {
+                div()
+                    .size_full()
+                    .child(self.render_shared_pack(&l.packs[at], &l.shared, cx))
+            }
+        };
+        div().size_full().pb_1().child(card).into_any_element()
+    }
+
+    /// A modpack of the profile, which opens to show its mods.
+    fn render_shared_pack(
+        &self,
+        pack: &Modpack,
+        shared: &[SharedMod],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let record = &pack.record;
+        let icon = IconRequest::from_url(record.icon_url.as_deref());
+        let icon = project_icon(icon.as_ref(), &record.name, px(32.), cx);
+        let theme = cx.theme().clone();
+        let of: Vec<&SharedMod> = shared.iter().filter(|m| is_from(m, pack)).collect();
+        let on = of.iter().filter(|m| m.included).count();
+        let key = pack.key.clone();
+        let chevron = match self.open.contains(&key) {
+            true => IconName::ChevronDown,
+            false => IconName::ChevronRight,
+        };
+        h_flex()
+            .id(SharedString::from(format!("shared-pack-{key}")))
+            .size_full()
+            .gap_3()
+            .px_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.secondary.opacity(0.5))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.open.remove(&key) {
+                    this.open.insert(key.clone());
+                }
+                cx.notify();
+            }))
+            .child(icon)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .truncate()
+                            .child(record.title()),
+                    )
+                    .child(help(s::shared_count(on, of.len()), cx)),
+            )
+            .child(Icon::new(chevron).small())
+            .into_any_element()
+    }
+
+    fn render_shared_mod(
+        &self,
+        m: &SharedMod,
+        client_mods: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let file = Some(client_mods.join(&m.file_name));
+        let icon = IconRequest::new(m.icon_url.as_deref(), file);
+        let icon = project_icon(icon.as_ref(), &m.title, px(32.), cx);
+        let theme = cx.theme().clone();
+        let busy = self.busy(cx);
+        let reason = match (m.runs_on_server, m.basis) {
+            (Some(true), Basis::Source) => s::WORKS_ON_SERVERS_SOURCE,
+            (Some(false), Basis::Source) => s::CLIENT_ONLY_SOURCE,
+            (Some(true), Basis::Jar) => s::WORKS_ON_SERVERS_JAR,
+            (Some(false), Basis::Jar) => s::CLIENT_ONLY_JAR,
+            _ => s::SERVER_UNKNOWN,
+        };
+        let name = div().min_w_0().truncate().text_sm().font_medium();
+        let name = h_flex()
+            .gap_1p5()
+            .child(name.child(m.title.clone()))
+            .when(!m.explicit, |d| {
+                d.child(badge(s::DEPENDENCY_BADGE, theme.muted_foreground))
+            });
+        let row = m.clone();
+        h_flex()
+            .size_full()
+            .gap_3()
+            .px_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .when(!m.included, |d| d.opacity(0.7))
+            .child(icon)
+            .child(v_flex().flex_1().min_w_0().gap_0p5().child(name).map(|d| {
+                match m.needs_left_out.is_empty() {
+                    true => d.child(help(reason, cx)),
+                    false => d.child(
+                        h_flex()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(theme.warning)
+                            .child(Icon::new(IconName::TriangleAlert).xsmall())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(s::needs_left_out(&m.needs_left_out.join(", "))),
+                            ),
+                    ),
+                }
+            }))
+            .child(
+                Switch::new(SharedString::from(format!("shared-{}", m.key)))
+                    .small()
+                    .checked(m.included)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, on: &bool, window, cx| {
+                        this.toggle(&row, *on, window, cx)
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_own(&self, profile: &Profile, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.loaded.is_none() || profile.loader.is_none() {
             return div().into_any_element();
         }
         let busy = self.busy(cx);
         let p = profile.clone();
-        let mut list = v_flex().gap_1();
-        if l.own.is_empty() {
-            list = list.child(help(s::SERVER_OWN_MODS_EMPTY, cx));
-        }
-        for (i, m) in l.own.iter().enumerate() {
-            let file = Some(l.dir.join("mods").join(&m.file_name));
-            let icon = IconRequest::new(m.icon_url.as_deref(), file);
-            let icon = project_icon(icon.as_ref(), &m.title, px(32.), cx);
-            let row = m.clone();
-            list = list.child(
-                h_flex()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(icon)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(div().text_sm().font_medium().child(m.title.clone()))
-                            .child(help(
-                                format!("{} · {}", m.version_number, m.source.name()),
-                                cx,
-                            )),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("own-remove-{i}")))
-                            .xsmall()
-                            .ghost()
-                            .icon(Icon::new(IconName::Trash))
-                            .tooltip(s::REMOVE)
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.remove_own(&row, window, cx)
-                            })),
-                    ),
-            );
-        }
+        self.own.update(cx, |own, cx| own.set_locked(busy, cx));
+        let list = match self.own.read(cx).is_empty() {
+            true => help(s::SERVER_OWN_MODS_EMPTY, cx).into_any_element(),
+            false => self.own.clone().into_any_element(),
+        };
         v_flex()
             .gap_2()
             .child(
@@ -1313,6 +1396,64 @@ impl ServerTab {
             .child(list)
             .into_any_element()
     }
+}
+
+/// How high a row of the profile's mods is, with the space under it.
+const SHARED_HEIGHT: f32 = 58.;
+
+/// A row in the list of the profile's mods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SharedLine {
+    /// The modpack at this place.
+    Pack(usize),
+    /// The mod at this place, under its modpack or by itself.
+    Mod { at: usize, inside: bool },
+}
+
+fn is_from(m: &SharedMod, pack: &Modpack) -> bool {
+    pack.members.iter().any(|p| p.file == m.file_name)
+}
+
+/// The rows to show, as in the list of installed mods.
+fn shared_lines(
+    shared: &[SharedMod],
+    packs: &[Modpack],
+    open: &HashSet<String>,
+    words: &[String],
+) -> Vec<SharedLine> {
+    let has = |m: &SharedMod| {
+        let slug = m.slug.as_deref().unwrap_or_default();
+        has_words(words, &[&m.title, &m.file_name, slug])
+    };
+    let mut out = Vec::new();
+    let mut taken = HashSet::new();
+    for (i, pack) in packs.iter().enumerate() {
+        let files: HashSet<&str> = pack.members.iter().map(|m| m.file.as_str()).collect();
+        let of = shared.iter().enumerate();
+        let of: Vec<(usize, &SharedMod)> = of
+            .filter(|(_, m)| files.contains(m.file_name.as_str()))
+            .collect();
+        taken.extend(of.iter().map(|(at, _)| *at));
+        let named = has_words(words, &[&pack.record.title()]);
+        if of.is_empty() || !(named || of.iter().any(|(_, m)| has(m))) {
+            continue;
+        }
+        out.push(SharedLine::Pack(i));
+        let filtered = !words.is_empty() && !named;
+        let shows = |m: &SharedMod| {
+            if filtered {
+                has(m)
+            } else {
+                open.contains(&pack.key)
+            }
+        };
+        let mods = of.into_iter().filter(|(_, m)| shows(m));
+        out.extend(mods.map(|(at, _)| SharedLine::Mod { at, inside: true }));
+    }
+    let rest = shared.iter().enumerate();
+    let rest = rest.filter(|(at, m)| !taken.contains(at) && has(m));
+    out.extend(rest.map(|(at, _)| SharedLine::Mod { at, inside: false }));
+    out
 }
 
 impl Render for ServerTab {
@@ -1412,4 +1553,64 @@ pub fn mods_cancelled(e: &LauncherError) -> bool {
             ferrite_net::download::DownloadError::Cancelled
         ))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared(file: &str) -> SharedMod {
+        SharedMod {
+            key: file.to_owned(),
+            file_name: format!("{file}.jar"),
+            title: file.to_owned(),
+            source: None,
+            project_id: None,
+            slug: None,
+            icon_url: None,
+            explicit: true,
+            runs_on_server: None,
+            basis: Basis::Jar,
+            included: true,
+            needs_left_out: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_shared_modpack_is_one_row_until_it_is_opened() {
+        let pack = |name: &str, files: &[&str]| {
+            let record: ferrite_launcher::PackRecord = serde_json::from_value(serde_json::json!({
+                "format": "modrinth", "name": name, "minecraft": "1.21.1"}))
+            .unwrap();
+            let member = |f: &&str| modpacks::Member {
+                file: format!("{f}.jar"),
+                key: (*f).to_owned(),
+                title: (*f).to_owned(),
+                off: false,
+                missing: false,
+            };
+            Modpack {
+                key: record.key(),
+                origin: false,
+                members: files.iter().map(member).collect(),
+                record,
+            }
+        };
+        let mods = ["apple", "sodium", "pear"].map(shared);
+        // No mod of the second one runs on the server.
+        let packs = [pack("Fruit", &["apple", "pear"]), pack("Shiny", &["glow"])];
+        let shown = |open: &[&str], words: &[&str]| {
+            let open = open.iter().map(|o| (*o).to_owned()).collect();
+            let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            shared_lines(&mods, &packs, &open, &words)
+        };
+        let line = |at, inside| SharedLine::Mod { at, inside };
+        let (fruit, sodium) = (SharedLine::Pack(0), line(1, false));
+        assert_eq!(shown(&[], &[]), [fruit, sodium]);
+        let all = [fruit, line(0, true), line(2, true), sodium];
+        assert_eq!(shown(&[&packs[0].key], &[]), all);
+        assert_eq!(shown(&[], &["pear"]), [fruit, line(2, true)]);
+        assert_eq!(shown(&[], &["fruit"]), [fruit]);
+        assert!(shown(&[], &["shiny"]).is_empty());
+    }
 }
