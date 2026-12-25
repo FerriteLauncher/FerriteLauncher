@@ -69,6 +69,16 @@ impl Item {
     }
 }
 
+/// How much of a list is ticked, as far as ticking all of it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ticked {
+    All,
+    Some,
+    None,
+    /// Nothing is ticked, and all there is can only be ticked one by one.
+    OnlyByHand,
+}
+
 enum Step {
     Choose,
     Review,
@@ -178,6 +188,60 @@ impl MigrateView {
                 None => self.sources.push(source),
             }
         }
+    }
+
+    /// The places of the offers of one source, or of all.
+    fn places(&self, source: Option<usize>) -> Vec<(usize, usize)> {
+        let sources = self.sources.iter().enumerate();
+        sources
+            .filter(|(n, _)| source.is_none_or(|s| s == *n))
+            .flat_map(|(n, s)| (0..s.offers.len()).map(move |i| (n, i)))
+            .collect()
+    }
+
+    fn is_plain(&self, (n, i): (usize, usize)) -> bool {
+        self.sources[n].offers[i].is_plain()
+    }
+
+    fn ticked(&self, source: Option<usize>) -> Ticked {
+        let places = self.places(source);
+        let mut plain = places.iter().filter(|p| self.is_plain(**p)).peekable();
+        let any = places.iter().any(|p| self.chosen.contains(p));
+        match plain.peek().is_some() {
+            true if plain.all(|p| self.chosen.contains(p)) => Ticked::All,
+            _ if any => Ticked::Some,
+            true => Ticked::None,
+            false => Ticked::OnlyByHand,
+        }
+    }
+
+    /// Tick what can be copied just like that, or untick everything when
+    /// that is ticked.
+    fn tick_all(&mut self, source: Option<usize>) {
+        let places = self.places(source);
+        let plain = || places.iter().filter(|p| self.is_plain(**p)).copied();
+        let missing: Vec<_> = plain().filter(|p| !self.chosen.contains(p)).collect();
+        match missing.is_empty() {
+            true => self.chosen.retain(|p| !places.contains(p)),
+            false => self.chosen.extend(missing),
+        }
+    }
+
+    /// The box that ticks all profiles of `source`, or of every launcher.
+    fn all_box(&self, source: Option<usize>, cx: &mut Context<Self>) -> Checkbox {
+        let id = match source {
+            Some(n) => format!("all-of-{n}"),
+            None => "all".to_owned(),
+        };
+        let ticked = self.ticked(source);
+        Checkbox::new(SharedString::from(id))
+            .checked(ticked == Ticked::All)
+            .indeterminate(ticked == Ticked::Some)
+            .disabled(ticked == Ticked::OnlyByHand)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tick_all(source);
+                cx.notify();
+            }))
     }
 
     /// Let the profile that an offer was copied to before count the time it
@@ -504,6 +568,7 @@ impl MigrateView {
             .items_start()
             .gap_2()
             .py_1()
+            .pl_6()
             .child(
                 div().pt_0p5().child(
                     Checkbox::new(SharedString::from(format!("offer-{}-{}", at.0, at.1)))
@@ -592,11 +657,13 @@ impl MigrateView {
                         h_flex()
                             .gap_2()
                             .child(
-                                div()
+                                self.all_box(Some(n), cx)
                                     .flex_none()
-                                    .text_sm()
                                     .font_semibold()
-                                    .child(launcher_name(source.kind)),
+                                    .label(launcher_name(source.kind))
+                                    .accessibility_label(s::choose_all_of(launcher_name(
+                                        source.kind,
+                                    ))),
                             )
                             .child(
                                 div()
@@ -612,6 +679,10 @@ impl MigrateView {
         }
         let is_empty = self.sources.is_empty();
         let count = self.chosen.len();
+        let places = self.places(None);
+        let with_offers = self.sources.iter().filter(|s| !s.offers.is_empty());
+        let has_several = with_offers.count() > 1;
+        let has_others = places.iter().any(|p| !self.is_plain(*p));
         v_flex()
             .gap_3()
             .child(help(s::MOVE_HELP, cx))
@@ -619,11 +690,20 @@ impl MigrateView {
                 d.child(div().text_sm().child(s::NO_LAUNCHERS))
                     .child(help(s::NO_LAUNCHERS_HELP, cx))
             })
+            .when(has_several, |d| {
+                d.child(
+                    h_flex()
+                        .justify_between()
+                        .child(self.all_box(None, cx).label(s::CHOOSE_ALL))
+                        .child(help(s::chosen_of(count, places.len()), cx)),
+                )
+            })
+            .when(has_others, |d| d.child(help(s::NOT_IN_ALL, cx)))
             .when(!is_empty, |d| {
                 d.child(
                     div()
                         .id("offers")
-                        .max_h(room(window, px(270.), px(400.)))
+                        .max_h(room(window, px(320.), px(400.)))
                         .overflow_y_scroll()
                         .child(list),
                 )
@@ -1150,6 +1230,57 @@ mod tests {
             assert!(game.join("options.txt").is_file());
             assert!(!game.join("saves").exists());
             assert!(layout.profile_file("other").is_file());
+        });
+    }
+
+    #[gpui::test]
+    fn ticking_all_at_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let prism = |name: &str, instances: &[(&str, &str)]| {
+            let root = dir.path().join(name);
+            write(&root, "prismlauncher.cfg", "[General]\n");
+            for (name, loader) in instances {
+                let one = root.join("instances").join(name);
+                write(&one, "instance.cfg", &format!("name={name}\n"));
+                let pack = format!(
+                    r#"{{"components": [{{"uid": "net.minecraft", "version": "1.20.1"}}{loader}]}}"#
+                );
+                write(&one, "mmc-pack.json", &pack);
+            }
+            root
+        };
+        let forge = r#", {"uid": "net.minecraftforge", "version": "47.2.0"}"#;
+        let roots = [
+            prism("first", &[("a", ""), ("b", ""), ("c", forge)]),
+            prism("second", &[("d", "")]),
+            prism("third", &[("e", forge)]),
+        ];
+        let (_dir, view, mut cx) = window_with(&[], cx, |_, cx| MigrateView::new(cx));
+        let cx = &mut cx;
+        for root in roots {
+            view.update(cx, |v, cx| v.look_in(root, cx));
+            wait_for(cx, |cx| !view.read(cx).looking);
+        }
+        view.update(cx, |v, _| {
+            assert!(v.chosen.is_empty());
+            let ticked = |v: &MigrateView| [None, Some(0), Some(1), Some(2)].map(|s| v.ticked(s));
+            use Ticked::{All, None as Not, OnlyByHand, Some as Part};
+            assert_eq!(ticked(v), [Not, Not, Not, OnlyByHand]);
+            v.tick_all(Some(0));
+            assert_eq!(v.chosen, [(0, 0), (0, 1)].into());
+            assert_eq!(ticked(v), [Part, All, Not, OnlyByHand]);
+            // One that is ticked by hand stays, and goes with the rest.
+            v.chosen.insert((2, 0));
+            v.tick_all(None);
+            assert_eq!(v.chosen, [(0, 0), (0, 1), (1, 0), (2, 0)].into());
+            assert_eq!(ticked(v), [All, All, All, Part]);
+            v.tick_all(Some(2));
+            assert_eq!(ticked(v), [All, All, All, OnlyByHand]);
+            v.chosen.remove(&(0, 1));
+            assert_eq!(ticked(v), [Part, Part, All, OnlyByHand]);
+            v.tick_all(Some(0));
+            v.tick_all(None);
+            assert!(v.chosen.is_empty());
         });
     }
 

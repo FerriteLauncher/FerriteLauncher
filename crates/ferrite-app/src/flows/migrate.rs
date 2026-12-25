@@ -42,6 +42,14 @@ pub struct Offer {
     pub suggested: bool,
 }
 
+impl Offer {
+    /// Whether choosing everything chooses it too: not when it was moved
+    /// before, or when the user has something to decide about it.
+    pub fn is_plain(&self) -> bool {
+        self.already.is_none() && self.obstacle.is_none()
+    }
+}
+
 /// Why an instance cannot be taken over just as it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Obstacle {
@@ -426,6 +434,8 @@ mod tests {
             })
         );
         assert_eq!(source.offers[3].obstacle, Some(Obstacle::NoVersion));
+        let plain: Vec<bool> = source.offers.iter().map(Offer::is_plain).collect();
+        assert_eq!(plain, [false, true, true, false]);
         assert_eq!(
             versions_text(&source.offers[1].instance),
             "Minecraft 1.21.1, Fabric 0.16.9"

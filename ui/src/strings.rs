@@ -1273,6 +1273,9 @@ pub const WAY_LAUNCHER: &str = "From another launcher";
 // From another launcher
 pub const LOOKING_FOR_LAUNCHERS: &str = "Looking for other launchers…";
 pub const MOVE_HELP: &str = "Choose what Ferrite copies. The other launcher keeps everything as it is. Accounts are not copied: sign in to Ferrite once.";
+pub const CHOOSE_ALL: &str = "All profiles";
+pub const NOT_IN_ALL: &str =
+    "Choosing all leaves out what was copied before and what Ferrite cannot copy as it is.";
 pub const NO_LAUNCHERS: &str = "No other launcher was found in the usual places.";
 pub const NO_LAUNCHERS_HELP: &str = "Choose the folder of a launcher, of one of its profiles, or any game folder such as .minecraft.";
 pub const CHOOSE_FOLDER_MENU: &str = "Choose folder…";
@@ -1346,6 +1349,15 @@ pub fn continue_with(n: usize) -> String {
         0 | 1 => CONTINUE.to_owned(),
         n => format!("Continue with {n}"),
     }
+}
+
+/// `2 of 9 chosen`
+pub fn chosen_of(chosen: usize, all: usize) -> String {
+    format!("{chosen} of {all} chosen")
+}
+
+pub fn choose_all_of(launcher: &str) -> String {
+    format!("All profiles of {launcher}")
 }
 
 pub fn copied_part(part: Part) -> &'static str {
