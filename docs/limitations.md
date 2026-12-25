@@ -529,6 +529,10 @@ Functional limits:
   copy when the newest one does not fit; the check then reports an error
   that the loader would avoid, or misses a combination the loader cannot
   solve.
+- **NeoForge versions are ordered as Maven orders them**, as NeoForge
+  itself does. The rules are those of Maven 3.9.9; NeoForge for older
+  Minecraft versions brings an older Maven, which orders a few unusual
+  versions (`1.0.x1`) differently.
 - **Versions that cannot be compared are not guessed.** They are
   reported as warnings ("could not be checked"). Minecraft snapshots
   (`24w14a`) cannot be compared with Fabric ranges at all; `-snapshot-N`

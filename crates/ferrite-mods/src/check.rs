@@ -709,7 +709,10 @@ impl Checker<'_> {
             }
             for m in other.jar.bundled.iter().filter(|m| m.id == id) {
                 let order = match (&m.version, &mine.version) {
-                    (Some(a), Some(b)) => compare(a, b),
+                    (Some(a), Some(b)) => match self.env.loader {
+                        ModLoader::Fabric => compare(a, b),
+                        ModLoader::NeoForge => crate::maven::compare(a, b),
+                    },
                     _ => std::cmp::Ordering::Equal,
                 };
                 let wins = order.is_gt() || (order.is_eq() && other.file < j.file);

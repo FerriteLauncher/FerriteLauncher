@@ -9,8 +9,9 @@
 //!   `[21.1,)` or `[1.0]`, several separated by commas (any may hold). A
 //!   bare version is a soft requirement that any version meets.
 //!
-//! Versions are compared in a lenient, semver-like way that also accepts
-//! the four-part and `+build` versions mods use. When a version or range
+//! Maven ranges are compared as Maven does ([`crate::maven`]); the rest
+//! here compares in a lenient, semver-like way that also accepts the
+//! four-part and `+build` versions mods use. When a version or range
 //! cannot be understood (for example an unexpanded `${file.jarVersion}`),
 //! [`VersionRange::matches`] answers `None` instead of guessing.
 //!
@@ -152,7 +153,7 @@ impl VersionRange {
                 }
                 if unknown { None } else { Some(false) }
             }
-            VersionRange::Maven(range) => maven_matches(range, version),
+            VersionRange::Maven(range) => crate::maven::matches(range, version),
         }
     }
 
@@ -248,70 +249,6 @@ fn same_prefix(a: &str, b: &str, n: usize) -> bool {
     })
 }
 
-/// Whether `version` is in a Maven range (`[1.0,2.0)`, `(,1.5]`, `[1.0]`,
-/// several joined by commas). A bare version is a soft requirement that
-/// any version meets.
-pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
-    let range = range.trim();
-    if range.is_empty() || range == "*" {
-        return Some(true);
-    }
-    if !range.starts_with(['[', '(']) {
-        // A soft requirement ("1.0") accepts any version.
-        return Some(true);
-    }
-    if !is_comparable(version) {
-        return None;
-    }
-    let mut rest = range;
-    let mut any = false;
-    while !rest.is_empty() {
-        let open = rest.chars().next()?;
-        if !matches!(open, '[' | '(') {
-            return None;
-        }
-        let end = rest.find([']', ')'])?;
-        let close = rest[end..].chars().next()?;
-        let inner = &rest[1..end];
-        any |= maven_set(open, inner, close, version)?;
-        rest = rest[end + 1..].trim_start();
-        if let Some(r) = rest.strip_prefix(',') {
-            rest = r.trim_start();
-        } else if !rest.is_empty() {
-            return None;
-        }
-    }
-    Some(any)
-}
-
-fn maven_set(open: char, inner: &str, close: char, version: &str) -> Option<bool> {
-    let bound_ok = |b: &str| b.is_empty() || is_comparable(b);
-    match inner.split_once(',') {
-        None => {
-            let v = inner.trim();
-            if open != '[' || close != ']' || !is_comparable(v) {
-                return None;
-            }
-            Some(compare(version, v) == Ordering::Equal)
-        }
-        Some((lo, hi)) => {
-            let (lo, hi) = (lo.trim(), hi.trim());
-            if !bound_ok(lo) || !bound_ok(hi) || hi.contains(',') {
-                return None;
-            }
-            let lower = lo.is_empty() || {
-                let o = compare(version, lo);
-                o == Ordering::Greater || (open == '[' && o == Ordering::Equal)
-            };
-            let upper = hi.is_empty() || {
-                let o = compare(version, hi);
-                o == Ordering::Less || (close == ']' && o == Ordering::Equal)
-            };
-            Some(lower && upper)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,29 +324,5 @@ mod tests {
         assert!(VersionRange::Maven("*".into()).is_any());
         assert!(VersionRange::Maven("4".into()).is_any());
         assert!(!VersionRange::Maven("[4,)".into()).is_any());
-    }
-
-    #[test]
-    fn maven_ranges() {
-        let yes = |r: &str, v: &str| assert_eq!(maven_matches(r, v), Some(true), "{r} {v}");
-        let no = |r: &str, v: &str| assert_eq!(maven_matches(r, v), Some(false), "{r} {v}");
-        yes("[21.1,)", "21.1.268");
-        no("[21.1,)", "21.0.167");
-        yes("[1.0,2.0)", "1.9.9");
-        no("[1.0,2.0)", "2.0");
-        yes("(,1.5]", "1.5");
-        no("(1.0,1.5]", "1.0");
-        yes("[1.0]", "1.0.0");
-        no("[1.0]", "1.0.1");
-        yes("[1,2),[3,4)", "3.5");
-        no("[1,2),[3,4)", "2.5");
-        yes("1.0", "0.1");
-        yes("", "1");
-        assert_eq!(maven_matches("[1.0,", "1.0"), None);
-        assert_eq!(maven_matches("[1.0,)", "${file.jarVersion}"), None);
-        assert_eq!(
-            VersionRange::Maven("[3.0,)".into()).matches("2.9"),
-            Some(false)
-        );
     }
 }

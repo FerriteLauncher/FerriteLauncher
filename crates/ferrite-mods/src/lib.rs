@@ -39,6 +39,7 @@
 
 pub mod check;
 pub mod culprit;
+mod maven;
 mod metadata;
 pub mod model;
 pub mod overrides;
