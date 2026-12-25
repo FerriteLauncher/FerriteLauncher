@@ -22,6 +22,7 @@ mod folder;
 mod gdlauncher;
 mod modrinth;
 mod official;
+pub mod pandora;
 mod prism;
 
 pub(crate) use atlauncher::DISABLED_MODS as ATLAUNCHER_DISABLED;
@@ -37,12 +38,13 @@ pub enum Kind {
     Modrinth,
     AtLauncher,
     GdLauncher,
+    Pandora,
     /// A game directory by itself, of whatever launcher.
     Folder,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Official,
         Kind::Prism,
         Kind::MultiMc,
@@ -50,6 +52,7 @@ impl Kind {
         Kind::Modrinth,
         Kind::AtLauncher,
         Kind::GdLauncher,
+        Kind::Pandora,
         Kind::Folder,
     ];
 
@@ -62,6 +65,7 @@ impl Kind {
             Kind::Modrinth => "Modrinth App",
             Kind::AtLauncher => "ATLauncher",
             Kind::GdLauncher => "GDLauncher",
+            Kind::Pandora => "Pandora Launcher",
             Kind::Folder => "Game folder",
         }
     }
@@ -76,6 +80,7 @@ impl Kind {
             Kind::Modrinth => "modrinth",
             Kind::AtLauncher => "atlauncher",
             Kind::GdLauncher => "gdlauncher",
+            Kind::Pandora => "pandora",
             Kind::Folder => "folder",
         }
     }
@@ -122,6 +127,8 @@ pub struct Instance {
     /// Where its game files are. Need not exist: some launchers make it at
     /// the first start.
     pub game_dir: PathBuf,
+    /// Where its mods are, when that is not `mods` in the game directory.
+    pub mods_dir: Option<PathBuf>,
     /// The launcher's own folders. A link in the game directory that leads
     /// into one of them is a part of the instance.
     pub own: Vec<PathBuf>,
@@ -159,6 +166,7 @@ impl Instance {
             own: vec![game_dir.clone()],
             others: Vec::new(),
             game_dir,
+            mods_dir: None,
             minecraft: None,
             loader: None,
             java: Arguments::default(),
@@ -184,6 +192,8 @@ pub enum NotTaken {
     Environment,
     /// Changes to the game's own files or libraries.
     Components(Vec<String>),
+    /// That it runs in a sandbox; Ferrite has one of its own.
+    Sandbox,
 }
 
 /// Where a file of an instance comes from.
@@ -271,6 +281,7 @@ pub fn usual_folders(kind: Kind, places: &Places) -> Vec<PathBuf> {
         Kind::Modrinth => modrinth::usual_folders(places),
         Kind::AtLauncher => atlauncher::usual_folders(places),
         Kind::GdLauncher => gdlauncher::usual_folders(places),
+        Kind::Pandora => pandora::usual_folders(places),
         Kind::Folder => Vec::new(),
     }
 }
@@ -284,6 +295,7 @@ fn read(kind: Kind, root: &Path) -> Option<Install> {
         Kind::Modrinth => modrinth::read(root),
         Kind::AtLauncher => atlauncher::read(root),
         Kind::GdLauncher => gdlauncher::read(root),
+        Kind::Pandora => pandora::read(root),
         Kind::Folder => folder::read(root),
     }?;
     let dirs: Vec<PathBuf> = install

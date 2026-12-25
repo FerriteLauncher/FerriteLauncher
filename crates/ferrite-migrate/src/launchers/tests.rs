@@ -500,3 +500,132 @@ fn times() {
     assert_eq!(seconds_of_text("２０２４-02-29T12:00:00Z"), None);
     assert_eq!(seconds(-5), None);
 }
+
+#[test]
+fn pandora_instances() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("data/PandoraLauncher");
+    write(&root, "accounts.json", "SECRET");
+    write(
+        &root,
+        "config.json",
+        r#"{"proxy": {"username": "SECRET"}, "memory": {"enabled": true, "min": 512, "max": 5000},
+            "jvm_flags": {"enabled": true, "flags": "-XX:+UseZGC"}}"#,
+    );
+    write(
+        &root,
+        "instances/Neo/info_v1.json",
+        r#"{"minecraft_version": "1.21.1", "loader": "neoforge", "preferred_loader_version": "21.1.77",
+            "preferred_account": "SECRET", "group": "Tech", "sandbox": true,
+            "memory": {"enabled": true, "min": 1024, "max": 8192},
+            "jvm_flags": {"enabled": true, "flags": "-Xss2M"},
+            "jvm_binary": {"enabled": true, "path": "/j"},
+            "wrapper_command": {"enabled": false, "flags": "x"},
+            "linux_wrapper": {"use_gamemode": true},
+            "system_libraries": {"override_glfw": true, "glfw": "Auto"}}"#,
+    );
+    write(
+        &root,
+        "instances/Neo/stats_v1.json",
+        r#"{"total_playtime_secs": 7200, "session_count": 3, "last_played_unix_ms": 1735689600000}"#,
+    );
+    // As it is while a game runs.
+    write(&root, "instances/Neo/.minecraft/mods/copy.jar", "");
+    write(&root, "instances/Neo/original_mods/pack.mrpack", "");
+    let plain = r#"{"minecraft_version": "1.21.4", "loader": "Vanilla",
+        "memory": {"enabled": false, "min": 1, "max": 2}, "group": 5}"#;
+    write(&root, "instances/Plain/info_v1.json", plain);
+    write(&root, "instances/__QUICKPLAY__/info_v1.json", plain);
+    write(&root, "instances/Broken/info_v1.json", "{");
+    fs::create_dir_all(root.join("instances/not one")).unwrap();
+
+    let before = state(dir.path());
+    let install = find(&places(dir.path())).remove(0);
+    assert_eq!(install.kind, Kind::Pandora);
+    assert_eq!(names(&install), ["Neo", "Plain", "Quickplay"]);
+    assert_eq!(install.unreadable.len(), 1);
+    let i = &install.instances[0];
+    assert!(i.game_dir.ends_with("Neo/.minecraft"));
+    assert!(i.mods_dir.as_ref().unwrap().ends_with("original_mods"));
+    assert_eq!(i.minecraft.as_deref(), Some("1.21.1"));
+    assert_eq!(i.loader.as_ref().unwrap().to_string(), "NeoForge 21.1.77");
+    assert_eq!(i.group.as_deref(), Some("Tech"));
+    assert_eq!(i.java.min_memory_mb, Some(1024));
+    assert_eq!(i.java.max_memory_mb, Some(8192));
+    assert_eq!(i.java.kept, ["-XX:+UseZGC", "-Xss2M"]);
+    assert_eq!(i.last_played, Some(1_735_689_600));
+    assert_eq!(i.played, Some(7200));
+    let left = [
+        NotTaken::Java("/j".into()),
+        NotTaken::Commands,
+        NotTaken::Components(vec!["GLFW".into()]),
+        NotTaken::Sandbox,
+    ];
+    assert_eq!(i.not_taken, left);
+    let plain = &install.instances[1];
+    assert_eq!((&plain.loader, &plain.mods_dir), (&None, &None));
+    assert_eq!(plain.java.max_memory_mb, Some(5000));
+    assert_eq!((plain.played, plain.last_played), (None, None));
+    assert!(!format!("{install:?}").contains("SECRET"));
+
+    // The folder beside the portable program, and one instance, which still
+    // knows the folder of its launcher.
+    assert_eq!(names(&look_in(&dir.path().join("data")).unwrap()).len(), 3);
+    let one = look_in(&root.join("instances/Neo")).unwrap();
+    assert_eq!(names(&one), ["Neo"]);
+    assert!(one.instances[0].own.contains(&root));
+    assert_eq!(one.instances[0].java.kept.len(), 2);
+    assert_eq!(state(dir.path()), before);
+}
+
+#[test]
+fn pandoras_store_of_files() {
+    use super::pandora::{Store, Switched};
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let sha1 = "ab".repeat(20);
+    let entry = |id: u32, name: &str| {
+        let mut data = id.to_le_bytes().to_vec();
+        data.extend([0xab; 20]);
+        data.push(1);
+        data.extend((name.len() as u16).to_le_bytes());
+        data.extend(name.as_bytes());
+        let mut out = vec![0; 4];
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out
+    };
+    let mut names = [entry(5, "a mod.jar"), entry(6, "b.zip")].concat();
+    // It was ended while it wrote.
+    names.extend(&entry(7, "c.jar")[..20]);
+    fs::create_dir_all(root.join("contentmeta")).unwrap();
+    fs::write(root.join("contentmeta/cached_curseforge_info.dat"), names).unwrap();
+    write(root, &format!("contentlibrary/ab/{sha1}.jar"), "jar");
+
+    let game_dir = root.join("instances/x/.minecraft");
+    let store = Store::of(&Instance::new(Kind::Pandora, "x", "x", game_dir));
+    let file = store.by_number(5).unwrap();
+    assert_eq!((&*file.name, &file.sha1), ("a mod.jar", &sha1));
+    assert_eq!(store.by_number(6).unwrap().name, "b.zip");
+    assert_eq!(store.by_number(7), None);
+    assert!(store.file(&sha1.to_uppercase(), "a mod.jar").is_some());
+    assert_eq!(store.file(&sha1, "b.zip"), None);
+    assert_eq!(store.file("../../x", "x"), None);
+    let alone = Store::of(&Instance::new(Kind::Pandora, "x", "x", root.join("y")));
+    assert_eq!(alone.by_number(5), None);
+
+    write(
+        root,
+        ".My pack.aux.json",
+        r#"{"applied_overrides": {"filename_to_hash": {}}, "disabled_children": {
+            "disabled_ids": ["sodium"], "disabled_names": [], "disabled_filenames": ["mods/x.jar"],
+            "enabled_ids": [], "enabled_names": ["Zoom"], "enabled_filenames": []}}"#,
+    );
+    let s = Switched::read(root, "My pack ", "pack.mrpack");
+    assert!(!s.is_on(false, &["sodium"], &[], "mods/s.jar"));
+    assert!(!s.is_on(false, &["x"], &[], "mods/x.jar"));
+    assert!(s.is_on(false, &["y"], &["Zoom"], "mods/y.jar"));
+    assert!(s.is_on(true, &["zoom"], &["Zoom"], "mods/z.jar"));
+    assert!(!s.is_on(true, &["y"], &[], "mods/y.jar"));
+    assert_eq!(Switched::read(root, "a/b", ""), Switched::default());
+}

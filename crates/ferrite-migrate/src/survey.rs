@@ -58,7 +58,7 @@ impl Part {
 
     /// The part that something at the top of a game directory belongs to.
     /// `name` is in lower case.
-    fn of(name: &str) -> Part {
+    pub fn of(name: &str) -> Part {
         match name {
             "saves" | "backups" => Part::Worlds,
             "mods" | "coremods" | "disabledmods" | "config" | "defaultconfigs" | "kubejs"
@@ -111,6 +111,8 @@ pub enum Reason {
     /// Something else has its place, as when a mod is there both switched
     /// on and off.
     Twice,
+    /// A modpack names it, and the other launcher has not downloaded it.
+    NotDownloaded,
     /// It cannot be read.
     Unreadable(String),
 }
@@ -208,9 +210,13 @@ pub fn survey(instance: &Instance, options: &Options, cancel: &CancelToken) -> i
         cancel,
         around: vec![root.clone()],
         targets: HashSet::new(),
+        mods_elsewhere: instance.mods_dir.is_some(),
         out: Survey::default(),
     };
     walk.folder(&root, Path::new(""), Part::Other, 0)?;
+    if let Some(dir) = &instance.mods_dir {
+        walk.entry(&fs::canonicalize(dir)?, Path::new("mods"), Part::Mods, 0)?;
+    }
     walk.out.open_worlds = open_worlds(&root);
     Ok(walk.out)
 }
@@ -240,6 +246,8 @@ struct Walk<'a> {
     around: Vec<PathBuf>,
     /// Places in the new directory that are taken.
     targets: HashSet<PathBuf>,
+    /// `mods` in the game directory is not where the mods are.
+    mods_elsewhere: bool,
     out: Survey,
 }
 
@@ -257,6 +265,9 @@ impl Walk<'_> {
             let path = at.join(&name);
             let lower = name.to_string_lossy().to_lowercase();
             let part = if depth == 0 { Part::of(&lower) } else { part };
+            if depth == 0 && self.mods_elsewhere && lower == "mods" {
+                continue;
+            }
             match self.reason_by_name(at, &lower, depth) {
                 Some(reason) => self.leave(path, part, reason),
                 None => {
@@ -382,7 +393,15 @@ impl Walk<'_> {
         if depth > 0 {
             let folder = at.to_string_lossy().to_lowercase();
             let is_mods = matches!(folder.as_str(), "mods" | "resourcepacks" | "shaderpacks");
-            return if is_mods && (name == ".index" || name == ".connector") {
+            let of_pandora = || {
+                name.starts_with(".pandora.")
+                    || (name.starts_with('.') && name.ends_with(".aux.json"))
+            };
+            return if is_mods
+                && (name == ".index"
+                    || name == ".connector"
+                    || (self.kind == Kind::Pandora && of_pandora()))
+            {
                 Some(Reason::Launchers)
             } else if name == "session.lock" && depth == 2 && folder.starts_with("saves") {
                 Some(Reason::MadeAnew)
@@ -447,7 +466,7 @@ impl Walk<'_> {
                 }
                 Kind::AtLauncher => matches!(name, "instance.json" | "instance.png"),
                 Kind::Modrinth => name == "profile.json" || name.starts_with(".modrinth-"),
-                Kind::Prism | Kind::MultiMc | Kind::GdLauncher => false,
+                Kind::Prism | Kind::MultiMc | Kind::GdLauncher | Kind::Pandora => false,
             };
         launchers.then_some(Reason::Launchers)
     }

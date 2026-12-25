@@ -171,6 +171,9 @@ pub fn not_taken_text(what: &NotTaken) -> String {
             "Changes to the game's own files: {}",
             listed(names.iter().map(String::as_str))
         ),
+        NotTaken::Sandbox => {
+            "The sandbox it runs in: Ferrite has its own, in the profile's settings".to_owned()
+        }
     }
 }
 
@@ -189,14 +192,15 @@ pub fn not_copied_text(plan: &MigratePlan) -> Vec<String> {
     for NotCopied { path, reason, .. } in plan.left_out() {
         let group = match reason {
             NotCopiedReason::Unreadable(_) => (0, "Cannot be read"),
-            NotCopiedReason::Link(_) => (1, "Links to other places"),
-            NotCopiedReason::BrokenLink => (2, "Links to nowhere"),
-            NotCopiedReason::Special => (3, "Neither files nor folders"),
-            NotCopiedReason::Twice => (4, "There twice"),
-            NotCopiedReason::AnotherInstance => (5, "Other profiles"),
-            NotCopiedReason::Accounts => (6, "Sign-ins, which you do again in Ferrite"),
+            NotCopiedReason::NotDownloaded => (1, "Named by a modpack, but never downloaded"),
+            NotCopiedReason::Link(_) => (2, "Links to other places"),
+            NotCopiedReason::BrokenLink => (3, "Links to nowhere"),
+            NotCopiedReason::Special => (4, "Neither files nor folders"),
+            NotCopiedReason::Twice => (5, "There twice"),
+            NotCopiedReason::AnotherInstance => (6, "Other profiles"),
+            NotCopiedReason::Accounts => (7, "Sign-ins, which you do again in Ferrite"),
             NotCopiedReason::MadeAnew | NotCopiedReason::Launchers => {
-                (7, "Logs, caches and the launcher's own files")
+                (8, "Logs, caches and the launcher's own files")
             }
         };
         let path = path.display().to_string();

@@ -91,7 +91,7 @@ pub enum MigrateAction {
 #[derive(Args)]
 pub struct Place {
     /// Look only at this launcher: official, prism, multimc, curseforge,
-    /// modrinth, atlauncher or gdlauncher.
+    /// modrinth, atlauncher, gdlauncher or pandora.
     #[arg(long)]
     from: Option<LauncherKind>,
     /// Look in this folder: that of a launcher, of one of its profiles, or

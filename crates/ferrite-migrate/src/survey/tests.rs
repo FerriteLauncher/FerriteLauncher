@@ -226,3 +226,48 @@ fn links() {
     // Never these, wherever a link says they are.
     assert!(left.contains(&("harmless.json".to_owned(), Reason::Accounts)));
 }
+
+#[test]
+fn pandoras_mods_while_a_game_runs() {
+    let dir = TempDir::new().unwrap();
+    let game = dir.path().join("x/.minecraft");
+    write(&game, "mods/copy.jar");
+    write(&game, "config/a.txt");
+    for name in ["own.jar", ".My pack.aux.json", ".pandora.a.jar", "a.json"] {
+        write(&dir.path().join("x/original_mods"), name);
+    }
+    let mut instance = instance(Kind::Pandora, &game);
+    instance.mods_dir = Some(dir.path().join("x/original_mods"));
+    let survey = look(&instance, &Options::default());
+    let (files, left) = paths(&survey);
+    assert_eq!(
+        files,
+        ["config/a.txt", "mods/a.json", "mods/own.jar", "options.txt"]
+    );
+    assert_eq!(
+        left,
+        [
+            ("mods/.My pack.aux.json".to_owned(), Reason::Launchers),
+            ("mods/.pandora.a.jar".to_owned(), Reason::Launchers),
+        ]
+    );
+    let mods = survey.entries.iter().find(|e| e.to == Path::new("mods"));
+    assert_eq!(mods.unwrap().part, Part::Mods);
+}
+
+/// Folders that its instances share are links to one place.
+#[cfg(unix)]
+#[test]
+fn pandoras_shared_folders() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let game = root.join("instances/x/.minecraft");
+    write(&root.join("synced/saves/World"), "level.dat");
+    fs::create_dir_all(&game).unwrap();
+    std::os::unix::fs::symlink(root.join("synced/saves"), game.join("saves")).unwrap();
+    let mut instance = instance(Kind::Pandora, &game);
+    instance.own.push(root.to_owned());
+    let (files, left) = paths(&look(&instance, &Options::default()));
+    assert_eq!(files, ["options.txt", "saves/World/level.dat"]);
+    assert_eq!(left, []);
+}

@@ -186,7 +186,7 @@ enum Command {
     /// report, its log and the mods tell, and what to try.
     Crash(crash::CrashArgs),
     /// Move profiles from other launchers: the official one, Prism Launcher,
-    /// MultiMC, CurseForge, the Modrinth App, ATLauncher and GDLauncher, or
+    /// MultiMC, CurseForge, the Modrinth App, ATLauncher, GDLauncher and Pandora Launcher, or
     /// from any game folder. They are copied; the other launcher keeps its
     /// own.
     Migrate {
