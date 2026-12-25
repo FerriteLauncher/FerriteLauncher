@@ -373,6 +373,7 @@ target/release/ferrite mod add curseforge:jei --channel beta
 target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
+target/release/ferrite mod update sodium                    # only this one, and what does not fit it then
 target/release/ferrite mod undo                             # back to the mods from before the update (see below)
 target/release/ferrite mod off sodium                       # keep it, but do not load it; `mod on` loads it again
 target/release/ferrite mod remove iris                      # --with-unused also removes Sodium
@@ -446,6 +447,13 @@ keeps the mods that only the removed one still needed and names them;
 `--with-unused` removes those too. `update` moves every mod to the
 newest version in its own channel, also after the profile's Minecraft
 version changed.
+
+`update <mod>` updates only the mods you name. Before that it runs the mods
+check on the `mods` folder as it would be then. When a new version does not
+work with another installed mod, because it needs a newer one or breaks it,
+and an update of that one settles this, it is made too and named. Errors
+that no update settles are printed as a `warning:`; `--check` shows all of
+this and changes nothing.
 
 An update can be undone when the game fails with it:
 

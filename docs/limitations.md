@@ -419,6 +419,12 @@ What was verified and what was not:
   declares and Modrinth does not list was tested against the fake API
   only, because no real mod with that gap was at hand. The game was not
   started for these checks.
+- Updating one mod was tried with real Modrinth files by the command
+  (December 2026): Mod Menu alone, and Iris 1.8.0, whose newest version for
+  1.21.1 needs a newer Sodium than the one installed, which went along. In
+  the window it was tried with the fake services, in a modpack, with a mod
+  that is off and one to download by hand, and in the smallest window. The
+  game was not started, and macOS and Windows were not tried.
 - **CurseForge was not tried with a real key.** Without one, the launcher
   stops with a clear error before sending any request. No key was
   available, so the real API's answers and downloads from
@@ -485,8 +491,16 @@ Functional limits:
   "newest".
 - **Updates replace without asking per mod.** `update` takes every listed
   update; there is no pinning to keep one mod at a version (use
-  `update <mod>` to limit it, and `undo` to go back, stage 1v). Updates do not remove dependencies that the
-  new version no longer needs (`remove` does).
+  `update <mod>`, or the Update button of one mod in the window, to limit
+  it, and `undo` to go back, stage 1v). Updates do not remove dependencies
+  that the new version no longer needs (`remove` does).
+- **What has to be updated along with one mod** is known from what the jars
+  declare. A mod that uses another one without saying which versions of it
+  work can still fail at game start. `update` without names, and "Update
+  all", do not look for it: `mod check` and the launch do.
+- **The mods that a server has alone are not updated.** Neither the Server
+  tab nor a command looks for newer versions of them; adding one again
+  gets its newest version.
 - **No data packs.** Resource packs and shaders have their own commands
   (stage 1k); modpacks are imported with `ferrite modpack` (stage 1j).
 - **No locking.** Two launcher processes changing the mods of the same
@@ -1291,9 +1305,10 @@ Functional limits:
 - **One update is kept**, not a list of them. Going back further needs the
   git history.
 - **All of the update or nothing.** To keep one old version among the new
-  ones, undo the update and update the other mods with `update <mod>`.
-  The window has only "Update all", and offers the same update again
-  after going back.
+  ones, undo the update and update the other mods one by one. Mods that
+  were updated one after the other are undone together too, unless the game
+  ran well in between. After going back, "Check for updates" offers the same
+  update again.
 - **Only mods.** Settings that a newer mod rewrote stay as they are, and
   an older version may not read them. Resource packs, shaders, the mods a
   server has alone and the profile's Minecraft or loader version are not

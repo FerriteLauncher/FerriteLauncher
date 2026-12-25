@@ -94,6 +94,7 @@ have nothing else in common need it:
 | `ferrite_mods::check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
 | `ferrite_mods::culprit` | Decide with which mods to start the game next to find the ones behind a problem: starts that hold what their mods require, mods that cause it together, starts that tell nothing | No |
 | `ferrite_mods::undo` | Keep the jars that the last update replaced, outside the game directory; plan going back (what was added, removed or changed by hand since), do it, and forward again | Disk |
+| `ferrite_launcher::mod_update` | Updating some mods and not the others: which others have to be updated along, and what the mods check would find then | Network, disk |
 | `ferrite_launcher::mod_undo` | What to know before going back: the worlds opened since, and what the mods check would find then | Disk |
 | `ferrite_process::crash` | Read what a crash left, a crash report, a log or the file Java writes: the mods it names, the kind of error, whose code was running, whether two crashes have a cause in common | No |
 | `ferrite_launcher::crash_cause` | Explain a crash: look up its names and classes in the installed jars, add what the mods check finds, tell what the record says from guesses, and what to try | Disk |

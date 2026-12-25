@@ -93,7 +93,9 @@ profile that must not get Fabric files, removing a mod while keeping its
 unused dependency, then with `--with-unused` taking it along, and dependencies that only a jar declares: one met
 by a jar added by hand, one found on Modrinth, one found only on
 CurseForge and one found nowhere; switches mods off and on, refused while others need
-them, and updates one that is off. It ends with `ferrite mod check` on a
+them, and updates one that is off; updates one mod of three by itself, then
+one whose new version needs a newer version of another, which goes along, and
+warns of a mod that the update would break. It also runs `ferrite mod check` on a
 jar added by hand that misses a mod, needs a newer Minecraft and breaks
 an installed mod, in text and as JSON. It needs only python3 and cargo.
 

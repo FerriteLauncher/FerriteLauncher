@@ -93,6 +93,13 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   is done. "In the crash" marks what the crash itself says and "A guess"
   what only looks likely. When it does not say which mod it was, "Find
   problem mod" is the way on. See [Usage](usage.md) for what it can tell.
+- **Update one mod** in the Mods tab: after "Check for updates", every mod
+  with a newer version has an "Update" button, in the panel with the updates
+  and on its row, also inside a modpack; the row of a modpack says how many
+  there are in it. One click updates that mod, and the other updates stay on
+  offer. A dialog asks first when more has to change (the new version needs
+  a mod that is missing, or a newer version of another one) or when another
+  mod would not work with it. "Update all" is there as before.
 - **Undo update** (in the Mods tab, and in the log when the game failed
   after mods were updated) goes back to the mods from before the update.
   A dialog lists what changes first, with the worlds opened since. "Redo
