@@ -809,6 +809,30 @@ impl ModManager {
         planner.finish()
     }
 
+    /// Download `versions` into the cache, for a plan with them not to wait
+    /// for one after the other. Those without a checksum are left out.
+    pub fn fetch(
+        &self,
+        versions: &[ModVersion],
+        on_progress: &(dyn Fn(&Progress) + Sync),
+    ) -> Result<()> {
+        let task = |v: &ModVersion| {
+            let (file, url) = (&v.file, v.file.url.clone()?);
+            // Without a checksum a cached copy cannot be trusted.
+            let sha1 = file.sha1.clone()?;
+            is_safe_jar_name(&file.file_name).then(|| {
+                DownloadTask::new(url, self.cache_path(v))
+                    .sha1(Some(sha1))
+                    .size(file.size)
+            })
+        };
+        let tasks: Vec<DownloadTask> = versions.iter().filter_map(task).collect();
+        fs::create_dir_all(&self.cache_dir).map_err(io_err(&self.cache_dir))?;
+        self.downloader
+            .run(tasks, &CancelToken::new(), on_progress)?;
+        Ok(())
+    }
+
     /// What the jar of `version` declares. It is downloaded into the cache
     /// unless it is there, as after planning to install it. `None` when it
     /// cannot be downloaded or read.

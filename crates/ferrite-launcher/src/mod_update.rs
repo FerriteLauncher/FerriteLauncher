@@ -6,8 +6,10 @@ use std::mem::discriminant;
 
 use ferrite_modpack::Runs;
 use ferrite_mods::check::{Environment, Found, Issue, Problem, Report, Severity, check_with};
+use ferrite_mods::model::ModVersion;
 use ferrite_mods::scan::{ModIndex, ScanError, scan_dir};
 use ferrite_mods::{InstallPlan, ModManager, Update};
+use ferrite_net::download::Progress;
 use ferrite_profile::Profile;
 
 use crate::{Launcher, LauncherError};
@@ -52,6 +54,23 @@ impl Launcher {
         other: &[Update],
     ) -> Result<ModUpdate, LauncherError> {
         self.plan_mod_change(Runs::Client, profile, chosen, other)
+    }
+
+    /// Download the versions that `chosen` leads to, before
+    /// [`Self::plan_mod_change`] reads them.
+    pub fn fetch_mod_changes(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+        chosen: &[Update],
+        on_progress: &(dyn Fn(&Progress) + Sync),
+    ) -> Result<(), LauncherError> {
+        let mods = match runs {
+            Runs::Client => self.mods(profile)?,
+            Runs::Server => self.server_mods(profile)?,
+        };
+        let versions: Vec<ModVersion> = chosen.iter().map(|u| u.latest.clone()).collect();
+        Ok(mods.fetch(&versions, on_progress)?)
     }
 
     /// The same for the mods of `profile` or for those of its server alone.

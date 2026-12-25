@@ -171,3 +171,22 @@ fn one_source_that_fails_does_not_hide_the_updates_of_another() {
     assert!(matches!(check.failed[..], [ModsError::NoProvider(_)]));
     assert!(manager.check_updates().is_err());
 }
+
+#[test]
+fn versions_that_were_fetched_are_not_downloaded_again() {
+    let e = env_a();
+    let provider = e.fake.as_ref() as &dyn ModProvider;
+    let versions = ["r1", "r4"].map(|id| provider.version("A", id).unwrap());
+    let last = std::sync::Mutex::new(Progress::default());
+    e.manager
+        .fetch(&versions, &|p| *last.lock().unwrap() = p.clone())
+        .unwrap();
+    let last = last.into_inner().unwrap();
+    assert_eq!((last.finished_files, last.total_files), (2, 2));
+
+    let before = e.net.requests().len();
+    for v in &versions {
+        assert!(e.manager.read_version(v).is_some());
+    }
+    assert_eq!(e.net.requests().len(), before);
+}
