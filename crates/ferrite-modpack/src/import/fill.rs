@@ -14,8 +14,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::{ImportError, archive, io_err, read_record, write_record};
-use crate::{BlockedFile, PackPath};
+use super::{ImportError, archive, io_err};
+use crate::installed::PackRecords;
+use crate::{BlockedFile, PackPath, PackRecord};
+use ferrite_mods::switch::{Place, disk_name, place as place_of};
 
 /// What putting downloaded files in place did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -130,18 +132,33 @@ impl Downloads {
         unreadable
     }
 
-    /// Put the missing files of the pack in `game_dir` in place from the
+    /// Put the missing files of the packs in `game_dir` in place from the
     /// files of the last [`Downloads::look`]. A file is taken when its
     /// SHA-1 matches the one the source published; when the source
     /// published none, its name and size must match. It is copied (the
-    /// original stays), and the pack record is updated.
+    /// original stays), and the pack record is updated. A mod of a pack that
+    /// is switched off is put in place switched off.
     pub fn fill(&mut self, game_dir: &Path, filling: Filling) -> Result<FillReport, ImportError> {
         let mut report = FillReport::default();
-        let Some(mut record) = read_record(game_dir)? else {
-            return Ok(report);
-        };
+        let mut records = PackRecords::read(game_dir)?;
+        let before = records.clone();
+        for record in records.iter_mut() {
+            self.fill_one(record, game_dir, filling, &mut report);
+        }
+        records.write(game_dir, &before)?;
+        Ok(report)
+    }
+
+    fn fill_one(
+        &mut self,
+        record: &mut PackRecord,
+        game_dir: &Path,
+        filling: Filling,
+        report: &mut FillReport,
+    ) {
+        let mut missing = Vec::new();
         for blocked in std::mem::take(&mut record.blocked) {
-            let dest = blocked.path.under(game_dir);
+            let dest = destination(&blocked.path, game_dir, record.off.is_some());
             let there = fs::symlink_metadata(&dest).is_ok();
             if there && self.is_in_place(&blocked, &dest) {
                 record.files.push(blocked.path.clone());
@@ -151,12 +168,12 @@ impl Downloads {
             let mut mismatched = Vec::new();
             let Some(src) = self.find(&blocked, filling, &mut mismatched) else {
                 report.mismatched.append(&mut mismatched);
-                report.missing.push(blocked);
+                missing.push(blocked);
                 continue;
             };
             if there && filling == Filling::ByItself {
                 report.occupied.push((blocked.path.clone(), src));
-                report.missing.push(blocked);
+                missing.push(blocked);
                 continue;
             }
             match place(&src, &dest, &blocked) {
@@ -165,18 +182,15 @@ impl Downloads {
                     report.placed.push((blocked.path, src));
                 }
                 // It changed in between, so it is not finished.
-                Ok(false) => report.missing.push(blocked),
+                Ok(false) => missing.push(blocked),
                 Err(e) => {
                     report.failed.push((blocked.path.clone(), e.to_string()));
-                    report.missing.push(blocked);
+                    missing.push(blocked);
                 }
             }
         }
-        if !report.placed.is_empty() || !report.already_there.is_empty() {
-            record.blocked = report.missing.clone();
-            write_record(game_dir, &record)?;
-        }
-        Ok(report)
+        report.missing.extend(missing.iter().cloned());
+        record.blocked = missing;
     }
 
     fn is_in_place(&mut self, blocked: &BlockedFile, dest: &Path) -> bool {
@@ -225,6 +239,21 @@ impl Downloads {
         }
         None
     }
+}
+
+/// Where the file belongs. A mod that is off, or whose pack is, has the
+/// name of one that is off.
+fn destination(path: &PackPath, game_dir: &Path, pack_off: bool) -> PathBuf {
+    if !path.is_in("mods") || !path.key().ends_with(".jar") {
+        return path.under(game_dir);
+    }
+    let dir = game_dir.join(path.dir());
+    let off = match place_of(&dir, path.file_name()) {
+        Place::On => false,
+        Place::Off => true,
+        Place::Missing => pack_off,
+    };
+    dir.join(disk_name(path.file_name(), off))
 }
 
 /// Copy `src` to `dest` by way of a file beside it. `false` when the copy

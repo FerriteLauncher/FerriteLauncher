@@ -7,7 +7,8 @@
 
 use ferrite_launcher::switch::{Place, disk_name, place};
 use ferrite_launcher::{
-    InstallPlan, InstalledMod, ModManager, ModManifest, ModsError, PlannedMod, Target, Update,
+    InstallPlan, InstalledMod, ModManager, ModManifest, Modpack, ModpackError, ModsError,
+    PlannedMod, Target, Update, modpacks,
 };
 
 /// What a planned mod does to the mods folder.
@@ -67,9 +68,19 @@ pub struct InstalledMods {
     pub rows: Vec<InstalledRow>,
     /// `.jar` files in the folder that the launcher did not install.
     pub untracked: Vec<UntrackedJar>,
+    /// The modpacks in it. Their mods are in `rows` and `untracked` too.
+    pub packs: Vec<Modpack>,
 }
 
-pub fn installed(mods: &ModManager) -> Result<InstalledMods, ModsError> {
+impl InstalledMods {
+    /// The pack that the jar `file` came with.
+    pub fn pack_of(&self, file: &str) -> Option<&Modpack> {
+        let with = |p: &&Modpack| p.members.iter().any(|m| m.file == file);
+        self.packs.iter().find(with)
+    }
+}
+
+pub fn installed(mods: &ModManager) -> Result<InstalledMods, ModpackError> {
     let manifest = mods.manifest()?;
     let dir = mods.mods_dir();
     let rows = manifest
@@ -91,6 +102,7 @@ pub fn installed(mods: &ModManager) -> Result<InstalledMods, ModsError> {
         target: mods.target().clone(),
         rows,
         untracked: untracked(mods)?,
+        packs: modpacks::modpacks(mods)?,
     })
 }
 

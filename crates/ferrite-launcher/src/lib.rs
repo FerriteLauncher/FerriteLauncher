@@ -133,8 +133,13 @@ pub use ferrite_migrate::copy::{
 };
 pub use ferrite_migrate::launchers::{Install, Instance, Kind as LauncherKind, NotTaken};
 pub use ferrite_migrate::survey::{Amount, LeftOut as NotCopied, Part, Reason as NotCopiedReason};
+pub use ferrite_modpack::Runs as PackRuns;
 pub use ferrite_modpack::import::{
     Downloads, FillReport, Filling, ImportEvent, ImportPlan, PackRecord,
+};
+use ferrite_modpack::installed::PackRecords;
+pub use ferrite_modpack::installed::{
+    self as modpacks, ADDED_FILE as ADDED_MODPACKS_FILE, Modpack,
 };
 pub use ferrite_multiplayer::list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_packs::model::{InstalledPack, PackKind, PackManifest};
@@ -147,6 +152,7 @@ pub use ferrite_profile::groups::{Group, Grouped, group_key, grouped};
 pub use ferrite_profile::play_time::GameClock;
 pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;
+pub use ferrite_sources::ModpackQuery;
 pub use ferrite_templates::{
     Item as TemplateItem, ItemKind as TemplateItemKind, Settings as TemplateSettings, Template,
     TemplateError, TemplateList, TemplateStore, TemplatesError,
@@ -174,7 +180,7 @@ pub use mod_list::{
 pub use mod_undo::ModUndo;
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
-    PackFormat, PackInfo, PackLoader, PackSide, PackSource,
+    PackFormat, PackInfo, PackLoader, PackSide, PackSource, pack_reference,
 };
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};
@@ -1135,12 +1141,14 @@ impl Launcher {
     pub fn mods(&self, profile: &Profile) -> Result<ModManager, LauncherError> {
         let target = self.mod_target(profile)?;
         let game_dir = self.game_dir_of(profile)?;
+        let packs = PackRecords::read(&game_dir)?;
         Ok(ModManager::new(
             game_dir,
             target,
             self.mod_providers(),
             Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
         )
+        .with_pack_files(packs.jars())
         .with_cache_dir(self.layout.mod_cache_dir())
         .with_update_dir(self.layout.mod_update_dir(&profile.id)))
     }

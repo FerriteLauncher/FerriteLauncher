@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
+use ferrite_launcher::modpacks;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModListError,
     ModListFormat, ModManager, ModSource, ModpackError, ModsError, PacksError, Profile,
@@ -409,7 +410,7 @@ fn switch(launcher: &Launcher, args: &SwitchArgs, on: bool) -> Result<()> {
         true => plan.all_files(),
         false => plan.files,
     };
-    let done = mods.switch(&files, on)?;
+    let done = modpacks::switch_mods(&mods, &files, on)?;
     for file in &done {
         println!("Switched {word}: {file}");
     }

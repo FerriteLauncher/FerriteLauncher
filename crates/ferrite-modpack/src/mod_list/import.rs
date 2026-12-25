@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::import::{Limits, Pack, PackArchive};
-use crate::{PackFile, PackInfo, Side, is_allowed_download};
+use crate::{PackFile, PackInfo, Runs, Side, is_allowed_download};
 use ferrite_mods::model::{
     Channel, InstalledMod, ModSource, ModVersion, Project, is_safe_jar_name, pick_version,
 };
@@ -116,7 +116,8 @@ pub fn plan(
     cancel: &CancelToken,
 ) -> Result<ImportPlan, ListError> {
     let info = archive.info().clone();
-    let override_files = archive.overrides(&Limits::default())?.len();
+    let override_dirs = archive.pack().override_dirs(Runs::Client);
+    let override_files = archive.overrides(&override_dirs, &Limits::default())?.len();
     let mut plan = ImportPlan {
         info,
         install: InstallPlan::default(),

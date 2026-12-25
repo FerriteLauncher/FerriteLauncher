@@ -92,6 +92,66 @@ check "from      Modrinth project PK"
 check "missing   none"
 ls "$work/root/tmp/modpacks" 2>/dev/null | grep -q . && { echo "FAILED: the downloaded pack was kept" >&2; exit 1; }
 
+echo "== searching for modpacks"
+run modpack search mr
+check "MR Pack .* mr-pack"
+check "modrinth:<slug>"
+run modpack search https://modrinth.com/modpack/mr-pack/versions
+check "MR Pack"
+run modpack search mr --profile mr-pack
+check "modpacks on Modrinth for Minecraft 1.21.1 with Fabric"
+
+echo "== a pack is switched off as a whole, and on again without what was off"
+mods="$game/mods"
+run mod off "Fab Lib" --only
+run modpack status
+check "mods      3, 1 of them off"
+run modpack off "MR Pack"
+check "Switched MR Pack off in MR Pack: 2 mod(s)."
+exists "$mods/fastmod-1.0.jar.disabled"
+exists "$mods/extra-1.0.jar.disabled"
+exists "$game/resourcepacks/pack-rp.zip"
+run modpack status
+check "the pack is off"
+run modpack on mr-pack
+check "Stays off: Fab Lib"
+exists "$mods/fastmod-1.0.jar"
+absent "$mods/fablib-1.0.jar"
+run mod on "Fab Lib"
+
+echo "== a pack is added to a profile that has mods"
+run profile create Mine 1.21.1 --loader fabric
+mine="$instances/mine"
+mkdir -p "$mine/mods" "$mine/config"
+printf 'mine' >"$mine/options.txt"
+run modpack add modrinth:mr-pack --profile mine --dry-run
+check "Would add MR Pack 1.0 to Mine"
+absent "$mine/mods/fastmod-1.0.jar"
+run mod add modrinth:fablib --profile mine
+run modpack add modrinth:mr-pack --profile mine
+check "Already there: Fab Lib"
+check "Kept your own options.txt"
+check "Added MR Pack 1.0 to Mine: 2 mod(s)."
+[ "$(cat "$mine/options.txt")" = mine ] || { echo "FAILED: options.txt was replaced" >&2; exit 1; }
+exists "$mine/config/fastmod.toml"
+exists "$mine/mods/extra-1.0.jar"
+fails modpack add modrinth:mr-pack --profile mine
+check "MR Pack is in the profile already"
+run profile create Other 1.20.1 --loader fabric
+fails modpack add modrinth:mr-pack --profile other
+check "MR Pack has no version for Minecraft 1.20.1 with Fabric"
+run modpack remove "MR Pack" --profile mine --dry-run
+check "Would remove MR Pack from Mine: 2 mod(s)"
+exists "$mine/mods/extra-1.0.jar"
+run modpack remove "MR Pack" --profile mine
+absent "$mine/mods/extra-1.0.jar"
+absent "$mine/config/fastmod.toml"
+absent "$mine/resourcepacks/pack-rp.zip"
+exists "$mine/mods/fablib-1.0.jar"
+exists "$mine/options.txt"
+run modpack status --profile mine
+check "No modpack in Mine."
+
 echo "== the same pack again gets its own profile, optional files can be left out"
 run modpack import modrinth:mr-pack --force --no-optional --version 1.0
 check 'as the profile "MR Pack (2)"'

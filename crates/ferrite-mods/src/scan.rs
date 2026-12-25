@@ -160,6 +160,11 @@ impl ScannedJar {
         !self.mods.is_empty()
     }
 
+    /// Whether all its mods run on the client only, as far as it says.
+    pub fn is_client_only(&self) -> bool {
+        self.is_mod() && self.mods.iter().all(|m| m.side == Side::Client)
+    }
+
     /// Ids of the jar's own mods, including the ids they provide.
     pub fn own_ids(&self) -> impl Iterator<Item = &str> {
         self.mods.iter().flat_map(ModEntry::ids)

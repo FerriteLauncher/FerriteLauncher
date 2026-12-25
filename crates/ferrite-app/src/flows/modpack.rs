@@ -1,13 +1,14 @@
-//! Importing a modpack as a new profile: open and read the pack, show
-//! what it installs and the profile it becomes, import it, and put the
-//! files its authors keep on CurseForge in place from the user's
-//! downloads.
+//! Modpacks: one that becomes a new profile, and one that is added to a
+//! profile or its server. Either way the pack is opened and read, what it
+//! installs is shown, it is installed, and the files its authors keep on
+//! CurseForge are put in place from the user's downloads.
 
 use std::path::PathBuf;
 
+use ferrite_launcher::modpacks::{AddPlan, Added};
 use ferrite_launcher::{
-    FillReport, ImportEvent, ImportPlan, Launcher, LauncherError, OpenedPack, PackRecord,
-    PackSource, Profile, VersionCheck,
+    FillReport, ImportEvent, ImportPlan, Launcher, LauncherError, ModManager, OpenedPack,
+    PackRecord, PackRuns, PackSource, Profile, VersionCheck,
 };
 use ferrite_net::download::{CancelToken, Progress};
 
@@ -37,7 +38,7 @@ pub fn prepare(
     cancel: &CancelToken,
     on_progress: &(dyn Fn(&Progress) + Sync),
 ) -> Result<Prepared, LauncherError> {
-    let mut pack = launcher.open_modpack(source, cancel, on_progress)?;
+    let mut pack = launcher.open_modpack(source, None, cancel, on_progress)?;
     let plan = launcher.plan_modpack(&mut pack, skip_optional)?;
     let (profile, _) = launcher.modpack_profile(&plan, name)?;
     let check = launcher.check_versions(&profile);
@@ -107,4 +108,72 @@ pub fn import(
     };
     imported.fill(launcher, fill_from);
     Ok(imported)
+}
+
+/// The mods of a profile, or those of its server.
+pub fn mods_of(
+    launcher: &Launcher,
+    profile: &Profile,
+    runs: PackRuns,
+) -> Result<ModManager, LauncherError> {
+    match runs {
+        PackRuns::Client => launcher.mods(profile),
+        PackRuns::Server => launcher.server_mods(profile),
+    }
+}
+
+/// A pack read and planned for a profile or its server.
+pub struct PreparedAdd {
+    pub pack: OpenedPack,
+    pub plan: AddPlan,
+    pub runs: PackRuns,
+}
+
+/// Open the pack, in its newest version for the profile unless `source`
+/// names one, and plan adding it.
+pub fn prepare_add(
+    launcher: &Launcher,
+    source: &PackSource,
+    profile: &Profile,
+    runs: PackRuns,
+    skip_optional: bool,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(&Progress) + Sync),
+) -> Result<PreparedAdd, LauncherError> {
+    let mods = mods_of(launcher, profile, runs)?;
+    let mut pack = launcher.open_modpack(source, Some(mods.target()), cancel, on_progress)?;
+    let plan = launcher.plan_modpack_add(runs, &mut pack, &mods, skip_optional)?;
+    Ok(PreparedAdd { pack, plan, runs })
+}
+
+/// Plan again, with or without the pack's optional files.
+pub fn replan_add(
+    launcher: &Launcher,
+    prepared: &mut PreparedAdd,
+    profile: &Profile,
+    skip_optional: bool,
+) -> Result<(), LauncherError> {
+    let mods = mods_of(launcher, profile, prepared.runs)?;
+    let pack = &mut prepared.pack;
+    prepared.plan = launcher.plan_modpack_add(prepared.runs, pack, &mods, skip_optional)?;
+    Ok(())
+}
+
+/// Add the pack; then look for the files that have to be downloaded by hand
+/// in `fill_from`. Returns those that are still missing.
+pub fn add(
+    launcher: &Launcher,
+    prepared: &mut PreparedAdd,
+    profile: &Profile,
+    fill_from: &[PathBuf],
+    cancel: &CancelToken,
+    on_event: &(dyn Fn(ImportEvent) + Sync),
+) -> Result<(Added, Option<FillReport>), LauncherError> {
+    let mods = mods_of(launcher, profile, prepared.runs)?;
+    let (pack, plan) = (&mut prepared.pack, &prepared.plan);
+    let added = launcher.add_modpack(pack, plan, &mods, cancel, on_event)?;
+    let look = !added.record.blocked.is_empty() && !fill_from.is_empty();
+    // The pack is added, whether they can be looked for or not.
+    let filled = look.then(|| launcher.fill_modpack(profile, fill_from).ok());
+    Ok((added, filled.flatten()))
 }

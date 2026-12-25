@@ -167,9 +167,10 @@ fn stays(kind: HistoryKind, top: &str) -> bool {
 fn own_file(kind: HistoryKind, path: &str) -> Option<HistoryPart> {
     match (kind, path) {
         (_, PROFILE_SNAPSHOT_FILE | SETTING_SNAPSHOT_FILE) => Some(HistoryPart::Profile),
-        (HistoryKind::Game, ferrite_mods::MANIFEST_FILE | crate::MODPACK_RECORD_FILE) => {
-            Some(HistoryPart::Mods)
-        }
+        (
+            HistoryKind::Game,
+            ferrite_mods::MANIFEST_FILE | crate::MODPACK_RECORD_FILE | crate::ADDED_MODPACKS_FILE,
+        ) => Some(HistoryPart::Mods),
         (HistoryKind::Game, ferrite_packs::MANIFEST_FILE) => Some(HistoryPart::Packs),
         (HistoryKind::Game, ferrite_mods::overrides::STATE_FILE) => Some(HistoryPart::Settings),
         _ => None,
@@ -309,7 +310,8 @@ fn items(
     if matches!(part, HistoryPart::Mods | HistoryPart::Packs) {
         let records = [ferrite_mods::MANIFEST_FILE, ferrite_packs::MANIFEST_FILE];
         covered.extend(records.map(str::to_owned));
-        covered.insert(crate::MODPACK_RECORD_FILE.to_owned());
+        let packs = [crate::MODPACK_RECORD_FILE, crate::ADDED_MODPACKS_FILE];
+        covered.extend(packs.map(str::to_owned));
         type Sides = (Option<Recorded>, Option<Recorded>);
         let mut both: BTreeMap<(String, String), Sides> = BTreeMap::new();
         for r in recorded(repo, old, part) {

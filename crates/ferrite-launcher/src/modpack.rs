@@ -11,14 +11,21 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use ferrite_modpack::Runs;
 use ferrite_modpack::import::{
     Downloads, FillReport, Filling, ImportEvent, ImportOptions, ImportPlan, Limits, PackArchive,
     PackRecord, Sources,
 };
-use ferrite_mods::model::{Channel, ModVersion, Project, ProviderError};
+use ferrite_modpack::installed::{AddPlan, Added, PackRecords, RemovePlan, plan_add, target_text};
+use ferrite_mods::ModManager;
+use ferrite_mods::model::{
+    Channel, ModSource, ModVersion, Project, ProviderError, SearchPage, Target,
+};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
 use ferrite_profile::{GameDir, Profile, ProfileEdit};
+use ferrite_sources::ModpackQuery;
 use ferrite_sources::curseforge::CurseForge;
 use ferrite_sources::modrinth::Modrinth;
 
@@ -48,6 +55,61 @@ pub enum PackSource {
     },
 }
 
+impl PackSource {
+    /// A pack at one of the sources, its newest version.
+    pub fn newest(source: ModSource, project: impl Into<String>) -> Self {
+        let project = project.into();
+        match source {
+            ModSource::Modrinth => PackSource::Modrinth {
+                project,
+                version: None,
+            },
+            ModSource::CurseForge => PackSource::CurseForge {
+                project,
+                file: None,
+            },
+        }
+    }
+}
+
+/// The pack that `text` names: the address of its page, or
+/// `modrinth:<slug>` or `curseforge:<slug>`.
+pub fn pack_reference(text: &str) -> Option<(ModSource, String)> {
+    let text = text.trim();
+    let slug = |s: &str| {
+        let s = s.split(['/', '?', '#']).next().unwrap_or_default();
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_.!@$()`+,\"'".contains(c);
+        (!s.is_empty() && s.chars().all(plain)).then(|| s.to_owned())
+    };
+    if let Some((name, project)) = text.split_once(':') {
+        let source = [ModSource::Modrinth, ModSource::CurseForge]
+            .into_iter()
+            .find(|s| s.key().eq_ignore_ascii_case(name));
+        if let Some(source) = source {
+            return Some((source, slug(project.trim())?));
+        }
+    }
+    let address = text.strip_prefix("https://").unwrap_or(text);
+    let address = address.strip_prefix("www.").unwrap_or(address);
+    for (page, source) in [
+        ("modrinth.com/modpack/", ModSource::Modrinth),
+        ("curseforge.com/minecraft/modpacks/", ModSource::CurseForge),
+    ] {
+        if let Some(rest) = address.strip_prefix(page) {
+            return Some((source, slug(rest)?));
+        }
+    }
+    None
+}
+
+/// Whether a version of a pack is for `target`. Not every file on
+/// CurseForge names its loader.
+fn fits(version: &ModVersion, target: &Target) -> bool {
+    let unnamed = version.loaders.is_empty();
+    let game = version.game_versions.contains(&target.game_version);
+    version.supports(target) || (unnamed && game)
+}
+
 /// A pack ready to be planned and imported. A pack downloaded from a
 /// source is deleted again when this is dropped.
 pub struct OpenedPack {
@@ -67,16 +129,26 @@ impl Drop for OpenedPack {
     }
 }
 
-/// The newest version at least as stable as a release, or the newest of
-/// any channel when there is no release.
-fn newest(versions: &[ModVersion]) -> Option<&ModVersion> {
+/// The newest version for `target` (any when `None`) at least as stable as a
+/// release, or the newest of any channel when there is no release.
+fn newest<'a>(versions: &'a [ModVersion], target: Option<&Target>) -> Option<&'a ModVersion> {
     let pick = |max: Channel| {
         versions
             .iter()
-            .filter(|v| v.channel <= max)
+            .filter(|v| v.channel <= max && target.is_none_or(|t| fits(v, t)))
             .max_by(|a, b| a.published.cmp(&b.published))
     };
     pick(Channel::Release).or_else(|| pick(Channel::Alpha))
+}
+
+/// What to say when [`newest`] finds nothing.
+fn no_version(title: &str, target: Option<&Target>) -> LauncherError {
+    let Some(target) = target else {
+        return not_found(format!("a version of the modpack {title}"));
+    };
+    let wanted = target_text(&target.game_version, Some(target.loader.name()));
+    let pack = title.to_owned();
+    ModpackError::NoVersion { pack, wanted }.into()
 }
 
 fn not_found(what: String) -> LauncherError {
@@ -97,12 +169,38 @@ impl Launcher {
         )
     }
 
+    /// Modpacks at `source` that match `query`. A text that is the address of
+    /// a pack's page finds that pack, whatever else `query` asks for.
+    pub fn search_modpacks(
+        &self,
+        source: ModSource,
+        query: &ModpackQuery,
+    ) -> Result<SearchPage, LauncherError> {
+        if let Some((source, project)) = pack_reference(&query.text) {
+            let project = match source {
+                ModSource::Modrinth => self.modrinth().modpack(&project),
+                ModSource::CurseForge => self.curseforge().modpack(&project),
+            };
+            return Ok(SearchPage {
+                hits: vec![project.map_err(ModpackError::from)?],
+                total: Some(1),
+            });
+        }
+        let page = match source {
+            ModSource::Modrinth => self.modrinth().search_modpacks(query),
+            ModSource::CurseForge => self.curseforge().search_modpacks(query),
+        };
+        Ok(page.map_err(ModpackError::from)?)
+    }
+
     /// Get the pack and read its index. A pack from a source is
     /// downloaded (checked against the published SHA-1) into the
-    /// launcher's temporary directory first.
+    /// launcher's temporary directory first. Without a version in `source`
+    /// it is the newest, of those for `target` when it is given.
     pub fn open_modpack(
         &self,
         source: &PackSource,
+        target: Option<&Target>,
         cancel: &CancelToken,
         on_progress: &(dyn Fn(&ferrite_net::download::Progress) + Sync),
     ) -> Result<OpenedPack, LauncherError> {
@@ -128,9 +226,8 @@ impl Launcher {
                         .ok_or_else(|| {
                             not_found(format!("version {v:?} of the modpack {}", project.title))
                         })?,
-                    None => newest(&versions).ok_or_else(|| {
-                        not_found(format!("a version of the modpack {}", project.title))
-                    })?,
+                    None => newest(&versions, target)
+                        .ok_or_else(|| no_version(&project.title, target))?,
                 };
                 let chosen = chosen.clone();
                 (project, chosen)
@@ -149,10 +246,8 @@ impl Launcher {
                         let files = curseforge
                             .modpack_files(&project.id)
                             .map_err(ModpackError::from)?;
-                        newest(&files)
-                            .ok_or_else(|| {
-                                not_found(format!("a file of the modpack {}", project.title))
-                            })?
+                        newest(&files, target)
+                            .ok_or_else(|| no_version(&project.title, target))?
                             .clone()
                     }
                 };
@@ -203,9 +298,19 @@ impl Launcher {
         })
     }
 
-    /// Look up what the pack needs and decide what to install.
+    /// Look up what the pack needs and decide what to install into a
+    /// profile of its own.
     pub fn plan_modpack(
         &self,
+        pack: &mut OpenedPack,
+        skip_optional: bool,
+    ) -> Result<ImportPlan, LauncherError> {
+        self.plan_modpack_for(Runs::Client, pack, skip_optional)
+    }
+
+    fn plan_modpack_for(
+        &self,
+        runs: Runs,
         pack: &mut OpenedPack,
         skip_optional: bool,
     ) -> Result<ImportPlan, LauncherError> {
@@ -213,6 +318,7 @@ impl Launcher {
         let mut options = ImportOptions {
             skip_optional,
             extra_origins: Vec::new(),
+            runs,
         };
         // A Modrinth mirror may serve the files of the packs it serves.
         if e.modrinth_url != ferrite_sources::modrinth::API_URL {
@@ -233,7 +339,77 @@ impl Launcher {
         )?;
         plan.project_id = pack.project.as_ref().map(|p| p.id.clone());
         plan.version_id = pack.version.as_ref().map(|v| v.id.clone());
+        plan.page_url = pack.project.as_ref().and_then(|p| p.page_url.clone());
+        plan.icon_url = pack.project.as_ref().and_then(|p| p.icon_url.clone());
         Ok(plan)
+    }
+
+    /// Look up what the pack needs to be added to `mods`, the mods of a
+    /// profile or, with [`Runs::Server`], those of its server.
+    pub fn plan_modpack_add(
+        &self,
+        runs: Runs,
+        pack: &mut OpenedPack,
+        mods: &ModManager,
+        skip_optional: bool,
+    ) -> Result<AddPlan, LauncherError> {
+        let plan = self.plan_modpack_for(runs, pack, skip_optional)?;
+        Ok(plan_add(plan, mods)?)
+    }
+
+    /// Add the pack to `mods`. Nothing that is there is replaced, and when
+    /// it fails, nothing is left behind.
+    pub fn add_modpack(
+        &self,
+        pack: &mut OpenedPack,
+        plan: &AddPlan,
+        mods: &ModManager,
+        cancel: &CancelToken,
+        on_event: &(dyn Fn(ImportEvent) + Sync),
+    ) -> Result<Added, LauncherError> {
+        // Two can be added at a time, to a profile and to its server.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let staging = self.layout.temp_dir().join("modpack-add").join(name);
+        let downloader = Downloader::new(self.client.clone()).concurrency(self.config.concurrency);
+        Ok(ferrite_modpack::installed::add(
+            &mut pack.archive,
+            plan,
+            mods,
+            &staging,
+            &downloader,
+            &Limits::default(),
+            cancel,
+            on_event,
+        )?)
+    }
+
+    /// Take a pack out of the profile, as `plan` says. Its resource packs
+    /// and shaders are no longer looked for either.
+    pub fn remove_modpack(
+        &self,
+        profile: &Profile,
+        mods: &ModManager,
+        plan: &RemovePlan,
+    ) -> Result<(), LauncherError> {
+        ferrite_modpack::installed::remove(mods, plan)?;
+        for (kind, file) in &plan.packs {
+            self.forget_pack(profile, *kind, file)?;
+        }
+        Ok(())
+    }
+
+    /// The directories of a profile that packs can be in: its game
+    /// directory, and that of its server.
+    fn pack_dirs(&self, profile: &Profile) -> [PathBuf; 2] {
+        [
+            profile.game_dir_path(&self.layout),
+            self.layout.server_dir(&profile.id),
+        ]
     }
 
     /// The profile a pack would be imported as (not saved): named after
@@ -314,25 +490,31 @@ impl Launcher {
         }
     }
 
-    /// The pack record of a profile's game directory, if a pack was
-    /// imported there.
+    /// The record of the pack that a profile was made from, if it was.
     pub fn modpack_record(&self, profile: &Profile) -> Result<Option<PackRecord>, LauncherError> {
         Ok(ferrite_modpack::import::read_record(
             &self.game_dir_of(profile)?,
         )?)
     }
 
-    /// Those of `profiles` (as the store read them) whose pack still
-    /// misses files that have to be downloaded by hand.
+    /// The files of the profile's packs that still have to be downloaded by
+    /// hand.
+    pub fn blocked_pack_files(&self, profile: &Profile) -> Vec<BlockedFile> {
+        let dirs = self.pack_dirs(profile);
+        let records = dirs.iter().filter_map(|d| PackRecords::read(d).ok());
+        records
+            .flat_map(|r| r.iter().flat_map(|r| r.blocked.clone()).collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// Those of `profiles` (as the store read them) whose packs still miss
+    /// files that have to be downloaded by hand.
     pub fn missing_pack_files(&self, profiles: &[Profile]) -> Vec<Profile> {
-        let misses = |p: &&Profile| {
-            ferrite_modpack::import::read_record(&p.game_dir_path(&self.layout))
-                .is_ok_and(|r| r.is_some_and(|r| !r.blocked.is_empty()))
-        };
+        let misses = |p: &&Profile| !self.blocked_pack_files(p).is_empty();
         profiles.iter().filter(misses).cloned().collect()
     }
 
-    /// Put files of the profile's pack that had to be downloaded by hand
+    /// Put files of the profile's packs that had to be downloaded by hand
     /// in place, from what `downloads` saw at its last look.
     pub fn fill_modpack_from(
         &self,
@@ -340,20 +522,32 @@ impl Launcher {
         downloads: &mut Downloads,
         filling: Filling,
     ) -> Result<FillReport, LauncherError> {
-        Ok(downloads.fill(&self.game_dir_of(profile)?, filling)?)
+        self.game_dir_of(profile)?;
+        let mut all = FillReport::default();
+        for dir in self.pack_dirs(profile) {
+            let one = downloads.fill(&dir, filling)?;
+            all.placed.extend(one.placed);
+            all.already_there.extend(one.already_there);
+            all.mismatched.extend(one.mismatched);
+            all.occupied.extend(one.occupied);
+            all.failed.extend(one.failed);
+            all.missing.extend(one.missing);
+        }
+        Ok(all)
     }
 
-    /// Put files of the profile's pack that had to be downloaded by hand
+    /// Put files of the profile's packs that had to be downloaded by hand
     /// in place, from `dirs`.
     pub fn fill_modpack(
         &self,
         profile: &Profile,
         dirs: &[PathBuf],
     ) -> Result<FillReport, LauncherError> {
-        Ok(ferrite_modpack::import::fill_blocked(
-            &self.game_dir_of(profile)?,
-            dirs,
-        )?)
+        let mut downloads = Downloads::default();
+        if let Some((path, error)) = downloads.look(dirs).into_iter().next() {
+            return Err(ModpackError::Io { path, error }.into());
+        }
+        self.fill_modpack_from(profile, &mut downloads, Filling::Asked)
     }
 }
 
@@ -404,6 +598,7 @@ mod tests {
         let mut pack = launcher
             .open_modpack(
                 &PackSource::File(path.clone()),
+                None,
                 &CancelToken::new(),
                 &|_| {},
             )
@@ -424,7 +619,7 @@ mod tests {
 
         // A second import gets a name of its own.
         let mut pack = launcher
-            .open_modpack(&PackSource::File(path), &CancelToken::new(), &|_| {})
+            .open_modpack(&PackSource::File(path), None, &CancelToken::new(), &|_| {})
             .unwrap();
         let plan = launcher.plan_modpack(&mut pack, false).unwrap();
         let (second, _) = launcher
@@ -440,7 +635,7 @@ mod tests {
         t.route("https://cdn.modrinth.com/a.jar", 200, "other");
         let path = mrpack(dir.path(), b"gamma:1");
         let mut pack = launcher
-            .open_modpack(&PackSource::File(path), &CancelToken::new(), &|_| {})
+            .open_modpack(&PackSource::File(path), None, &CancelToken::new(), &|_| {})
             .unwrap();
         let plan = launcher.plan_modpack(&mut pack, false).unwrap();
         assert!(
@@ -451,5 +646,67 @@ mod tests {
         assert!(launcher.profiles().list().unwrap().profiles.is_empty());
         let instances = launcher.layout().instances_dir();
         assert!(fs::read_dir(&instances).map_or(true, |mut e| e.next().is_none()));
+    }
+
+    #[test]
+    fn a_pack_is_named_by_its_page() {
+        let modrinth = |s: &str| Some((ModSource::Modrinth, s.to_owned()));
+        let curseforge = |s: &str| Some((ModSource::CurseForge, s.to_owned()));
+        for (text, want) in [
+            (
+                "https://modrinth.com/modpack/fabulously-optimized",
+                modrinth("fabulously-optimized"),
+            ),
+            (" modrinth.com/modpack/fo/version/1?x=y ", modrinth("fo")),
+            ("modrinth:fo", modrinth("fo")),
+            (
+                "https://www.curseforge.com/minecraft/modpacks/all-the-mods-10/files",
+                curseforge("all-the-mods-10"),
+            ),
+            ("CurseForge: 925200", curseforge("925200")),
+            ("all the mods", None),
+            ("ATM: the pack", None),
+            ("https://modrinth.com/mod/sodium", None),
+            ("https://modrinth.com/modpack/", None),
+            ("https://evil.example/modrinth.com/modpack/x", None),
+        ] {
+            assert_eq!(pack_reference(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_pack_is_added_to_a_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let (t, launcher) = launcher(&dir.path().join("root"));
+        t.route("https://cdn.modrinth.com/a.jar", 200, "mod a");
+        let path = mrpack(dir.path(), b"gamma:1");
+        let edit = ProfileEdit {
+            loader: Some(Some(ModLoader::NeoForge)),
+            ..ProfileEdit::default()
+        };
+        let profile = launcher.profiles().create("Mine", "1.21.1", &edit).unwrap();
+        let cancel = CancelToken::new();
+        let source = PackSource::File(path);
+        let mut pack = launcher
+            .open_modpack(&source, None, &cancel, &|_| {})
+            .unwrap();
+        let mods = launcher.mods(&profile).unwrap();
+        let plan = launcher
+            .plan_modpack_add(Runs::Client, &mut pack, &mods, false)
+            .unwrap();
+        launcher
+            .add_modpack(&mut pack, &plan, &mods, &cancel, &|_| {})
+            .unwrap();
+        let game = profile.game_dir_path(launcher.layout());
+        assert!(game.join("mods/a.jar").is_file() && game.join("options.txt").is_file());
+        // It is not the pack that the profile was made from.
+        assert!(launcher.modpack_record(&profile).unwrap().is_none());
+        let mods = launcher.mods(&profile).unwrap();
+        let packs = ferrite_modpack::installed::modpacks(&mods).unwrap();
+        assert_eq!(packs[0].members.len(), 1);
+
+        let plan = ferrite_modpack::installed::plan_remove(&mods, &packs[0].key).unwrap();
+        launcher.remove_modpack(&profile, &mods, &plan).unwrap();
+        assert!(!game.join("mods/a.jar").exists() && !game.join("options.txt").exists());
     }
 }

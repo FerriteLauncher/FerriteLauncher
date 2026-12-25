@@ -375,6 +375,10 @@ impl ModManager {
         &self.target
     }
 
+    pub fn game_dir(&self) -> &Path {
+        &self.game_dir
+    }
+
     pub fn mods_dir(&self) -> PathBuf {
         self.game_dir.join("mods")
     }

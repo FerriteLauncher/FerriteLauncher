@@ -17,6 +17,7 @@
 
 mod cfpack;
 pub mod import;
+pub mod installed;
 pub mod mod_list;
 mod mrpack;
 
@@ -38,6 +39,14 @@ pub enum PackFormat {
 }
 
 impl PackFormat {
+    /// The name in records.
+    pub fn key(self) -> &'static str {
+        match self {
+            PackFormat::Modrinth => "modrinth",
+            PackFormat::CurseForge => "curseforge",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             PackFormat::Modrinth => "Modrinth",
@@ -161,10 +170,15 @@ impl PackInfo {
 
     /// `name version`, or the name alone.
     pub fn title(&self) -> String {
-        match &self.version {
-            Some(v) if !v.is_empty() => format!("{} {v}", self.name),
-            _ => self.name.clone(),
-        }
+        title(&self.name, self.version.as_deref())
+    }
+}
+
+fn title(name: &str, version: Option<&str>) -> String {
+    match version {
+        // Many authors write the version into the name.
+        Some(v) if !v.is_empty() && !name.contains(v) => format!("{name} {v}"),
+        _ => name.to_owned(),
     }
 }
 
@@ -299,6 +313,15 @@ pub enum Side {
     Unsupported,
 }
 
+/// What a pack is installed for. Packs can hold files that only one of the
+/// two wants.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Runs {
+    #[default]
+    Client,
+    Server,
+}
+
 /// Where a pack file comes from, for the record and for messages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "lowercase")]
@@ -323,6 +346,8 @@ pub struct PackFile {
     pub size: Option<u64>,
     /// Whether the client needs it.
     pub side: Side,
+    /// Whether a server needs it.
+    pub server: Side,
     pub origin: FileOrigin,
     /// A readable name (the mod's title), when known.
     pub title: Option<String>,
@@ -422,8 +447,36 @@ impl BlockedFile {
     }
 }
 
-/// What was imported into a game directory, kept as
-/// `.ferrite/modpack.json` there.
+/// A file that a pack brought itself, outside of its list of downloads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WrittenFile {
+    pub path: PackPath,
+    /// Lowercase hex SHA-1 it had then, to see whether it was changed.
+    pub sha1: String,
+}
+
+/// A mod that a pack lists and that was there already, from the user or
+/// from another pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedMod {
+    /// See [`ferrite_profile::shared_mod_key`].
+    pub key: String,
+    pub title: String,
+}
+
+/// A pack that was switched off as a whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackOff {
+    /// The mods that stay off when the pack is switched on again, because
+    /// they were off by themselves
+    /// ([`ferrite_profile::shared_mod_key`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alone: Vec<String>,
+}
+
+/// What was imported into a game directory: `.ferrite/modpack.json` there
+/// for the pack the directory was made from, an entry of
+/// `.ferrite/added_modpacks.json` for one that was added later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackRecord {
     #[serde(default = "default_schema")]
@@ -454,6 +507,22 @@ pub struct PackRecord {
     /// Files still to be downloaded by hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<BlockedFile>,
+    /// The pack's page at its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
+    /// Address of the pack's picture at its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    /// For the pack a directory was made from only the jars of mods; for a
+    /// pack that was added everything it wrote and [`Self::files`] does not
+    /// list as a mod.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<WrittenFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<SharedMod>,
+    /// `None` while the pack is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off: Option<PackOff>,
     /// Fields written by a newer launcher, kept as they are.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -480,8 +549,27 @@ impl PackRecord {
             files: Vec::new(),
             left_out: Vec::new(),
             blocked: Vec::new(),
+            page_url: None,
+            icon_url: None,
+            written: Vec::new(),
+            shared: Vec::new(),
+            off: None,
             extra: BTreeMap::new(),
         }
+    }
+
+    /// What tells this pack from the others in a directory, and what the
+    /// record of a mod names its pack by.
+    pub fn key(&self) -> String {
+        match &self.project_id {
+            Some(id) => format!("{}:{id}", self.format.key()),
+            None => format!("file:{}", self.name.to_lowercase()),
+        }
+    }
+
+    /// `name version`, or the name alone.
+    pub fn title(&self) -> String {
+        title(&self.name, self.version.as_deref())
     }
 
     pub fn validate(&self) -> Result<(), RecordError> {

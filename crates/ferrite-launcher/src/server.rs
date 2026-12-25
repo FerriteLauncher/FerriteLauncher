@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ferrite_java::JavaInstall;
 use ferrite_loaders::{fml_version_in_args, javafml_version};
+use ferrite_modpack::installed::PackRecords;
 use ferrite_mods::check::{Environment, Report};
 use ferrite_mods::scan::Side;
 use ferrite_mods::{ModManager, ModSource, ServerSupport};
@@ -354,12 +355,15 @@ impl Launcher {
     pub fn server_mods(&self, profile: &Profile) -> Result<ModManager, LauncherError> {
         self.server_setting(profile)?;
         let target = self.mod_target(profile)?;
+        let dir = self.layout.server_dir(&profile.id);
+        let packs = PackRecords::read(&dir)?;
         Ok(ModManager::new(
-            self.layout.server_dir(&profile.id),
+            dir,
             target,
             self.mod_providers(),
             Downloader::new(self.client.clone()).concurrency(self.config.concurrency),
         )
+        .with_pack_files(packs.jars())
         .with_cache_dir(self.layout.mod_cache_dir()))
     }
 

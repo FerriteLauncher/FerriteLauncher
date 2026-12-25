@@ -5,9 +5,9 @@
 //! [`parse`] turns the index into a [`PackInfo`] and the [`PackFile`]s to
 //! download. Files go to `path` inside the game directory; then the zip's
 //! [`OVERRIDES`] folder and, on top of it, [`CLIENT_OVERRIDES`] are copied
-//! there too. Files marked as unsupported on the client are kept in the
-//! list with [`Side::Unsupported`], so the caller can say what it left
-//! out.
+//! there too; for a server [`SERVER_OVERRIDES`] in its place. Files marked
+//! as unsupported on the client are kept in the list with
+//! [`Side::Unsupported`], so the caller can say what it left out.
 //!
 //! This module does no I/O.
 
@@ -26,6 +26,8 @@ pub const OVERRIDES: &str = "overrides";
 /// Folder in the zip copied into the game directory after [`OVERRIDES`],
 /// replacing files of the same name.
 pub const CLIENT_OVERRIDES: &str = "client-overrides";
+/// The same for servers.
+pub const SERVER_OVERRIDES: &str = "server-overrides";
 
 /// A parsed index.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +70,8 @@ struct RawFile {
 struct RawEnv {
     #[serde(default)]
     client: Option<String>,
+    #[serde(default)]
+    server: Option<String>,
 }
 
 fn invalid(message: impl Into<String>) -> PackError {
@@ -139,11 +143,13 @@ pub fn parse(bytes: &[u8]) -> Result<Mrpack, PackError> {
         }
         // Packs in the wild also write "unknown" (and other values); a
         // file is only left out when it is clearly not for the client.
-        let side = match f.env.and_then(|e| e.client).as_deref() {
+        let side = |env: Option<&str>| match env {
             Some("optional") => Side::Optional,
             Some("unsupported") => Side::Unsupported,
             _ => Side::Required,
         };
+        let (client, server) = f.env.map_or((None, None), |e| (e.client, e.server));
+        let (side, server) = (side(client.as_deref()), side(server.as_deref()));
         let sha1 = hash(&f.hashes, "sha1", 40);
         let sha512 = hash(&f.hashes, "sha512", 128);
         if side != Side::Unsupported {
@@ -163,6 +169,7 @@ pub fn parse(bytes: &[u8]) -> Result<Mrpack, PackError> {
             sha512,
             size: f.file_size,
             side,
+            server,
             origin: FileOrigin::Modrinth,
             title: None,
             page_url: None,

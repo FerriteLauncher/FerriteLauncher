@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cfpack::CfPack;
 use crate::mrpack::Mrpack;
-use crate::{PackInfo, PackPath};
+use crate::{PackInfo, PackPath, Runs};
 use ferrite_net::download::CancelToken;
 
 use crate::import::{ImportError, Limits, io_err};
@@ -28,11 +28,14 @@ impl Pack {
 
     /// Folders of the zip copied into the game directory, in order; a
     /// later one replaces files of an earlier one.
-    pub fn override_dirs(&self) -> Vec<String> {
+    pub fn override_dirs(&self, runs: Runs) -> Vec<String> {
         match self {
             Pack::Modrinth(_) => vec![
                 crate::mrpack::OVERRIDES.to_owned(),
-                crate::mrpack::CLIENT_OVERRIDES.to_owned(),
+                match runs {
+                    Runs::Client => crate::mrpack::CLIENT_OVERRIDES.to_owned(),
+                    Runs::Server => crate::mrpack::SERVER_OVERRIDES.to_owned(),
+                },
             ],
             Pack::CurseForge(p) => vec![p.overrides.clone()],
         }
@@ -93,17 +96,20 @@ impl PackArchive {
         self.pack.info()
     }
 
-    /// The files the overrides folders will put into the game directory,
+    /// The files the overrides folders `dirs` will put into the game directory,
     /// in the order they are copied. Fails on a path that is not a plain
     /// relative path, on symbolic links, and when there are more entries
     /// than `limits` allow.
-    pub fn overrides(&mut self, limits: &Limits) -> Result<Vec<OverrideEntry>, ImportError> {
-        let dirs = self.pack.override_dirs();
+    pub fn overrides(
+        &mut self,
+        dirs: &[String],
+        limits: &Limits,
+    ) -> Result<Vec<OverrideEntry>, ImportError> {
         if self.zip.len() > limits.max_entries {
             return Err(ImportError::TooManyEntries(limits.max_entries));
         }
         let mut out = Vec::new();
-        for dir in &dirs {
+        for dir in dirs {
             let prefix = format!("{dir}/");
             for i in 0..self.zip.len() {
                 let entry = self
@@ -129,22 +135,22 @@ impl PackArchive {
         Ok(out)
     }
 
-    /// Copy the overrides into `game_dir`. Returns the paths written.
+    /// Copy the overrides folders `dirs` into `game_dir`. Returns the paths written.
     /// Sizes are counted as the data is read, so a zip that claims small
     /// sizes cannot write more than `limits` allow.
     pub fn extract_overrides(
         &mut self,
+        dirs: &[String],
         game_dir: &Path,
         limits: &Limits,
         cancel: &CancelToken,
         on_file: &dyn Fn(usize, usize),
     ) -> Result<Vec<PackPath>, ImportError> {
-        let entries = self.overrides(limits)?;
-        let dirs = self.pack.override_dirs();
+        let entries = self.overrides(dirs, limits)?;
         let mut total: u64 = 0;
         let mut written = Vec::new();
         let mut done = 0;
-        for dir in &dirs {
+        for dir in dirs {
             let prefix = format!("{dir}/");
             for i in 0..self.zip.len() {
                 if cancel.is_cancelled() {

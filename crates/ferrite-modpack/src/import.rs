@@ -34,7 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use crate::{
     BlockedFile, FileOrigin, LoaderSetting, PackError, PackFile, PackFormat, PackInfo, PackLoader,
-    PackPath, PackRecord, Side, is_allowed_download, url_origin,
+    PackPath, PackRecord, Runs, Side, WrittenFile, is_allowed_download, url_origin,
 };
 pub use archive::{OverrideEntry, Pack, PackArchive};
 use ferrite_mods::model::{
@@ -104,6 +104,23 @@ pub enum ImportError {
     #[error("invalid pack record {}: {message}", path.display())]
     BadRecord { path: PathBuf, message: String },
     #[error(transparent)]
+    Mods(#[from] ferrite_mods::ModsError),
+    #[error(transparent)]
+    Packs(#[from] ferrite_packs::PacksError),
+    #[error("{0} is in the profile already")]
+    AlreadyAdded(String),
+    #[error("{pack} is for {wanted}, and this is {present}")]
+    OtherTarget {
+        pack: String,
+        /// `Minecraft 1.21.1 with NeoForge`
+        wanted: String,
+        present: String,
+    },
+    #[error("{pack} has no version for {wanted}")]
+    NoVersion { pack: String, wanted: String },
+    #[error("there is no modpack {0:?}")]
+    NoSuchPack(String),
+    #[error(transparent)]
     Download(#[from] DownloadError),
     #[error("cancelled")]
     Cancelled,
@@ -124,6 +141,8 @@ pub struct ImportOptions {
     /// Origins (`scheme://host[:port]`) a Modrinth pack may download from
     /// besides the hosts the format allows, such as a Modrinth mirror.
     pub extra_origins: Vec<String>,
+    /// Whether the pack is for the game or for a server.
+    pub runs: Runs,
 }
 
 /// Why a file of the pack is not installed.
@@ -131,6 +150,8 @@ pub struct ImportOptions {
 pub enum LeftOutReason {
     /// Only for servers.
     ServerOnly,
+    /// Only for the client, in a pack for a server.
+    ClientOnly,
     /// Optional, and the user chose to leave optional files out.
     Optional,
     /// Switched off by the pack's author.
@@ -177,6 +198,10 @@ pub struct ImportPlan {
     /// it was fetched from there; kept in the pack record.
     pub project_id: Option<String>,
     pub version_id: Option<String>,
+    /// The pack's page and picture at its source.
+    pub page_url: Option<String>,
+    pub icon_url: Option<String>,
+    pub runs: Runs,
 }
 
 impl ImportPlan {
@@ -209,14 +234,15 @@ pub fn plan(
     let target = loader
         .as_ref()
         .map(|l| Target::new(info.minecraft.clone(), l.kind));
-    let override_files = archive.overrides(limits)?.len();
+    let override_dirs = archive.pack().override_dirs(options.runs);
+    let override_files = archive.overrides(&override_dirs, limits)?.len();
     let mut plan = ImportPlan {
         info,
         loader,
         files: Vec::new(),
         blocked: Vec::new(),
         left_out: Vec::new(),
-        override_dirs: archive.pack().override_dirs(),
+        override_dirs,
         override_files,
         records: Vec::new(),
         pack_records: Vec::new(),
@@ -224,6 +250,9 @@ pub fn plan(
         recommended_ram_mb: None,
         project_id: None,
         version_id: None,
+        page_url: None,
+        icon_url: None,
+        runs: options.runs,
     };
     match archive.pack().clone() {
         Pack::Modrinth(pack) => {
@@ -245,8 +274,12 @@ fn plan_modrinth(
 ) -> Result<(), ImportError> {
     let mut disallowed = Vec::new();
     for mut f in files {
-        let reason = match f.side {
-            Side::Unsupported => Some(LeftOutReason::ServerOnly),
+        let (side, elsewhere) = match options.runs {
+            Runs::Client => (f.side, LeftOutReason::ServerOnly),
+            Runs::Server => (f.server, LeftOutReason::ClientOnly),
+        };
+        let reason = match side {
+            Side::Unsupported => Some(elsewhere),
             Side::Optional if options.skip_optional => Some(LeftOutReason::Optional),
             _ => None,
         };
@@ -257,6 +290,9 @@ fn plan_modrinth(
                 reason,
             });
             continue;
+        }
+        if f.sha1.is_none() {
+            return Err(PackError::Invalid(format!("{} has no valid sha1 hash", f.path)).into());
         }
         let first = f
             .downloads
@@ -284,7 +320,7 @@ fn recordable(f: &PackFile) -> bool {
 
 /// The kind of pack a file directly in `resourcepacks/` or `shaderpacks/`
 /// is, when it can be recorded.
-fn pack_kind(f: &PackFile) -> Option<PackKind> {
+pub(crate) fn pack_kind(f: &PackFile) -> Option<PackKind> {
     PackKind::ALL.into_iter().find(|k| {
         f.path.is_in(k.folder()) && is_safe_pack_name(f.path.file_name()) && f.sha1.is_some()
     })
@@ -473,6 +509,7 @@ fn plan_curseforge(
             sha512: None,
             size: version.file.size,
             side: Side::Required,
+            server: Side::Required,
             origin: FileOrigin::CurseForge {
                 project_id: r.project_id,
                 file_id: r.file_id,
@@ -567,7 +604,8 @@ fn install(
     on_event: &(dyn Fn(ImportEvent) + Sync),
 ) -> Result<PackRecord, ImportError> {
     download(plan, game_dir, downloader, cancel, on_event)?;
-    archive.extract_overrides(game_dir, limits, cancel, &|done, total| {
+    let dirs = &plan.override_dirs;
+    let written = archive.extract_overrides(dirs, game_dir, limits, cancel, &|done, total| {
         on_event(ImportEvent::Overrides { done, total })
     })?;
 
@@ -610,6 +648,8 @@ fn install(
     let mut record = PackRecord::new(&plan.info, plan.loader.clone());
     record.project_id = plan.project_id.clone();
     record.version_id = plan.version_id.clone();
+    record.page_url = plan.page_url.clone();
+    record.icon_url = plan.icon_url.clone();
     record.imported_at = now_unix();
     record.files = plan.files.iter().map(|f| f.path.clone()).collect();
     record.left_out = plan
@@ -619,8 +659,29 @@ fn install(
         .filter_map(|l| l.path.clone())
         .collect();
     record.blocked = plan.blocked.iter().map(BlockedFile::from_file).collect();
+    record.written = written_jars(&written, game_dir)?;
     write_record(game_dir, &record)?;
     Ok(record)
+}
+
+/// The jars of mods among the files from the overrides.
+fn written_jars(written: &[PackPath], game_dir: &Path) -> Result<Vec<WrittenFile>, ImportError> {
+    let mut seen = HashSet::new();
+    let jar = |p: &&PackPath| p.is_in("mods") && is_safe_jar_name(p.file_name());
+    written
+        .iter()
+        .filter(jar)
+        .filter(|p| seen.insert(p.key()))
+        .map(|p| written_file(p, game_dir))
+        .collect()
+}
+
+pub(crate) fn written_file(path: &PackPath, game_dir: &Path) -> Result<WrittenFile, ImportError> {
+    let file = path.under(game_dir);
+    Ok(WrittenFile {
+        path: path.clone(),
+        sha1: ferrite_net::download::file_sha1(&file).map_err(io_err(&file))?,
+    })
 }
 
 fn download(
@@ -665,7 +726,11 @@ fn download(
 }
 
 /// Write a record of Ferrite's own into the game directory.
-fn write_note(game_dir: &Path, file: &str, value: &impl Serialize) -> Result<(), ImportError> {
+pub(crate) fn write_note(
+    game_dir: &Path,
+    file: &str,
+    value: &impl Serialize,
+) -> Result<(), ImportError> {
     let mut bytes = serde_json::to_vec_pretty(value).expect("records serialize");
     bytes.push(b'\n');
     ferrite_notes::write(game_dir, file, &bytes).map_err(io_err(&game_dir.join(file)))
