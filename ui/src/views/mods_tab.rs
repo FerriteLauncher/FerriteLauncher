@@ -90,6 +90,13 @@ pub fn plan_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
         }
         lines.push((false, text));
     }
+    for m in &plan.switch_on {
+        let mut text = s::plan_switch_on(&m.title);
+        if let Some(by) = &m.required_by {
+            text = format!("{text} ({})", s::required_by(by));
+        }
+        lines.push((false, text));
+    }
     for m in &plan.unchanged {
         lines.push((false, s::already_installed(&m.title, &m.version_number)));
     }

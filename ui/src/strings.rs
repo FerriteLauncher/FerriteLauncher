@@ -1041,6 +1041,10 @@ pub fn plan_update(title: &str, from: &str, to: &str) -> String {
     format!("Update {title} {from} → {to}")
 }
 
+pub fn plan_switch_on(title: &str) -> String {
+    format!("Switch on {title}")
+}
+
 pub fn plan_reinstall(title: &str, version: &str) -> String {
     format!("Download {title} {version} again")
 }
