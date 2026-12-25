@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
@@ -13,8 +14,9 @@ use ferrite_launcher::{
 };
 use ferrite_net::download::Progress;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -32,6 +34,7 @@ use super::installed_mods::{ModList, ModListEvent};
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
 use super::play::{report_lines, report_list};
 use super::problem::problem_panel;
+use super::version_cell::slowing;
 use crate::background;
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
@@ -76,6 +79,14 @@ pub fn start_apply(profile: &Profile, plan: InstallPlan, cx: &mut App) -> Entity
         )
     })
 }
+
+/// The room between the parts of the tab, and how high the line is that says
+/// that all is up to date.
+const GAP: f32 = 16.;
+const LEAVING: f32 = 50.;
+/// How long that line shows, and how fast one comes and goes.
+const SEEN: Duration = Duration::from_millis(1500);
+const MOVE: Duration = Duration::from_millis(250);
 
 /// The lines of a plan, as the dialog and the updates panel show them.
 pub fn plan_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
@@ -535,7 +546,7 @@ impl ModsTab {
     }
 
     /// The line of the update at each place in `range`: which version it
-    /// leads to, which can be another than the newest, and its button.
+    /// leads to, which can be another than the newest.
     fn update_lines(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let theme = cx.theme().clone();
         let updates = AppState::updates(cx);
@@ -551,18 +562,6 @@ impl ModsTab {
         let line = |(i, u): (usize, Update)| {
             let (old, new) = (&u.installed, &u.latest);
             let fits = target.as_ref().is_none_or(|t| new.supports(t));
-            let file = old.file_name.clone();
-            let button = mods::is_downloadable(&u).then(|| {
-                Button::new(("update-one", i))
-                    .xsmall()
-                    .outline()
-                    .label(s::UPDATE)
-                    .loading(preparing == Some(Preparing::Mod(file.clone())))
-                    .disabled(wait)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.update(Some(file.clone()), window, cx)
-                    }))
-            });
             let subject = Subject {
                 chosen: Some(new.id.clone()),
                 ..Subject::installed(old)
@@ -599,16 +598,14 @@ impl ModsTab {
                 .when(!mods::is_downloadable(&u), |d| {
                     d.child(badge(s::MANUAL_DOWNLOAD_ONLY, theme.muted_foreground))
                 })
-                .child(div().flex_1())
-                .children(button)
         };
         shown.into_iter().map(line).collect()
     }
 
-    fn update(&mut self, file: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn update_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(p) = self.profile(cx) {
             self.problem = None;
-            mod_change::update(&p, PackRuns::Client, file, window, cx);
+            mod_change::update_all(&p, PackRuns::Client, window, cx);
         }
     }
 
@@ -633,7 +630,11 @@ impl ModsTab {
         let entry = updates.read(cx).get(&self.id, PackRuns::Client)?;
         let found = &entry.found;
         let failed = entry.open && !found.failed.is_empty();
-        if entry.dismissed || (found.is_empty() && !failed) {
+        let nothing = found.is_empty() && !failed;
+        if nothing && !entry.dismissed && entry.has_just_changed() {
+            return Some(leaving(cx));
+        }
+        if entry.dismissed || nothing {
             return None;
         }
         let (open, preparing) = (entry.open, entry.preparing.clone());
@@ -642,13 +643,12 @@ impl ModsTab {
         let packs = found.packs.iter().map(|p| p.name.clone());
         let mods = found.mods.iter().map(|u| u.installed.title.clone());
         let titles: Vec<String> = packs.chain(mods).collect();
-        let packs: Vec<(String, String)> = found
+        let packs: Vec<String> = found
             .packs
             .iter()
             .map(|p| {
                 let from = p.from.clone().unwrap_or_default();
-                let text = s::from_to(&p.name, &from, &p.latest.version_number);
-                (p.key.clone(), text)
+                s::from_to(&p.name, &from, &p.latest.version_number)
             })
             .collect();
         let some = found.mods.iter().any(mods::is_downloadable);
@@ -659,7 +659,7 @@ impl ModsTab {
             .overflow_y_scrollbar()
             .id("updates")
             .child(rows(n, px(UPDATE_LINE), build));
-        let pack_lines = packs.into_iter().enumerate().map(|(i, (key, text))| {
+        let pack_lines = packs.into_iter().map(|text| {
             h_flex()
                 .h(px(UPDATE_LINE))
                 .gap_2()
@@ -667,19 +667,6 @@ impl ModsTab {
                 .text_sm()
                 .child(Icon::new(IconName::Package).small().flex_none())
                 .child(div().flex_1().min_w_0().truncate().child(text))
-                .child(
-                    Button::new(("update-pack", i))
-                        .xsmall()
-                        .outline()
-                        .label(s::UPDATE)
-                        .loading(preparing == Some(Preparing::Pack(key.clone())))
-                        .disabled(wait)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(p) = this.profile(cx) {
-                                super::pack_update::open(&p, PackRuns::Client, &key, window, cx);
-                            }
-                        })),
-                )
         });
         let heading = match (open, titles.len()) {
             (_, 0) => s::ALL_UP_TO_DATE.to_owned(),
@@ -711,7 +698,7 @@ impl ModsTab {
             .label(s::UPDATE_ALL)
             .loading(preparing == Some(Preparing::AllMods))
             .disabled(wait)
-            .on_click(cx.listener(|this, _, window, cx| this.update(None, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.update_all(window, cx)));
         let heading = h_flex()
             .gap_2()
             .child(
@@ -906,6 +893,37 @@ fn key(p: &Profile) -> (String, Option<ferrite_launcher::ModLoader>) {
     (p.version.clone(), p.loader.as_ref().map(|l| l.kind))
 }
 
+/// In place of what was found when the last of it was put in place: says so,
+/// and goes once the user has seen that.
+fn leaving(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let line = h_flex()
+        .gap_2()
+        .h(px(LEAVING))
+        .px_3()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.success.opacity(0.5))
+        .bg(theme.success.opacity(0.08))
+        .text_sm()
+        .font_medium()
+        .child(Icon::new(IconName::Check).small().text_color(theme.success))
+        .child(s::ALL_UP_TO_DATE);
+    let line = std::cell::Cell::new(Some(line));
+    let steps = vec![Animation::new(SEEN), Animation::new(MOVE)];
+    div()
+        .overflow_hidden()
+        .with_animations("updates-go", steps, move |d, step, t| {
+            // The list below moves up along with it.
+            let left = if step == 0 { 1. } else { 1. - slowing(t) };
+            d.h(px(LEAVING * left))
+                .mt(px(-GAP * (1. - left)))
+                .opacity(left)
+                .children(line.take())
+        })
+        .into_any_element()
+}
+
 impl Render for ModsTab {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -919,11 +937,15 @@ impl Render for ModsTab {
                 .child(div().child(self.render_overrides(&profile, cx)))
                 .into_any_element();
         }
-        let mut body = v_flex().gap_4().child(self.render_toolbar(&profile, cx));
+        let mut body = v_flex()
+            .gap(px(GAP))
+            .child(self.render_toolbar(&profile, cx));
         if self.culprit.read(cx).shows() {
             body = body.child(self.culprit.clone());
         }
-        if self.busy(cx) {
+        let shows = AppState::updates(cx).read(cx);
+        let shows = shows.get(&self.id, PackRuns::Client);
+        if self.busy(cx) && !shows.is_some_and(Entry::is_working) {
             body = body.child(
                 h_flex()
                     .gap_2()
@@ -974,9 +996,8 @@ impl Render for ModsTab {
             body = body.child(problem_panel("updates", &problem, Some(&profile), cx));
         }
         body = body.children(self.render_updates(cx));
-        // Below the updates, whose buttons then stay in place when one of
-        // them was made.
-        if let Some(plan) = &self.last_update {
+        let last = self.last_update.as_ref();
+        if let Some(plan) = last.filter(|p| super::mod_undo::has_failed(p)) {
             let busy = self.busy(cx);
             body = body.child(super::mod_undo::last_update(plan, &profile, busy, cx));
         }
@@ -986,7 +1007,11 @@ impl Render for ModsTab {
         match &self.list {
             Some(_) => {
                 let busy = self.busy(cx);
-                self.rows.update(cx, |r, cx| r.set_locked(busy, cx));
+                let undo = self.last_update.clone();
+                self.rows.update(cx, |r, cx| {
+                    r.set_locked(busy, cx);
+                    r.set_undo(undo, cx);
+                });
                 body = body.child(self.render_list(cx));
             }
             None if self.loading => {

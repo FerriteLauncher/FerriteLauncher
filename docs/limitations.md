@@ -492,7 +492,7 @@ Functional limits:
   installed version.
 - **No pinning.** `update` takes every listed update; nothing keeps one mod at
   a version, so a mod that was put back to an older version is on offer again
-  (use `update <mod>`, or the Update button of one mod in the window, to limit
+  (use `update <mod>`, or click the green version of one mod in the window, to limit
   it, and `undo` to go back, stage 1v). Updates do not remove dependencies
   that the new version no longer needs (`remove` does).
 - **What has to be updated along with one mod** is known from what the jars

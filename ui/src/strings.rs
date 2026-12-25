@@ -812,6 +812,8 @@ pub const OPEN_CRASH_REPORT: &str = "Crash report";
 pub const GAME_HAD_ERROR: &str = "The game closed after an error.";
 pub const UNDO_UPDATE: &str = "Undo update";
 pub const REDO_UPDATE: &str = "Redo update";
+pub const UNDO_PACK_UPDATE: &str = "Undo modpack update";
+pub const REDO_PACK_UPDATE: &str = "Redo modpack update";
 pub const UNDO_UPDATE_HELP: &str = "Goes back to the mods from before the update. Your worlds, settings and other mods stay as they are. You can redo the update later.";
 pub const REDO_UPDATE_HELP: &str =
     "Makes the update again that you undid. Your worlds, settings and other mods stay as they are.";
@@ -845,14 +847,6 @@ pub fn undo_changes(title: &str, from: &str, to: &str) -> String {
 
 pub fn updated_before_failure(n: usize) -> String {
     format!("{} updated since the game last ran well.", mods_were(n))
-}
-
-/// `1.0 → 2.0`, or the new version alone where both would be cut off.
-pub fn newer_there(from: &str, to: &str) -> String {
-    match from.len() + to.len() {
-        0..=20 => format!("{from} → {to}"),
-        _ => format!("→ {to}"),
-    }
 }
 
 pub const PACK_CHANGES_NOTHING: &str = "No mods and files change.";

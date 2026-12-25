@@ -1,6 +1,7 @@
 //! Updating a modpack as a whole: the dialog that says what changes and what
 //! stays as the user has it, and the line that takes the update back.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::PoisonError;
 
@@ -32,6 +33,7 @@ use super::problem::problem_panel;
 use super::server_tab::server_key;
 use crate::background;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
+use crate::models::updates::Item;
 use crate::rows::rows;
 use crate::state::AppState;
 use crate::strings as s;
@@ -448,8 +450,10 @@ fn start_update(profile: &Profile, mut prepared: PreparedUpdate, take: Take, cx:
         profile: Some(key(profile, runs)),
         stop: None,
     };
+    let to = HashMap::from([(Item::Pack(prepared.plan.key.clone()), version)]);
+    let id = profile.id.clone();
     let profile = profile.clone();
-    AppState::jobs(cx).update(cx, |jobs, cx| {
+    let job = AppState::jobs(cx).update(cx, |jobs, cx| {
         jobs.start(
             spec,
             move |r: &Reporter<ImportEvent>| -> Result<(Updated, usize), LauncherError> {
@@ -509,6 +513,35 @@ fn start_update(profile: &Profile, mut prepared: PreparedUpdate, take: Take, cx:
             cx,
         )
     });
+    AppState::updates(cx).update(cx, |m, cx| m.work(&id, runs, to, &job, cx));
+}
+
+/// Whether the game failed after the update.
+pub fn has_failed(last: &LastUpdate) -> bool {
+    !last.again && last.run == Some(UpdateRun::Failed)
+}
+
+/// The way back or forward again, for beside the list.
+pub fn undo_beside(last: &LastUpdate, profile: &Profile, runs: PackRuns, busy: bool) -> Button {
+    let label = match last.again {
+        true => s::REDO_PACK_UPDATE,
+        false => s::UNDO_PACK_UPDATE,
+    };
+    undo_button("undo-pack-update", last.again, profile, runs)
+        .ghost()
+        .label(label)
+        .tooltip(last_text(last))
+        .disabled(busy)
+}
+
+fn last_text(last: &LastUpdate) -> String {
+    let ago = s::ago(last.since, ferrite_accounts::auth::now_unix());
+    let [from, to] = [&last.from, &last.to].map(|v| v.as_deref().unwrap_or_default());
+    match (last.again, has_failed(last)) {
+        (true, _) => s::pack_update_undone(&last.name, from),
+        (_, true) => s::pack_update_failed(&last.name, from, &ago),
+        _ => s::last_pack_update(&last.name, to, from, &ago),
+    }
 }
 
 /// The last update of a modpack, with the way back or forward again.
@@ -520,14 +553,8 @@ pub fn last_update(
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
-    let failed = !last.again && last.run == Some(UpdateRun::Failed);
-    let ago = s::ago(last.since, ferrite_accounts::auth::now_unix());
-    let [from, to] = [&last.from, &last.to].map(|v| v.as_deref().unwrap_or_default());
-    let text = match (last.again, failed) {
-        (true, _) => s::pack_update_undone(&last.name, from),
-        (_, true) => s::pack_update_failed(&last.name, from, &ago),
-        _ => s::last_pack_update(&last.name, to, from, &ago),
-    };
+    let failed = has_failed(last);
+    let text = last_text(last);
     let button = undo_button("undo-pack-update", last.again, profile, runs).disabled(busy);
     h_flex()
         .gap_2()

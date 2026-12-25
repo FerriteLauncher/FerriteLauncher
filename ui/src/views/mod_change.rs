@@ -13,9 +13,9 @@ use ferrite_launcher::{
     PackRuns, Profile, ShownVersions, Target, Update,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -30,7 +30,7 @@ use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
 use super::server_tab::{server_key, start_server_apply};
 use crate::background;
-use crate::models::updates::Preparing;
+use crate::models::updates::{Entry, Item, Preparing};
 use crate::rows::rows;
 use crate::state::AppState;
 use crate::strings as s;
@@ -111,20 +111,62 @@ pub fn is_busy(profile: &Profile, runs: PackRuns, cx: &App) -> bool {
 }
 
 fn start(profile: &Profile, runs: PackRuns, plan: InstallPlan, cx: &mut App) {
-    match runs {
-        PackRuns::Client => drop(start_apply(profile, plan, cx)),
-        PackRuns::Server => drop(start_server_apply(profile, plan, cx)),
+    let to = plan.mods.iter().map(|m| {
+        let item = Item::Mod(m.project.source, m.project.id.clone());
+        (item, m.version.version_number.clone())
+    });
+    let to = to.collect();
+    let job = match runs {
+        PackRuns::Client => start_apply(profile, plan, cx),
+        PackRuns::Server => start_server_apply(profile, plan, cx),
+    };
+    AppState::updates(cx).update(cx, |m, cx| m.work(&profile.id, runs, to, &job, cx));
+}
+
+/// Make the update of `item` that was found, after those that are being made.
+/// When more changes than that, or something would not fit any more, a dialog
+/// says so first.
+pub fn update(profile: &Profile, runs: PackRuns, item: Item, window: &mut Window, cx: &mut App) {
+    let updates = AppState::updates(cx);
+    let entry = updates.read(cx).get(&profile.id, runs);
+    if !entry.is_some_and(Entry::has_to_wait) {
+        let these = Preparing::Mods(vec![item]);
+        return prepare(profile, runs, these, window.window_handle(), cx);
+    }
+    if entry.is_some_and(|e| e.on_its_way(&item, cx).is_none()) {
+        updates.update(cx, |m, cx| {
+            m.with(&profile.id, runs, |e| e.waiting.push(item), cx);
+        });
     }
 }
 
-/// Make updates that were found: the one of the mod in the jar `file`, or
-/// all. When more changes than that, or something would not fit any more, a
-/// dialog says so first.
-pub fn update(
+/// Make all updates that were found.
+pub fn update_all(profile: &Profile, runs: PackRuns, window: &mut Window, cx: &mut App) {
+    prepare(
+        profile,
+        runs,
+        Preparing::AllMods,
+        window.window_handle(),
+        cx,
+    );
+}
+
+/// Make the updates that waited, now that the list was read again.
+pub fn go_on(profile: &Profile, runs: PackRuns, window: AnyWindowHandle, cx: &mut App) {
+    let updates = AppState::updates(cx);
+    let entry = updates.read(cx).get(&profile.id, runs);
+    let Some(entry) = entry.filter(|e| !e.waiting.is_empty() && !e.has_to_wait()) else {
+        return;
+    };
+    let these = Preparing::Mods(entry.waiting.clone());
+    prepare(profile, runs, these, window, cx);
+}
+
+fn prepare(
     profile: &Profile,
     runs: PackRuns,
-    file: Option<String>,
-    window: &mut Window,
+    what: Preparing,
+    window: AnyWindowHandle,
     cx: &mut App,
 ) {
     let updates = AppState::updates(cx);
@@ -136,42 +178,60 @@ pub fn update(
         return;
     }
     let found = entry.found.mods.clone();
-    let can = |u: &&Update| ferrite_app::flows::mods::is_downloadable(u);
-    let chosen: Vec<Update> = match &file {
-        Some(file) => {
-            let one = found.iter().find(|u| u.installed.file_name == *file);
-            one.into_iter().cloned().collect()
-        }
-        None => found.iter().filter(can).cloned().collect(),
+    let is_meant = |u: &&Update| match &what {
+        Preparing::Mods(some) => some.contains(&Item::of(&u.installed)),
+        Preparing::AllMods => ferrite_app::flows::mods::is_downloadable(u),
     };
+    let chosen: Vec<Update> = found.iter().filter(is_meant).cloned().collect();
     let title = match chosen.as_slice() {
-        [] => return,
+        [] => String::new(),
         [one] => one.installed.title.clone(),
         more => s::n_mods(more.len()),
     };
-    let preparing = match file {
-        Some(file) => Preparing::Mod(file),
-        None => Preparing::AllMods,
-    };
     let id = profile.id.clone();
+    let nothing = chosen.is_empty();
     updates.update(cx, |m, cx| {
-        let prepare = |e: &mut crate::models::updates::Entry| {
-            e.preparing = Some(preparing);
-            e.problem = None;
+        let prepare = |e: &mut Entry| {
+            e.waiting.clear();
+            if !nothing {
+                e.preparing = Some(what);
+                e.fetched = 0.;
+                e.problem = None;
+            }
         };
         m.with(&id, runs, prepare, cx);
     });
-    let work = plan(profile, runs, chosen, found, cx);
+    if nothing {
+        return;
+    }
+    let (tell, told) = async_channel::unbounded();
+    let work = plan(profile, runs, chosen, found, Some(tell), cx);
     let profile = profile.clone();
-    let handle = window.window_handle();
+    cx.spawn({
+        let (updates, id) = (updates.clone(), profile.id.clone());
+        async move |cx| {
+            while let Ok(mut part) = told.recv().await {
+                while let Ok(newer) = told.try_recv() {
+                    part = newer;
+                }
+                updates.update(cx, |m, cx| m.with(&id, runs, |e| e.fetched = part, cx));
+            }
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| {
         let result = work.await;
         cx.update(|cx| {
             let problem = result.as_ref().err().cloned();
+            let plain = result.as_ref().is_ok_and(ModUpdate::is_plain);
             updates.update(cx, |m, cx| {
-                let done = |e: &mut crate::models::updates::Entry| {
+                let done = |e: &mut Entry| {
                     e.preparing = None;
                     e.problem = problem;
+                    if !plain {
+                        // The user has something to read first.
+                        e.waiting.clear();
+                    }
                 };
                 m.with(&profile.id, runs, done, cx);
             });
@@ -186,23 +246,31 @@ pub fn update(
             let open = |_, window: &mut Window, cx: &mut App| {
                 open_review(&profile, runs, title, update, window, cx)
             };
-            handle.update(cx, open).ok();
+            window.update(cx, open).ok();
         });
     })
     .detach();
 }
 
-/// Plan putting `chosen` in place, off the UI thread.
+/// Plan putting `chosen` in place, off the UI thread. `fetched` is told how
+/// much of it was downloaded.
 fn plan(
     profile: &Profile,
     runs: PackRuns,
     chosen: Vec<Update>,
     others: Vec<Update>,
+    fetched: Option<async_channel::Sender<f32>>,
     cx: &App,
 ) -> impl Future<Output = Result<ModUpdate, Problem>> + use<> {
     let (services, profile) = (AppState::services(cx), profile.clone());
     let work = background::run(move || -> Result<ModUpdate, LauncherError> {
         let launcher = services.launcher_for(&profile);
+        if let Some(fetched) = &fetched {
+            launcher.fetch_mod_changes(runs, &profile, &chosen, &|p| {
+                let part = p.downloaded_bytes as f32 / p.total_bytes.max(1) as f32;
+                let _ = fetched.try_send(part.min(1.));
+            })?;
+        }
         launcher.plan_mod_change(runs, &profile, &chosen, &others)
     });
     async move {
@@ -539,7 +607,7 @@ impl VersionsView {
             installed,
             latest: version,
         }];
-        let work = plan(&self.profile, self.runs, chosen, others, cx);
+        let work = plan(&self.profile, self.runs, chosen, others, None, cx);
         self.planning = true;
         self.problem = None;
         cx.notify();
@@ -885,8 +953,22 @@ pub mod tests {
 
     /// Nothing is going on, and the list was read since.
     fn settled(tab: &Entity<ModsTab>, cx: &App) -> bool {
-        let quiet = entry(cx, |e| e.unwrap().preparing.is_none());
-        quiet && !tab.read(cx).is_working(cx)
+        let quiet = |e: &Entry| !e.has_to_wait() && e.waiting.is_empty();
+        entry(cx, |e| quiet(e.unwrap())) && !tab.read(cx).is_working(cx)
+    }
+
+    fn item(id: &str) -> Item {
+        Item::Mod(ModSource::Modrinth, id.to_owned())
+    }
+
+    /// Click on the newer version of a mod.
+    fn update_one(id: &str, cx: &mut VisualTestContext) {
+        cx.update(|w, cx| update(&profile(cx), PackRuns::Client, item(id), w, cx));
+    }
+
+    /// How much of the new version of a mod is there.
+    fn on_its_way(cx: &App, id: &str) -> Option<f32> {
+        entry(cx, |e| e.unwrap().on_its_way(&item(id), cx)).map(|w| w.part)
     }
 
     fn game(cx: &App) -> std::path::PathBuf {
@@ -912,18 +994,25 @@ pub mod tests {
         });
 
         // One click is enough for a mod that changes nothing else.
-        let update_one = |file: &str, cx: &mut VisualTestContext| {
-            let file = Some(file.to_owned());
-            cx.update(|w, cx| update(&profile(cx), PackRuns::Client, file, w, cx));
-        };
-        update_one("a-1.jar", cx);
+        update_one("a", cx);
+        cx.update(|_, cx| assert_eq!(on_its_way(cx, "a"), Some(0.)));
         wait_for(cx, |cx| settled(&tab, cx) && offered(cx).len() == 2);
         assert_eq!(jars(&game), ["a-2.jar", "b-1.jar", "c-1.jar"]);
-        cx.update(|_, cx| assert_eq!(offered(cx), ["b 2", "c 2"]));
+        cx.update(|_, cx| {
+            assert_eq!(offered(cx), ["b 2", "c 2"]);
+            assert_eq!(on_its_way(cx, "a"), None);
+            // The row shows that for a while.
+            let was = |id| entry(cx, |e| e.unwrap().just_changed(&item(id)).cloned());
+            assert_eq!(
+                was("a").map(|c| (c.from, c.from_below)),
+                Some(("1".into(), true))
+            );
+            assert!(was("b").is_none());
+        });
         assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
 
         // This one brings another mod, so it asks first.
-        update_one("c-1.jar", cx);
+        update_one("c", cx);
         wait_for(cx, |cx| settled(&tab, cx));
         assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
         assert_eq!(jars(&game), ["a-2.jar", "b-1.jar", "c-1.jar"]);
@@ -938,6 +1027,43 @@ pub mod tests {
         });
         wait_for(cx, |cx| settled(&tab, cx) && offered(cx).len() == 1);
         cx.update(|_, cx| assert_eq!(offered(cx), ["c 2"]));
+    }
+
+    #[gpui::test]
+    fn clicks_in_a_row_are_done_one_after_the_other(cx: &mut TestAppContext) {
+        let net = MemoryTransport::new();
+        for id in ["a", "b"] {
+            serve(&net, id, &[version(id, 1, &[]), version(id, 2, &[])]);
+        }
+        let mut c = version("c", 2, &[]);
+        c["files"][0]["hashes"] = json!({"sha1": "0".repeat(40)});
+        serve(&net, "c", &[version("c", 1, &[]), c]);
+        net.route(&format!("{MODRINTH}/c-2.jar"), 404, "");
+        let (_dir, tab, mut cx) = tab(net, &["a", "b", "c"], cx);
+        let cx = &mut cx;
+        let game = cx.update(|_, cx| game(cx));
+        update_one("a", cx);
+        update_one("b", cx);
+        update_one("b", cx);
+        cx.update(|_, cx| {
+            let ways = ["a", "b", "c"].map(|id| on_its_way(cx, id));
+            assert_eq!(ways, [Some(0.), Some(0.), None]);
+            entry(cx, |e| assert_eq!(e.unwrap().waiting, [item("b")]));
+        });
+        wait_for(cx, |cx| settled(&tab, cx) && offered(cx) == ["c 2"]);
+        assert_eq!(jars(&game), ["a-2.jar", "b-2.jar", "c-1.jar"]);
+
+        // One that fails is on offer again, and the list says why.
+        update_one("c", cx);
+        wait_for(cx, |cx| settled(&tab, cx));
+        cx.update(|_, cx| {
+            assert_eq!(
+                (offered(cx), on_its_way(cx, "c")),
+                (vec!["c 2".into()], None)
+            );
+            entry(cx, |e| assert!(e.unwrap().problem.is_some()));
+        });
+        assert_eq!(jars(&game), ["a-2.jar", "b-2.jar", "c-1.jar"]);
     }
 
     #[gpui::test]
@@ -976,7 +1102,7 @@ pub mod tests {
             let a = installed(cx, "a");
             updates.update(cx, |m, cx| m.choose("p", PackRuns::Client, &a, two, cx));
             assert_eq!(offered(cx), ["a 2", "b 3"]);
-            update(&profile(cx), PackRuns::Client, None, window, cx);
+            update_all(&profile(cx), PackRuns::Client, window, cx);
         });
         wait_for(cx, |cx| {
             settled(&tab, cx) && installed(cx, "b").version_number == "3"
@@ -990,8 +1116,7 @@ pub mod tests {
         shown.unfit = true;
         cx.update(|_, cx| AppState::show_versions(shown, cx));
         wait_for(cx, |cx| settled(&tab, cx) && offered(cx) == ["a 4", "b 4"]);
-        let file = Some("a-2.jar".to_owned());
-        cx.update(|w, cx| update(&profile(cx), PackRuns::Client, file, w, cx));
+        update_one("a", cx);
         wait_for(cx, |cx| settled(&tab, cx));
         assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
         assert_eq!(jars(&game), ["a-2.jar", "b-3.jar"]);

@@ -40,11 +40,36 @@ fn icon(again: bool) -> IconName {
     }
 }
 
+/// Whether the game failed after the update.
+pub fn has_failed(plan: &UndoPlan) -> bool {
+    !plan.again && plan.run == Some(UpdateRun::Failed)
+}
+
+/// The way back or forward again, for beside the list. It does not take a
+/// line of its own: the list would move under the pointer when the first
+/// update was made.
+pub fn undo_button(plan: &UndoPlan, profile: &Profile, busy: bool) -> Button {
+    let ago = s::ago(plan.since, ferrite_accounts::auth::now_unix());
+    let text = match plan.again {
+        true => s::update_undone(undo::updated(plan)),
+        false => s::last_update(undo::updated(plan), &ago),
+    };
+    let p = profile.clone();
+    Button::new("undo-update")
+        .small()
+        .ghost()
+        .icon(Icon::new(icon(plan.again)))
+        .label(label(plan.again))
+        .tooltip(text)
+        .disabled(busy)
+        .on_click(move |_, window, cx| open(&p, window, cx))
+}
+
 /// The last update in the Mods tab, with the way back or forward again.
 pub fn last_update(plan: &UndoPlan, profile: &Profile, busy: bool, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let ago = s::ago(plan.since, ferrite_accounts::auth::now_unix());
-    let failed = !plan.again && plan.run == Some(UpdateRun::Failed);
+    let failed = has_failed(plan);
     let text = match (plan.again, failed) {
         (true, _) => s::update_undone(undo::updated(plan)),
         (_, true) => s::update_failed(undo::updated(plan), &ago),

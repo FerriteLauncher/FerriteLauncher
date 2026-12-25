@@ -463,7 +463,7 @@ place that shows its progress in full.
 | Tab | Contents | Built on |
 | --- | --- | --- |
 | Log | Play/Stop, progress of the current launch, the game console (virtual list, stdout/stderr colours, search, copy, "open log folder"), warnings | `flows::play`, `LogBuffer` |
-| Mods | table of installed mods (switch, icon, name, version, source, required by) with a filter above. A modpack is one row with a switch and Remove, which opens to show its mods; a filter shows the ones it finds under their pack. Jars added by hand are rows too. Switching off what others need asks first. Narrow windows leave columns out; "Check for updates" (then an Update button on the rows and in the panel of what was found, and Update all), "Check mods", Add (opens the search dialog), Import list and Export list (mod lists, section 6.3), Remove; dependency overrides in a section below | `flows::mods`, mods check, mod lists |
+| Mods | table of installed mods (switch, icon, name, version, source, required by) with a filter above. A modpack is one row with a switch and Remove, which opens to show its mods; a filter shows the ones it finds under their pack. Jars added by hand are rows too. Switching off what others need asks first. Narrow windows leave columns out; "Check for updates" (the newer version shows on the row, and a click on it puts it in place; Update all in the panel of what was found), "Check mods", Add (opens the search dialog), Import list and Export list (mod lists, section 6.3), Remove; dependency overrides in a section below | `flows::mods`, mods check, mod lists |
 | Resource packs | list with on/off switches and order, Add (search or local `.zip`, also by drag and drop), update, remove | `flows::packs` |
 | Shaders | shader mod state (Iris / Oculus / none for this version), pick the active shader pack, add, update, remove | `flows::packs`, `shader_support` |
 | Worlds | the worlds in the profile's game folder, last played first: icon, name in the game, folder when it is another one, version, when it was last played, with Open (starts the game and goes straight into it). Read again when the tab is opened and when the game ends. Before 1.20 Open is off and a note says why; a damaged world says so and can be opened, because the game may repair it. "Start anyway" after a failed mods check still opens the world | `Launcher::worlds`, `Services::launcher_into` |
@@ -583,14 +583,15 @@ place that shows its progress in full.
   that has to be downloaded by hand, the panel says why and the others can
   still be made one by one. Eight updates show in the panel, more scroll.
 - **Undo update** (Mods tab, and the Log tab after a failed launch): the
-  Mods tab has a line with how many mods the last update changed and when,
-  in the warning colour once the game failed with it, and its button. The
+  Mods tab has its button beside the filter, which tells how many mods the
+  last update changed and when. Once the game failed with it, that is a line
+  above the list in the warning colour. The
   panels of a crash and of the mods check have the same button, as the
   primary one, when mods were updated since the game last ran well. It
   never happens without the dialog, which lists each mod with both
   versions, then what the player should know (worlds opened since, jars
   changed by hand, mods that would miss something), then what stays. After
-  it, the line offers "Redo update".
+  it, the button offers "Redo update".
 - **Find problem mod** (Mods tab, and the Log tab after a crash): what goes
   wrong (a crash at start, or something the player sees), the world to
   open, and under "More options" the mods that stay in and requirements

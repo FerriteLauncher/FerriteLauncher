@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
@@ -13,11 +14,11 @@ use ferrite_app::flows::mods::{InstalledMods, InstalledRow, is_downloadable};
 use ferrite_launcher::modpacks::{
     self, LastUpdate, Member, Modpack, Outside, PackState, PackSwitch, RemovePlan,
 };
-use ferrite_launcher::{LauncherError, PackFormat, PackRuns, Profile};
+use ferrite_launcher::{LauncherError, PackFormat, PackRuns, Profile, UndoPlan};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, EventEmitter, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, EventEmitter, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::notification::Notification;
@@ -29,10 +30,13 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::mod_change::{self, Subject, Then};
+use super::mod_undo;
+use super::pack_update;
 use super::problem::problem_panel;
+use super::version_cell::{Newer, VersionCell};
 use crate::background;
 use crate::icons::IconRequest;
-use crate::models::updates::Preparing;
+use crate::models::updates::{Entry, Item};
 use crate::rows::rows;
 use crate::state::AppState;
 use crate::strings as s;
@@ -43,8 +47,6 @@ const ROW_HEIGHT: f32 = 46.;
 /// and then the source too, for the names to have room.
 const WIDE: f32 = 1100.;
 const MIDDLE: f32 = 950.;
-/// How wide the column for updates is.
-const UPDATE: f32 = 78.;
 
 pub enum ModListEvent {
     /// Something changed in the folder: it has to be read again.
@@ -123,6 +125,7 @@ fn lines(list: &InstalledMods, open: &HashSet<String>, words: &[String]) -> Vec<
 }
 
 pub struct ModList {
+    window: AnyWindowHandle,
     profile: String,
     runs: PackRuns,
     list: Option<InstalledMods>,
@@ -137,6 +140,8 @@ pub struct ModList {
     problem: Option<Problem>,
     /// The last update of a modpack, which can be undone or was.
     last_update: Option<LastUpdate>,
+    /// The same of the mods, unless it is told above the list.
+    undo: Option<UndoPlan>,
 }
 
 impl EventEmitter<ModListEvent> for ModList {}
@@ -161,6 +166,7 @@ impl ModList {
         })
         .detach();
         Self {
+            window: window.window_handle(),
             profile,
             runs,
             list: None,
@@ -171,6 +177,7 @@ impl ModList {
             switching: HashMap::new(),
             problem: None,
             last_update: None,
+            undo: None,
         }
     }
 
@@ -179,6 +186,7 @@ impl ModList {
         if let Some(profile) = self.profile(cx) {
             let runs = self.runs;
             AppState::updates(cx).update(cx, |m, cx| m.read(&profile, runs, &list, cx));
+            mod_change::go_on(&profile, runs, self.window, cx);
             let services = AppState::services(cx);
             let work = background::run(move || {
                 let launcher = services.launcher_for(&profile);
@@ -201,6 +209,15 @@ impl ModList {
         cx.notify();
     }
 
+    /// The last update of the mods here can be undone, or was.
+    pub fn set_undo(&mut self, undo: Option<UndoPlan>, cx: &mut Context<Self>) {
+        let undo = undo.filter(|p| !mod_undo::has_failed(p));
+        if self.undo != undo {
+            self.undo = undo;
+            cx.notify();
+        }
+    }
+
     pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
         if self.locked != locked {
             self.locked = locked;
@@ -213,13 +230,6 @@ impl ModList {
         let empty =
             |l: &InstalledMods| l.rows.is_empty() && l.untracked.is_empty() && l.packs.is_empty();
         self.list.as_ref().is_none_or(empty)
-    }
-
-    /// What is being prepared for this folder.
-    fn preparing(&self, cx: &App) -> Option<Preparing> {
-        let updates = AppState::updates(cx);
-        let entry = updates.read(cx).get(&self.profile, self.runs);
-        entry.and_then(|e| e.preparing.clone())
     }
 
     fn busy(&self) -> bool {
@@ -617,56 +627,33 @@ impl ModList {
                     cx.emit(ModListEvent::Remove(Box::new(row.clone())))
                 }))
         });
-        let newer = about.newer.as_ref();
-        let update = newer.filter(|n| n.downloadable).map(|newer| {
-            let file = about.file.to_owned();
-            let preparing = self.preparing(cx);
-            Button::new(id("update-mod"))
-                .xsmall()
-                .map(|b| if newer.fits { b.primary() } else { b.outline() })
-                .label(s::UPDATE)
-                .tooltip(s::update_mod_to(&newer.version))
-                .loading(preparing == Some(Preparing::Mod(file.clone())))
-                .disabled(busy || preparing.is_some())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(p) = this.profile(cx) {
-                        mod_change::update(&p, this.runs, Some(file.clone()), window, cx);
-                    }
-                }))
-        });
-        // A click on the version leads to the others.
+        // Mods that the launcher did not install have no version.
         let version = installed.map(|row| {
+            let updates = AppState::updates(cx);
+            let entry = updates.read(cx).get(&self.profile, self.runs);
+            // It waits for others that are being made.
+            let ready = !busy || entry.is_some_and(Entry::has_to_wait);
+            let item = Item::of(&row.installed);
             let subject = Subject::installed(&row.installed);
-            let tip = match &about.newer {
-                Some(newer) => s::newer_is_out(&newer.version),
-                None => s::CHANGE_VERSION.to_owned(),
-            };
-            div()
-                .id(id("change-version"))
-                .cursor_pointer()
-                .rounded(px(4.))
-                .px_1()
-                .hover(|d| d.bg(theme.secondary))
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(p) = this.profile(cx) {
-                        let subject = subject.clone();
-                        mod_change::open_versions(&p, this.runs, subject, Then::Change, window, cx);
-                    }
-                }))
-                .child(version_text(
-                    &about.version,
-                    about.newer.as_ref(),
-                    true,
-                    &theme,
-                ))
+            let choose = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if let Some(p) = this.profile(cx) {
+                    let subject = subject.clone();
+                    mod_change::open_versions(&p, this.runs, subject, Then::Change, window, cx);
+                }
+            });
+            let to_update = item.clone();
+            let update = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if let Some(p) = this.profile(cx) {
+                    mod_change::update(&p, this.runs, to_update.clone(), window, cx);
+                }
+            });
+            VersionCell::new(about.file, about.version, about.newer)
+                .choose(Rc::new(choose))
+                .update(ready.then(|| Rc::new(update) as _))
+                .follow(&item, entry, cx)
+                .render(cx)
         });
-        let version = match version {
-            Some(version) => version.into_any_element(),
-            None => div().into_any_element(),
-        };
+        let version = version.unwrap_or_else(|| div().into_any_element());
         let name = h_flex()
             .gap_1p5()
             .child(
@@ -700,7 +687,6 @@ impl ModList {
                         &theme,
                     )),
             )
-            .children(columns.update(update))
             .child(div().w(px(22.)).children(remove))
             .into_any_element()
     }
@@ -751,31 +737,22 @@ impl ModList {
             .child(Icon::new(chevron).small().flex_none())
             .child(v_flex().min_w_0().child(title).child(small.child(count)))
             .when(!on, |d| d.child(badge(s::MOD_OFF, theme.muted_foreground)));
-        let update = newer.is_some().then(|| {
-            let preparing = self.preparing(cx);
-            let to_update = key.clone();
-            Button::new(id("update-pack"))
-                .xsmall()
-                .map(|b| match &newer {
-                    Some(n) if n.fits => b.primary(),
-                    _ => b.outline(),
-                })
-                .label(s::UPDATE)
-                .loading(preparing == Some(Preparing::Pack(key.clone())))
-                .disabled(busy || preparing.is_some())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(p) = this.profile(cx) {
-                        super::pack_update::open(&p, this.runs, &to_update, window, cx);
-                    }
-                }))
+        let ready = !busy && entry.is_none_or(|e| e.preparing.is_none());
+        let to_update = key.clone();
+        let update = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            if let Some(p) = this.profile(cx) {
+                pack_update::open(&p, this.runs, &to_update, window, cx);
+            }
         });
+        let version = VersionCell::new(key, record.version.clone().unwrap_or_default(), newer)
+            .update(ready.then(|| Rc::new(update) as _))
+            .follow(&Item::Pack(key.clone()), entry, cx)
+            .render(cx);
         let tip = if is_open {
             s::HIDE_PACK_MODS
         } else {
             s::SHOW_PACK_MODS
         };
-        let version = record.version.clone().unwrap_or_default();
-        let version = version_text(&version, newer.as_ref(), false, &theme);
         line_frame(&theme)
             .bg(theme.secondary.opacity(0.5))
             .child(
@@ -812,13 +789,8 @@ impl ModList {
                     .when(!on, |d| d.opacity(0.55))
                     .child(icon)
                     .child(div().flex_1().min_w_0().child(name))
-                    .children(columns.cells(
-                        version.px_1().into_any_element(),
-                        [source.to_owned(), String::new()],
-                        &theme,
-                    )),
+                    .children(columns.cells(version, [source.to_owned(), String::new()], &theme)),
             )
-            .children(columns.update(update))
             .child(
                 div().w(px(22.)).child(
                     Button::new(id("remove-pack"))
@@ -848,61 +820,14 @@ struct About<'a> {
     required_by: String,
 }
 
-/// The newer version of a mod or modpack.
-struct Newer {
-    version: String,
-    /// It is for the Minecraft version and loader that are there.
-    fits: bool,
-    downloadable: bool,
-}
-
-/// The version that is installed, and under it the newer one. `opens` says
-/// that a click on it leads to a choice.
-fn version_text(
-    installed: &str,
-    newer: Option<&Newer>,
-    opens: bool,
-    theme: &gpui_component::Theme,
-) -> gpui::Div {
-    let color = |n: &Newer| if n.fits { theme.success } else { theme.warning };
-    let newer = newer.map(|n| {
-        h_flex()
-            .gap_0p5()
-            .font_medium()
-            .text_color(color(n))
-            .child(Icon::new(IconName::ArrowUp).xsmall().flex_none())
-            .child(div().min_w_0().truncate().child(n.version.clone()))
-    });
-    let chevron = Icon::new(IconName::ChevronDown).xsmall().flex_none();
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .child(
-            h_flex()
-                .gap_0p5()
-                .child(div().min_w_0().truncate().child(installed.to_owned()))
-                .when(opens, |d| d.child(chevron)),
-        )
-        .children(newer)
-}
-
 /// The columns after the name, by the width of the window.
 struct Columns {
     window: gpui::Pixels,
-    /// There is one for updates.
-    updates: bool,
 }
 
 impl Columns {
     fn icon(&self, inside: bool) -> gpui::Pixels {
         if inside { px(26.) } else { px(32.) }
-    }
-
-    /// The cell for the button to update a mod, or for how many there are to
-    /// update in a modpack.
-    fn update(&self, content: Option<impl IntoElement>) -> Option<gpui::Div> {
-        let cell = || h_flex().w(px(UPDATE)).flex_none().justify_end();
-        self.updates.then(|| cell().children(content))
     }
 
     /// The cells for the version, the source and what requires the mod.
@@ -930,9 +855,9 @@ impl Columns {
     /// Of the version, and of the source and what requires the mod.
     fn widths(&self) -> (f32, [Option<f32>; 2]) {
         match self.window {
-            w if w >= px(WIDE) => (170., [Some(80.), Some(140.)]),
-            w if w >= px(MIDDLE) => (140., [Some(80.), None]),
-            _ => (120., [None, None]),
+            w if w >= px(WIDE) => (190., [Some(80.), Some(140.)]),
+            w if w >= px(MIDDLE) => (170., [Some(80.), None]),
+            _ => (160., [None, None]),
         }
     }
 }
@@ -969,11 +894,6 @@ impl Render for ModList {
         };
         let columns = Columns {
             window: window.viewport_size().width,
-            updates: {
-                let updates = AppState::updates(cx);
-                let entry = updates.read(cx).get(&self.profile, self.runs);
-                entry.is_some_and(|e| !e.found.is_empty())
-            },
         };
         let header = h_flex()
             .gap_3()
@@ -997,7 +917,6 @@ impl Render for ModList {
                         &theme,
                     )),
             )
-            .children(columns.update(None::<Button>))
             .child(div().w(px(22.)));
         let by_hand = shown
             .iter()
@@ -1009,18 +928,46 @@ impl Render for ModList {
                 .map(|l| this.render_line(*l, &columns, cx))
                 .collect::<Vec<_>>()
         });
-        let last_update = self.last_update.as_ref();
-        let last_update = last_update.zip(self.profile(cx)).map(|(last, profile)| {
-            super::pack_update::last_update(last, &profile, self.runs, self.locked, cx)
-                .into_any_element()
-        });
+        // The Mods tab shows it above what was found.
+        let entry = AppState::updates(cx).read(cx);
+        let entry = entry.get(&self.profile, self.runs);
+        let failed = entry.and_then(|e| e.problem.clone());
+        let failed = failed.filter(|_| self.runs == PackRuns::Server);
+        let failed =
+            failed.map(|p| problem_panel("updates-server", &p, None, cx).into_any_element());
+        let (last, busy) = (self.last_update.as_ref(), self.locked);
+        let mut last_update = None;
+        let mut undo = Vec::new();
+        if let Some(profile) = self.profile(cx) {
+            let plan = self.undo.as_ref();
+            undo.extend(plan.map(|p| mod_undo::undo_button(p, &profile, busy)));
+            match last {
+                Some(last) if pack_update::has_failed(last) => {
+                    let line = pack_update::last_update(last, &profile, self.runs, busy, cx);
+                    last_update = Some(line.into_any_element());
+                }
+                Some(last) => undo.push(pack_update::undo_beside(last, &profile, self.runs, busy)),
+                None => {}
+            }
+        }
         v_flex()
             .gap_2()
             .when_some(self.problem.clone(), |d, p| {
                 d.child(problem_panel("mods-switch", &p, None, cx))
             })
+            .children(failed)
             .children(last_update)
-            .child(self.filter.render(count, cx))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.filter.render(count, cx)),
+                    )
+                    .children(undo),
+            )
             .child(v_flex().child(header).map(|d| match n {
                 0 => d.child(nothing_matches(cx)),
                 _ => d.child(rows(n, px(ROW_HEIGHT), build)),

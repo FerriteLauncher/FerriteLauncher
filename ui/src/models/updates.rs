@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
-use ferrite_app::flows::mods::{FoundUpdates, InstalledMods};
+use ferrite_app::flows::mods::{FoundUpdates, InstalledMods, is_downloadable};
 use ferrite_launcher::{
     InstalledMod, LauncherError, ModSource, ModVersion, PackRuns, Profile, ShownVersions, Target,
+    Update,
 };
-use gpui::Context;
+use gpui::{App, Context, Entity, Subscription};
 
 use crate::background;
+use crate::models::jobs::{Job, JobState};
 use crate::state::AppState;
 
 /// How old an answer may be before showing the list asks again.
@@ -30,14 +32,71 @@ fn folder(id: &str, runs: PackRuns) -> Folder {
 /// What the sources were asked for.
 type Asked = (Target, ShownVersions);
 
+/// Something that has a version.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Item {
+    Mod(ModSource, String),
+    /// The modpack with this key.
+    Pack(String),
+}
+
+impl Item {
+    pub fn of(m: &InstalledMod) -> Self {
+        Item::Mod(m.source, m.project_id.clone())
+    }
+}
+
 /// What is being prepared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preparing {
-    /// The update of the mod in this jar.
-    Mod(String),
-    /// The update of this modpack.
-    Pack(String),
+    /// The updates of these mods.
+    Mods(Vec<Item>),
     AllMods,
+}
+
+/// How long the list may still show that a version has changed.
+pub const JUST: Duration = Duration::from_secs(2);
+
+/// Something got another version.
+#[derive(Debug, Clone)]
+pub struct Changed {
+    pub from: String,
+    /// The version that it got was shown below that one.
+    pub from_below: bool,
+    /// No two changes have the same.
+    pub nth: usize,
+    at: Instant,
+}
+
+/// Versions that a job puts in place.
+struct Work {
+    to: HashMap<Item, String>,
+    /// How much of it was there before.
+    fetched: f32,
+    job: Entity<Job>,
+    _watch: Subscription,
+}
+
+/// How far something is on its way to another version.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OnItsWay {
+    /// `None` for the newer version that was found.
+    pub to: Option<String>,
+    /// From 0 to 1.
+    pub part: f32,
+}
+
+/// The version of everything in a folder.
+fn versions(list: &InstalledMods) -> impl Iterator<Item = (Item, &str)> {
+    let mods = list.rows.iter().map(|r| {
+        let m = &r.installed;
+        (Item::of(m), m.version_number.as_str())
+    });
+    let packs = list.packs.iter().map(|p| {
+        let version = p.record.version.as_deref();
+        (Item::Pack(p.key.clone()), version.unwrap_or_default())
+    });
+    mods.chain(packs)
 }
 
 #[derive(Default)]
@@ -54,7 +113,14 @@ pub struct Entry {
     /// The user has seen what was found and wants no more of it.
     pub dismissed: bool,
     pub preparing: Option<Preparing>,
+    /// How much of what is prepared was downloaded, from 0 to 1.
+    pub fetched: f32,
     pub problem: Option<Problem>,
+    /// Mods whose updates the user asked for while others are being made.
+    pub waiting: Vec<Item>,
+    work: Option<Work>,
+    changed: HashMap<Item, Changed>,
+    nth: usize,
 }
 
 impl Entry {
@@ -63,6 +129,85 @@ impl Entry {
         let mut rows = self.list.iter().flat_map(|l| &l.rows);
         let row = rows.find(|r| r.installed.is(source, project_id));
         row.map(|r| &r.installed)
+    }
+
+    /// Whether `item` is on its way to another version.
+    pub fn on_its_way(&self, item: &Item, cx: &App) -> Option<OnItsWay> {
+        if let Some(work) = &self.work
+            && let Some(to) = work.to.get(item)
+        {
+            let job = work.job.read(cx);
+            let part = match job.state {
+                JobState::Running => {
+                    let part = job.progress.fraction().unwrap_or(0.);
+                    part.max(work.fetched)
+                }
+                // Until the list was read again.
+                _ => 1.,
+            };
+            let to = Some(to.clone());
+            return Some(OnItsWay { to, part });
+        }
+        let can = |u: &Update| is_downloadable(u) && Item::of(&u.installed) == *item;
+        let prepared = match &self.preparing {
+            Some(Preparing::Mods(some)) => some.contains(item),
+            Some(Preparing::AllMods) => self.found.mods.iter().any(can),
+            None => false,
+        };
+        if prepared {
+            let part = self.fetched;
+            return Some(OnItsWay { to: None, part });
+        }
+        let waits = self.waiting.contains(item);
+        waits.then_some(OnItsWay { to: None, part: 0. })
+    }
+
+    /// What `item` was before, when it got another version just now.
+    pub fn just_changed(&self, item: &Item) -> Option<&Changed> {
+        let changed = self.changed.get(item);
+        changed.filter(|c| c.at.elapsed() < JUST)
+    }
+
+    /// Whether something got another version just now.
+    pub fn has_just_changed(&self) -> bool {
+        self.changed.values().any(|c| c.at.elapsed() < JUST)
+    }
+
+    /// Whether versions are being put in place, which their rows show.
+    pub fn is_working(&self) -> bool {
+        self.work.is_some()
+    }
+
+    /// Whether what the user asks for now is done after something else.
+    pub fn has_to_wait(&self) -> bool {
+        self.preparing.is_some() || self.is_working()
+    }
+
+    /// Note what has another version in `list` than it had.
+    fn compare(&mut self, list: &InstalledMods) {
+        self.changed.retain(|_, c| c.at.elapsed() < JUST);
+        let Some(before) = &self.list else { return };
+        let before: HashMap<Item, &str> = versions(before).collect();
+        for (item, version) in versions(list) {
+            let Some(from) = before.get(&item).filter(|v| **v != version) else {
+                continue;
+            };
+            let below = match &item {
+                Item::Pack(key) => self.found.of_pack(key).is_some(),
+                item => {
+                    let mut found = self.found.mods.iter();
+                    found.any(|u| Item::of(&u.installed) == *item)
+                }
+            };
+            self.nth += 1;
+            let changed = Changed {
+                from: (*from).to_owned(),
+                from_below: below,
+                nth: self.nth,
+                at: Instant::now(),
+            };
+            self.changed.insert(item, changed);
+        }
     }
 
     /// The sources are being asked because the user said so.
@@ -119,6 +264,12 @@ impl UpdatesModel {
         cx: &mut Context<Self>,
     ) {
         let entry = self.entries.entry(folder(&profile.id, runs)).or_default();
+        entry.compare(list);
+        if let Some(work) = &entry.work
+            && !work.job.read(cx).state.is_running()
+        {
+            entry.work = None;
+        }
         entry.found.look_at(list);
         entry.list = Some(list.clone());
         cx.notify();
@@ -197,6 +348,53 @@ impl UpdatesModel {
             .ok();
         })
         .detach();
+    }
+
+    /// `job` puts the versions `to` in place in a folder.
+    pub fn work(
+        &mut self,
+        id: &str,
+        runs: PackRuns,
+        to: HashMap<Item, String>,
+        job: &Entity<Job>,
+        cx: &mut Context<Self>,
+    ) {
+        let at = folder(id, runs);
+        let watch = cx.observe(job, {
+            let at = at.clone();
+            move |this, job, cx| this.follow(&at, &job, cx)
+        });
+        let entry = self.entries.entry(at.clone()).or_default();
+        entry.problem = None;
+        entry.work = Some(Work {
+            to,
+            fetched: std::mem::take(&mut entry.fetched),
+            job: job.clone(),
+            _watch: watch,
+        });
+        self.follow(&at, job, cx);
+    }
+
+    /// Where `job` is has changed.
+    fn follow(&mut self, at: &Folder, job: &Entity<Job>, cx: &mut Context<Self>) {
+        let entry = self.entries.entry(at.clone()).or_default();
+        if entry.work.as_ref().is_none_or(|w| w.job != *job) {
+            return;
+        }
+        match &job.read(cx).state {
+            // Nothing changes before the list is read again.
+            JobState::Running | JobState::Succeeded => {}
+            JobState::Cancelled => {
+                entry.work = None;
+                entry.waiting.clear();
+            }
+            JobState::Failed(problem) => {
+                entry.problem = Some(problem.clone());
+                entry.work = None;
+                entry.waiting.clear();
+            }
+        }
+        cx.notify();
     }
 
     /// Whether the user asked and nothing newer was found. Says so once.

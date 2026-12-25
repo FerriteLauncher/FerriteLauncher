@@ -104,33 +104,37 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   problem mod" is the way on. See [Usage](usage.md) for what it can tell.
 - **Choose the version of a mod** wherever one is added, updated or changed.
   Shown are the releases for the profile's Minecraft version and loader. "Beta
-  and alpha versions" and "Incompatible versions" bring in the others. Both are remembered, and count for every mod in every profile: for
-  what "Add mods" finds, for what counts as the newest version, and for
-  updates. One for another Minecraft version or loader is marked, and a dialog
-  says so before it is put in place.
-- **Newer versions** show in the Mods tab without asking for them: an arrow
-  with the version on the row of the mod, and one line above the list. Ferrite
-  looks when the list opens and the last look is more than half an hour ago;
-  "Check for updates" looks at once. "Update" is one click, and leaves the
-  others on offer. In the open list of updates, a click on the version
-  chooses another one than the newest. A dialog asks first when more has to
-  change (the new version needs a mod that is missing, or a newer version of
-  another one) or when another mod would not work with it. "Update all" makes
-  all but those that must be downloaded by hand.
+  and alpha versions" and "Incompatible versions" bring in the others. Both are
+  remembered, and count for every mod in every profile: for what "Add mods"
+  finds, for what counts as the newest version, and for updates. One for
+  another Minecraft version or loader is marked, and a dialog says so before it
+  is put in place.
+- **Newer versions** show in the Mods tab without asking for them: in green on
+  the row of the mod, and as one line above the list. Ferrite looks when the
+  list opens and the last look is more than half an hour ago; "Check for
+  updates" looks at once. A click on the green version puts it in place. It
+  fills as far as it is downloaded, and then moves up to where the old version
+  was. Further ones that are clicked meanwhile follow by themselves. In the
+  open list of updates, a click on the version chooses another one than the
+  newest. A dialog asks first when more has to change (the new version needs a
+  mod that is missing, or a newer version of another one) or when another mod
+  would not work with it. "Update all" makes all but those that must be
+  downloaded by hand.
 - **Another version of an installed mod**, newer or older: click its version
-  in the list, or the arrow beside it in "Add mods", where mods that are
-  installed show their version and the update.
+  in the list, or in "Add mods", where mods that are installed show the same
+  two versions as in the list.
 - **Modpacks are updated as a whole.** Newer versions are looked for of the
   pack, not of the mods in it; another version of one of them can still be
-  chosen from its row. "Update" on the row of the pack lists what changes and
-  what stays as you have it: mods that you changed, removed or added, and
-  settings that are not as the pack left them. For a version for another
-  Minecraft version it offers a new profile instead. See [Usage](usage.md).
+  chosen from its row. A click on the green version of the pack lists what
+  changes and what stays as you have it: mods that you changed, removed or
+  added, and settings that are not as the pack left them. For a version for
+  another Minecraft version it offers a new profile instead. See
+  [Usage](usage.md).
 - **Undo update** (in the Mods tab, and in the log when the game failed
   after mods were updated) goes back to the mods from before the update.
   A dialog lists what changes first, with the worlds opened since. "Redo
   update" makes it again. Worlds and settings stay as they are. The update of
-  a modpack has the same, above the list of mods.
+  a modpack has the same.
 - **Find problem mod** (in the Mods tab, and in the log after the game
   crashed) starts the game again and again with parts of the mods. It
   asks what goes wrong: for a crash while the game starts nobody has to

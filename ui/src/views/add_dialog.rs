@@ -12,9 +12,9 @@ use ferrite_launcher::{
     PackKind, PackPlan, PackRuns, Profile, Project, SearchPage, Target,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -33,14 +33,17 @@ use super::mods_tab::{plan_panel, start_apply};
 use super::packs_tab::{pack_plan_panel, start_pack_apply};
 use super::problem::problem_panel;
 use super::project_details::{self, DetailsPanel, with_details};
+use super::version_cell::{Newer, VersionCell};
 use crate::background;
 use crate::icons::IconRequest;
-use crate::models::updates::Preparing;
+use crate::models::updates::Item;
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::{help, project_icon};
 
 const PAGE: u32 = 20;
+/// How wide the version of a mod that is installed already may be.
+const INSTALLED_VERSION: f32 = 170.;
 
 /// What the dialog adds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -939,69 +942,46 @@ impl AddView {
         runs: PackRuns,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let theme = cx.theme().clone();
         let updates = AppState::updates(cx);
         let entry = updates.read(cx).get(&self.profile.id, runs)?;
         let m = entry.installed(p.source, &p.id)?.clone();
-        let update = entry.found.of_file(&m.file_name).cloned();
-        let preparing = entry.preparing.clone();
-        let update = update.filter(is_downloadable);
-        let file = m.file_name.clone();
-        let wait = preparing.is_some() || mod_change::is_busy(&self.profile, runs, cx);
-        let line = match &update {
-            Some(u) => div()
-                .text_color(theme.success)
-                .font_medium()
-                .child(s::newer_there(&m.version_number, &u.latest.version_number)),
-            None => div()
-                .text_color(theme.muted_foreground)
-                .child(m.version_number.clone()),
-        };
-        let to_update = update.map(|u| {
-            let profile = self.profile.clone();
-            let file = file.clone();
-            Button::new(("update-there", i))
-                .small()
-                .primary()
-                .icon(Icon::new(IconName::ArrowUp))
-                .label(s::UPDATE)
-                .tooltip(s::update_mod_to(&u.latest.version_number))
-                .loading(preparing == Some(Preparing::Mod(file.clone())))
-                .disabled(wait)
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    mod_change::update(&profile, runs, Some(file.clone()), window, cx);
-                })
+        let update = entry.found.of_file(&m.file_name);
+        let target = updates.read(cx).target(&self.profile.id, runs);
+        let newer = update.map(|u| Newer {
+            version: u.latest.version_number.clone(),
+            fits: target.is_none_or(|t| u.latest.supports(&t)),
+            downloadable: is_downloadable(u),
         });
+        // It waits for others that are being made.
+        let ready = entry.has_to_wait() || !mod_change::is_busy(&self.profile, runs, cx);
+        let (profile, item) = (self.profile.clone(), Item::of(&m));
+        let update = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            mod_change::update(&profile, runs, item.clone(), window, cx)
+        };
+        let (profile, subject) = (self.profile.clone(), Subject::installed(&m));
+        let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let subject = subject.clone();
+            mod_change::open_versions(&profile, runs, subject, Then::Change, window, cx)
+        };
+        let cell = VersionCell::new(
+            format!("{i}-{}", m.file_name),
+            m.version_number.clone(),
+            newer,
+        )
+        .choose(Rc::new(choose))
+        .update(ready.then(|| Rc::new(update) as _))
+        .follow(&Item::of(&m), Some(entry), cx)
+        .render(cx);
         let there = div()
             .text_xs()
-            .text_color(theme.success)
+            .text_color(cx.theme().success)
             .child(s::INSTALLED);
-        let profile = self.profile.clone();
-        let change = Button::new(("change-there", i))
-            .small()
-            .outline()
-            .icon(Icon::new(IconName::ChevronDown))
-            .tooltip(s::CHANGE_VERSION)
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                let subject = Subject::installed(&m);
-                mod_change::open_versions(&profile, runs, subject, Then::Change, window, cx);
-            });
         Some(
-            v_flex()
+            h_flex()
                 .flex_none()
-                .items_end()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .map(|d| match to_update {
-                            Some(button) => d.child(button),
-                            None => d.child(there),
-                        })
-                        .child(change),
-                )
-                .child(line.max_w(px(170.)).truncate().text_xs())
+                .gap_2()
+                .child(there)
+                .child(div().w(px(INSTALLED_VERSION)).child(cell))
                 .into_any_element(),
         )
     }
@@ -1445,6 +1425,14 @@ impl Render for AddView {
         }
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("add-mods", problem, Some(&self.profile), cx));
+        }
+        // Of a version that was to be put in place from here.
+        let failed = self.what.runs().and_then(|runs| {
+            let updates = AppState::updates(cx).read(cx);
+            updates.get(&self.profile.id, runs)?.problem.clone()
+        });
+        if let Some(problem) = failed {
+            body = body.child(problem_panel("change", &problem, Some(&self.profile), cx));
         }
         let shown = self.details.read(cx).shown().cloned();
         let action = shown.map(|p| self.render_action(usize::MAX, &p, cx));

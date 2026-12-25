@@ -37,6 +37,7 @@ pub mod settings;
 pub mod shell;
 pub mod template_edit;
 pub mod templates;
+pub mod version_cell;
 pub mod version_fields;
 pub mod versions_tab;
 pub mod worlds_tab;
