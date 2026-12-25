@@ -33,8 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::scan::{
-    IndexedJar, ModIndex, ModLoader, Ordering, Relation, RelationKind, ScanError, Side,
-    VersionRange, builtin_ids,
+    IndexedJar, MIXIN_EXTRAS, ModIndex, ModLoader, Ordering, Relation, RelationKind, ScanError,
+    Side, VersionRange, builtin_ids,
 };
 use crate::version::{compare, fabric_minecraft_version};
 use ferrite_profile::dep_override::{DependencyOverride, Overrides};
@@ -52,6 +52,8 @@ pub struct Environment {
     /// The version `javafml` answers with (NeoForge only), which language
     /// loader ranges are checked against. FancyModLoader 11.0.15 says 11.0.
     pub fml_version: Option<String>,
+    /// The version of MixinExtras that the loader brings along.
+    pub mixin_extras: Option<String>,
     /// Java major version.
     pub java: Option<u32>,
     /// The kind of game: [`Side::Client`] or [`Side::Server`]. Relations
@@ -71,6 +73,7 @@ impl Environment {
             minecraft: None,
             loader_version: None,
             fml_version: None,
+            mixin_extras: None,
             java: None,
             side: Side::Client,
         }
@@ -184,6 +187,14 @@ pub enum Issue {
         range: String,
         found: Vec<Found>,
         reason: String,
+    },
+    /// The mod requires MixinExtras, which NeoForge brings along but not
+    /// under a mod id, so that it refuses to start.
+    LibraryOnly {
+        id: String,
+        range: String,
+        /// The version it runs with, when that is known.
+        version: Option<String>,
     },
     /// What mods ask of `name` could not be checked, as its installed
     /// version is not known. This is about the game and not about a jar:
@@ -335,6 +346,15 @@ impl Problem {
                     with_range(id, range)
                 )
             }
+            Issue::LibraryOnly { id, range, version } => format!(
+                "requires the mod {}; NeoForge has MixinExtras{} only as a library, not as a \
+                 mod, and refuses to start",
+                with_range(id, range),
+                version
+                    .as_ref()
+                    .map(|v| format!(" {v}"))
+                    .unwrap_or_default()
+            ),
             Issue::GameVersionUnknown { mods, .. } => format!(
                 "the installed version is not known, so what {} of it was not checked",
                 match mods.as_slice() {
@@ -632,8 +652,41 @@ impl Checker<'_> {
         version.ok_or(Fit::UnknownGame(builtin_name(id)))
     }
 
+    /// Compare two versions the way the loader does.
+    fn compare(&self, a: &str, b: &str) -> std::cmp::Ordering {
+        match self.env.loader {
+            ModLoader::Fabric => compare(a, b),
+            ModLoader::NeoForge => crate::maven::compare(a, b),
+        }
+    }
+
     fn is_builtin(&self, id: &str) -> bool {
         builtin_ids(self.env.loader).contains(&id)
+    }
+
+    /// The copy of MixinExtras that the loader uses: the newest of its own
+    /// and those nested in mods. `None` when its own is not known.
+    fn mixin_extras(&self) -> Option<Found> {
+        let own = Found {
+            file: None,
+            name: builtin_name(MIXIN_EXTRAS).to_owned(),
+            version: Some(self.env.mixin_extras.clone()?),
+            bundled: false,
+        };
+        let newest = |a: Found, b: Found| match (&a.version, &b.version) {
+            (Some(x), Some(y)) if self.compare(y, x).is_gt() => b,
+            _ => a,
+        };
+        let nested = self.jars.iter().filter_map(|j| {
+            Some(Found {
+                file: Some(j.file.clone()),
+                version: Some(j.jar.mixin_extras.clone()?),
+                bundled: true,
+                ..own.clone()
+            })
+        });
+        let copies = self.copies(MIXIN_EXTRAS).into_iter().chain(nested);
+        Some(copies.fold(own.clone(), newest))
     }
 
     /// Every copy of `id` in the folder.
@@ -665,7 +718,17 @@ impl Checker<'_> {
 
     /// The copies of `id` (or the game's own) and how they fit `range`.
     fn fit(&self, id: &str, range: &VersionRange) -> (Vec<Found>, Option<Fit>) {
-        if self.is_builtin(id) {
+        if id == MIXIN_EXTRAS && self.env.loader == ModLoader::Fabric {
+            let found: Vec<Found> = self.mixin_extras().into_iter().collect();
+            let unknown = match range.is_any() {
+                true => Fit::Fits,
+                false => Fit::UnknownGame(builtin_name(id)),
+            };
+            let fit = fit_of(&found, range).unwrap_or(unknown);
+            return (found, Some(fit));
+        }
+        // On NeoForge this is a mod like any other, see `relation`.
+        if self.is_builtin(id) && id != MIXIN_EXTRAS {
             let version = self.builtin_version(id, range);
             let shown = match id {
                 "minecraft" => self.env.minecraft.clone(),
@@ -742,10 +805,7 @@ impl Checker<'_> {
             }
             for m in other.jar.bundled.iter().filter(|m| m.id == id) {
                 let order = match (&m.version, &mine.version) {
-                    (Some(a), Some(b)) => match self.env.loader {
-                        ModLoader::Fabric => compare(a, b),
-                        ModLoader::NeoForge => crate::maven::compare(a, b),
-                    },
+                    (Some(a), Some(b)) => self.compare(a, b),
                     _ => std::cmp::Ordering::Equal,
                 };
                 let wins = order.is_gt() || (order.is_eq() && other.file < j.file);
@@ -760,6 +820,20 @@ impl Checker<'_> {
     fn relation(&self, file: &str, r: &Relation) -> Option<Problem> {
         let loader = self.env.loader;
         let range = r.range.to_string();
+        // NeoForge knows no mod of that name, unless one is in the folder.
+        if loader == ModLoader::NeoForge && r.id == MIXIN_EXTRAS && self.copies(&r.id).is_empty() {
+            return (r.kind == RelationKind::Required).then(|| Problem {
+                severity: Severity::Error,
+                file: file.to_owned(),
+                mod_id: Some(r.by.clone()),
+                also: Vec::new(),
+                issue: Issue::LibraryOnly {
+                    id: r.id.clone(),
+                    range: range.clone(),
+                    version: self.mixin_extras().and_then(|m| m.version),
+                },
+            });
+        }
         let (found, fit) = self.fit(&r.id, &r.range);
         let problem = |severity, issue| {
             Some(Problem {

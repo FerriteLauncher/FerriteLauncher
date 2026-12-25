@@ -542,9 +542,12 @@ Functional limits:
   reported as warnings ("could not be checked"). Minecraft snapshots
   (`24w14a`) cannot be compared with Fabric ranges at all; `-snapshot-N`
   ids are mapped to `alpha.N`, which may not be what Fabric Loader uses.
-  Versions of ids the loader provides besides Minecraft, the loader,
-  FancyModLoader and Java (`mixinextras`, `forge` on NeoForge) are
-  unknown.
+  The version of `forge` on NeoForge is unknown.
+- **MixinExtras is the newest copy**, of the one the loader brings along and
+  those nested in mods, as the loaders choose it. Its version is read from
+  the loader's installed jar and is unknown before the first install. On
+  NeoForge it is a library without a mod id: a mod that requires
+  `mixinextras` stops the start, and other relations to it have no effect.
 - **`javafml` is compared as NeoForge does it.** From NeoForge 21.10 on it
   answers with the `Implementation-Version` of FancyModLoader's jar, `11.0`
   for 11.0.15, so a mod that asks for `[11.0.1,)` is refused.

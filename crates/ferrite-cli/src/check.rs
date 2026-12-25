@@ -22,6 +22,9 @@ fn environment_line(env: &ModEnvironment) -> String {
     if env.loader == ModLoader::NeoForge {
         line.push_str(&format!(", FancyModLoader {}", unknown(&env.fml_version)));
     }
+    if let Some(version) = &env.mixin_extras {
+        line.push_str(&format!(", MixinExtras {version}"));
+    }
     line.push_str(&format!(
         ", Java {}",
         env.java

@@ -382,11 +382,18 @@ impl Launcher {
             }
             _ => None,
         };
+        // Fabric's libraries are shared with the client.
+        let libraries = match loader.kind {
+            ModLoader::Fabric => self.layout.libraries_dir(),
+            ModLoader::NeoForge => dir.path().join("libraries"),
+        };
+        let mixin_extras = crate::mod_check::mixin_extras(&libraries, loader.kind, &loader.version);
         let env = Environment {
             loader: loader.kind,
             minecraft: Some(record.minecraft.clone()),
             loader_version: Some(loader.version.clone()),
             fml_version,
+            mixin_extras,
             java: java_major,
             side: Side::Server,
         };

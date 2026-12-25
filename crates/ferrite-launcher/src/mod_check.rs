@@ -37,6 +37,20 @@ fn check_dir(
     ))
 }
 
+/// The version of MixinExtras that a loader brings along: Fabric Loader's jar
+/// or, for NeoForge, the one with its own code, both in `libraries`.
+pub(crate) fn mixin_extras(libraries: &Path, kind: ModLoader, version: &str) -> Option<String> {
+    let jar = match kind {
+        ModLoader::Fabric => {
+            format!("net/fabricmc/fabric-loader/{version}/fabric-loader-{version}.jar")
+        }
+        ModLoader::NeoForge => {
+            format!("net/neoforged/neoforge/{version}/neoforge-{version}-universal.jar")
+        }
+    };
+    ferrite_mods::scan::mixin_extras_in(&ferrite_paths::join_relative(libraries, &jar), kind)
+}
+
 /// The version that `javafml` answers with when `loader` runs with the
 /// libraries in `libraries`.
 fn javafml_version(libraries: &Path, loader: &InstalledLoader) -> Option<String> {
@@ -45,6 +59,11 @@ fn javafml_version(libraries: &Path, loader: &InstalledLoader) -> Option<String>
 }
 
 impl Launcher {
+    fn mixin_extras(&self, loader: &InstalledLoader) -> Option<String> {
+        let kind = mod_loader(loader.kind);
+        mixin_extras(&self.layout.libraries_dir(), kind, &loader.version)
+    }
+
     /// The game a launch of `prepared` runs, as far as mods care. `None`
     /// for a version without a mod loader.
     pub fn mod_environment(&self, prepared: &Prepared) -> Option<Environment> {
@@ -52,6 +71,7 @@ impl Launcher {
         let loader = ferrite_loaders::installed_loader(&installed.version)?;
         Some(Environment {
             fml_version: javafml_version(&self.layout.libraries_dir(), &loader),
+            mixin_extras: self.mixin_extras(&loader),
             loader: mod_loader(loader.kind),
             minecraft: loader.minecraft.or_else(|| installed.chain.last().cloned()),
             loader_version: Some(loader.version),
@@ -112,6 +132,7 @@ impl Launcher {
         let fml_version = installed
             .as_ref()
             .and_then(|l| javafml_version(&self.layout.libraries_dir(), l));
+        let mixin_extras = installed.as_ref().and_then(|l| self.mixin_extras(l));
         let loader_version = installed.map(|l| l.version).or(pinned);
         Ok(Environment {
             loader: mod_loader(kind),
@@ -119,6 +140,7 @@ impl Launcher {
             minecraft: Some(minecraft),
             loader_version,
             fml_version,
+            mixin_extras,
             side: ferrite_mods::scan::Side::Client,
         })
     }

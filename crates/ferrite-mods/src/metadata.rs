@@ -235,6 +235,9 @@ pub struct JarMetadata {
     pub language: Option<LanguageLoader>,
     /// Entry names of jars nested inside this one.
     pub nested: Vec<String>,
+    /// The version of MixinExtras among them, where the jar names it
+    /// (NeoForge; its jar there has no mods file).
+    pub mixin_extras: Option<String>,
     /// What the loader does not accept in the declared dependencies, for
     /// a file whose mods are readable all the same.
     pub refused: Vec<String>,
@@ -570,16 +573,50 @@ struct JarJar {
 #[derive(Deserialize)]
 struct JarJarEntry {
     path: String,
+    #[serde(default)]
+    identifier: JarJarIdentifier,
+    #[serde(default)]
+    version: JarJarVersion,
 }
 
-/// Entry names of the jars listed in `META-INF/jarjar/metadata.json`.
-pub fn parse_jarjar(bytes: &[u8]) -> Result<Vec<String>, MetadataError> {
+#[derive(Default, Deserialize)]
+struct JarJarIdentifier {
+    #[serde(default)]
+    group: String,
+    #[serde(default)]
+    artifact: String,
+}
+
+#[derive(Default, Deserialize)]
+struct JarJarVersion {
+    #[serde(default, rename = "artifactVersion")]
+    artifact: Option<String>,
+}
+
+/// The jars listed in `META-INF/jarjar/metadata.json`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Nested {
+    /// Their entry names.
+    pub paths: Vec<String>,
+    /// The version of MixinExtras, when it is one of them.
+    pub mixin_extras: Option<String>,
+}
+
+/// Read `META-INF/jarjar/metadata.json`.
+pub fn parse_jarjar(bytes: &[u8]) -> Result<Nested, MetadataError> {
     let raw: JarJar = serde_json::from_slice(bytes).map_err(|e| MetadataError::Invalid {
         file: JARJAR_METADATA,
         message: e.to_string(),
         ids: Vec::new(),
     })?;
-    Ok(raw.jars.into_iter().map(|j| j.path).collect())
+    let is_mixin_extras = |i: &JarJarIdentifier| {
+        i.group == "io.github.llamalad7" && i.artifact.starts_with("mixinextras")
+    };
+    let found = raw.jars.iter().find(|j| is_mixin_extras(&j.identifier));
+    Ok(Nested {
+        mixin_extras: found.and_then(|j| j.version.artifact.clone()),
+        paths: raw.jars.into_iter().map(|j| j.path).collect(),
+    })
 }
 
 // ---- Language loaders ------------------------------------------------------
@@ -1042,7 +1079,18 @@ type="something-new"
         let json = br#"{"jars":[{"identifier":{"group":"x","artifact":"y"},
             "version":{"range":"[1,)","artifactVersion":"1.2"},
             "path":"META-INF/jarjar/y-1.2.jar","isObfuscated":false}]}"#;
-        assert_eq!(parse_jarjar(json).unwrap(), ["META-INF/jarjar/y-1.2.jar"]);
+        let nested = parse_jarjar(json).unwrap();
+        assert_eq!(nested.paths, ["META-INF/jarjar/y-1.2.jar"]);
+        assert_eq!(nested.mixin_extras, None);
+        // As in the jar of NeoForge 26.1.2.130.
+        let json = br#"{"jars":[
+            {"identifier":{"group":"io.github.llamalad7","artifact":"mixinextras-neoforge"},
+             "version":{"range":"[0.5.5,)","artifactVersion":"0.5.5"},
+             "path":"META-INF/jarjar/mixinextras-neoforge-0.5.5.jar"},
+            {"path":"META-INF/jarjar/x.jar"}]}"#;
+        let nested = parse_jarjar(json).unwrap();
+        assert_eq!(nested.mixin_extras.as_deref(), Some("0.5.5"));
+        assert_eq!(nested.paths.len(), 2);
     }
 
     #[test]

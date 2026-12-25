@@ -33,6 +33,8 @@ use ferrite_jar::{Jar, manifest_attribute};
 pub const MAX_METADATA_BYTES: u64 = 1 << 20;
 /// Largest nested jar read into memory.
 pub const MAX_NESTED_BYTES: u64 = 64 << 20;
+/// The mod id of MixinExtras, which the loaders bring along.
+pub const MIXIN_EXTRAS: &str = "mixinextras";
 /// How deep nested jars are followed.
 pub const MAX_DEPTH: usize = 4;
 /// Most nested jars read for one outer jar, at all depths together.
@@ -139,6 +141,8 @@ pub struct ScannedJar {
     pub unread: Vec<Vec<String>>,
     /// The language loaders in it and in the jars nested inside it.
     pub language_providers: Vec<LanguageProvider>,
+    /// The newest version of MixinExtras that NeoForge finds nested in it.
+    pub mixin_extras: Option<String>,
 }
 
 impl ScannedJar {
@@ -186,6 +190,16 @@ pub fn read_jar(path: &Path, loader: ModLoader) -> Result<ScannedJar, ScanError>
     Ok(out)
 }
 
+/// The version of MixinExtras that a mod loader brings along in `jar`: Fabric
+/// Loader's own jar, or the one of NeoForge itself (`-universal.jar`).
+pub fn mixin_extras_in(jar: &Path, loader: ModLoader) -> Option<String> {
+    let jar = read_jar(jar, loader).ok()?;
+    match loader {
+        ModLoader::Fabric => jar.version_of(MIXIN_EXTRAS)?.map(str::to_owned),
+        ModLoader::NeoForge => jar.mixin_extras,
+    }
+}
+
 /// Like [`read_jar`] for a jar held in memory; `name` is used in errors.
 pub fn read_jar_bytes(
     name: impl Into<PathBuf>,
@@ -231,7 +245,8 @@ fn metadata<R: Read + Seek>(
                 })
             })
         {
-            meta.nested = nested;
+            meta.nested = nested.paths;
+            meta.mixin_extras = nested.mixin_extras;
         }
     }
     Ok(Some((meta, file)))
@@ -333,6 +348,12 @@ fn read_into<R: Read + Seek>(
         out.metadata_file = file;
         out.language = meta.language;
         out.refused = meta.refused;
+    }
+    if let Some(version) = meta.mixin_extras {
+        let newer = |old: &String| crate::maven::compare(&version, old).is_gt();
+        if out.mixin_extras.as_ref().is_none_or(newer) {
+            out.mixin_extras = Some(version);
+        }
     }
     out.requires.extend(meta.requires);
     out.relations.extend(meta.relations);

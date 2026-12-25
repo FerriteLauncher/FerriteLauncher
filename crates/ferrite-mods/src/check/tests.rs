@@ -45,6 +45,7 @@ fn fabric_env() -> Environment {
         minecraft: Some("1.21.1".into()),
         loader_version: Some("0.16.10".into()),
         fml_version: None,
+        mixin_extras: Some("0.4.1".into()),
         java: Some(21),
         side: Side::Client,
     }
@@ -63,6 +64,7 @@ fn kinds(report: &Report) -> Vec<(&str, Severity, &str)> {
                 Issue::Incompatible { .. } => "incompatible",
                 Issue::Discouraged { .. } => "discouraged",
                 Issue::Unchecked { .. } => "unchecked",
+                Issue::LibraryOnly { .. } => "library_only",
                 Issue::GameVersionUnknown { .. } => "game_version_unknown",
                 Issue::LanguageLoader { .. } => "language_loader",
                 Issue::WrongLoader { .. } => "wrong_loader",
@@ -519,12 +521,84 @@ fn an_unknown_version_of_the_game_is_told_once() {
     );
 }
 
+#[test]
+fn fabric_uses_the_newest_mixin_extras() {
+    use RelationKind::*;
+    let needs = |range| {
+        jar(
+            vec![entry("a", "1")],
+            vec![rel(Required, "a", "mixinextras", range)],
+        )
+    };
+    let mut index = ModIndex::default();
+    let mut env = fabric_env();
+    index.insert("a.jar", needs(fabric(">=0.4")));
+    assert_eq!(kinds(&check(&index, &[], &env)), []);
+    index.insert("a.jar", needs(fabric(">=0.5")));
+    let report = check(&index, &[], &env);
+    assert_eq!(
+        report.problems[0].message(),
+        "requires mixinextras >=0.5, but MixinExtras 0.4.1 is installed"
+    );
+    // One nested in a mod counts when it is newer than the loader's.
+    for (version, fits) in [("0.3.5", false), ("0.5.0", true)] {
+        let mut b = jar(vec![entry("b", "1")], Vec::new());
+        b.bundled.push(entry("mixinextras", version));
+        index.insert("b.jar", b);
+        assert_eq!(!check(&index, &[], &env).has_errors(), fits, "{version}");
+    }
+    // And then it is also the one that a mod breaks with.
+    let breaks = rel(Breaks, "a", "mixinextras", fabric("<0.5"));
+    index.insert("a.jar", jar(vec![entry("a", "1")], vec![breaks]));
+    assert_eq!(kinds(&check(&index, &[], &env)), []);
+    env.mixin_extras = None;
+    assert_eq!(
+        kinds(&check(&index, &[], &env)),
+        [("MixinExtras", Severity::Warning, "game_version_unknown")]
+    );
+}
+
+/// NeoForge 21.1.200 and 26.1.2.130 call it missing when a mod requires it,
+/// and take no notice of any other relation to it.
+#[test]
+fn neoforge_has_mixin_extras_only_as_a_library() {
+    use RelationKind::*;
+    let maven = |r: &str| VersionRange::Maven(r.into());
+    let a = |kind| {
+        let relation = rel(kind, "a", "mixinextras", maven("[0.4,)"));
+        jar(vec![entry("a", "1")], vec![relation])
+    };
+    let env = neoforge_env("1.21.1");
+    let mut index = ModIndex::default();
+    for kind in [Optional, Breaks, Conflicts] {
+        index.insert("a.jar", a(kind));
+        assert_eq!(kinds(&check(&index, &[], &env)), [], "{kind:?}");
+    }
+    index.insert("a.jar", a(Required));
+    let mut b = jar(vec![entry("b", "1")], Vec::new());
+    b.mixin_extras = Some("0.5.3".into());
+    index.insert("b.jar", b);
+    let report = check(&index, &[], &env);
+    assert_eq!(kinds(&report), [("a.jar", Severity::Error, "library_only")]);
+    assert_eq!(
+        report.problems[0].message(),
+        "requires the mod mixinextras [0.4,); NeoForge has MixinExtras 0.5.3 only as a \
+         library, not as a mod, and refuses to start"
+    );
+    index.insert(
+        "m.jar",
+        jar(vec![entry("mixinextras", "0.4.1")], Vec::new()),
+    );
+    assert_eq!(kinds(&check(&index, &[], &env)), []);
+}
+
 fn neoforge_env(minecraft: &str) -> Environment {
     Environment {
         loader: ModLoader::NeoForge,
         minecraft: Some(minecraft.into()),
         loader_version: Some("21.1.268".into()),
         fml_version: Some("4.0.42".into()),
+        mixin_extras: Some("0.5.0".into()),
         java: Some(21),
         side: Side::Client,
     }
