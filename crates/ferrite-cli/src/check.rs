@@ -39,6 +39,12 @@ pub fn print(report: &ModCheckReport, verbose: bool) {
         Severity::Warning
     };
     eprintln!("{}", environment_line(&report.environment));
+    // What is about the game and not about a jar.
+    let of_jar = |p: &ferrite_launcher::ModProblem| report.jars.iter().any(|j| j.file == p.file);
+    for p in report.at_least(shown).filter(|p| !of_jar(p)) {
+        println!("{}", p.file);
+        println!("  {:<8} {}", p.severity.name(), p.message());
+    }
     for jar in &report.jars {
         let problems: Vec<_> = report
             .for_file(&jar.file)

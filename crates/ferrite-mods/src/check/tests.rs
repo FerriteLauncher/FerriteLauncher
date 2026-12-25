@@ -63,6 +63,7 @@ fn kinds(report: &Report) -> Vec<(&str, Severity, &str)> {
                 Issue::Incompatible { .. } => "incompatible",
                 Issue::Discouraged { .. } => "discouraged",
                 Issue::Unchecked { .. } => "unchecked",
+                Issue::GameVersionUnknown { .. } => "game_version_unknown",
                 Issue::LanguageLoader { .. } => "language_loader",
                 Issue::WrongLoader { .. } => "wrong_loader",
                 Issue::ForgeMod => "forge_mod",
@@ -312,7 +313,7 @@ fn unknown_versions_are_not_guessed() {
     assert_eq!(
         kinds(&report),
         [
-            ("a.jar", Severity::Warning, "unchecked"),
+            ("Fabric Loader", Severity::Warning, "game_version_unknown"),
             ("a.jar", Severity::Warning, "unchecked"),
             ("a.jar", Severity::Warning, "unchecked"),
         ]
@@ -480,6 +481,42 @@ fn newer_loaders_ignore_what_lowcodefml_asks_for() {
     assert!(check(&index, &[], &env).has_errors());
     env.fml_version = Some("11.0".into());
     assert_eq!(kinds(&check(&index, &[], &env)), []);
+}
+
+#[test]
+fn an_unknown_version_of_the_game_is_told_once() {
+    let mut index = ModIndex::default();
+    for id in ["a", "b", "c"] {
+        let mut m = jar(
+            vec![entry(id, "1")],
+            vec![rel(
+                RelationKind::Optional,
+                id,
+                "neoforge",
+                VersionRange::Maven("[21,)".into()),
+            )],
+        );
+        m.language = Some(LanguageLoader {
+            name: "javafml".into(),
+            range: VersionRange::Maven("[4,)".into()),
+        });
+        index.insert(format!("{id}.jar"), m);
+    }
+    let mut env = neoforge_env("1.21.4");
+    env.fml_version = None;
+    env.loader_version = None;
+    let report = check(&index, &[], &env);
+    assert_eq!(
+        kinds(&report),
+        [
+            ("FancyModLoader", Severity::Warning, "game_version_unknown"),
+            ("NeoForge", Severity::Info, "game_version_unknown"),
+        ]
+    );
+    assert_eq!(
+        report.problems[0].message(),
+        "the installed version is not known, so what 3 mods ask of it was not checked"
+    );
 }
 
 fn neoforge_env(minecraft: &str) -> Environment {

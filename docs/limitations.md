@@ -1065,8 +1065,6 @@ Functional limits:
 - **NeoForge and CurseForge mods are shared unless left out by hand**:
   neither NeoForge jars nor CurseForge say whether a mod is for the
   client only.
-- **The server's mods check does not check NeoForge's FancyModLoader
-  range** (its version is not recorded for servers).
 - **Mods added for the server alone are planned with the client's view of
   their jars' requirements** (NeoForge dependencies marked for the client
   only can be asked for).

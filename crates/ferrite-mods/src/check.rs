@@ -185,6 +185,10 @@ pub enum Issue {
         found: Vec<Found>,
         reason: String,
     },
+    /// What mods ask of `name` could not be checked, as its installed
+    /// version is not known. This is about the game and not about a jar:
+    /// the finding's file is `name` as well, and there is one for all mods.
+    GameVersionUnknown { name: String, mods: Vec<String> },
     /// The jar's mods file asks for a language loader that is missing or
     /// outside the range.
     LanguageLoader {
@@ -213,6 +217,8 @@ pub enum Issue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub severity: Severity,
+    /// The jar, or the part of the game in
+    /// [`Issue::GameVersionUnknown`].
     pub file: String,
     /// The mod that declared the relation.
     pub mod_id: Option<String>,
@@ -241,6 +247,19 @@ fn list(found: &[Found]) -> String {
 }
 
 impl Problem {
+    fn unknown_game(severity: Severity, name: &str, by: String) -> Self {
+        Problem {
+            severity,
+            file: name.to_owned(),
+            mod_id: None,
+            also: Vec::new(),
+            issue: Issue::GameVersionUnknown {
+                name: name.to_owned(),
+                mods: vec![by],
+            },
+        }
+    }
+
     /// One line in English, without the file and mod (callers group by
     /// those).
     pub fn message(&self) -> String {
@@ -316,6 +335,13 @@ impl Problem {
                     with_range(id, range)
                 )
             }
+            Issue::GameVersionUnknown { mods, .. } => format!(
+                "the installed version is not known, so what {} of it was not checked",
+                match mods.as_slice() {
+                    [one] => format!("{one} asks"),
+                    more => format!("{} mods ask", more.len()),
+                }
+            ),
             Issue::LanguageLoader { name, range, found } => match found {
                 Some(f) => format!(
                     "needs language loader {}, but {f} is installed",
@@ -499,7 +525,7 @@ impl Report {
 }
 
 /// Display name of an id the game itself provides.
-fn builtin_name(id: &str) -> &str {
+fn builtin_name(id: &str) -> &'static str {
     match id {
         "minecraft" => "Minecraft",
         "java" => "Java",
@@ -507,8 +533,7 @@ fn builtin_name(id: &str) -> &str {
         "neoforge" => "NeoForge",
         "fml" | "javafml" | "lowcodefml" => "FancyModLoader",
         "forge" => "Forge",
-        "mixinextras" => "MixinExtras",
-        other => other,
+        _ => "MixinExtras",
     }
 }
 
@@ -547,6 +572,8 @@ enum Fit {
     Fits,
     Outside,
     Unknown(String),
+    /// The version of this part of the game is not known.
+    UnknownGame(&'static str),
 }
 
 /// How the best of `copies` fits `range`; `None` without any copy.
@@ -583,39 +610,26 @@ fn fit_of(copies: &[Found], range: &VersionRange) -> Option<Fit> {
 
 impl Checker<'_> {
     /// The version of a builtin id, written for comparing with `range`,
-    /// or why it is unknown.
-    fn builtin_version(&self, id: &str, range: &VersionRange) -> Result<String, String> {
+    /// or what to say when it is unknown.
+    fn builtin_version(&self, id: &str, range: &VersionRange) -> Result<String, Fit> {
         let env = self.env;
-        let missing = |what: &str| Err(format!("the {what} version is not known"));
-        match id {
-            "minecraft" => {
-                let Some(mc) = &env.minecraft else {
-                    return missing("Minecraft");
-                };
-                match range {
-                    VersionRange::Fabric(_) => fabric_minecraft_version(mc).ok_or_else(|| {
-                        format!("Minecraft {mc} cannot be compared like Fabric Loader does")
-                    }),
-                    _ => Ok(mc.clone()),
+        let version = match id {
+            "minecraft" => match (&env.minecraft, range) {
+                (Some(mc), VersionRange::Fabric(_)) => {
+                    return fabric_minecraft_version(mc).ok_or_else(|| {
+                        Fit::Unknown(format!(
+                            "Minecraft {mc} cannot be compared like Fabric Loader does"
+                        ))
+                    });
                 }
-            }
-            "java" => env
-                .java
-                .map(|j| j.to_string())
-                .ok_or_else(|| "the Java version is not known".to_owned()),
-            "fabricloader" | "fabric-loader" | "neoforge" => match &env.loader_version {
-                Some(v) => Ok(v.clone()),
-                None => missing("loader"),
+                (mc, _) => mc.clone(),
             },
-            "fml" | "javafml" | "lowcodefml" => match &env.fml_version {
-                Some(v) => Ok(v.clone()),
-                None => missing("FancyModLoader"),
-            },
-            other => Err(format!(
-                "the version of {} is not known",
-                builtin_name(other)
-            )),
-        }
+            "java" => env.java.map(|j| j.to_string()),
+            "fabricloader" | "fabric-loader" | "neoforge" => env.loader_version.clone(),
+            "fml" | "javafml" | "lowcodefml" => env.fml_version.clone(),
+            _ => None,
+        };
+        version.ok_or(Fit::UnknownGame(builtin_name(id)))
     }
 
     fn is_builtin(&self, id: &str) -> bool {
@@ -655,7 +669,7 @@ impl Checker<'_> {
             let version = self.builtin_version(id, range);
             let shown = match id {
                 "minecraft" => self.env.minecraft.clone(),
-                _ => version.clone().ok(),
+                _ => version.as_ref().ok().cloned(),
             };
             // What the game provides at an unknown version is not listed.
             let found: Vec<Found> = shown
@@ -683,7 +697,7 @@ impl Checker<'_> {
                     Some(false) => Fit::Outside,
                     None => Fit::Unknown(format!("{v} or the range cannot be compared")),
                 },
-                Err(reason) => Fit::Unknown(reason),
+                Err(unknown) => unknown,
             };
             return (found, Some(fit));
         }
@@ -793,7 +807,17 @@ impl Checker<'_> {
                 ),
             )
         };
+        let unknown_game =
+            |severity, name: &str| Some(Problem::unknown_game(severity, name, r.by.clone()));
         match (r.kind, fit) {
+            (RelationKind::Required | RelationKind::Breaks, Some(Fit::UnknownGame(name))) => {
+                unknown_game(Severity::Warning, name)
+            }
+            (RelationKind::Optional, Some(Fit::UnknownGame(_))) if loader == ModLoader::Fabric => {
+                None
+            }
+            (_, Some(Fit::UnknownGame(name))) => unknown_game(Severity::Info, name),
+
             (RelationKind::Required, None) if !unread.is_empty() => hidden(Severity::Warning),
             (RelationKind::Recommended | RelationKind::Optional, None) if !unread.is_empty() => {
                 hidden(Severity::Info)
@@ -892,7 +916,7 @@ impl Checker<'_> {
                     Some(false) => Fit::Outside,
                     None => Fit::Unknown(format!("{v} or the range cannot be compared")),
                 },
-                None => Fit::Unknown("the FancyModLoader version is not known".to_owned()),
+                None => Fit::UnknownGame(builtin_name(name)),
             };
             (found, fit)
         } else {
@@ -918,6 +942,10 @@ impl Checker<'_> {
                     found,
                 },
             ),
+            Fit::UnknownGame(name) => {
+                let by = mod_id.unwrap_or(file).to_owned();
+                Some(Problem::unknown_game(Severity::Warning, name, by))
+            }
             Fit::Unknown(reason) => problem(
                 Severity::Warning,
                 Issue::Unchecked {
@@ -932,7 +960,8 @@ impl Checker<'_> {
     }
 }
 
-/// Report a finding shared by several mods of one jar (a library's
+/// Report one finding for all mods that ask for a part of the game whose
+/// version is not known. Report a finding shared by several mods of one jar (a library's
 /// bundled modules that all ask for the same loader version) once, under
 /// the jar's own mod when it has the finding too.
 fn merge(problems: Vec<Problem>, index: &ModIndex) -> Vec<Problem> {
@@ -944,6 +973,25 @@ fn merge(problems: Vec<Problem>, index: &ModIndex) -> Vec<Problem> {
     };
     let mut out: Vec<Problem> = Vec::new();
     for p in problems {
+        // One for all mods that ask, as bad as the worst.
+        if let Issue::GameVersionUnknown { name, mods } = &p.issue {
+            let told = out.iter_mut().find_map(|q| match &mut q.issue {
+                Issue::GameVersionUnknown { name: n, mods } if n == name => {
+                    Some((&mut q.severity, mods))
+                }
+                _ => None,
+            });
+            if let Some((severity, all)) = told {
+                *severity = p.severity.min(*severity);
+                all.extend(
+                    mods.iter()
+                        .filter(|m| !all.contains(m))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+                continue;
+            }
+        }
         let same = out.iter_mut().find(|q| {
             q.file == p.file && q.severity == p.severity && q.issue == p.issue && q.mod_id.is_some()
         });

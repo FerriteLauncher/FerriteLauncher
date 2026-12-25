@@ -1843,9 +1843,9 @@ mod tests {
         assert_eq!(
             messages,
             [
+                "the installed version is not known, so what a asks of it was not checked",
                 "requires b, which is not installed",
                 "requires fabricloader >=0.17, but Fabric Loader 0.16.10 is installed",
-                "required java >=21 could not be checked: the Java version is not known",
             ]
         );
         assert_eq!(report.summary(), "2 errors, 1 warning");
