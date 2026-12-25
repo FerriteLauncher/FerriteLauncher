@@ -501,9 +501,8 @@ pub const ALL_UP_TO_DATE: &str = "All mods are up to date.";
 pub const UPDATE_ALL: &str = "Update all";
 pub const DISMISS: &str = "Dismiss";
 pub const MODS_CHECK_CLEAN: &str = "The mods check found no problems.";
-pub const UNTRACKED_TITLE: &str = "Other jar files in the mods folder";
 pub const UNTRACKED_HELP: &str =
-    "Added by hand or by another tool; Ferrite does not update or remove them.";
+    "Mods that were added by hand or by another tool are not updated or removed by Ferrite.";
 pub const OVERRIDES_TITLE: &str = "Dependency overrides";
 pub const OVERRIDES_HELP: &str = "Make the loader ignore what a mod declares about another mod (a requirement, a version range, an incompatibility). The mod's jar is not changed.";
 pub const OVERRIDE_PLACEHOLDER: &str = "mod:dependency, e.g. create:flywheel";
@@ -567,11 +566,51 @@ pub fn remove_left_unused(title: &str, unused: &[String]) -> String {
     )
 }
 
+// Switching mods and modpacks off and on
+pub const MODS_WORD: &str = "mods";
+pub const SWITCH_MOD_OFF: &str = "Switch off";
+pub const SWITCH_MOD_ON: &str = "Switch on";
+pub const MOD_OFF: &str = "Off";
+pub const COL_ON: &str = "On";
+pub const HAND_ADDED_SOURCE: &str = "By hand";
+pub const PACK_FROM_FILE: &str = "File";
+pub const ONLY_THIS_ONE: &str = "Only this one";
+pub const ONLY_THE_PACK: &str = "Only the modpack";
+pub const KEEP_THOSE_ON: &str = "Keep those on";
+pub const REMOVE_MODPACK: &str = "Remove modpack";
+pub const SHOW_PACK_MODS: &str = "Show its mods";
+pub const HIDE_PACK_MODS: &str = "Hide its mods";
+pub const NOTHING_MATCHES: &str = "Nothing in the list matches.";
+pub const PACK_SETTINGS_STAY: &str =
+    "The settings that came with the modpack stay: nothing says which of them you changed.";
+
+pub fn filter_placeholder(what: &str) -> String {
+    format!("Filter {what}")
+}
+
+/// "12 of 305 mods"
+pub fn filtered_count(shown: usize, all: usize, one: &str, many: &str) -> String {
+    let what = if all == 1 { one } else { many };
+    if shown == all {
+        format!("{all} {what}")
+    } else {
+        format!("{shown} of {all} {what}")
+    }
+}
+
 /// "2 mods off"
 pub fn mods_off(n: usize) -> String {
     match n {
         1 => "1 mod off".into(),
         n => format!("{n} mods off"),
+    }
+}
+
+/// "305 mods, 12 off"
+pub fn mods_and_off(count: String, off: usize) -> String {
+    match off {
+        0 => count,
+        n => format!("{count}, {n} off"),
     }
 }
 
@@ -591,6 +630,77 @@ pub fn some_of(names: &[String]) -> String {
             names.len() - MOST
         ),
     }
+}
+
+fn needs(n: usize) -> &'static str {
+    if n == 1 { "needs" } else { "need" }
+}
+
+pub fn mod_needed_by(title: &str, by: &[String]) -> String {
+    format!("{} {} {title}.", some_of(by), needs(by.len()))
+}
+
+pub fn mod_needs_off(title: &str, off: &[String]) -> String {
+    let are = if off.len() == 1 { "is" } else { "are" };
+    format!("{title} needs {}, which {are} off.", some_of(off))
+}
+
+pub fn switch_these_off(n: usize) -> String {
+    match n {
+        1 => "Switch that off too".into(),
+        n => format!("Switch those {n} off too"),
+    }
+}
+
+pub fn switch_these_on(n: usize) -> String {
+    match n {
+        1 => "Switch that on too".into(),
+        n => format!("Switch those {n} on too"),
+    }
+}
+
+pub fn mod_missing_for(title: &str, id: &str) -> String {
+    format!("{title} needs the mod {id}, which is not installed.")
+}
+
+pub fn pack_needed_outside(pack: &str, needed: &[String], by: &[String]) -> String {
+    format!(
+        "Mods that are not from {pack} need some of its mods: {} {} {}.",
+        some_of(by),
+        needs(by.len()),
+        some_of(needed)
+    )
+}
+
+pub fn remove_modpack_question(pack: &str, mods: usize, others: usize) -> String {
+    let mods = match mods {
+        1 => "its mod".to_owned(),
+        n => format!("its {n} mods"),
+    };
+    match others {
+        0 => format!("Remove {pack} and {mods}?"),
+        1 => format!("Remove {pack} with {mods} and 1 other file?"),
+        n => format!("Remove {pack} with {mods} and {n} other files?"),
+    }
+}
+
+pub fn stays_needed(titles: &[String]) -> String {
+    format!("Stays, because other mods need it: {}", some_of(titles))
+}
+
+pub fn stays_other_pack(titles: &[String]) -> String {
+    format!(
+        "Stays, because another modpack has it too: {}",
+        some_of(titles)
+    )
+}
+
+pub fn stays_changed(paths: &[String]) -> String {
+    format!("Stays, because it was changed: {}", some_of(paths))
+}
+
+pub fn modpack_removed(pack: &str) -> String {
+    format!("Removed {pack}.")
 }
 
 pub fn mods_removed(titles: &[String]) -> String {

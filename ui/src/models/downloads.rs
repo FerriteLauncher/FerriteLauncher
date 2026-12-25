@@ -241,8 +241,8 @@ impl DownloadsModel {
                 .missing_pack_files(&busy)
                 .into_iter()
                 .map(|p| {
-                    let record = launcher.modpack_record(&p).ok().flatten();
-                    (p, record.map(|r| r.blocked).unwrap_or_default())
+                    let missing = launcher.blocked_pack_files(&p);
+                    (p, missing)
                 })
                 .collect();
             Looked { dirs, look, held }

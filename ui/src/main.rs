@@ -10,6 +10,7 @@ mod assets;
 mod background;
 mod icons;
 mod models;
+mod rows;
 mod state;
 mod strings;
 mod theme;

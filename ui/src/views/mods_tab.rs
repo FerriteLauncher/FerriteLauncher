@@ -7,7 +7,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
 use ferrite_launcher::{
     CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModsError,
-    Profile, UndoPlan, overrides_file_for,
+    PackRuns, Profile, UndoPlan, overrides_file_for,
 };
 use ferrite_net::download::Progress;
 use gpui::{
@@ -25,15 +25,15 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::culprit::{Begin, CulpritPanel, open_setup};
+use super::installed_mods::{ModList, ModListEvent};
 use super::play::{report_lines, report_list};
 use super::problem::problem_panel;
 use crate::background;
-use crate::icons::IconRequest;
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::{help, project_icon};
+use crate::widgets::help;
 
 /// Download and install `plan` into `profile`, as a job.
 pub fn start_apply(profile: &Profile, plan: InstallPlan, cx: &mut App) -> Entity<Job> {
@@ -142,8 +142,9 @@ pub struct ModsTab {
     /// Minecraft version and loader the list was read for.
     loaded_for: Option<(String, Option<ferrite_launcher::ModLoader>)>,
     list: Option<InstalledMods>,
+    rows: Entity<ModList>,
     mods_dir: Option<PathBuf>,
-    /// Files of an imported modpack still to be downloaded by hand.
+    /// Files of modpacks still to be downloaded by hand.
     missing_pack_files: usize,
     loading: bool,
     problem: Option<Problem>,
@@ -197,6 +198,18 @@ impl ModsTab {
             },
         )
         .detach();
+        let runs = PackRuns::Client;
+        let rows = cx.new(|cx| ModList::new(profile.id.clone(), runs, window, cx));
+        cx.subscribe_in(&rows, window, |this, _, event, window, cx| match event {
+            ModListEvent::Changed => this.reload(cx),
+            ModListEvent::Remove(row) => {
+                let tab = cx.entity().downgrade();
+                if let Some(p) = this.profile(cx) {
+                    open_remove(&p, (**row).clone(), tab, window, cx);
+                }
+            }
+        })
+        .detach();
         let override_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(s::OVERRIDE_PLACEHOLDER));
         let tab = cx.entity().downgrade();
@@ -206,6 +219,7 @@ impl ModsTab {
             id: profile.id.clone(),
             loaded_for: None,
             list: None,
+            rows,
             mods_dir: None,
             missing_pack_files: 0,
             loading: false,
@@ -250,9 +264,7 @@ impl ModsTab {
         let work = background::run(move || -> Result<Loaded, LauncherError> {
             let launcher = services.launcher_for(&profile);
             let mods = launcher.mods(&profile)?;
-            let missing = launcher
-                .modpack_record(&profile)?
-                .map_or(0, |r| r.blocked.len());
+            let missing = launcher.blocked_pack_files(&profile).len();
             // The list does not depend on it; the dialog tells its problems.
             let last_update = mods.plan_undo().ok().flatten();
             Ok((
@@ -271,6 +283,8 @@ impl ModsTab {
                 match result {
                     Ok(Ok((list, dir, missing, last_update))) => {
                         this.last_update = last_update;
+                        this.rows
+                            .update(cx, |r, cx| r.show(list.clone(), dir.clone(), cx));
                         this.list = Some(list);
                         this.mods_dir = Some(dir);
                         this.missing_pack_files = missing;
@@ -609,147 +623,23 @@ impl ModsTab {
             .child(report_list("mods-report", report, cx))
     }
 
-    fn render_row(
-        &self,
-        i: usize,
-        row: &InstalledRow,
-        busy: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let m = &row.installed;
-        let file = (!row.file_missing)
-            .then(|| self.mods_dir.as_ref().map(|d| d.join(m.disk_name())))
-            .flatten();
-        let icon = IconRequest::new(m.icon_url.as_deref(), file);
-        let icon = project_icon(icon.as_ref(), &m.title, px(32.), cx);
-        let theme = cx.theme();
-        let badge = |text: String, color: gpui::Hsla| {
-            div()
-                .px_1p5()
-                .rounded(px(4.))
-                .text_xs()
-                .text_color(color)
-                .bg(color.opacity(0.12))
-                .child(text)
-        };
-        let mut name = h_flex()
-            .gap_1p5()
-            .flex_wrap()
-            .child(div().text_sm().font_medium().child(m.title.clone()));
-        if row.other_target {
-            name = name.child(badge(s::picked_for(&m.target.to_string()), theme.warning));
+    fn render_list(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if !self.rows.read(cx).is_empty() {
+            return self.rows.clone().into_any_element();
         }
-        if row.file_missing {
-            name = name.child(badge(s::FILE_MISSING.into(), theme.danger));
-        }
-        let row_data = row.clone();
-        let tab = cx.entity().downgrade();
-        let p = self.profile(cx);
-        h_flex()
-            .gap_3()
-            .py_1p5()
-            .px_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(icon)
-            .child(div().flex_1().min_w_0().child(name))
-            .child(
-                div()
-                    .w(px(150.))
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .overflow_x_hidden()
-                    .child(m.version_number.clone()),
-            )
-            .child(
-                div()
-                    .w(px(90.))
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(m.source.name()),
-            )
-            .child(
-                div()
-                    .w(px(150.))
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(row.required_by.join(", ")),
-            )
-            .child(
-                Button::new(SharedString::from(format!("remove-mod-{i}")))
-                    .xsmall()
-                    .ghost()
-                    .icon(Icon::new(IconName::Trash))
-                    .tooltip(s::REMOVE_MOD)
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        if let Some(p) = &p {
-                            open_remove(p, row_data.clone(), tab.clone(), window, cx);
-                        }
-                    }),
-            )
-    }
-
-    fn render_list(&self, list: &InstalledMods, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let busy = self.busy(cx);
-        if list.rows.is_empty() {
-            return v_flex()
-                .p_6()
-                .items_center()
-                .rounded(theme.radius)
-                .border_1()
-                .border_dashed()
-                .border_color(theme.border)
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(Icon::new(IconName::Package).large())
-                .child(s::NO_MODS);
-        }
-        let header = h_flex()
-            .gap_3()
-            .px_2()
-            .pb_1()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .border_b_1()
-            .border_color(theme.border)
-            // The name column starts after the icon.
-            .child(div().w(px(32.)))
-            .child(div().flex_1().child(s::COL_NAME))
-            .child(div().w(px(150.)).child(s::COL_VERSION))
-            .child(div().w(px(90.)).child(s::COL_SOURCE))
-            .child(div().w(px(150.)).child(s::COL_REQUIRED_BY))
-            .child(div().w(px(22.)));
-        let rows: Vec<_> = list
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| self.render_row(i, r, busy, cx).into_any_element())
-            .collect();
-        v_flex().child(header).children(rows)
-    }
-
-    fn render_untracked(&self, list: &InstalledMods, cx: &mut Context<Self>) -> impl IntoElement {
-        let files: Vec<_> = list
-            .untracked
-            .iter()
-            .map(|u| {
-                let name = &u.disk_name();
-                let file = self.mods_dir.as_ref().map(|d| d.join(name));
-                let icon = IconRequest::new(None, file);
-                h_flex()
-                    .gap_1p5()
-                    .text_sm()
-                    .child(project_icon(icon.as_ref(), name, px(20.), cx))
-                    .child(name.clone())
-            })
-            .collect();
         v_flex()
-            .gap_1()
-            .child(div().text_sm().font_medium().child(s::UNTRACKED_TITLE))
-            .child(help(s::UNTRACKED_HELP, cx))
-            .child(h_flex().flex_wrap().gap_x_4().gap_y_1().children(files))
+            .p_6()
+            .items_center()
+            .rounded(theme.radius)
+            .border_1()
+            .border_dashed()
+            .border_color(theme.border)
+            .text_sm()
+            .text_color(theme.muted_foreground)
+            .child(Icon::new(IconName::Package).large())
+            .child(s::NO_MODS)
+            .into_any_element()
     }
 
     fn render_overrides(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
@@ -909,11 +799,10 @@ impl Render for ModsTab {
             body = body.child(self.render_report(report, cx));
         }
         match &self.list {
-            Some(list) => {
-                body = body.child(self.render_list(list, cx));
-                if !list.untracked.is_empty() {
-                    body = body.child(self.render_untracked(list, cx));
-                }
+            Some(_) => {
+                let busy = self.busy(cx);
+                self.rows.update(cx, |r, cx| r.set_locked(busy, cx));
+                body = body.child(self.render_list(cx));
             }
             None if self.loading => {
                 body = body.child(
