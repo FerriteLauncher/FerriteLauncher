@@ -7,9 +7,11 @@
 
 use ferrite_launcher::switch::{Place, disk_name, place};
 use ferrite_launcher::{
-    InstalledMod, Launcher, LauncherError, ModManager, ModManifest, ModUpdate, Modpack,
-    ModpackError, ModsError, PlannedMod, Profile, Target, Update, modpacks,
+    InstallPlan, InstalledMod, Launcher, LauncherError, ModManager, ModManifest, ModUpdate,
+    Modpack, ModpackError, ModsError, PlannedMod, Profile, Target, Update, modpacks,
 };
+
+use crate::Problem;
 
 /// What a planned mod does to the mods folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,10 +200,84 @@ pub fn updates(
     Ok(Some(launcher.plan_mod_update(profile, &chosen, &others)?))
 }
 
+/// The updates that a check found, for a front end that lets the user make
+/// them one by one or all at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundUpdates {
+    pub updates: Vec<Update>,
+    /// Makes all of them, or says why that does not work. One mod is enough
+    /// for that, such as one that has to be downloaded by hand; the others
+    /// can still be updated by themselves.
+    pub all: Result<InstallPlan, Problem>,
+    /// The installed mods that this was found for.
+    installed: Vec<InstalledMod>,
+}
+
+impl FoundUpdates {
+    /// Look for newer versions of all mods. `None` when there are none.
+    pub fn find(mods: &ModManager) -> Result<Option<Self>, ModsError> {
+        let installed = mods.manifest()?.mods;
+        Ok(Self::new(mods, mods.check_updates()?, installed))
+    }
+
+    /// Those of them that are left after the mods folder changed, without
+    /// looking for newer versions again: a mod that was updated, removed or
+    /// put back to another version is out of it.
+    pub fn left(self, mods: &ModManager) -> Result<Option<Self>, ModsError> {
+        let installed = mods.manifest()?.mods;
+        if installed == self.installed {
+            return Ok(Some(self));
+        }
+        let updates = self.updates.into_iter().filter_map(|u| {
+            let same = |m: &&InstalledMod| {
+                m.is(u.installed.source, &u.installed.project_id)
+                    && m.version_id == u.installed.version_id
+                    && m.target == u.installed.target
+            };
+            Some(Update {
+                installed: installed.iter().find(same)?.clone(),
+                latest: u.latest,
+            })
+        });
+        let updates = updates.collect();
+        Ok(Self::new(mods, updates, installed))
+    }
+
+    fn new(mods: &ModManager, updates: Vec<Update>, installed: Vec<InstalledMod>) -> Option<Self> {
+        (!updates.is_empty()).then(|| Self {
+            all: mods
+                .plan_update(&updates)
+                .map_err(|e| Problem::from_error(&e)),
+            updates,
+            installed,
+        })
+    }
+
+    /// The update of the mod in the jar `file`.
+    pub fn of_file(&self, file: &str) -> Option<&Update> {
+        self.updates.iter().find(|u| u.installed.file_name == file)
+    }
+}
+
+/// Whether `update` can be made here. The author of the mod may want it to be
+/// downloaded from its page.
+pub fn is_downloadable(update: &Update) -> bool {
+    update.latest.file.url.is_some()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::sync::Arc;
+
+    use ferrite_launcher::{
+        Channel, LauncherConfig, LoaderSetting, ModFile, ModLoader, ModVersion,
+    };
+    use ferrite_net::Client;
+    use ferrite_net::download::CancelToken;
+    use ferrite_net::memory::MemoryTransport;
+
     use super::*;
-    use ferrite_launcher::{LauncherConfig, LoaderSetting, ModLoader};
 
     fn entry(
         id: &str,
@@ -276,5 +352,84 @@ mod tests {
             updates(&launcher, &profile, &["nothing".into()]),
             Err(UpdateError::NotInstalled(_))
         ));
+    }
+
+    #[test]
+    fn updates_that_were_not_made_stay_on_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let net = Arc::new(MemoryTransport::new());
+        let config = LauncherConfig::new(dir.path());
+        let launcher = Launcher::with_client(config, Client::new(net.clone()));
+        let mut profile = Profile::new("p", "P", "1.21.1");
+        profile.loader = Some(LoaderSetting {
+            kind: ModLoader::Fabric,
+            version: None,
+        });
+        let mods = launcher.mods(&profile).unwrap();
+        fs::create_dir_all(mods.mods_dir()).unwrap();
+        let ids = ["app", "lib", "page"];
+        let manifest = serde_json::json!({
+            "schema": 1,
+            "mods": ids.map(|id| entry(id, &format!("{id}.jar"), true, &[], "1.21.1")),
+        });
+        let manifest: ModManifest = serde_json::from_value(manifest).unwrap();
+        mods.save_manifest(&manifest).unwrap();
+        for id in ids {
+            fs::write(mods.mods_dir().join(format!("{id}.jar")), b"").unwrap();
+            net.route(&format!("https://cdn/{id}-2.jar"), 200, "new");
+        }
+        let installed = mods.manifest().unwrap().mods;
+        let update = |m: &InstalledMod| Update {
+            installed: m.clone(),
+            latest: ModVersion {
+                source: m.source,
+                project_id: m.project_id.clone(),
+                id: format!("{}-v2", m.project_id),
+                name: "2.0".into(),
+                version_number: "2.0".into(),
+                channel: Channel::Release,
+                game_versions: vec!["1.21.1".into()],
+                loaders: vec!["fabric".into()],
+                published: "2025".into(),
+                file: ModFile {
+                    file_name: format!("{}-2.jar", m.project_id),
+                    // The author of one wants it to be downloaded by hand.
+                    url: (m.project_id != "page")
+                        .then(|| format!("https://cdn/{}-2.jar", m.project_id)),
+                    sha1: None,
+                    size: None,
+                },
+                dependencies: Vec::new(),
+            },
+        };
+        let updates = installed.iter().map(update).collect();
+        let found = FoundUpdates::new(&mods, updates, installed).unwrap();
+        // That one keeps all from being made at once, but not one alone.
+        assert!(found.all.is_err());
+        assert!(!is_downloadable(found.of_file("page.jar").unwrap()));
+        let app = found.of_file("app.jar").unwrap().clone();
+        assert!(is_downloadable(&app));
+        let same = found.clone().left(&mods).unwrap();
+        assert_eq!(same.as_ref(), Some(&found), "nothing changed yet");
+
+        let plan = launcher.plan_mod_update(&profile, &[app], &found.updates);
+        let plan = plan.unwrap().plan;
+        mods.apply(&plan, &CancelToken::new(), &|_| {}).unwrap();
+        mods.switch(&["lib.jar".to_owned()], false).unwrap();
+        let left = found.left(&mods).unwrap().unwrap();
+        let titles = |f: &FoundUpdates| -> Vec<String> {
+            let updates = f.updates.iter();
+            updates.map(|u| u.installed.title.clone()).collect()
+        };
+        assert_eq!(titles(&left), ["LIB", "PAGE"]);
+        // It is off now, and so will the new one be.
+        assert!(left.of_file("lib.jar").unwrap().installed.off);
+
+        mods.remove("page", None, false, false).unwrap();
+        let left = left.left(&mods).unwrap().unwrap();
+        assert_eq!(titles(&left), ["LIB"]);
+        assert!(left.all.as_ref().unwrap().mods[0].off);
+        mods.remove("lib", None, false, false).unwrap();
+        assert_eq!(left.left(&mods).unwrap(), None);
     }
 }

@@ -93,9 +93,9 @@ pub use ferrite_mods::overrides::{
 pub use ferrite_mods::switch;
 pub use ferrite_mods::undo::{UndoPlan, UndoStep, UpdateRun};
 pub use ferrite_mods::{
-    Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModManager, ModManifest,
-    ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError, Removed, SearchPage,
-    Update, pick_version,
+    Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, ModFile, ModManager,
+    ModManifest, ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError, Removed,
+    SearchPage, Update, pick_version,
 };
 pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, FolderCandidate, FolderProblem, FolderProblemKind,
