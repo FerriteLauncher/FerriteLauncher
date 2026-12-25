@@ -22,8 +22,9 @@ pub use crate::metadata::{
     VersionRange, builtin_ids,
 };
 use crate::metadata::{
-    ICON_FILES, JARJAR_METADATA, LOADER_FILES, MANIFEST, PACK_PNG, icon_entries, metadata_files,
-    parse_fabric, parse_jarjar, parse_mods_toml,
+    ICON_FILES, JARJAR_METADATA, LANGUAGE_SERVICES, LOADER_FILES, MANIFEST, PACK_PNG,
+    class_strings, icon_entries, metadata_files, parse_fabric, parse_jarjar, parse_mods_toml,
+    service_classes,
 };
 pub use ferrite_jar::JarError;
 use ferrite_jar::{Jar, manifest_attribute};
@@ -99,6 +100,18 @@ impl Unread {
     }
 }
 
+/// A class in a jar that loads mods written in another language, for
+/// which a mods.toml asks by name (`modLoader="kotlinforforge"`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageProvider {
+    /// The strings in its code. The name it answers to is one of them.
+    pub strings: Vec<String>,
+    /// The version of the jar it is in.
+    pub version: Option<String>,
+    /// In a jar nested inside the one of the folder.
+    pub bundled: bool,
+}
+
 /// What one mod jar declares.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScannedJar {
@@ -124,6 +137,8 @@ pub struct ScannedJar {
     /// For each jar nested inside it that could not be read, the mod ids
     /// that one seems to declare.
     pub unread: Vec<Vec<String>>,
+    /// The language loaders in it and in the jars nested inside it.
+    pub language_providers: Vec<LanguageProvider>,
 }
 
 impl ScannedJar {
@@ -232,6 +247,38 @@ fn other_loaders<R: Read + Seek>(jar: &Jar<R>, loader: ModLoader) -> Vec<&'stati
         .collect()
 }
 
+/// The version in the jar's manifest.
+fn jar_version<R: Read + Seek>(jar: &mut Jar<R>) -> Option<String> {
+    let manifest = jar.read_limited(MANIFEST, MAX_METADATA_BYTES).ok()?;
+    manifest_attribute(
+        &String::from_utf8_lossy(&manifest),
+        "Implementation-Version",
+    )
+}
+
+/// Add the language loaders of `jar` itself to `out`.
+fn language_providers<R: Read + Seek>(
+    jar: &mut Jar<R>,
+    bundled: bool,
+    out: &mut Vec<LanguageProvider>,
+) {
+    for service in LANGUAGE_SERVICES {
+        let Ok(text) = jar.read_limited(service, MAX_METADATA_BYTES) else {
+            continue;
+        };
+        for class in service_classes(&String::from_utf8_lossy(&text)) {
+            let entry = format!("{}.class", class.replace('.', "/"));
+            if let Ok(code) = jar.read_limited(&entry, MAX_CLASS_BYTES) {
+                out.push(LanguageProvider {
+                    strings: class_strings(&code),
+                    version: jar_version(jar),
+                    bundled,
+                });
+            }
+        }
+    }
+}
+
 /// Parse the jar's own mods file `file`.
 fn own_metadata<R: Read + Seek>(
     jar: &mut Jar<R>,
@@ -247,12 +294,7 @@ fn own_metadata<R: Read + Seek>(
     match loader {
         ModLoader::Fabric => parse_fabric(&bytes).map_err(err),
         ModLoader::NeoForge => {
-            let jar_version = jar
-                .read_limited(MANIFEST, MAX_METADATA_BYTES)
-                .ok()
-                .and_then(|m| {
-                    manifest_attribute(&String::from_utf8_lossy(&m), "Implementation-Version")
-                });
+            let jar_version = jar_version(jar);
             parse_mods_toml(&String::from_utf8_lossy(&bytes), jar_version.as_deref()).map_err(err)
         }
     }
@@ -266,6 +308,9 @@ fn read_into<R: Read + Seek>(
     budget: &mut usize,
     out: &mut ScannedJar,
 ) -> Result<(), ScanError> {
+    if loader == ModLoader::NeoForge {
+        language_providers(jar, bundled, &mut out.language_providers);
+    }
     let (meta, file) = match metadata(jar, loader) {
         Ok(Some(m)) => m,
         Ok(None) => {
@@ -634,7 +679,7 @@ fn entries_of_nested<R: Read + Seek>(
     }
 }
 
-/// Largest class file read by [`jars_using`].
+/// Largest class file read.
 const MAX_CLASS_BYTES: u64 = 8 << 20;
 
 /// The jars directly inside `dir` with a class that mentions `class`
@@ -979,6 +1024,78 @@ mod tests {
         assert!(!jar.is_mod());
         assert_eq!(jar.metadata_file, None);
         assert_eq!(jar.other_loaders, ["Fabric"]);
+    }
+
+    /// The start of a class file whose code uses `strings`, and which has
+    /// the name `not.used` in it too.
+    fn class_file(strings: &[&str]) -> Vec<u8> {
+        let mut pool = Vec::new();
+        let mut count = 1u16;
+        let text = |pool: &mut Vec<u8>, t: &str| {
+            pool.push(1);
+            pool.extend((t.len() as u16).to_be_bytes());
+            pool.extend(t.as_bytes());
+        };
+        text(&mut pool, "not.used");
+        // A long, which takes two places.
+        pool.push(5);
+        pool.extend([0; 8]);
+        count += 3;
+        for s in strings {
+            text(&mut pool, s);
+            pool.push(8);
+            pool.extend(count.to_be_bytes());
+            count += 2;
+        }
+        let mut out = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 69];
+        out.extend(count.to_be_bytes());
+        out.extend(pool);
+        out
+    }
+
+    #[test]
+    fn finds_language_loaders_in_libraries() {
+        const SERVICE: &str =
+            "META-INF/services/net.neoforged.neoforgespi.language.IModLanguageLoader";
+        // Like Scalable Cat's Force: no mods file, only the class.
+        let scala = zip_bytes(&[
+            (
+                "META-INF/MANIFEST.MF",
+                b"Implementation-Version: 6.1.1-mc26.1.2-3.9.0\n",
+            ),
+            (SERVICE, b"# the loader\na.b.Scala\n"),
+            (
+                "a/b/Scala.class",
+                &class_file(&["kotori_scala", "Not An Id"]),
+            ),
+        ]);
+        let jar = read_jar_bytes("scala.jar", scala.clone(), ModLoader::NeoForge).unwrap();
+        assert!(!jar.is_mod());
+        assert_eq!(
+            jar.language_providers,
+            [LanguageProvider {
+                strings: vec!["kotori_scala".into()],
+                version: Some("6.1.1-mc26.1.2-3.9.0".into()),
+                bundled: false,
+            }]
+        );
+        let outer = zip_bytes(&[
+            (
+                "META-INF/jarjar/metadata.json",
+                br#"{"jars":[{"path":"META-INF/jarjar/scala.jar"}]}"#,
+            ),
+            ("META-INF/jarjar/scala.jar", &scala),
+        ]);
+        let jar = read_jar_bytes("outer.jar", outer, ModLoader::NeoForge).unwrap();
+        assert!(jar.language_providers[0].bundled);
+
+        let odd = zip_bytes(&[
+            (SERVICE, b"a.B\nc.D\n"),
+            ("a/B.class", b"\xCA\xFE\xBA\xBE\0"),
+        ]);
+        let jar = read_jar_bytes("odd.jar", odd, ModLoader::NeoForge).unwrap();
+        assert_eq!(jar.language_providers.len(), 1);
+        assert!(jar.language_providers[0].strings.is_empty());
     }
 
     #[test]

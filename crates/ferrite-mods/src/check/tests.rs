@@ -1,5 +1,6 @@
 use crate::scan::{
-    FORGE_MODS_TOML, JarError, LanguageLoader, ModEntry, NEOFORGE_MODS_TOML, ScannedJar,
+    FORGE_MODS_TOML, JarError, LanguageLoader, LanguageProvider, ModEntry, NEOFORGE_MODS_TOML,
+    ScannedJar,
 };
 
 use super::*;
@@ -431,6 +432,39 @@ fn dependencies_the_loader_refuses_are_told() {
         [("a.jar", Severity::Warning, "bad_dependencies")]
     );
     assert_eq!(report.problems[0].mod_id.as_deref(), Some("a"));
+}
+
+#[test]
+fn a_language_loader_can_come_from_a_library() {
+    let provider = |version: &str| {
+        let mut library = ScannedJar::default();
+        library.language_providers.push(LanguageProvider {
+            strings: vec!["other".into(), "kotori_scala".into()],
+            version: Some(version.into()),
+            bundled: false,
+        });
+        library
+    };
+    let mut quarry = jar(vec![entry("quarryplus", "1")], Vec::new());
+    quarry.language = Some(LanguageLoader {
+        name: "kotori_scala".into(),
+        range: VersionRange::Maven("[5.0.0, ),[1,)".into()),
+    });
+    let mut index = ModIndex::default();
+    index.insert("quarry.jar", quarry);
+    let env = neoforge_env("1.21.1");
+    let missing = [("quarry.jar", Severity::Error, "language_loader")];
+    assert_eq!(kinds(&check(&index, &[], &env)), missing);
+    index.insert("scala.jar", provider("6.1.1-mc26.1.2-3.9.0"));
+    assert_eq!(kinds(&check(&index, &[], &env)), []);
+    index.insert("scala.jar", provider("0.9"));
+    let report = check(&index, &[], &env);
+    assert_eq!(kinds(&report), missing);
+    assert_eq!(
+        report.problems[0].message(),
+        "needs language loader kotori_scala [5.0.0, ),[1,), but kotori_scala 0.9 (scala.jar) \
+         is installed"
+    );
 }
 
 fn neoforge_env(minecraft: &str) -> Environment {

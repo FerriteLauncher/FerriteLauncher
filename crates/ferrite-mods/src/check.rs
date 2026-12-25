@@ -549,6 +549,38 @@ enum Fit {
     Unknown(String),
 }
 
+/// How the best of `copies` fits `range`; `None` without any copy.
+fn fit_of(copies: &[Found], range: &VersionRange) -> Option<Fit> {
+    if copies.is_empty() {
+        return None;
+    }
+    if range.is_any() {
+        return Some(Fit::Fits);
+    }
+    let mut unknown = None;
+    for c in copies {
+        match c.version.as_deref().map(|v| range.matches(v)) {
+            Some(Some(true)) => return Some(Fit::Fits),
+            Some(Some(false)) => {}
+            Some(None) => {
+                unknown.get_or_insert_with(|| {
+                    format!(
+                        "version {} or the range cannot be compared",
+                        c.version.as_deref().unwrap_or_default()
+                    )
+                });
+            }
+            None => {
+                unknown.get_or_insert_with(|| format!("the version of {} is not known", c.name));
+            }
+        }
+    }
+    Some(match unknown {
+        Some(reason) => Fit::Unknown(reason),
+        None => Fit::Outside,
+    })
+}
+
 impl Checker<'_> {
     /// The version of a builtin id, written for comparing with `range`,
     /// or why it is unknown.
@@ -656,36 +688,23 @@ impl Checker<'_> {
             return (found, Some(fit));
         }
         let copies = self.copies(id);
-        if copies.is_empty() {
-            return (copies, None);
-        }
-        if range.is_any() {
-            return (copies, Some(Fit::Fits));
-        }
-        let mut unknown = None;
-        for c in &copies {
-            match c.version.as_deref().map(|v| range.matches(v)) {
-                Some(Some(true)) => return (copies, Some(Fit::Fits)),
-                Some(Some(false)) => {}
-                Some(None) => {
-                    unknown.get_or_insert_with(|| {
-                        format!(
-                            "version {} or the range cannot be compared",
-                            c.version.as_deref().unwrap_or_default()
-                        )
-                    });
-                }
-                None => {
-                    unknown
-                        .get_or_insert_with(|| format!("the version of {} is not known", c.name));
-                }
-            }
-        }
-        let fit = match unknown {
-            Some(reason) => Fit::Unknown(reason),
-            None => Fit::Outside,
-        };
-        (copies, Some(fit))
+        let fit = fit_of(&copies, range);
+        (copies, fit)
+    }
+
+    /// The language loaders in the folder that answer to `name`.
+    fn language_loaders(&self, name: &str) -> Vec<Found> {
+        self.jars
+            .iter()
+            .flat_map(|j| j.jar.language_providers.iter().map(|p| (&j.file, p)))
+            .filter(|(_, p)| p.strings.iter().any(|s| s == name))
+            .map(|(file, p)| Found {
+                file: Some(file.clone()),
+                name: name.to_owned(),
+                version: p.version.clone(),
+                bundled: p.bundled,
+            })
+            .collect()
     }
 
     /// Whether the copy of `id` in jar `j` is the one the loader loads.
@@ -874,11 +893,16 @@ impl Checker<'_> {
             };
             (found, fit)
         } else {
-            // Other language loaders (Kotlin for Forge, ...) are mods.
-            let copies = self.copies(name);
-            match self.fit(name, &lang.range) {
-                (_, None) => (None, Fit::Outside),
-                (_, Some(fit)) => (copies.into_iter().next(), fit),
+            // Other language loaders (Kotlin for Forge, ...) come with
+            // mods. A mod of that name counts too, should the name not be
+            // found in the code.
+            let mut copies = self.language_loaders(name);
+            if copies.is_empty() {
+                copies = self.copies(name);
+            }
+            match fit_of(&copies, &lang.range) {
+                None => (None, Fit::Outside),
+                Some(fit) => (copies.into_iter().next(), fit),
             }
         };
         match fit {
@@ -972,7 +996,7 @@ pub fn check_with(
         if forge_only_ignored && jar.metadata_file == Some(crate::scan::FORGE_MODS_TOML) {
             ignored.insert(&j.file);
             problems.push(problem(Severity::Warning, Issue::ForgeMod));
-        } else if !jar.is_mod() && jar.bundled.is_empty() {
+        } else if !jar.is_mod() && jar.bundled.is_empty() && jar.language_providers.is_empty() {
             ignored.insert(&j.file);
             if jar.other_loaders.is_empty() {
                 problems.push(problem(Severity::Info, Issue::NotAMod));

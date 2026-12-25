@@ -26,6 +26,13 @@ pub const NEOFORGE_MODS_TOML: &str = "META-INF/neoforge.mods.toml";
 pub const FORGE_MODS_TOML: &str = "META-INF/mods.toml";
 pub const JARJAR_METADATA: &str = "META-INF/jarjar/metadata.json";
 pub const MANIFEST: &str = "META-INF/MANIFEST.MF";
+/// Name the classes of a NeoForge jar that load mods written in another
+/// language (`modLoader` in a mods.toml), the second one before Minecraft
+/// 1.20.5.
+pub const LANGUAGE_SERVICES: &[&str] = &[
+    "META-INF/services/net.neoforged.neoforgespi.language.IModLanguageLoader",
+    "META-INF/services/net.neoforged.neoforgespi.language.IModLanguageProvider",
+];
 pub const QUILT_MOD_JSON: &str = "quilt.mod.json";
 /// A resource pack's picture, which many mod jars also carry.
 pub const PACK_PNG: &str = "pack.png";
@@ -573,6 +580,68 @@ pub fn parse_jarjar(bytes: &[u8]) -> Result<Vec<String>, MetadataError> {
         ids: Vec::new(),
     })?;
     Ok(raw.jars.into_iter().map(|j| j.path).collect())
+}
+
+// ---- Language loaders ------------------------------------------------------
+
+/// The class names in a `META-INF/services` file.
+pub fn service_classes(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(|line| line.split('#').next().unwrap_or_default().trim())
+        .filter(|line| !line.is_empty())
+}
+
+/// The strings that the code of a compiled class uses, those that could
+/// be a mod id or the name of a language loader. Empty when `class` is no
+/// class file.
+pub fn class_strings(class: &[u8]) -> Vec<String> {
+    let number = |at: usize| -> Option<usize> {
+        let b = class.get(at..at + 2)?;
+        Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
+    };
+    let read = || -> Option<Vec<String>> {
+        if !class.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+            return None;
+        }
+        let count = number(8)?;
+        let mut texts: BTreeMap<usize, &[u8]> = BTreeMap::new();
+        let mut used = Vec::new();
+        let (mut at, mut i) = (10, 1);
+        while i < count {
+            // The sizes of the entries of a constant pool, by their tag.
+            let size = match class.get(at)? {
+                1 => {
+                    let len = number(at + 1)?;
+                    texts.insert(i, class.get(at + 3..at + 3 + len)?);
+                    2 + len
+                }
+                3 | 4 | 9..=12 | 17 | 18 => 4,
+                5 | 6 => {
+                    // These count as two entries.
+                    i += 1;
+                    8
+                }
+                8 => {
+                    used.push(number(at + 1)?);
+                    2
+                }
+                7 | 16 | 19 | 20 => 2,
+                15 => 3,
+                _ => return None,
+            };
+            at += 1 + size;
+            i += 1;
+        }
+        let text = |i: &usize| std::str::from_utf8(texts.get(i)?).ok();
+        Some(
+            used.iter()
+                .filter_map(text)
+                .filter(|t| is_valid_mod_id(t))
+                .map(str::to_owned)
+                .collect(),
+        )
+    };
+    read().unwrap_or_default()
 }
 
 // ---- Icons ---------------------------------------------------------------

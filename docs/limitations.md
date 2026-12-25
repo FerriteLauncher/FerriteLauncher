@@ -529,6 +529,11 @@ Functional limits:
   copy when the newest one does not fit; the check then reports an error
   that the loader would avoid, or misses a combination the loader cannot
   solve.
+- **The name of a language loader is looked for in its code.** Loaders
+  for mods in Scala or Kotlin are classes without a mods file, and only
+  their code says which name they answer to. A loader that puts its name
+  together at run time is not recognized, and the mods that need it are
+  reported.
 - **NeoForge versions are ordered as Maven orders them**, as NeoForge
   itself does. The rules are those of Maven 3.9.9; NeoForge for older
   Minecraft versions brings an older Maven, which orders a few unusual
