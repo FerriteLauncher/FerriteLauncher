@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use ferrite_launcher::{
     CopyError, Install, Instance, Launcher, LauncherError, LauncherKind, MigrateChoice,
-    MigrateError, MigrateEvent, MigratePlan, Migrated, NotCopied, NotCopiedReason, NotTaken,
-    PlayTime, Profile, Recognised, lacks_play_time,
+    MigrateError, MigrateEvent, MigratePlan, Migrated, MovedPack, NotCopied, NotCopiedReason,
+    NotTaken, PlayTime, Profile, Recognised, lacks_play_time,
 };
 use ferrite_net::download::CancelToken;
 
@@ -215,6 +215,20 @@ pub fn not_copied_text(plan: &MigratePlan) -> Vec<String> {
         .collect()
 }
 
+/// The modpacks that the profile will have, unless there are none.
+pub fn modpacks_text(plan: &MigratePlan) -> Option<String> {
+    let titles: Vec<String> = plan.modpacks().map(MovedPack::title).collect();
+    let word = match titles.len() {
+        0 => return None,
+        1 => "Modpack",
+        _ => "Modpacks",
+    };
+    Some(format!(
+        "{word}: {}",
+        listed(titles.iter().map(String::as_str))
+    ))
+}
+
 /// What the user should know before the move.
 pub fn warnings(plan: &MigratePlan) -> Vec<String> {
     let mut out = Vec::new();
@@ -234,6 +248,15 @@ pub fn warnings(plan: &MigratePlan) -> Vec<String> {
                      it does not use, stays behind."
                 .to_owned(),
         });
+    }
+    for pack in plan.modpacks().filter(|p| p.missing > 0) {
+        out.push(format!(
+            "{} has not downloaded {} file(s) of the modpack {}, so they would be missing. \
+             Start the game there once first.",
+            plan.instance.kind,
+            pack.missing,
+            pack.title()
+        ));
     }
     out
 }

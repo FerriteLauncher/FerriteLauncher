@@ -16,6 +16,7 @@ use ferrite_migrate::launchers::{self, FindError, Hash, Install, Instance, Origi
 use ferrite_migrate::places::Places;
 use ferrite_migrate::survey::{self, Entry, LeftOut, Part, Survey};
 use ferrite_migrate::version::Loader;
+use ferrite_modpack::installed::{PackRecords, mod_key};
 use ferrite_mods::model::{InstalledMod, ModManifest, ModVersion, Project, is_safe_jar_name};
 use ferrite_mods::switch::jar_of_off_name;
 use ferrite_net::download::CancelToken;
@@ -24,11 +25,15 @@ use ferrite_profile::play_time;
 use ferrite_profile::store::now_unix;
 use ferrite_profile::{
     GameDir, LoaderSetting, MAX_NAME_LEN, MAX_RESOLUTION, MEMORY_RANGE_MB, ModLoader, MovedFrom,
-    Profile, Resolution, groups,
+    Profile, Resolution, groups, shared_mod_key,
 };
 use ferrite_sources::curseforge::fingerprint;
 
 use crate::{Launcher, LauncherError, ProfilesError};
+
+mod pandora;
+
+pub use pandora::TakenApart as MovedPack;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {
@@ -158,6 +163,9 @@ pub struct MigratePlan {
     /// The parts that are copied: those chosen, but no mods for a profile
     /// without a loader.
     pub parts: BTreeSet<Part>,
+    /// The modpacks that are one file at the other launcher. Their mods are
+    /// among the files that are copied.
+    pub packs: Vec<MovedPack>,
     /// The space it takes on the disk, in bytes.
     pub needed: u64,
     /// The space there is, when the system tells.
@@ -184,6 +192,12 @@ impl MigratePlan {
     pub fn has_space(&self) -> bool {
         self.free
             .is_none_or(|free| free >= self.needed + copy::RESERVE_BYTES)
+    }
+
+    /// The modpacks that the profile will have.
+    pub fn modpacks(&self) -> impl Iterator<Item = &MovedPack> {
+        let has_mods = self.parts.contains(&Part::Mods);
+        self.packs.iter().filter(move |_| has_mods)
     }
 
     /// Things in the chosen parts that stay behind.
@@ -380,7 +394,7 @@ impl Launcher {
             follow_links: choice.follow_links,
             never: vec![self.layout.root().to_owned()],
         };
-        let survey = survey::survey(instance, &options, cancel).map_err(|source| {
+        let mut survey = survey::survey(instance, &options, cancel).map_err(|source| {
             if source.kind() == io::ErrorKind::Interrupted {
                 return CopyError::Cancelled.into();
             }
@@ -389,7 +403,8 @@ impl Launcher {
                 source,
             }
         })?;
-        Ok(self.with_survey(instance, choice, profile, survey))
+        let packs = pandora::take_apart(instance, &mut survey);
+        Ok(self.with_survey(instance, choice, profile, survey, packs))
     }
 
     fn with_survey(
@@ -398,6 +413,7 @@ impl Launcher {
         choice: &MigrateChoice,
         profile: Profile,
         survey: Survey,
+        packs: Vec<MovedPack>,
     ) -> MigratePlan {
         let mut parts = choice.parts.clone();
         if profile.loader.is_none() {
@@ -409,10 +425,12 @@ impl Launcher {
             profile,
             survey,
             parts,
+            packs,
             needed: 0,
             free: free_space(&self.layout.instances_dir()),
         };
-        plan.needed = copy::space_for(plan.entries());
+        let in_packs: u64 = plan.packs.iter().map(|p| p.bytes).sum();
+        plan.needed = copy::space_for(plan.entries()) + in_packs;
         plan
     }
 
@@ -428,7 +446,8 @@ impl Launcher {
             return self.plan_migration(&plan.instance, choice, cancel);
         }
         let profile = self.migrated_profile(&plan.instance, choice)?;
-        Ok(self.with_survey(&plan.instance, choice, profile, plan.survey.clone()))
+        let (survey, packs) = (plan.survey.clone(), plan.packs.clone());
+        Ok(self.with_survey(&plan.instance, choice, profile, survey, packs))
     }
 
     /// Copy `instance` and make a profile of it. When it fails or is
@@ -464,6 +483,8 @@ impl Launcher {
             let open = survey::open_worlds(&instance.game_dir);
             not_open(open.first().map(String::as_str))?;
         }
+        let loader = plan.profile.loader.as_ref().map(|l| l.kind);
+        pandora::put_together(&plan.packs, &plan.parts, loader, &staging, cancel)?;
         let recorded = self.record_origins(&plan, &copied, &game_dir)?;
         let mut profile = self.profiles().create_with_files(plan.profile, &game_dir)?;
         // Everything else is there, so it is not worth failing for.
@@ -668,6 +689,19 @@ impl Launcher {
             }
         }
         save_records(&game_dir, &mods, &packs)?;
+        // A mod with a source goes by another key.
+        let mut modpacks = PackRecords::read(&game_dir)?;
+        let before = modpacks.clone();
+        for pack in modpacks.iter_mut() {
+            let off = pack.off.iter_mut().flat_map(|o| &mut o.alone);
+            for key in off.chain(pack.shared.iter_mut().map(|s| &mut s.key)) {
+                let known = |m: &&InstalledMod| shared_mod_key(None, &m.file_name) == *key;
+                if let Some(m) = mods.mods.iter().find(known) {
+                    *key = mod_key(m);
+                }
+            }
+        }
+        modpacks.write(&game_dir, &before)?;
         out.known = mods.mods.len() + packs.packs.len();
         if asked.is_err() {
             // Nobody knows whether Modrinth knows them.

@@ -433,6 +433,9 @@ fn print_plan(plan: &MigratePlan) {
         };
         eprintln!("  {what}: {} file(s), {size}{not}", amount.files);
     }
+    if let Some(packs) = migrate::modpacks_text(plan) {
+        eprintln!("  {packs}");
+    }
     if let Some(mb) = p.max_memory_mb {
         eprintln!("  memory: {mb} MiB");
     }

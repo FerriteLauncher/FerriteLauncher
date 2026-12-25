@@ -292,6 +292,7 @@ fn copy_once(
 
 const LOCK_FILE: &str = "lock";
 const GAME_FOLDER: &str = "game";
+const SCRATCH_FOLDER: &str = "scratch";
 
 /// A folder in which a game directory is put together. It goes when this
 /// is dropped, and when Ferrite was ended before that, the next time.
@@ -324,6 +325,12 @@ impl Staging {
 
     pub fn game_dir(&self) -> PathBuf {
         self.dir.join(GAME_FOLDER)
+    }
+
+    /// A folder on the same disk for files that may still go. It does not
+    /// exist.
+    pub fn scratch_dir(&self) -> PathBuf {
+        self.dir.join(SCRATCH_FOLDER)
     }
 }
 

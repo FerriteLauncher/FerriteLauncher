@@ -168,8 +168,8 @@ pub use history::{
 };
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
 pub use migrate::{
-    MigrateChoice, MigrateError, MigrateEvent, MigratePlan, Migrated, ModsChoice, Recognised,
-    lacks_play_time,
+    MigrateChoice, MigrateError, MigrateEvent, MigratePlan, Migrated, ModsChoice, MovedPack,
+    Recognised, lacks_play_time,
 };
 pub use mirror::Copied;
 pub use mod_list::{
