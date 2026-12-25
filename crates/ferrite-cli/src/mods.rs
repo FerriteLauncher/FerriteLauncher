@@ -74,7 +74,8 @@ pub enum ModAction {
     },
     /// Update installed mods to the newest fitting version.
     Update {
-        /// Only these mods (name, slug, project id or file name).
+        /// Only these mods (name, slug, project id or file name), and those
+        /// that do not fit their new versions otherwise.
         mods: Vec<String>,
         #[arg(long)]
         profile: Option<String>,
@@ -623,10 +624,21 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
 
 fn update(launcher: &Launcher, profile: Option<&str>, names: &[String], check: bool) -> Result<()> {
     let (profile, mods) = open(launcher, profile)?;
-    let Some((_, plan)) = flows::mods::updates(&mods, names)? else {
+    let Some(update) = flows::mods::updates(launcher, &profile, names)? else {
         println!("All mods of {} are up to date.", profile.name);
         return Ok(());
     };
+    if !update.along.is_empty() {
+        println!(
+            "To fit the new versions, these are updated too: {}",
+            update.along.join(", ")
+        );
+    }
+    for p in &update.problems {
+        let who = p.mod_id.as_deref().unwrap_or(&p.file);
+        eprintln!("warning: then {who} {}", p.message());
+    }
+    let plan = update.plan;
     let n = apply(&mods, &plan, check)?;
     if !check {
         println!("{n} mod(s) updated or added in {}.", profile.name);

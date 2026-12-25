@@ -210,4 +210,38 @@ rm "$mods/needs-things.jar"
 run mod check
 check "3 jar(s) checked: no problems"
 
+echo "== one mod is updated by itself, or with what its new version needs"
+run profile create One 1.21.1 --loader fabric
+one="$work/root/instances/one/mods"
+jars() {
+    local now
+    now="$(ls "$one" | tr '\n' ' ')"
+    [ "$now" = "$* " ] || { echo "FAILED: expected the jars $*, found $now" >&2; exit 1; }
+}
+run mod add mirror --version mi1 --profile one
+run mod add lantern --version la1 --profile one
+run mod add moss --version mo1 --profile one
+run mod update moss --profile one
+lacks "Mirror"
+check "1 mod(s) updated or added in One"
+jars lantern-1.0.jar mirror-1.0.jar moss-2.0.jar
+run mod update lantern --check --profile one
+check "these are updated too: Mirror"
+check "Update Mirror 1.0 -> 2.0 .*(required by Lantern)"
+jars lantern-1.0.jar mirror-1.0.jar moss-2.0.jar
+run mod update lantern --profile one
+jars lantern-2.0.jar mirror-2.0.jar moss-2.0.jar
+run mod check --profile one
+# None of the updates ran yet, so they are undone together.
+run mod undo --profile one
+jars lantern-1.0.jar mirror-1.0.jar moss-1.0.jar
+python3 -I - "$one/old-friend.jar" <<'PY'
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": "old_friend", "version": "1.0",
+        "depends": {"moss": "<2.0"}}))
+PY
+run mod update moss --check --profile one
+check "warning: then old_friend requires moss"
+
 echo "mods e2e: OK"

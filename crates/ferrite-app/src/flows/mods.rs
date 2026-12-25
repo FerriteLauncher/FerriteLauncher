@@ -7,8 +7,8 @@
 
 use ferrite_launcher::switch::{Place, disk_name, place};
 use ferrite_launcher::{
-    InstallPlan, InstalledMod, ModManager, ModManifest, Modpack, ModpackError, ModsError,
-    PlannedMod, Target, Update, modpacks,
+    InstalledMod, Launcher, LauncherError, ModManager, ModManifest, ModUpdate, Modpack,
+    ModpackError, ModsError, PlannedMod, Profile, Target, Update, modpacks,
 };
 
 /// What a planned mod does to the mods folder.
@@ -159,15 +159,21 @@ pub enum UpdateError {
     Ambiguous(String),
     #[error(transparent)]
     Mods(#[from] ModsError),
+    #[error(transparent)]
+    Launcher(#[from] LauncherError),
 }
 
-/// Newer versions of the installed mods (only those `names` match, when
-/// any are given) and the plan that installs them with any new
-/// dependencies. `None` when everything is up to date.
+/// What updating the mods that `names` mean does to `profile`, or updating
+/// all when there are none. `None` when they are up to date.
+///
+/// The other mods stay as they are, except those that have to be updated
+/// too for the new versions to fit ([`ModUpdate::along`]).
 pub fn updates(
-    mods: &ModManager,
+    launcher: &Launcher,
+    profile: &Profile,
     names: &[String],
-) -> Result<Option<(Vec<Update>, InstallPlan)>, UpdateError> {
+) -> Result<Option<ModUpdate>, UpdateError> {
+    let mods = launcher.mods(profile)?;
     let manifest = mods.manifest()?;
     for name in names {
         match manifest.find(name, None).len() {
@@ -176,21 +182,26 @@ pub fn updates(
             _ => return Err(UpdateError::Ambiguous(name.clone())),
         }
     }
-    let mut updates = mods.check_updates()?;
-    if !names.is_empty() {
-        updates.retain(|u| names.iter().any(|n| u.installed.matches(n)));
-    }
-    if updates.is_empty() {
+    let found = mods.check_updates()?;
+    let is_meant = |u: &Update| names.is_empty() || names.iter().any(|n| u.installed.matches(n));
+    let (chosen, others): (Vec<_>, Vec<_>) = found.into_iter().partition(is_meant);
+    if chosen.is_empty() {
         return Ok(None);
     }
-    let plan = mods.plan_update(&updates)?;
-    Ok(Some((updates, plan)))
+    if names.is_empty() {
+        return Ok(Some(ModUpdate {
+            plan: mods.plan_update(&chosen)?,
+            along: Vec::new(),
+            problems: Vec::new(),
+        }));
+    }
+    Ok(Some(launcher.plan_mod_update(profile, &chosen, &others)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrite_launcher::{Launcher, LauncherConfig, LoaderSetting, ModLoader, Profile};
+    use ferrite_launcher::{LauncherConfig, LoaderSetting, ModLoader};
 
     fn entry(
         id: &str,
@@ -262,7 +273,7 @@ mod tests {
         assert_eq!(files_named(&mods, &names).unwrap(), files);
 
         assert!(matches!(
-            updates(&mods, &["nothing".into()]),
+            updates(&launcher, &profile, &["nothing".into()]),
             Err(UpdateError::NotInstalled(_))
         ));
     }

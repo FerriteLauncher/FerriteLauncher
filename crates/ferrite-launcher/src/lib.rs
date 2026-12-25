@@ -115,6 +115,7 @@ mod mirror;
 mod mod_check;
 mod mod_list;
 mod mod_undo;
+mod mod_update;
 mod modpack;
 mod overrides;
 mod packs;
@@ -178,6 +179,7 @@ pub use mod_list::{
     ModListOtherVersion,
 };
 pub use mod_undo::ModUndo;
+pub use mod_update::ModUpdate;
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, OpenedPack, PackFile,
     PackFormat, PackInfo, PackLoader, PackPath, PackSide, PackSource, pack_reference,

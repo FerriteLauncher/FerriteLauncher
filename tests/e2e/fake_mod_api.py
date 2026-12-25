@@ -116,6 +116,9 @@ MR_PROJECTS = {
     "P5": {"id": "P5", "slug": "jardeps", "title": "Jar Deps", "description": "Needs mods only its jar names", "downloads": 1, "project_type": "mod"},
     "P6": {"id": "P6", "slug": "cloth-config", "title": "Cloth Config", "description": "Config library", "downloads": 1, "project_type": "mod"},
     "P7": {"id": "P7", "slug": "fabric-api", "title": "Fabric API", "description": "API", "downloads": 1, "project_type": "mod"},
+    "P8": {"id": "P8", "slug": "lantern", "title": "Lantern", "description": "Light", "downloads": 1, "project_type": "mod"},
+    "P9": {"id": "P9", "slug": "mirror", "title": "Mirror", "description": "What Lantern needs", "downloads": 1, "project_type": "mod"},
+    "P10": {"id": "P10", "slug": "moss", "title": "Moss", "description": "Green", "downloads": 1, "project_type": "mod"},
 }
 MR_VERSIONS = [
     # Only for an older Minecraft: a mod list made there names it.
@@ -144,6 +147,16 @@ MR_VERSIONS = [
                body=fabric_jar("cloth_config", "15.0.140")),
     mr_version("f1", "P7", "0.116.7", "2024-01-01T00:00:00Z", "fabric-api-0.116.7.jar",
                body=fabric_jar("fabric-api", "0.116.7")),
+    # Lantern 2.0 does not work with Mirror 1.0, as only its jar says.
+    mr_version("la1", "P8", "1.0", "2024-01-01T00:00:00Z", "lantern-1.0.jar",
+               deps=[{"project_id": "P9", "version_id": None, "dependency_type": "required"}]),
+    mr_version("la2", "P8", "2.0", "2024-02-01T00:00:00Z", "lantern-2.0.jar",
+               deps=[{"project_id": "P9", "version_id": None, "dependency_type": "required"}],
+               body=fabric_jar("lantern", "2.0", {"mirror": ">=2.0"})),
+    mr_version("mi1", "P9", "1.0", "2024-01-01T00:00:00Z", "mirror-1.0.jar"),
+    mr_version("mi2", "P9", "2.0", "2024-02-01T00:00:00Z", "mirror-2.0.jar", body=fabric_jar("mirror", "2.0")),
+    mr_version("mo1", "P10", "1.0", "2024-01-01T00:00:00Z", "moss-1.0.jar"),
+    mr_version("mo2", "P10", "2.0", "2024-02-01T00:00:00Z", "moss-2.0.jar", body=fabric_jar("moss", "2.0")),
 ]
 
 

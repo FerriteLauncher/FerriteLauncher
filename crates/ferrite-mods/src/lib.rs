@@ -671,6 +671,13 @@ impl ModManager {
         planner.finish()
     }
 
+    /// What the jar of `version` declares. It is downloaded into the cache
+    /// unless it is there, as after planning to install it. `None` when it
+    /// cannot be downloaded or read.
+    pub fn read_version(&self, version: &ModVersion) -> Option<scan::ScannedJar> {
+        Planner::new(self, &ModManifest::default()).scan(version)
+    }
+
     fn newest(&self, project: &Project, channel: Channel) -> Result<ModVersion> {
         let versions = self.call(project.source, |p| p.versions(&project.id, &self.target))?;
         pick_version(&versions, &self.target, channel)
