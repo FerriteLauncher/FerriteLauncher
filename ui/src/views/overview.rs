@@ -17,6 +17,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::add_files;
 use super::groups;
 use super::play::{stop_button, stop_or_cancel};
 use super::reorder::{self, Along, EdgeScroll, Slots};
@@ -179,7 +180,7 @@ impl Overview {
                     .child(play_button(p, launch, cx)),
             )
             .on_click(move |_, _, cx| AppState::navigate(Route::Profile(id.clone()), cx));
-        reorder::draggable(card, p)
+        reorder::draggable(add_files::takes_files(card, p, cx), p)
             .context_menu(move |menu, _, cx| groups::profile_menu(&for_menu, menu, cx))
             .into_any_element()
     }

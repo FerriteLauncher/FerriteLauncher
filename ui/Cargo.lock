@@ -1858,6 +1858,7 @@ dependencies = [
  "ferrite-server",
  "ferrite-sources",
  "ferrite-templates",
+ "ferrite-tree",
  "ferrite-worlds",
  "serde",
  "serde_json",
@@ -1898,6 +1899,7 @@ dependencies = [
  "ferrite-net",
  "ferrite-paths",
  "ferrite-profile",
+ "ferrite-tree",
  "ferrite-worlds",
  "libc",
  "serde",
@@ -1991,6 +1993,7 @@ dependencies = [
  "ferrite-mods",
  "ferrite-net",
  "ferrite-notes",
+ "ferrite-tree",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2084,6 +2087,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-tree"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
 name = "ferrite-ui"
 version = "0.1.0"
 dependencies = [
@@ -2115,6 +2126,7 @@ name = "ferrite-worlds"
 version = "0.1.0"
 dependencies = [
  "ferrite-nbt",
+ "ferrite-tree",
  "flate2",
  "libc",
  "thiserror 2.0.21",

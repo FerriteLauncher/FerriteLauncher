@@ -3,6 +3,7 @@
 //! for each, review the one plan for all of them (with the dependencies
 //! of the mods), then install it as a job.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use ferrite_app::Problem;
@@ -27,7 +28,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::add_jars;
+use super::add_files;
 use super::add_modpack::AddPackView;
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
 use super::mods_tab::{plan_panel, start_apply};
@@ -122,6 +123,24 @@ pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) 
         }
     });
     show(what.title(), view, window, cx);
+}
+
+/// The same with the modpack in the file `pack`, which is read at once.
+pub fn open_with_pack(profile: &Profile, pack: PathBuf, window: &mut Window, cx: &mut App) {
+    let packs =
+        cx.new(|cx| AddPackView::new(profile, PackRuns::Client, None, Vec::new(), window, cx));
+    let what = Adding::Mods;
+    let shown = packs.clone();
+    let view = cx.new(|cx| {
+        let mods = cx.new(|cx| AddView::new(profile, what, None, Vec::new(), window, cx));
+        let packs: MakePacks = Box::new(move |_, _| shown);
+        AddModsView {
+            files_into: Some((profile.clone(), PackRuns::Client)),
+            ..AddModsView::new(mods, packs, Tab::Modpacks, window, cx)
+        }
+    });
+    show(what.title(), view, window, cx);
+    packs.update(cx, |p, cx| p.take_file(pack, window, cx));
 }
 
 fn show<V: Render>(title: &'static str, view: Entity<V>, window: &mut Window, cx: &mut App) {
@@ -259,7 +278,7 @@ impl Render for AddModsView {
                 .outline()
                 .icon(Icon::new(IconName::FileArchive))
                 .label(s::ADD_FROM_FILE)
-                .on_click(move |_, window, cx| add_jars::choose(&profile, runs, true, window, cx));
+                .on_click(move |_, window, cx| add_files::choose(&profile, runs, true, window, cx));
             div().absolute().right_0().top_0().child(from)
         });
         let body = v_flex()
@@ -271,7 +290,7 @@ impl Render for AddModsView {
             None => body,
             Some((profile, runs)) => body.on_drop(move |paths: &ExternalPaths, window, cx| {
                 window.close_dialog(cx);
-                add_jars::add(&profile, runs, paths.paths().to_vec(), window, cx);
+                add_files::add_jars(&profile, runs, paths.paths().to_vec(), window, cx);
             }),
         }
     }

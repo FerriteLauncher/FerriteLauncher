@@ -2,7 +2,7 @@
 
 pub mod accounts;
 pub mod add_dialog;
-pub mod add_jars;
+pub mod add_files;
 pub mod add_modpack;
 pub mod add_profile;
 pub mod advanced_tab;

@@ -30,7 +30,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::add_jars;
+use super::add_files;
 use super::culprit::{Begin, CulpritPanel, open_setup};
 use super::installed_mods::{ModList, ModListEvent};
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
@@ -510,7 +510,7 @@ impl ModsTab {
                             let p = p.clone();
                             let choose =
                                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                    add_jars::choose(&p, PackRuns::Client, false, window, cx)
+                                    add_files::choose(&p, PackRuns::Client, false, window, cx)
                                 };
                             menu.item(
                                 PopupMenuItem::new(s::ADD_FROM_FILE)
@@ -982,9 +982,8 @@ impl Render for ModsTab {
                 .child(div().child(self.render_overrides(&profile, cx)))
                 .into_any_element();
         }
-        let mut body = add_jars::drop_area("mods-drop", &profile, PackRuns::Client, cx)
+        let mut body = v_flex()
             .gap(px(GAP))
-            .min_h_full()
             .child(self.render_toolbar(&profile, cx));
         if self.culprit.read(cx).shows() {
             body = body.child(self.culprit.clone());

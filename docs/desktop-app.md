@@ -116,10 +116,25 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   finds, for what counts as the newest version, and for updates. One for
   another Minecraft version or loader is marked, and a dialog says so before it
   is put in place.
-- **Jar files on the computer** are added by dropping them onto the Mods tab,
-  onto the server's own mods in the Server tab, or onto the "Add mods"
-  dialog, or with "Add from file" there and behind the arrow of "Add mods".
-  They are copied. A file that fits is added at once, recognised by its
+- **Drop files onto a profile and they go where they belong**, whatever tab is
+  open: mods, resource packs, shader packs, worlds (a zip or a folder) and
+  modpacks, also several kinds at once. What a file is, is told by what is in
+  it, not by its name. The page says that it takes files while some are over
+  it. Afterwards a note says what went where, with a button to each tab; the
+  open tab stays. A profile in the sidebar or a card on All profiles takes
+  files too.
+  - A dialog asks first when a file could be more than one thing, when a world
+    was last played in a newer Minecraft version or one with its name is there,
+    and for a modpack: as a new profile or, where it fits, into this one. A
+    world always becomes a new one, beside those that are there.
+  - A data pack belongs to one world, so it is named and left out.
+  - Anywhere else in the window, a modpack opens New profile, and for other
+    files Ferrite says where to drop them.
+  - The server's own mods in the Server tab, and the dialogs that take files,
+    keep what is dropped onto them for themselves.
+- **Jar files on the computer** are added like that, or onto the server's own
+  mods in the Server tab, or onto the "Add mods" dialog, or with "Add from
+  file" there and behind the arrow of "Add mods". They are copied. A mod that fits is added at once, recognised by its
   contents, so that it gets updates if Modrinth or CurseForge knows it. In
   all other cases a dialog says what is up with each file before anything is
   copied, and what can be done: a mod for another loader or Minecraft

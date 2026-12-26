@@ -13,7 +13,7 @@ use ferrite_launcher::{
     ModVersion, PackRuns, Profile, ShownVersions, Target, Update,
 };
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
     div, prelude::FluentBuilder as _, px,
 };
@@ -30,6 +30,7 @@ use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
 use super::server_tab::{server_key, start_server_apply};
 use crate::background;
+use crate::models::jobs::Job;
 use crate::models::updates::{Entry, Item, Preparing};
 use crate::rows::rows;
 use crate::state::AppState;
@@ -111,7 +112,7 @@ pub fn is_busy(profile: &Profile, runs: PackRuns, cx: &App) -> bool {
 }
 
 /// Carry `plan` out, and show it in the rows of the mods it is about.
-pub fn start(profile: &Profile, runs: PackRuns, plan: InstallPlan, cx: &mut App) {
+pub fn start(profile: &Profile, runs: PackRuns, plan: InstallPlan, cx: &mut App) -> Entity<Job> {
     let to = plan.mods.iter().map(|m| {
         let item = Item::Mod(m.project.source, m.project.id.clone());
         (item, m.version.version_number.clone())
@@ -122,6 +123,7 @@ pub fn start(profile: &Profile, runs: PackRuns, plan: InstallPlan, cx: &mut App)
         PackRuns::Server => start_server_apply(profile, plan, cx),
     };
     AppState::updates(cx).update(cx, |m, cx| m.work(&profile.id, runs, to, &job, cx));
+    job
 }
 
 /// Make the update of `item` that was found, after those that are being made.
@@ -242,7 +244,8 @@ fn prepare(
                 return;
             }
             if update.is_plain() {
-                return start(&profile, runs, update.plan, cx);
+                start(&profile, runs, update.plan, cx);
+                return;
             }
             let open = |_, window: &mut Window, cx: &mut App| {
                 open_review(&profile, runs, title, update, window, cx)

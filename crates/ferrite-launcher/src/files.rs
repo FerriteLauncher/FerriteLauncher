@@ -344,6 +344,11 @@ fn is_modpack(tree: &Tree) -> bool {
     manifest.is_ok_and(|m| m["manifestType"] == "minecraftModpack")
 }
 
+/// Whether the file `path` is a modpack.
+pub fn is_modpack_file(path: &Path) -> bool {
+    path.is_file() && Tree::look(path, 0).is_ok_and(|tree| is_modpack(&tree))
+}
+
 fn is_bedrock(tree: &Tree) -> bool {
     let ends = ["mcworld", "mcpack", "mcaddon", "mctemplate"];
     let end = tree.path().extension().and_then(|e| e.to_str());

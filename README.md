@@ -35,6 +35,8 @@ MOJANG OR MICROSOFT.**
 - **Sandbox:** keep the game and its mods away from the rest of your files.
 - **Worlds and servers:** start the game straight into one of your worlds or
   a server, and edit the game's server list.
+- **Drag and drop:** drop mods, packs, worlds and modpacks onto a profile, and
+  they go where they belong.
 - **History and servers:** keep a profile in git, and run a server for it.
 
 ## Status

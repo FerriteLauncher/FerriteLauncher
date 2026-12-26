@@ -41,7 +41,7 @@ use super::server_tab::ServerTab;
 use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
 use super::worlds_tab::{OpenWorld, WorldsTab};
-use super::{mod_undo, pack_update};
+use super::{add_files, mod_undo, pack_update};
 use crate::background;
 use crate::models::jobs::{Destination, Job, JobKind, JobState, JobsModel};
 use crate::state::AppState;
@@ -218,8 +218,13 @@ impl ProfileView {
         }
     }
 
-    fn show_tab(&mut self, tab: ProfileTab, cx: &mut Context<Self>) {
+    pub fn tab(&self) -> ProfileTab {
+        self.tab
+    }
+
+    pub fn show_tab(&mut self, tab: ProfileTab, cx: &mut Context<Self>) {
         self.tab = tab;
+        cx.notify();
         // The game folder may have changed while the tab was
         // hidden (the game, another program, the file manager).
         match self.tab {
@@ -883,12 +888,12 @@ impl Render for ProfileView {
                 cx.notify();
             }));
 
-        v_flex()
+        let page = v_flex()
             .size_full()
             .child(header)
             .child(tabs)
-            .child(v_flex().flex_1().min_h_0().px_6().py_4().child(content))
-            .into_any_element()
+            .child(v_flex().flex_1().min_h_0().px_6().py_4().child(content));
+        add_files::page(page, &profile, cx).into_any_element()
     }
 }
 

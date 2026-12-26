@@ -167,6 +167,7 @@ pub use ferrite_templates::{
 pub use ferrite_worlds::{World, WorldsError};
 pub use files::{
     AddedFile, AddedFiles, FileKind, FileNews, FileWay, OfferedFile, OfferedFiles, is_cancelled,
+    is_modpack_file,
 };
 pub use going_back::{
     GoingBack, HistoryCommit, HistoryPart, ItemChange, PartChange, VersionChange, WentBack,

@@ -3,9 +3,9 @@
 
 use std::collections::HashMap;
 
-use ferrite_launcher::{Profile, grouped};
+use ferrite_launcher::{Profile, ProfileTab, grouped};
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, img, prelude::FluentBuilder as _, px,
 };
@@ -18,6 +18,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::accounts::AccountsView;
+use super::add_files;
 use super::add_profile::{self, Way};
 use super::appearance::AppearanceView;
 use super::groups;
@@ -236,6 +237,23 @@ impl Shell {
             | Route::Templates
             | Route::Template(_) => None,
         }
+    }
+
+    pub fn show_tab(
+        &mut self,
+        id: &str,
+        tab: ProfileTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Route::Profile(id.to_owned()), cx);
+        let view = self.profile_view(id, window, cx);
+        view.update(cx, |v, cx| v.show_tab(tab, cx));
+    }
+
+    pub fn shows_tab(&self, id: &str, tab: ProfileTab, cx: &App) -> bool {
+        let view = self.profile_views.get(id);
+        self.shows_profile(id, cx) && view.is_some_and(|v| v.read(cx).tab() == tab)
     }
 
     fn profile_view(
@@ -475,7 +493,7 @@ impl Shell {
             .on_click(
                 cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),
             );
-        reorder::draggable(row, p)
+        reorder::draggable(add_files::takes_files(row, p, cx), p)
             .context_menu(move |menu, _, cx| groups::profile_menu(&for_menu, menu, cx))
             .into_any_element()
     }
@@ -597,6 +615,10 @@ impl Render for Shell {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
+            // What a page or a profile in the list took does not get here.
+            .on_drop(|paths: &ExternalPaths, window, cx| {
+                add_files::dropped_elsewhere(paths, window, cx)
+            })
             .child(
                 TitleBar::new().child(
                     h_flex()

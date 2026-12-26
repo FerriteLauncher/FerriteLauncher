@@ -559,7 +559,7 @@ pub const EXPORT_LIST: &str = "Export list";
 pub const IMPORT_LIST: &str = "Import list";
 pub const NO_LOADER_FOR_MODS: &str = "This profile has no mod loader. Choose Fabric, Quilt, Forge or NeoForge in Versions & Java to add mods.";
 pub const NO_MODS: &str =
-    "No mods yet. Add some from Modrinth or CurseForge, or drop jar files here.";
+    "No mods yet. Add some from Modrinth or CurseForge, or drop files on this page.";
 pub const ADD_THIS_FILE: &str = "Add this file";
 pub const SWITCH_IT_ON: &str = "Switch it on";
 pub const LEAVE_OUT: &str = "Leave out";
@@ -568,6 +568,64 @@ pub const ADD_ANYWAY: &str = "Add anyway";
 
 pub fn add_n_mods(n: usize) -> String {
     format!("Add {}", n_mods(n))
+}
+
+/// Follows what is dragged over a profile's page.
+pub const DROP_FILES: &str = "Drop to add: mods, resource packs, shaders, worlds, modpacks";
+pub const DROP_ON_PROFILE: &str = "Drop files onto the page of a profile, or onto a profile in the list. A modpack can become a new profile anywhere.";
+pub const DROP_NEEDS_PROFILE: &str = "Create a profile first, then drop files onto its page.";
+pub const FILES_LOCKED: &str =
+    "Files can be added once the game and the profile's other jobs have finished.";
+pub const COPYING_FILES: &str = "Copying files";
+pub const RESOURCE_PACK: &str = "Resource pack";
+pub const SHADER_PACK: &str = "Shader pack";
+pub const WORLD: &str = "World";
+pub const MODPACK: &str = "Modpack";
+pub const ADD_AS_RESOURCE_PACK: &str = "Add as resource pack";
+pub const ADD_AS_SHADER_PACK: &str = "Add as shader pack";
+pub const ADD_AS_WORLD: &str = "Add as world";
+pub const MAKE_NEW_PROFILE: &str = "Make a new profile";
+pub const ADD_TO_THIS_PROFILE: &str = "Add to this profile";
+pub const PACK_NEEDS_SHADER_MOD: &str = "That tab can add the shader mod it needs.";
+
+pub fn files_need_folder(profile: &str) -> String {
+    format!("Choose the game folder of {profile} first.")
+}
+
+pub fn add_files_to(profile: &str) -> String {
+    format!("Add files to {profile}")
+}
+
+pub fn add_n_files(n: usize) -> String {
+    format!("Add {n} files")
+}
+
+pub fn job_files(profile: &str) -> String {
+    format!("Files for {profile}")
+}
+
+pub fn files_added(profile: &str) -> String {
+    format!("Added to {profile}")
+}
+
+/// `Worlds: Island`
+pub fn added_to(tab: &str, names: &str) -> String {
+    format!("{tab}: {names}")
+}
+
+/// The first of `names`, and how many more there are.
+pub fn some_names(names: &[String]) -> String {
+    match names.len() {
+        0..=3 => names.join(", "),
+        n => format!("{} and {} more", names[..2].join(", "), n - 2),
+    }
+}
+
+pub fn files_there_already(titles: &[String]) -> String {
+    match titles {
+        [one] => format!("{one} is there already."),
+        more => format!("All {} are there already.", more.len()),
+    }
 }
 
 pub const LOOKING_WHAT_THEY_NEED: &str = "Looking for what they need…";
@@ -1587,7 +1645,7 @@ pub fn pack_copied(name: &str) -> String {
 // Worlds tab
 pub const WORLDS_HELP: &str = "The worlds of this profile's game folder, the last played one first. Open starts the game and goes straight into the world.";
 pub const OPEN_WORLD_TOOLTIP: &str = "Start the game and go straight into this world";
-pub const NO_WORLDS: &str = "No worlds yet. Worlds you create in the game show up here.";
+pub const NO_WORLDS: &str = "No worlds yet. Worlds you create in the game show up here. To add one, drop its zip or folder on this page.";
 pub const WORLD_DAMAGED: &str =
     "Its level.dat cannot be read. The game may offer to repair it when it opens the world.";
 

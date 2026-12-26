@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use ferrite_app::{AppSettings, Mirrors, Services};
-use ferrite_launcher::ShownVersions;
+use ferrite_launcher::{ProfileTab, ShownVersions};
 use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window};
 
 use crate::models::{
@@ -102,6 +102,19 @@ impl AppState {
     pub fn shows_profile(id: &str, cx: &App) -> bool {
         let shell = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade());
         shell.is_some_and(|s| s.read(cx).shows_profile(id, cx))
+    }
+
+    /// Show the tab `tab` of the page of the profile `id`.
+    pub fn show_tab(id: &str, tab: ProfileTab, window: &mut Window, cx: &mut App) {
+        if let Some(shell) = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade()) {
+            shell.update(cx, |shell, cx| shell.show_tab(id, tab, window, cx));
+        }
+    }
+
+    /// Whether the main window shows the tab `tab` of the profile `id`.
+    pub fn shows_tab(id: &str, tab: ProfileTab, cx: &App) -> bool {
+        let shell = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade());
+        shell.is_some_and(|s| s.read(cx).shows_tab(id, tab, cx))
     }
 
     pub fn downloads(cx: &App) -> Entity<DownloadsModel> {

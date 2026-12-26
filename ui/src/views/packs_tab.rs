@@ -9,9 +9,8 @@ use ferrite_app::flows::packs::{self, PackList, PackRow};
 use ferrite_launcher::{LauncherError, PackKind, PackPlan, PacksError, Profile, ShaderModPlan};
 use ferrite_net::download::Progress;
 use gpui::{
-    App, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, SharedString, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::notification::Notification;
@@ -158,8 +157,10 @@ impl PacksTab {
         cx.observe(&jobs, |this, jobs, cx| {
             let running = jobs.read(cx).running(cx).any(|j| {
                 let j = j.read(cx);
-                matches!(j.kind, JobKind::Packs | JobKind::Mods | JobKind::History)
-                    && j.profile.as_deref() == Some(this.id.as_str())
+                matches!(
+                    j.kind,
+                    JobKind::Packs | JobKind::Files | JobKind::Mods | JobKind::History
+                ) && j.profile.as_deref() == Some(this.id.as_str())
             });
             if this.job_running && !running {
                 this.reload(cx);
@@ -391,7 +392,7 @@ impl PacksTab {
         .detach();
     }
 
-    /// Copy `.zip` files (picked or dropped) into the pack folder and
+    /// Copy `.zip` files that were picked into the pack folder and
     /// switch them on.
     fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if paths.is_empty() || self.busy(cx) {
@@ -865,14 +866,7 @@ impl Render for PacksTab {
         let Some(profile) = self.profile(cx) else {
             return div().into_any_element();
         };
-        let mut body = v_flex()
-            .id("packs-drop")
-            .gap_4()
-            .min_h(px(400.))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.add_paths(paths.paths().to_vec(), window, cx)
-            }))
-            .child(self.render_toolbar(&profile, cx));
+        let mut body = v_flex().gap_4().child(self.render_toolbar(&profile, cx));
         if self.busy(cx) && !self.changing {
             body = body.child(
                 h_flex()

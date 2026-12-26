@@ -2,6 +2,7 @@
 //! are there: the Modpacks tab of the Add mods dialog. The pack is chosen,
 //! what it brings is shown, and it is installed as a job.
 
+use std::path::PathBuf;
 use std::sync::PoisonError;
 
 use ferrite_app::Problem;
@@ -114,6 +115,12 @@ impl AddPackView {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.update(cx, |p, cx| p.focus(window, cx));
+    }
+
+    /// Read the pack in a file that was dropped.
+    pub fn take_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker
+            .update(cx, |p, cx| p.take_file(path, window, cx));
     }
 
     /// Get the pack and plan adding it.

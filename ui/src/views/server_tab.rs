@@ -37,7 +37,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding};
-use super::add_jars;
+use super::add_files;
 use super::console::Console;
 use super::history_tab::HistoryTab;
 use super::installed_mods::{ModList, ModListEvent};
@@ -1366,7 +1366,7 @@ impl ServerTab {
             true => help(s::SERVER_OWN_MODS_EMPTY, cx).into_any_element(),
             false => self.own.clone().into_any_element(),
         };
-        add_jars::drop_area("own-mods-drop", profile, PackRuns::Server, cx)
+        add_files::server_drop_area("own-mods-drop", profile, cx)
             .gap_2()
             .child(
                 h_flex()
