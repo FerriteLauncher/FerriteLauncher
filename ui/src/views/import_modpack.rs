@@ -348,7 +348,7 @@ impl ImportView {
         v_flex()
             .gap_3()
             .child(pack_head(info, cx))
-            .child(pack_facts(plan, true, cx))
+            .child(pack_facts(plan, None, cx))
             .children(self.versions.clone())
             .when(has_optional, |d| {
                 d.child(

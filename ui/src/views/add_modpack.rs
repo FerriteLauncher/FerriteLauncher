@@ -256,7 +256,7 @@ impl AddPackView {
                         v_flex()
                             .gap_3()
                             .child(pack_head(&import.info, cx))
-                            .child(pack_facts(import, false, cx))
+                            .child(pack_facts(import, Some((&self.profile, self.runs)), cx))
                             .children(notes.into_iter().map(|n| div().text_sm().child(n)))
                             .child(help(s::NOTHING_REPLACED, cx)),
                     ),

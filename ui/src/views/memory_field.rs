@@ -443,6 +443,10 @@ mod tests {
         ] {
             assert_eq!(s::memory_size(mb), text);
         }
+        let less = s::recommended_memory_add(6144, Some(4096), false);
+        assert!(less.contains("has 4 GB"), "{less}");
+        let enough = s::recommended_memory_add(6144, Some(8192), false);
+        assert_eq!(enough, "The pack recommends 6 GB of memory.");
     }
 
     #[test]

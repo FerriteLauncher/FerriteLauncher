@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use ferrite_app::Problem;
 use ferrite_launcher::{
     ImportPlan, LauncherError, LeftOutReason, ModLoader, ModSource, ModVersion, ModpackQuery,
-    PackInfo, PackSource, Project, SearchPage, Target,
+    PackInfo, PackRuns, PackSource, Profile, Project, SearchPage, Target,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
@@ -560,9 +560,10 @@ pub fn pack_head(info: &PackInfo, cx: &App) -> impl IntoElement {
         })
 }
 
-/// What installing a pack does, a line for each thing. `new` for one that
-/// becomes a profile.
-pub fn pack_facts(plan: &ImportPlan, new: bool, cx: &App) -> AnyElement {
+/// What installing a pack does, a line for each thing. `place` is what it
+/// is added to; without one it becomes a profile.
+pub fn pack_facts(plan: &ImportPlan, place: Option<(&Profile, PackRuns)>, cx: &App) -> AnyElement {
+    let new = place.is_none();
     let theme = cx.theme();
     let muted = |text: String| div().text_color(theme.muted_foreground).child(text);
     let mut facts = v_flex()
@@ -585,9 +586,13 @@ pub fn pack_facts(plan: &ImportPlan, new: bool, cx: &App) -> AnyElement {
         }
     }
     if let Some(mb) = plan.recommended_ram_mb {
-        facts = facts.child(match new {
-            true => s::recommended_memory(mb),
-            false => s::recommended_memory_add(mb),
+        let launcher = AppState::services(cx).launcher();
+        facts = facts.child(match place {
+            None => s::recommended_memory(mb, launcher.memory_for_pack(mb)),
+            Some((profile, runs)) => {
+                let now = launcher.memory_now(profile, runs);
+                s::recommended_memory_add(mb, now, runs == PackRuns::Server)
+            }
         });
     }
     if !plan.blocked.is_empty() {

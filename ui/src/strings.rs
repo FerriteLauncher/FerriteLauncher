@@ -2,7 +2,7 @@
 //! this module. Texts with values are functions.
 
 use ferrite_app::flows::history::{HistoryKind, HistoryPart, ItemChange, PartChange};
-use ferrite_launcher::Part;
+use ferrite_launcher::{PackMemory, Part};
 
 pub const APP_NAME: &str = "Ferrite";
 
@@ -1840,8 +1840,22 @@ pub fn blocked_files_add(n: usize) -> String {
     format!("{n} file(s) have to be downloaded by hand from CurseForge afterwards.")
 }
 
-pub fn recommended_memory_add(mb: u32) -> String {
-    format!("The pack recommends {mb} MiB of memory; you can set that in Settings.")
+/// `now` is what the profile or its server has, if it is less.
+pub fn recommended_memory_add(mb: u32, now: Option<u32>, server: bool) -> String {
+    let recommends = format!("The pack recommends {}.", memory_of(mb));
+    match now {
+        Some(now) if now < mb => format!(
+            "{recommends} {} has {}; you can change that {}.",
+            if server { "The server" } else { "This profile" },
+            memory_size(now),
+            if server {
+                "on the Server tab"
+            } else {
+                "under Versions & Java"
+            }
+        ),
+        _ => recommends,
+    }
 }
 
 pub fn other_loader_version(pack: &str, own: &str) -> String {
@@ -1881,8 +1895,19 @@ pub fn client_only_left_out(titles: &[String]) -> String {
     )
 }
 
-pub fn recommended_memory(mb: u32) -> String {
-    format!("The pack recommends {mb} MiB of memory; the profile is set to that.")
+pub fn recommended_memory(mb: u32, gets: PackMemory) -> String {
+    let recommends = format!("The pack recommends {}", memory_of(mb));
+    match gets {
+        PackMemory::Own { less: false, .. } => format!("{recommends}; the profile gets that."),
+        PackMemory::Own { mb, less: true } => format!(
+            "{recommends}. The profile gets {}, as this computer has no more to give.",
+            memory_size(mb)
+        ),
+        PackMemory::Default { mb } => format!(
+            "{recommends}; the default for all profiles, {}, is enough.",
+            memory_size(mb)
+        ),
+    }
 }
 
 pub fn job_import(name: &str) -> String {
