@@ -1,14 +1,18 @@
 //! Starts the game JVM and forwards its output line by line. Log events
 //! that log4j writes as XML are forwarded as plain lines. What a start that
 //! went wrong leaves behind is read by [`crash`]. Starting any other
-//! program goes through [`command`].
+//! program goes through [`command`]. How much memory the computer has for it
+//! is told by [`computer_memory_mb`].
 
 pub mod command;
+mod computer;
 pub mod crash;
 mod local_time;
 mod log4j;
 #[cfg(unix)]
 pub mod testing;
+
+pub use computer::computer_memory_mb;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;

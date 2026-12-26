@@ -266,6 +266,8 @@ pub struct LauncherConfig {
     pub max_memory_mb: Option<u32>,
     /// Maximum heap of the profiles that have none of their own.
     pub default_memory_mb: Option<u32>,
+    /// The memory of this computer in MiB, if known.
+    pub computer_memory_mb: Option<u32>,
     pub resolution: Option<(u32, u32)>,
     pub demo: bool,
     /// Go straight into a world or server when the game starts.
@@ -306,6 +308,7 @@ impl LauncherConfig {
             download_runtime: true,
             max_memory_mb: None,
             default_memory_mb: None,
+            computer_memory_mb: ferrite_process::computer_memory_mb(),
             resolution: None,
             demo: false,
             quick_play: None,
