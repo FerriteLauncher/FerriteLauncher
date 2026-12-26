@@ -96,10 +96,10 @@ pub fn list(game_dir: &Path) -> Result<Vec<World>, WorldsError> {
     let mut worlds = Vec::new();
     for entry in entries {
         let entry = entry.map_err(io_err)?;
-        let folder = entry.file_name().into_string();
-        if let Ok(folder) = folder
-            && !folder.starts_with(new::PART_PREFIX)
-        {
+        let Ok(folder) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !folder.starts_with(new::PART_PREFIX) {
             worlds.extend(read_world(&entry.path(), folder));
         }
     }

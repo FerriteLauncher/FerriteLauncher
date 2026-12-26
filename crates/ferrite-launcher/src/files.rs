@@ -536,9 +536,11 @@ impl Launcher {
             return Ok(offered);
         };
         let packs = self.packs(profile)?;
-        if pack.is_whole_zip
-            && let Some(there) = packs.same_file(kind, &offered.path)?
-        {
+        let same = match pack.is_whole_zip {
+            true => packs.same_file(kind, &offered.path)?,
+            false => None,
+        };
+        if let Some(there) = same {
             let other = match there == offered.name() {
                 true => String::new(),
                 false => there,
@@ -587,16 +589,14 @@ impl Launcher {
         if world.bytes > LARGE_WORLD_BYTES {
             offered.news.push(FileNews::WorldLarge(world.bytes));
         }
-        if let (Some(played), Ok(ours)) = (&world.version, self.minecraft_version(profile))
-            && is_release(played)
-            && is_release(&ours)
-            && is_newer(played, &ours)
-        {
-            offered.news.push(FileNews::WorldNewer {
-                world: played.clone(),
-                profile: ours,
-            });
-            offered.ways = vec![FileWay::Leave, FileWay::World];
+        if let (Some(played), Ok(ours)) = (&world.version, self.minecraft_version(profile)) {
+            if is_release(played) && is_release(&ours) && is_newer(played, &ours) {
+                offered.news.push(FileNews::WorldNewer {
+                    world: played.clone(),
+                    profile: ours,
+                });
+                offered.ways = vec![FileWay::Leave, FileWay::World];
+            }
         }
         offered.world = Some(world);
         Ok(offered)
