@@ -194,7 +194,9 @@ folder and by name, also with Fabric, in the strict sandbox and without a
 profile, checking that the game received the folder. It checks what is
 refused before the game starts: a world that is not there, a name that
 several worlds have, a version from before 1.20, and offline play without
-an owner of the game.
+an owner of the game. It also adds worlds from zips and folders, one of them
+twice, checks that both are there and can be opened, and that a world that is
+the profile's already and a file that is no zip are refused.
 
 `tests/e2e/culprit.sh` uses the same fake game and keyring. The fake game
 is told which mods it has a problem with, alone or together, and crashes

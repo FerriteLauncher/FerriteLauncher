@@ -14,7 +14,7 @@ pipelines    ferrite-install  ferrite-loaders  ferrite-accounts
              ferrite-migrate
 features     ferrite-profile  ferrite-java  ferrite-process
              ferrite-launch-args  ferrite-multiplayer  ferrite-worlds
-             ferrite-skin  ferrite-git  ferrite-jar  ferrite-notes
+             ferrite-skin  ferrite-git  ferrite-jar  ferrite-tree  ferrite-notes
 transport    ferrite-net
 data         ferrite-meta  ferrite-paths  ferrite-sandbox  ferrite-nbt
 ```
@@ -116,6 +116,9 @@ have nothing else in common need it:
 | `ferrite-server` | The dedicated server of a profile: server files for vanilla (Mojang's server jar), Fabric (its server libraries) and NeoForge (its installer with `--installServer`), the record of the install, which profile mods the server shares (what Modrinth or a Fabric jar says about servers, then what the user left out or kept) and copying them into the server's `mods` folder, `eula.txt`, `server.properties`, the start command | Disk, process |
 | `ferrite-nbt` | NBT, the game's data format: a file read into a tree and written back byte for byte | No |
 | `ferrite-worlds` | The singleplayer worlds of a game directory, read from `saves`: folder, name in the game, version, last played, icon; finds one by folder or name; whether one is open | Disk |
+| `ferrite_worlds::new` | Find the worlds in a zip file or a folder and copy them into `saves` as new ones, never over one that is there | Disk |
+| `ferrite-tree` | The files in a zip or a folder, looked at the same way: listed, read, copied out or zipped, with names that lead elsewhere and links refused and no file longer than the zip says | Disk |
+| `ferrite_launcher::files` | What files are that a user has (mod, resource pack, shader pack, world, data pack, modpack), told by their contents; what is up with each in a profile and where it can go; put them there | Disk |
 | `ferrite-migrate` | Moving from other launchers | Disk |
 | `ferrite_migrate::launchers` | Find the official launcher, Prism Launcher, MultiMC, CurseForge, the Modrinth App, ATLauncher, GDLauncher and Pandora Launcher, and read what their instances are made of, without accounts | Disk |
 | `ferrite_migrate::survey` | What is in an instance's game directory by part, and what is not taken over, each with the reason; links | Disk |

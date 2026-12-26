@@ -1038,6 +1038,19 @@ This works from Minecraft 1.20 on (`--quickPlaySingleplayer`); older
 versions have no way to open a world at the start, and Ferrite says so.
 In the desktop app, the Worlds tab lists the worlds with an Open button.
 
+Worlds you have as a zip file or a folder, such as a downloaded map or a
+backup:
+
+```sh
+target/release/ferrite world add ~/Downloads/SkyIsland.zip ~/backup/"New World" --profile "Modded 1.21"
+```
+
+Each becomes a new world, copied into `saves`; what is there is never
+written over, and a second world of the same name gets a folder such as
+`New World (1)`. The world may be up to three folders down in the file, and
+there may be several in one. A file is refused as a whole when a name in it
+leads out of its folder. In the desktop app, drop them onto the profile.
+
 Servers to join (the list of the game's Multiplayer screen):
 
 ```sh

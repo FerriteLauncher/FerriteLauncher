@@ -243,7 +243,7 @@ Functional limits:
   `profile`, `profile-2`, and so on. Names themselves can use any script.
 - **Custom game directories must be absolute paths.** The CLI turns a
   relative path into an absolute one when it is given.
-- **No per-profile resource pack or world management**, no icons and no
+- **Worlds are only added and opened** (stage 1s), and there are no icons and no
   export. Mods are handled by stage 1e, other launchers by stage 1z.
 - **Last played is stored as Unix seconds** and shown as such by the CLI.
 - A profile names its account by id or name; the account itself still
@@ -901,9 +901,11 @@ Functional limits:
   `pack.mcmeta`; the game shows its own warning for a pack that does not
   fit.
 - **Folders** (unzipped packs) in the pack folders are listed and can be
-  switched on, but are not added, copied or removed by Ferrite.
-- **No data packs** (they belong to a world) and no other kinds of
-  content (worlds, Canvas pipelines, vanilla core shaders as shaders).
+  switched on, but are not copied or removed by Ferrite. One that is dropped
+  onto the desktop app is added as a zip.
+- **No data packs** (they belong to a world; one dropped onto the desktop
+  app is named and left out) and no other kinds of content (Canvas
+  pipelines, vanilla core shaders as shaders).
 - Like mods: versions are ordered by publication date, `update` takes
   every update, there is no locking between two launchers, and search
   results are one page.
@@ -1196,8 +1198,16 @@ Functional limits:
 - **The game may still ask something.** For a world last played in another
   version, or a damaged one, it shows its own question before it opens the
   world.
-- **Worlds are only listed and opened.** Ferrite does not back up, rename,
-  delete or import them, and makes no new ones.
+- **Worlds are only listed, added and opened.** Ferrite does not back up,
+  rename or delete them, and makes no empty ones.
+- **Adding a world was tried on Linux** with worlds made for the tests, not
+  with one from the real game, and dropping files onto the window under
+  Wayland (sway), not on Windows, macOS or X11.
+- **Whether a world fits is told by its version only.** One last played in a
+  newer Minecraft version than the profile's is asked about; mods it needs
+  are not known.
+- **Worlds of the Bedrock Edition** (`.mcworld`) are named as such and left
+  out; Ferrite does not convert them.
 - **A folder name with a backslash or characters beyond ASCII** can fail
   in 1.20.2-pre1, which reads escapes and cannot be told from the
   snapshots before it. Ferrite gives it the name as it is.
