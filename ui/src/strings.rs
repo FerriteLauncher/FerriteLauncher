@@ -431,9 +431,73 @@ pub const JAVA_AUTO_HELP: &str =
     "The Java the Minecraft version asks for: an installed one, or downloaded.";
 pub const JAVA_DOWNLOADS: &str = "Download Java when needed";
 pub const BROWSE: &str = "Browse…";
-pub const MEMORY: &str = "Memory (MiB)";
-pub const MAX: &str = "max";
-pub const MIN: &str = "min";
+pub const MEMORY: &str = "Memory";
+pub const AS_FOR_ALL_PROFILES: &str = "As for all profiles";
+pub const ONLY_THIS_PROFILE: &str = "Only this profile";
+pub const ONLY_THIS_TEMPLATE: &str = "Own amount";
+pub const LET_JAVA_DECIDE: &str = "Let Java decide";
+pub const SET_AN_AMOUNT: &str = "Set an amount";
+pub const MEMORY_ONLY_HERE: &str = "Only for this profile";
+pub const MEMORY_ONLY_TEMPLATE: &str = "For the profiles made from this template";
+pub const MEMORY_EACH_PROFILE: &str = "For each profile without an amount of its own";
+pub const MEMORY_BY_DEFAULT: &str = "The default for all profiles";
+pub const MEMORY_BY_JAVA: &str = "Java decides how much.";
+pub const CHANGE_IN_SETTINGS: &str = "Change in Settings";
+pub const SET_IN_SETTINGS: &str = "Set one for all profiles";
+pub const NOT_AN_AMOUNT: &str = "Enter an amount such as 4096 or 6 GB, at least 128 MB.";
+pub const MEMORY_BY_ARGUMENTS: &str =
+    "The Java arguments of this profile, under Advanced, set the memory. They come first.";
+pub const SET_FIRST_HEAP: &str = "Set how much it starts with";
+pub const FIRST_HEAP: &str = "Starts with";
+pub const FIRST_HEAP_HELP: &str = "Rarely needed: Java begins with less and takes more by itself.";
+pub const MEMORY_FOR_ALL: &str = "Memory for all profiles";
+pub const MEMORY_FOR_ALL_HELP: &str = "4 GB is enough for Minecraft itself; large modpacks often need 6 to 8 GB. More than needed does not make the game faster.";
+
+/// An amount of memory as the slider has it: whole or half GB where it is
+/// that, and MB otherwise.
+pub fn memory_size(mb: u32) -> String {
+    match mb % 256 {
+        0 if mb >= 1024 => format!("{} GB", f64::from(mb) / 1024.),
+        _ => format!("{mb} MB"),
+    }
+}
+
+pub fn with_size(profile: &str, mb: u32) -> String {
+    format!("{profile} ({})", memory_size(mb))
+}
+
+pub fn about(amount: &str) -> String {
+    format!("About {amount}")
+}
+
+pub fn of_computer(mb: u32) -> String {
+    format!("of this computer's {}", memory_size(mb))
+}
+
+pub fn memory_tight(left: u32) -> String {
+    format!(
+        "Leaves only {} for the system and other programs.",
+        memory_size(left)
+    )
+}
+
+pub fn memory_too_much(mb: u32, computer: u32, fits: u32) -> String {
+    let how = match mb.cmp(&computer) {
+        std::cmp::Ordering::Less => "Nearly all the memory of this computer",
+        std::cmp::Ordering::Equal => "All the memory of this computer",
+        std::cmp::Ordering::Greater => "More than this computer has",
+    };
+    let fits = memory_size(fits);
+    format!("{how}: the game can get very slow or crash. Up to {fits} fits well.")
+}
+
+pub fn own_memory(profiles: &[String]) -> String {
+    let have = match profiles.len() {
+        1 => "Has its own amount",
+        _ => "Have their own amount",
+    };
+    format!("{have}: {}", some_of(profiles))
+}
 pub const WINDOW_SIZE: &str = "Window size";
 pub const ACCOUNT: &str = "Account";
 pub const DEFAULT_ACCOUNT: &str = "The account in use";
@@ -1623,8 +1687,8 @@ pub fn cannot_be_read(name: &str, why: &str) -> String {
     format!("{name} cannot be read: {why}")
 }
 
-pub fn memory_of(mib: u32) -> String {
-    format!("{mib} MiB of memory")
+pub fn memory_of(mb: u32) -> String {
+    format!("{} of memory", memory_size(mb))
 }
 
 pub fn continue_with(n: usize) -> String {
@@ -2428,10 +2492,6 @@ pub fn add_n_to_template(n: usize) -> String {
     }
 }
 
-pub fn memory_not_a_number(text: &str) -> String {
-    format!("{text:?} is not a memory size in MiB.")
-}
-
 pub fn channel_allowed(channel: &str) -> String {
     format!("{channel} versions allowed")
 }
@@ -2502,11 +2562,11 @@ pub const SERVER_CONSOLE_EMPTY: &str = "The server's console shows here once it 
 pub const SERVER_COMMAND_PLACEHOLDER: &str = "Type a command, e.g. list or say hello";
 pub const SEND: &str = "Send";
 pub const SERVER_SETTINGS: &str = "Settings";
-pub const SERVER_MEMORY: &str = "Memory (MiB)";
 pub const SERVER_PORT: &str = "Port";
 pub const SERVER_MOTD: &str = "Message";
 pub const SERVER_MAX_PLAYERS: &str = "Most players";
-pub const SERVER_MEMORY_PLACEHOLDER: &str = "Java's default";
+pub const SERVER_MEMORY_HELP: &str =
+    "The server runs beside the game and takes this on top of the game's memory.";
 pub const SERVER_SETTINGS_HELP: &str = "Port, message and most players are kept in the server's server.properties; they apply at the next start.";
 pub const SAVE_SERVER_SETTINGS: &str = "Save";
 pub const SERVER_SAVED: &str = "Server settings saved";
@@ -2594,10 +2654,6 @@ pub fn delete_server_text(path: &str) -> String {
     format!(
         "This deletes the server's folder, with its world, settings and mods: {path}. The profile and its game folder stay, and so does the server's git history, if it has one."
     )
-}
-
-pub fn bad_server_memory(text: &str) -> String {
-    format!("Memory: {text:?} is not a number of MiB.")
 }
 
 pub fn bad_server_port(text: &str) -> String {

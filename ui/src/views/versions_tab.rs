@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::profile::{self, Note, SaveError};
-use ferrite_launcher::{JavaSetting, Profile, ProfileEdit, Resolution, VersionCheck};
+use ferrite_launcher::{HeapSource, JavaSetting, Profile, ProfileEdit, Resolution, VersionCheck};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
     Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
@@ -20,12 +20,14 @@ use gpui_component::{
     h_flex, v_flex,
 };
 
+use super::memory_field::{MemoryField, MemoryOf};
 use super::new_profile::check_panel;
 use super::problem::problem_panel;
-use super::version_fields::{VersionFields, label_row};
+use super::version_fields::{VersionFields, label_row, tall_label_row};
 use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
+use crate::widgets::help;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JavaMode {
@@ -44,8 +46,11 @@ pub struct VersionsTab {
     java_version: Entity<InputState>,
     java_path: Entity<InputState>,
     download_java: bool,
-    max_memory: Entity<InputState>,
+    memory: Entity<MemoryField>,
+    /// The first heap size. Hardly anybody needs it, so it only shows when
+    /// it is set or asked for.
     min_memory: Entity<InputState>,
+    min_open: bool,
     width: Entity<InputState>,
     height: Entity<InputState>,
     account: Entity<SelectState<Vec<SharedString>>>,
@@ -123,6 +128,10 @@ impl VersionsTab {
             this.follow_name(window, cx)
         })
         .detach();
+        let (of, mb) = (MemoryOf::Profile, profile.max_memory_mb);
+        let memory = cx.new(|cx| MemoryField::new(of, mb, window, cx));
+        // It tells whether the amount counts.
+        cx.observe(&memory, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             id: profile.id.clone(),
             name: input(profile.name.clone(), "", window, cx),
@@ -132,8 +141,9 @@ impl VersionsTab {
             java_version: input(java_version, "21", window, cx),
             java_path: input(java_path, "/usr/lib/jvm/java-21/bin/java", window, cx),
             download_java: profile.download_java,
-            max_memory: input(opt(profile.max_memory_mb), s::DEFAULT, window, cx),
+            memory,
             min_memory: input(opt(profile.min_memory_mb), s::DEFAULT, window, cx),
+            min_open: profile.min_memory_mb.is_some(),
             width: input(opt(profile.resolution.map(|r| r.width)), "854", window, cx),
             height: input(opt(profile.resolution.map(|r| r.height)), "480", window, cx),
             account,
@@ -246,7 +256,7 @@ impl VersionsTab {
         if self.download_java != p.download_java {
             e.download_java = Some(self.download_java);
         }
-        let max = number(&self.max_memory)?;
+        let max = self.memory.read(cx).value()?;
         if max != p.max_memory_mb {
             e.max_memory_mb = Some(max);
         }
@@ -352,6 +362,57 @@ impl VersionsTab {
         .detach();
     }
 
+    fn render_memory(&self, profile: Option<&Profile>, cx: &mut Context<Self>) -> impl IntoElement {
+        // The amount that is chosen here may not be saved yet.
+        let by_arguments = profile.is_some_and(|p| {
+            let mut p = p.clone();
+            p.max_memory_mb = self.memory.read(cx).value().ok().flatten();
+            let default = AppState::get(cx).services.base_config().default_memory_mb;
+            p.heap(default).source == HeapSource::Arguments
+        });
+        let first = if self.min_open {
+            let field = Input::new(&self.min_memory).small();
+            let row = h_flex()
+                .gap_1p5()
+                .text_sm()
+                .child(s::FIRST_HEAP)
+                .child(div().flex_none().w(px(76.)).child(field))
+                .child("MB");
+            v_flex()
+                .gap_1()
+                .child(row)
+                .child(help(s::FIRST_HEAP_HELP, cx))
+        } else {
+            v_flex().items_start().child(
+                Button::new("first-heap")
+                    .link()
+                    .xsmall()
+                    .text_color(cx.theme().muted_foreground)
+                    .label(s::SET_FIRST_HEAP)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.min_open = true;
+                        cx.notify();
+                    })),
+            )
+        };
+        let warning = cx.theme().warning;
+        tall_label_row(
+            s::MEMORY,
+            v_flex()
+                .gap_2()
+                .child(self.memory.clone())
+                .when(by_arguments, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(warning)
+                            .child(s::MEMORY_BY_ARGUMENTS),
+                    )
+                })
+                .child(first),
+        )
+    }
+
     fn note_text(note: &Note) -> String {
         match note {
             Note::NeoForgeUnpinned {
@@ -441,16 +502,7 @@ impl Render for VersionsTab {
                         cx.notify();
                     })),
             ))
-            .child(label_row(
-                s::MEMORY,
-                h_flex()
-                    .gap_2()
-                    .text_sm()
-                    .child(s::MAX)
-                    .child(div().w(px(90.)).child(Input::new(&self.max_memory).small()))
-                    .child(s::MIN)
-                    .child(div().w(px(90.)).child(Input::new(&self.min_memory).small())),
-            ))
+            .child(self.render_memory(profile.as_ref(), cx))
             .child(label_row(
                 s::WINDOW_SIZE,
                 h_flex()
@@ -547,6 +599,30 @@ mod tests {
             profiles.update(cx, |m, cx| m.put(p, cx));
         });
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_memory_is_saved_when_it_is_changed(cx: &mut TestAppContext) {
+        let (_dir, tab, mut cx) = window_with(&["Old"], cx, |window, cx| {
+            let p = AppState::get(cx).profiles.read(cx).get("old").cloned();
+            VersionsTab::new(&p.unwrap(), window, cx)
+        });
+        let cx = &mut cx;
+        let edit = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let p = AppState::get(cx).profiles.read(cx).get("old").cloned();
+                tab.read(cx).edit(&p.unwrap(), cx).unwrap()
+            })
+        };
+        // Following the default is no change of the profile.
+        cx.update(|_, cx| AppState::set_default_memory(Some(6144), cx));
+        cx.run_until_parked();
+        assert!(edit(cx).is_empty());
+        cx.update(|window, cx| {
+            let memory = tab.read(cx).memory.clone();
+            memory.update(cx, |m, cx| m.set_value(Some(6144), window, cx));
+        });
+        assert_eq!(edit(cx).max_memory_mb, Some(Some(6144)));
     }
 
     #[gpui::test]

@@ -113,15 +113,37 @@ impl AppState {
     }
 
     /// Reload what other programs (the `ferrite` command) may have
-    /// changed: profiles, templates and accounts.
+    /// changed: profiles and their defaults, templates and accounts.
     pub fn reload_from_disk(cx: &mut App) {
-        let (profiles, templates, accounts) = {
+        let (profiles, templates, accounts, services) = {
             let s = AppState::get(cx);
-            (s.profiles.clone(), s.templates.clone(), s.accounts.clone())
+            let services = s.services.clone();
+            let (templates, accounts) = (s.templates.clone(), s.accounts.clone());
+            (s.profiles.clone(), templates, accounts, services)
         };
+        let defaults = crate::background::run(move || services.profiles().defaults());
+        cx.spawn(async move |cx| {
+            // What cannot be read is told where it is set.
+            if let Ok(Ok(defaults)) = defaults.await {
+                cx.update(|cx| Self::set_default_memory(defaults.max_memory_mb, cx));
+            }
+        })
+        .detach();
         profiles.update(cx, |m, cx| m.reload(cx));
         templates.update(cx, |m, cx| m.reload(cx));
         accounts.update(cx, |m, cx| m.reload(cx));
+    }
+
+    /// Take the memory of the profiles that have no amount of their own.
+    pub fn set_default_memory(mb: Option<u32>, cx: &mut App) {
+        if AppState::get(cx).services.base_config().default_memory_mb == mb {
+            return;
+        }
+        let state = cx.global_mut::<AppState>();
+        let mut config = state.services.base_config().clone();
+        config.default_memory_mb = mb;
+        state.services = state.services.reconfigured(config);
+        cx.refresh_windows();
     }
 
     /// Take new settings and the services built from them.

@@ -26,8 +26,9 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding, Collecting};
+use super::memory_field::{MemoryChanged, MemoryField, MemoryOf};
 use super::problem::problem_panel;
-use super::version_fields::{LATEST_RELEASE, label_row};
+use super::version_fields::{LATEST_RELEASE, label_row, tall_label_row};
 use crate::background;
 use crate::icons::IconRequest;
 use crate::state::AppState;
@@ -42,7 +43,7 @@ pub struct TemplateView {
     draft: Option<Template>,
     name: Entity<InputState>,
     description: Entity<InputState>,
-    memory: Entity<InputState>,
+    memory: Entity<MemoryField>,
     jvm_args: Entity<TextareaState>,
     /// The text fields changed since the draft was taken.
     typed: bool,
@@ -69,9 +70,14 @@ impl TemplateView {
         };
         let name = input(s::TEMPLATE_NAME_PLACEHOLDER, window, cx);
         let description = input(s::TEMPLATE_DESCRIPTION_PLACEHOLDER, window, cx);
-        let memory = input(s::DEFAULT, window, cx);
+        let memory = cx.new(|cx| MemoryField::new(MemoryOf::Template, None, window, cx));
+        cx.subscribe(&memory, |this, _, _: &MemoryChanged, cx| {
+            this.typed = true;
+            cx.notify();
+        })
+        .detach();
         let jvm_args = cx.new(|cx| TextareaState::new(window, cx).rows(3));
-        for i in [&name, &description, &memory] {
+        for i in [&name, &description] {
             cx.subscribe(i, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.typed = true;
@@ -128,11 +134,7 @@ impl TemplateView {
         self.draft = self.saved.clone();
         if let Some(t) = &self.saved {
             let (name, description) = (t.name.clone(), t.description.clone());
-            let memory = t
-                .settings
-                .max_memory_mb
-                .map(|m| m.to_string())
-                .unwrap_or_default();
+            let memory = t.settings.max_memory_mb;
             let jvm = args_text(&t.settings.jvm_args);
             self.name.update(cx, |i, cx| i.set_value(name, window, cx));
             self.description
@@ -166,16 +168,7 @@ impl TemplateView {
             .ok_or_else(|| Problem::new(s::TEMPLATE_GONE))?;
         t.name = self.name.read(cx).value().trim().to_owned();
         t.description = self.description.read(cx).value().trim().to_owned();
-        let memory = self.memory.read(cx).value().trim().to_owned();
-        t.settings.max_memory_mb = if memory.is_empty() {
-            None
-        } else {
-            Some(
-                memory
-                    .parse()
-                    .map_err(|_| Problem::new(s::memory_not_a_number(&memory)))?,
-            )
-        };
+        t.settings.max_memory_mb = self.memory.read(cx).value().map_err(Problem::new)?;
         t.settings.jvm_args = args_of(&self.jvm_args.read(cx).value());
         Ok(t)
     }
@@ -465,10 +458,7 @@ impl TemplateView {
                     .font_semibold()
                     .child(s::NEW_PROFILE_SETTINGS),
             )
-            .child(label_row(
-                s::MEMORY,
-                div().w(px(90.)).child(Input::new(&self.memory).small()),
-            ))
+            .child(tall_label_row(s::MEMORY, self.memory.clone()))
             .child(label_row(
                 s::JVM_ARGS,
                 div()

@@ -40,9 +40,10 @@ use super::add_dialog::{self, Adding};
 use super::console::Console;
 use super::history_tab::HistoryTab;
 use super::installed_mods::{ModList, ModListEvent};
+use super::memory_field::{MemoryField, MemoryOf};
 use super::play::report_list;
 use super::problem::problem_panel;
-use super::version_fields::label_row;
+use super::version_fields::{label_row, tall_label_row};
 use crate::background;
 use crate::icons::IconRequest;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
@@ -324,7 +325,7 @@ pub struct ServerTab {
     problem: Option<Problem>,
     /// A setting, mod switch or removal is being written.
     changing: bool,
-    memory: Entity<InputState>,
+    memory: Entity<MemoryField>,
     port: Entity<InputState>,
     motd: Entity<InputState>,
     max_players: Entity<InputState>,
@@ -402,7 +403,7 @@ impl ServerTab {
             loading: false,
             problem: None,
             changing: false,
-            memory: input(s::SERVER_MEMORY_PLACEHOLDER, window, cx),
+            memory: cx.new(|cx| MemoryField::new(MemoryOf::Server, None, window, cx)),
             port: input("25565", window, cx),
             motd: input("A Minecraft Server", window, cx),
             max_players: input("20", window, cx),
@@ -634,22 +635,17 @@ impl ServerTab {
 
     fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = |i: &Entity<InputState>, cx: &App| i.read(cx).value().trim().to_owned();
-        let (memory, port, motd, max) = (
-            read(&self.memory, cx),
+        let (port, motd, max) = (
             read(&self.port, cx),
             read(&self.motd, cx),
             read(&self.max_players, cx),
         );
-        let memory = if memory.is_empty() {
-            None
-        } else {
-            match memory.parse::<u32>() {
-                Ok(m) => Some(m),
-                Err(_) => {
-                    self.settings_error = Some(s::bad_server_memory(&memory));
-                    cx.notify();
-                    return;
-                }
+        let memory = match self.memory.read(cx).value() {
+            Ok(memory) => memory,
+            Err(why) => {
+                self.settings_error = Some(why);
+                cx.notify();
+                return;
             }
         };
         let port = match port.parse::<u16>() {
@@ -768,12 +764,7 @@ impl ServerTab {
             return;
         }
         self.filled = true;
-        let memory = profile
-            .server
-            .as_ref()
-            .and_then(|s| s.max_memory_mb)
-            .map(|m| m.to_string())
-            .unwrap_or_default();
+        let memory = profile.server.as_ref().and_then(|s| s.max_memory_mb);
         let port = l.props.port.map(|p| p.to_string()).unwrap_or_default();
         let motd = l.props.motd.clone().unwrap_or_default();
         let max = l
@@ -1125,10 +1116,7 @@ impl ServerTab {
         v_flex()
             .gap_3()
             .child(div().text_base().font_semibold().child(s::SERVER_SETTINGS))
-            .child(label_row(
-                s::SERVER_MEMORY,
-                div().w(px(160.)).child(Input::new(&self.memory).small()),
-            ))
+            .child(tall_label_row(s::MEMORY, self.memory.clone()))
             .child(label_row(
                 s::SERVER_PORT,
                 div().w(px(160.)).child(Input::new(&self.port).small()),

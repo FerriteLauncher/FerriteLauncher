@@ -100,9 +100,9 @@ pub use ferrite_mods::{
 pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, FolderCandidate, FolderProblem, FolderProblemKind,
     GameDir, GitSetting, Heap, HeapSource, JavaSetting, LibraryChange, LibraryKey, LibraryOverride,
-    LibraryOverrideError, LibraryOverrides, LibrarySource, LoaderSetting, ModCheck, ModLoader,
-    OverrideError, Overrides, PlayTime, Profile, ProfileDefaults, ProfileEdit, ProfileError,
-    ProfileTab, Resolution, ServerSetting, shared_mod_key,
+    LibraryOverrideError, LibraryOverrides, LibrarySource, LoaderSetting, MEMORY_RANGE_MB,
+    ModCheck, ModLoader, OverrideError, Overrides, PlayTime, Profile, ProfileDefaults, ProfileEdit,
+    ProfileError, ProfileTab, Resolution, ServerSetting, shared_mod_key,
 };
 
 mod crash_cause;

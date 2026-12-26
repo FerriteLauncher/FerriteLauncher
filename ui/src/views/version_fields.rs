@@ -291,6 +291,16 @@ impl Render for VersionFields {
 }
 
 /// A label on the left, a control on the right.
+/// For a control of several lines: the label is beside the first one.
+pub fn tall_label_row(text: &'static str, control: impl IntoElement) -> impl IntoElement {
+    let label = div().w(px(130.)).flex_shrink_0().pt_1().text_sm();
+    h_flex()
+        .items_start()
+        .gap_3()
+        .child(label.child(text))
+        .child(div().flex_1().min_w_0().child(control))
+}
+
 pub fn label_row(label: &'static str, control: impl IntoElement) -> impl IntoElement {
     h_flex()
         .gap_3()

@@ -51,12 +51,15 @@ fn main() {
     });
     // The keychain is not read before the window shows (it can be slow,
     // or ask the user); the CurseForge key is filled in afterwards.
-    let config = Services::config_from_settings(
+    let mut config = Services::config_from_settings(
         &root,
         &settings,
         &Mirrors::from_env(),
         &MemorySecrets::new(),
     );
+    if let Err(e) = config.read_profile_defaults() {
+        eprintln!("warning: {}", ferrite_app::Problem::from_error(&e));
+    }
     let services = Services::new(config);
 
     gpui_platform::application()

@@ -1,5 +1,6 @@
-//! The settings page: a sign-in client id of one's own, CurseForge key
-//! (kept in the keychain), downloads, appearance and mirrors.
+//! The settings page: the memory of all profiles, a sign-in client id of
+//! one's own, CurseForge key (kept in the keychain), downloads, appearance
+//! and mirrors.
 
 use ferrite_app::secrets::CURSEFORGE_API_KEY;
 use ferrite_app::{AppSettings, MemorySecrets, SecretStore as _, Services, ThemeSetting};
@@ -17,6 +18,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::memory_field::{MemoryField, MemoryOf};
 use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
@@ -52,6 +54,9 @@ pub fn load_curseforge_key(cx: &mut App) {
 }
 
 pub struct SettingsView {
+    memory: Entity<MemoryField>,
+    /// The default memory when `memory` was last filled in from it.
+    saved_memory: Option<u32>,
     client_id: Entity<InputState>,
     curseforge_key: Entity<InputState>,
     /// The key as stored, to know whether it changed.
@@ -119,7 +124,15 @@ impl SettingsView {
             .detach();
         }
 
+        let saved_memory = default_memory(cx);
+        let of = MemoryOf::AllProfiles;
+        let memory = cx.new(|cx| MemoryField::new(of, saved_memory, window, cx));
+        cx.observe_global_in::<AppState>(window, |this, window, cx| this.follow_memory(window, cx))
+            .detach();
+
         Self {
+            memory,
+            saved_memory,
             client_id,
             curseforge_key,
             stored_key: None,
@@ -130,6 +143,19 @@ impl SettingsView {
             error: None,
             saving: false,
         }
+    }
+
+    /// Show a default memory that was set with the `ferrite` command. An
+    /// amount that was chosen here and is not saved yet stays.
+    fn follow_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = default_memory(cx);
+        if now == self.saved_memory {
+            return;
+        }
+        if self.memory.read(cx).value() == Ok(self.saved_memory) {
+            self.memory.update(cx, |m, cx| m.set_value(now, window, cx));
+        }
+        self.saved_memory = now;
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -148,6 +174,15 @@ impl SettingsView {
                 }
             },
         };
+        let memory = match self.memory.read(cx).value() {
+            Ok(memory) => memory,
+            Err(why) => {
+                self.error = Some(why.into());
+                cx.notify();
+                return;
+            }
+        };
+        let memory_changed = memory != self.saved_memory;
         self.error = None;
         let mut settings = AppState::get(cx).settings.clone();
         settings.microsoft_client_id = value(&self.client_id, cx);
@@ -174,6 +209,10 @@ impl SettingsView {
             to_save
                 .save(&root)
                 .map_err(|e| ferrite_app::Problem::from_error(&e).full_text())?;
+            if memory_changed {
+                let set = services.profiles().set_default_memory(memory);
+                set.map_err(|e| ferrite_app::Problem::from_error(&e).full_text())?;
+            }
             if key_changed {
                 let stored = match &key_to_store {
                     Some(k) => services.secrets().set(CURSEFORGE_API_KEY, k),
@@ -196,6 +235,7 @@ impl SettingsView {
                         }
                         apply_settings(
                             settings,
+                            memory,
                             key.or_else(|| this.stored_key.clone()),
                             &env,
                             window,
@@ -213,9 +253,14 @@ impl SettingsView {
     }
 }
 
+fn default_memory(cx: &App) -> Option<u32> {
+    AppState::get(cx).services.base_config().default_memory_mb
+}
+
 /// Make `settings` current: services rebuilt from them, theme applied.
 fn apply_settings(
     settings: AppSettings,
+    memory: Option<u32>,
     key: Option<String>,
     env: &ferrite_app::Mirrors,
     window: &mut Window,
@@ -226,7 +271,8 @@ fn apply_settings(
     if let Some(k) = &key {
         let _ = secrets.set(CURSEFORGE_API_KEY, k);
     }
-    let config = Services::config_from_settings(&state.root, &settings, env, &secrets);
+    let mut config = Services::config_from_settings(&state.root, &settings, env, &secrets);
+    config.default_memory_mb = memory;
     let services = state.services.reconfigured(config);
     let theme = settings.theme;
     AppState::set_settings(settings, services, cx);
@@ -259,6 +305,11 @@ impl Render for SettingsView {
         let theme = cx.theme().clone();
         let root = AppState::get(cx).root.clone();
         let env_key = key_from_env();
+        let profiles = AppState::get(cx).profiles.read(cx).profiles.iter();
+        let own_memory: Vec<String> = profiles
+            .filter_map(|p| Some((&p.name, p.max_memory_mb?)))
+            .map(|(name, mb)| s::with_size(name, mb))
+            .collect();
 
         let theme_buttons = ButtonGroup::new("theme")
             .outline()
@@ -292,9 +343,10 @@ impl Render for SettingsView {
             }
         }
 
-        div()
+        let page = div()
             .id("settings-scroll")
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .child(
                 v_flex()
@@ -325,6 +377,17 @@ impl Render for SettingsView {
                                     .label(s::OPEN)
                                     .on_click(move |_, _, cx| cx.open_with_system(&root)),
                             ),
+                        cx,
+                    ))
+                    .child(field(
+                        s::MEMORY_FOR_ALL,
+                        Some(s::MEMORY_FOR_ALL_HELP),
+                        v_flex()
+                            .gap_1p5()
+                            .child(self.memory.clone())
+                            .when(!own_memory.is_empty(), |d| {
+                                d.child(help(s::own_memory(&own_memory), cx))
+                            }),
                         cx,
                     ))
                     .child(field(
@@ -377,20 +440,72 @@ impl Render for SettingsView {
                                 )),
                             )
                             .child(mirrors),
-                    )
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(div().text_sm().text_color(theme.danger).child(e))
-                    })
-                    .child(
-                        h_flex().child(
-                            Button::new("save-settings")
-                                .primary()
-                                .label(s::SAVE)
-                                .loading(self.saving)
-                                .disabled(self.saving)
-                                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                        ),
                     ),
+            );
+        // Always in view, whatever was changed above.
+        let save = h_flex()
+            .flex_none()
+            .gap_4()
+            .px_6()
+            .py_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                Button::new("save-settings")
+                    .primary()
+                    .label(s::SAVE)
+                    .loading(self.saving)
+                    .disabled(self.saving)
+                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             )
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().text_sm().text_color(theme.danger).child(e))
+            });
+        v_flex().size_full().child(page).child(save)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::state::testing::{wait_for, window_with};
+
+    #[gpui::test]
+    fn the_default_memory_is_saved_and_followed(cx: &mut TestAppContext) {
+        let (dir, view, mut cx) = window_with(&["A"], cx, SettingsView::new);
+        let layout = ferrite_paths::Layout::new(dir.path());
+        let set = |mb: Option<u32>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let memory = view.read(cx).memory.clone();
+                memory.update(cx, |m, cx| m.set_value(mb, window, cx));
+                view.update(cx, |v, cx| v.save(window, cx));
+            });
+            wait_for(cx, |cx| !view.read(cx).saving);
+        };
+        let shown =
+            |cx: &gpui::VisualTestContext| cx.read(|cx| view.read(cx).memory.read(cx).value());
+
+        // Saving without an amount writes none.
+        set(None, &mut cx);
+        assert!(!layout.profile_defaults_file().exists());
+        set(Some(6144), &mut cx);
+        let store = ferrite_launcher::ProfileStore::new(layout);
+        assert_eq!(store.defaults().unwrap().max_memory_mb, Some(6144));
+        assert_eq!(cx.read(default_memory), Some(6144));
+
+        // Set with the command meanwhile.
+        cx.update(|_, cx| AppState::set_default_memory(Some(2048), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&cx), Ok(Some(2048)));
+        // What is chosen here and not saved stays.
+        cx.update(|window, cx| {
+            let memory = view.read(cx).memory.clone();
+            memory.update(cx, |m, cx| m.set_value(Some(5120), window, cx));
+        });
+        cx.update(|_, cx| AppState::set_default_memory(Some(3072), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&cx), Ok(Some(5120)));
     }
 }
