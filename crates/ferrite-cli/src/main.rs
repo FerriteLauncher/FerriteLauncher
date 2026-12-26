@@ -390,6 +390,10 @@ fn config(global: &Global) -> Result<LauncherConfig> {
     }
     c.mod_endpoints.curseforge_api_key = global.curseforge_api_key.clone();
     c.concurrency = global.concurrency;
+    if let Err(e) = c.read_profile_defaults() {
+        let e = anyhow::Error::from(e);
+        eprintln!("warning: the default memory of all profiles is not used: {e:#}");
+    }
     Ok(c)
 }
 

@@ -127,6 +127,18 @@ check "Game exited with exit status: 0"
 out="$("$ferrite" profile show e2e-fabric 2>&1)"
 if grep -q "Last played  never" <<<"$out"; then echo "FAILED: launch was not recorded" >&2; exit 1; fi
 
+echo "== the memory of a profile, and the default for those without"
+"$ferrite" profile defaults --memory 700 >/dev/null
+memory() { "$ferrite" profile launch --offline Steve --dry-run 2>/dev/null | grep -- "-Xm" | tr -d ' ' | tr '\n' ' '; }
+[ "$(memory)" = "-Xmx512M " ] || { echo "FAILED: the profile's own memory is not used: $(memory)" >&2; exit 1; }
+"$ferrite" profile edit e2e-fabric --memory default --min-memory 900 >/dev/null 2>&1
+[ "$(memory)" = "-Xmx700M -Xms700M " ] || { echo "FAILED: the default memory is not used: $(memory)" >&2; exit 1; }
+out="$("$ferrite" profile show e2e-fabric 2>&1)"
+check "max 700 MiB (the default for all profiles)"
+"$ferrite" profile defaults --memory default >/dev/null
+[ "$(memory)" = "-Xms900M " ] || { echo "FAILED: Java does not decide: $(memory)" >&2; exit 1; }
+"$ferrite" profile edit e2e-fabric --memory 512 --min-memory default >/dev/null 2>&1
+
 echo "== the tab the desktop app opens a profile on, and the log at a start"
 check "Opens on     the tab left last"
 "$ferrite" profile edit e2e-fabric --open-tab mods >/dev/null 2>&1

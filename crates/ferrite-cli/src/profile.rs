@@ -8,9 +8,9 @@ use ferrite_app::flows;
 use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::{
-    FolderChoice, GameDir, JavaSetting, LaunchEvent, Launcher, LauncherConfig, ModCheck, ModLoader,
-    PlayTime, Profile, ProfileEdit, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel,
-    VersionCheck, group_key, grouped,
+    Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher, LauncherConfig,
+    ModCheck, ModLoader, PlayTime, Profile, ProfileEdit, ProfileTab, ProfilesError, QuickPlay,
+    Resolution, SandboxLevel, VersionCheck, group_key, grouped, java_decides, most_that_fits,
 };
 use ferrite_net::download::CancelToken;
 use serde::Serialize;
@@ -105,6 +105,12 @@ pub enum ProfileAction {
         /// Start with a new, empty folder. The others stay as they are.
         #[arg(long)]
         new: bool,
+    },
+    /// Show or change what profiles without a setting of their own use.
+    Defaults {
+        /// Maximum heap in MiB, or `default` to let Java decide.
+        #[arg(long, value_parser = parse_memory)]
+        memory: Option<Reset<u32>>,
     },
     /// Make a profile the default for `ferrite profile launch`.
     Select { profile: String },
@@ -259,7 +265,7 @@ enum Latest {
 }
 
 #[derive(Clone)]
-enum Reset<T> {
+pub enum Reset<T> {
     Default,
     Value(T),
 }
@@ -471,6 +477,13 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             } else {
                 show(&launcher, &p);
             }
+        }
+        ProfileAction::Defaults { memory } => {
+            let defaults = match memory {
+                Some(m) => store.set_default_memory(m.into_option())?,
+                None => store.defaults()?,
+            };
+            show_defaults(&cfg, defaults.max_memory_mb, &store.list()?.profiles);
         }
         ProfileAction::Create {
             name,
@@ -856,6 +869,36 @@ impl<'a> ProfileJson<'a> {
     }
 }
 
+/// The memory of the profiles without an amount of their own, and who has
+/// one.
+fn show_defaults(cfg: &LauncherConfig, shared: Option<u32>, profiles: &[Profile]) {
+    let computer = cfg.computer_memory_mb;
+    let memory = match (shared, computer) {
+        (Some(mb), _) => format!("{mb} MiB"),
+        (None, Some(all)) => format!("Java decides, about {} MiB", java_decides(all)),
+        (None, None) => "Java decides".to_owned(),
+    };
+    println!("Memory: {memory}");
+    if let Some(all) = computer {
+        println!("  this computer has {all} MiB");
+        match shared.map(|mb| Fit::of(mb, all)) {
+            Some(Fit::TooMuch) => println!(
+                "  warning: with that much, the computer can run out of memory; {} MiB is the most that fits well",
+                most_that_fits(all)
+            ),
+            Some(Fit::Tight) => println!("  that leaves little for the system and other programs"),
+            Some(Fit::Fine) | None => {}
+        }
+    }
+    for p in profiles {
+        match (p.heap(shared).source, p.max_memory_mb) {
+            (HeapSource::Profile, Some(mb)) => println!("  {} has its own: {mb} MiB", p.name),
+            (HeapSource::Arguments, _) => println!("  {} sets it in its JVM args", p.name),
+            _ => {}
+        }
+    }
+}
+
 fn show(launcher: &Launcher, p: &Profile) {
     let or_default = |v: Option<String>| v.unwrap_or_else(|| "default".to_owned());
     let game_dir = match &p.game_dir {
@@ -864,6 +907,7 @@ fn show(launcher: &Launcher, p: &Profile) {
         GameDir::Custom { .. } => "custom",
     };
     let java = p.java.label();
+    let heap = p.heap(launcher.config().default_memory_mb);
     let rows = [
         ("Name", p.name.clone()),
         ("Id", p.id.clone()),
@@ -899,9 +943,14 @@ fn show(launcher: &Launcher, p: &Profile) {
         (
             "Memory",
             format!(
-                "max {}, min {}",
-                or_default(p.max_memory_mb.map(|m| format!("{m} MiB"))),
-                or_default(p.min_memory_mb.map(|m| format!("{m} MiB")))
+                "max {}{}, min {}",
+                or_default(heap.max_mb.map(|m| format!("{m} MiB"))),
+                match heap.source {
+                    HeapSource::Shared => " (the default for all profiles)",
+                    HeapSource::Arguments => " (but see the JVM args)",
+                    HeapSource::Profile | HeapSource::Java => "",
+                },
+                or_default(heap.min_mb.map(|m| format!("{m} MiB")))
             ),
         ),
         ("Window", or_default(p.resolution.map(|r| r.to_string()))),
