@@ -99,10 +99,10 @@ pub use ferrite_mods::{
 };
 pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, FolderCandidate, FolderProblem, FolderProblemKind,
-    GameDir, GitSetting, JavaSetting, LibraryChange, LibraryKey, LibraryOverride,
+    GameDir, GitSetting, Heap, HeapSource, JavaSetting, LibraryChange, LibraryKey, LibraryOverride,
     LibraryOverrideError, LibraryOverrides, LibrarySource, LoaderSetting, ModCheck, ModLoader,
-    OverrideError, Overrides, PlayTime, Profile, ProfileEdit, ProfileError, ProfileTab, Resolution,
-    ServerSetting, shared_mod_key,
+    OverrideError, Overrides, PlayTime, Profile, ProfileDefaults, ProfileEdit, ProfileError,
+    ProfileTab, Resolution, ServerSetting, shared_mod_key,
 };
 
 mod crash_cause;
@@ -264,6 +264,8 @@ pub struct LauncherConfig {
     pub download_runtime: bool,
     /// Maximum heap in MiB (`-Xmx`).
     pub max_memory_mb: Option<u32>,
+    /// Maximum heap of the profiles that have none of their own.
+    pub default_memory_mb: Option<u32>,
     pub resolution: Option<(u32, u32)>,
     pub demo: bool,
     /// Go straight into a world or server when the game starts.
@@ -303,6 +305,7 @@ impl LauncherConfig {
             java: JavaChoice::Auto,
             download_runtime: true,
             max_memory_mb: None,
+            default_memory_mb: None,
             resolution: None,
             demo: false,
             quick_play: None,
@@ -319,19 +322,28 @@ impl LauncherConfig {
         }
     }
 
+    /// Read the settings that all profiles share, which
+    /// [`LauncherConfig::apply_profile`] uses.
+    pub fn read_profile_defaults(&mut self) -> Result<(), ProfilesError> {
+        let store = ProfileStore::new(Layout::new(&self.root));
+        self.default_memory_mb = store.defaults()?.max_memory_mb;
+        Ok(())
+    }
+
     /// Take over the launch settings of `profile`: game directory, Java,
-    /// memory, window size, extra arguments, sandbox level, mods check,
-    /// dependency and library overrides and git history. Settings that are not
-    /// part of a profile (endpoints, Quick Play, demo mode) stay as they
-    /// are.
+    /// memory (its own or the default for all), window size, extra
+    /// arguments, sandbox level, mods check, dependency and library overrides
+    /// and git history. Settings that are not part of a profile (endpoints,
+    /// Quick Play, demo mode) stay as they are.
     pub fn apply_profile(&mut self, profile: &Profile) {
         self.game_dir = Some(profile.game_dir_path(&Layout::new(&self.root)));
         self.java = JavaChoice::from(&profile.java);
         self.download_runtime = profile.download_java;
-        self.max_memory_mb = profile.max_memory_mb;
+        let heap = profile.heap(self.default_memory_mb);
+        self.max_memory_mb = heap.max_mb;
         self.resolution = profile.resolution.map(|r| (r.width, r.height));
-        self.extra_jvm_args = profile
-            .min_memory_mb
+        self.extra_jvm_args = heap
+            .min_mb
             .map(|mb| format!("-Xms{mb}M"))
             .into_iter()
             .chain(profile.jvm_args.iter().cloned())
@@ -1677,6 +1689,14 @@ mod tests {
             profile_loader(&profile),
             Some((LoaderKind::NeoForge, Some("21.1.77".into())))
         );
+
+        // The default for all profiles is for those without an amount.
+        config.default_memory_mb = Some(6144);
+        config.apply_profile(&profile);
+        assert_eq!(config.max_memory_mb, Some(4096));
+        profile.max_memory_mb = None;
+        config.apply_profile(&profile);
+        assert_eq!(config.max_memory_mb, Some(6144));
 
         profile.loader = None;
         profile.game_dir = GameDir::Shared;

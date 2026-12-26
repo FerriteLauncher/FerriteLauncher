@@ -2,8 +2,9 @@
 //!
 //! Each profile is one JSON file, `<root>/profiles/<id>.json`, so a
 //! broken or hand-edited file only affects that profile. Which profile is
-//! selected is kept in `<root>/profiles/_state.json`. Files are written to
-//! a temporary file first and then renamed into place.
+//! selected is kept in `<root>/profiles/_state.json`, and what profiles
+//! without a setting of their own use in `<root>/profiles/_defaults.json`.
+//! Files are written to a temporary file first and then renamed into place.
 //!
 //! Where the game directory of each profile was seen is kept in
 //! `<root>/profiles/_folders.json`, so that a folder which got another
@@ -25,7 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::folder::FolderProblem;
 use crate::folders::Folders;
-use crate::{GameDir, Profile, ProfileEdit, ProfileError, play_time};
+use crate::{GameDir, Profile, ProfileDefaults, ProfileEdit, ProfileError, play_time};
 use ferrite_paths::Layout;
 use serde::{Deserialize, Serialize};
 
@@ -583,13 +584,26 @@ impl ProfileStore {
     }
 
     fn read_state(&self) -> Result<State> {
-        let path = self.layout.profiles_state_file();
-        match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|source| ProfilesError::Corrupt { path, source }),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(State::default()),
-            Err(source) => Err(ProfilesError::Io { path, source }),
-        }
+        read_or_default(self.layout.profiles_state_file())
+    }
+
+    /// The settings for profiles that have none of their own.
+    pub fn defaults(&self) -> Result<ProfileDefaults> {
+        let defaults: ProfileDefaults = read_or_default(self.layout.profile_defaults_file())?;
+        defaults.validate()?;
+        Ok(defaults)
+    }
+
+    /// Give the profiles without a memory setting of their own `mb` MiB, or
+    /// let Java decide.
+    pub fn set_default_memory(&self, mb: Option<u32>) -> Result<ProfileDefaults> {
+        let path = self.layout.profile_defaults_file();
+        let mut defaults: ProfileDefaults = read_or_default(path.clone())?;
+        defaults.max_memory_mb = mb;
+        defaults.validate()?;
+        let bytes = serde_json::to_vec_pretty(&defaults).expect("serializable");
+        write_atomic(&path, &bytes)?;
+        Ok(defaults)
     }
 
     /// An id for `name` that no profile file and no leftover instance
@@ -687,6 +701,17 @@ fn read_profile(path: &Path, id: &str) -> Result<Profile> {
     }
     profile.validate()?;
     Ok(profile)
+}
+
+/// The JSON file `path`, or the default when there is none.
+fn read_or_default<T: Default + serde::de::DeserializeOwned>(path: PathBuf) -> Result<T> {
+    match fs::read(&path) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|source| ProfilesError::Corrupt { path, source })
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(source) => Err(ProfilesError::Io { path, source }),
+    }
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -835,6 +860,28 @@ mod tests {
             Err(ProfilesError::Invalid(_))
         ));
         assert!(s.list().unwrap().profiles.is_empty());
+    }
+
+    #[test]
+    fn the_default_memory_is_kept_beside_the_profiles() {
+        let (_dir, s) = store();
+        assert_eq!(s.defaults().unwrap(), ProfileDefaults::default());
+        s.create("A", "1.21.1", &ProfileEdit::default()).unwrap();
+        s.set_default_memory(Some(6144)).unwrap();
+        assert_eq!(s.defaults().unwrap().max_memory_mb, Some(6144));
+        // It is no profile, and no profile is changed by it.
+        let list = s.list().unwrap();
+        assert_eq!((list.profiles.len(), list.problems.len()), (1, 0));
+        assert_eq!(list.profiles[0].max_memory_mb, None);
+
+        assert!(s.set_default_memory(Some(16)).is_err());
+        assert_eq!(s.defaults().unwrap().max_memory_mb, Some(6144));
+        s.set_default_memory(None).unwrap();
+        assert_eq!(s.defaults().unwrap().max_memory_mb, None);
+
+        fs::write(s.layout().profile_defaults_file(), "{").unwrap();
+        assert!(matches!(s.defaults(), Err(ProfilesError::Corrupt { .. })));
+        assert!(s.set_default_memory(Some(4096)).is_err(), "left as it is");
     }
 
     #[test]

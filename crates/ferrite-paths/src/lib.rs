@@ -231,6 +231,11 @@ impl Layout {
         self.profiles_dir().join("_state.json")
     }
 
+    /// Settings for the profiles that have none of their own.
+    pub fn profile_defaults_file(&self) -> PathBuf {
+        self.profiles_dir().join("_defaults.json")
+    }
+
     /// Where the game directory of each profile was seen the last time.
     pub fn folders_file(&self) -> PathBuf {
         self.profiles_dir().join("_folders.json")
