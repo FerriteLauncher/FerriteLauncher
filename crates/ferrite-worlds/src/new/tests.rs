@@ -139,9 +139,21 @@ fn nothing_is_left_of_a_world_that_was_not_added() {
     // The part of another Ferrite, which may be at work.
     let saves = game.dir().join(SAVES_DIR);
     assert_eq!(fs::read_dir(&saves).unwrap().count(), 1);
-    let part = File::open(saves.join(".ferrite-part-1")).unwrap();
+    let mut open = File::options();
+    #[cfg(not(windows))]
+    open.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Without this flag Windows opens no folders.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        open.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    let part = open.open(saves.join(".ferrite-part-1")).unwrap();
     let long_ago = std::time::SystemTime::now() - 2 * LEFT_OVER_AFTER;
-    if part.set_modified(long_ago).is_ok() {
+    let is_old = part.set_modified(long_ago).is_ok();
+    drop(part);
+    if is_old {
         remove_left_over(&saves).unwrap();
         assert_eq!(fs::read_dir(&saves).unwrap().count(), 0);
     }
