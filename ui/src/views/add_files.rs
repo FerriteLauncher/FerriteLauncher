@@ -1104,7 +1104,7 @@ mod tests {
             services.profiles().save(&p).unwrap();
             let profiles = AppState::get(cx).profiles.clone();
             profiles.update(cx, |m, cx| m.put(p, cx));
-            Shell::new(window, cx)
+            Shell::new(Route::Home, window, cx)
         });
         cx.update(|_, cx| {
             cx.global_mut::<AppState>().shell = Some(shell.downgrade());

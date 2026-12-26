@@ -9,8 +9,11 @@
 mod assets;
 mod background;
 mod icons;
+mod main_window;
 mod models;
+mod raise;
 mod rows;
+mod running_copy;
 mod state;
 mod strings;
 mod theme;
@@ -20,12 +23,9 @@ mod widgets;
 use std::path::PathBuf;
 
 use ferrite_app::{AppSettings, MemorySecrets, Mirrors, Services};
-use gpui::{
-    App, AppContext as _, Bounds, QuitMode, Size, WindowBounds, WindowDecorations, WindowOptions,
-    px, size,
-};
-use gpui_component::{Root, TitleBar};
+use gpui::App;
 
+use crate::running_copy::Start;
 use crate::state::AppState;
 
 fn main() {
@@ -40,6 +40,16 @@ fn main() {
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(1);
+        }
+    };
+    let token = raise::token_of_this_start();
+    let copy = match running_copy::start(&root, token.as_deref(), running_copy::PATIENCE) {
+        Start::First(copy) => Some(copy),
+        // Its window is at the front now.
+        Start::Shown => return,
+        Start::Alone(why) => {
+            eprintln!("warning: another copy of Ferrite may be open: {why}");
+            None
         }
     };
     let settings = AppSettings::load(&root).unwrap_or_else(|e| {
@@ -62,47 +72,20 @@ fn main() {
     }
     let services = Services::new(config);
 
-    gpui_platform::application()
-        .with_assets(assets::Assets)
-        .run(move |cx: &mut App| {
-            gpui_component::init(cx);
-            theme::apply(settings.theme, None, cx);
-            let window_size = settings
-                .window
-                .map(|w| size(px(w.width as f32), px(w.height as f32)))
-                .unwrap_or(size(px(1100.), px(720.)));
-            AppState::init(root.clone(), settings.clone(), services, cx);
-            views::settings::load_curseforge_key(cx);
-            stay_while_playing(cx);
-            open_main_window(window_size, cx);
-        });
-}
-
-/// Without its window Ferrite goes on until the games that are played
-/// have ended, because it measures how long that is and commits the
-/// history after them. Other work ends with the window. (On macOS an app
-/// goes on without a window anyway.)
-fn stay_while_playing(cx: &mut App) {
-    cx.on_window_closed(|cx, _| {
-        let jobs = AppState::jobs(cx);
-        let playing = jobs.read(cx).playing(cx);
-        if cfg!(target_os = "macos") || playing.is_empty() {
-            return;
+    let app = gpui_platform::application().with_assets(assets::Assets);
+    // macOS: a click on the icon in the Dock.
+    app.on_reopen(|cx| main_window::show(None, cx).detach());
+    app.run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        theme::apply(settings.theme, None, cx);
+        AppState::init(root.clone(), settings.clone(), services, cx);
+        views::settings::load_curseforge_key(cx);
+        main_window::init(cx);
+        main_window::open(cx).detach();
+        if let Some(copy) = copy {
+            main_window::follow_other_starts(copy, cx);
         }
-        cx.set_quit_mode(QuitMode::Explicit);
-        for job in jobs.read(cx).running(cx) {
-            if !playing.contains(job) {
-                job.read(cx).cancel.cancel();
-            }
-        }
-        cx.observe(&jobs, move |_, cx| {
-            if !playing.iter().any(|j| j.read(cx).is_running()) {
-                cx.quit();
-            }
-        })
-        .detach();
-    })
-    .detach();
+    });
 }
 
 /// Whether a Wayland compositor can be reached, checked before gpui
@@ -134,40 +117,4 @@ fn data_root() -> Result<PathBuf, String> {
         _ => ferrite_paths::Layout::default_root()
             .ok_or_else(|| "cannot determine a data directory; set FERRITE_ROOT".to_owned()),
     }
-}
-
-/// Read the versions of the installed Javas on a thread of its own, so
-/// that a launch does not have to. Nothing waits for it or reports how it
-/// went; a launch reads what is missing itself.
-fn look_at_javas(cx: &App) {
-    let services = AppState::services(cx);
-    drop(background::run(move || {
-        services.launcher().remember_javas()
-    }));
-}
-
-fn open_main_window(window_size: Size<gpui::Pixels>, cx: &mut App) {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            window_size,
-            cx,
-        ))),
-        window_min_size: Some(size(px(820.), px(560.))),
-        app_id: Some("ferrite".into()),
-        // GNOME draws no title bars for Wayland clients; the window draws
-        // its own everywhere, so it looks the same on every compositor.
-        window_decorations: Some(WindowDecorations::Client),
-        ..TitleBar::window_options()
-    };
-    cx.open_window(options, |window, cx| {
-        window.set_window_title(strings::APP_NAME);
-        let shell = cx.new(|cx| views::shell::Shell::new(window, cx));
-        cx.global_mut::<AppState>().shell = Some(shell.downgrade());
-        views::shell::confirm_close_while_busy(window, cx);
-        // Once the window shows, so that it does not open later for this.
-        window.on_next_frame(|_, cx| look_at_javas(cx));
-        cx.new(|cx| Root::new(shell, window, cx))
-    })
-    .detach();
 }

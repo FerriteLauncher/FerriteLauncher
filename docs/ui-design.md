@@ -204,7 +204,10 @@ ui/                   its own workspace (see section 2), not under crates/
   build.rs            Windows: embed assets/icons/ferrite.ico
   linux/ferrite.desktop
   src/
-    main.rs           Wayland check, load settings, start gpui, open the window
+    main.rs           Wayland check, one copy per data folder, load settings, start gpui
+    main_window.rs    open and raise the window; what goes on without it
+    running_copy.rs   the lock of the copy that runs, and how a second start reaches it
+    raise.rs          bring the window to the front (Wayland tokens)
     state.rs          AppState (Global): Services, settings, model entities
     background.rs     run short blocking work on a thread, await the result
     icons.rs          fetch or read a mod's or pack's picture, shrink it, cache it

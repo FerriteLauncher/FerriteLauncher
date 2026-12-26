@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use ferrite_launcher::{Profile, ProfileTab, grouped};
 use gpui::{
     App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, img, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::ContextMenuExt as _;
@@ -30,6 +30,7 @@ use super::settings::SettingsView;
 use super::template_edit::TemplateView;
 use super::templates::TemplatesPage;
 use crate::assets;
+use crate::main_window;
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::JobsModel;
 use crate::models::profiles::List;
@@ -73,6 +74,7 @@ pub struct Shell {
     placed_while_away: HashMap<String, FilesPlaced>,
     /// Of the list of profiles in the sidebar.
     edges: EdgeScroll,
+    _escape: Subscription,
 }
 
 /// Say that files of a modpack arrived. The user is likely looking at
@@ -86,7 +88,7 @@ fn tell_placed(placed: &FilesPlaced, window: &mut Window, cx: &mut App) {
 }
 
 impl Shell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(route: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
         let (profiles, accounts, jobs) = (
             state.profiles.clone(),
@@ -145,9 +147,8 @@ impl Shell {
             crate::theme::apply(setting, Some(window), cx);
         })
         .detach();
-        reorder::escape_ends_drag(cx);
         Self {
-            route: Route::Home,
+            route,
             overview: None,
             profile_views: HashMap::new(),
             settings_view: None,
@@ -157,7 +158,13 @@ impl Shell {
             template_views: HashMap::new(),
             placed_while_away: HashMap::new(),
             edges: EdgeScroll::default(),
+            _escape: reorder::escape_ends_drag(cx),
         }
+    }
+
+    /// What the main area shows.
+    pub fn route(&self) -> &Route {
+        &self.route
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -682,8 +689,11 @@ impl Shell {
 /// Ask before the window closes while jobs run, and keep the window size
 /// for the next start.
 pub fn confirm_close_while_busy(window: &mut Window, cx: &mut App) {
+    // Of the window before this one.
+    CLOSE_CONFIRMED.with(|c| c.set(false));
     window.on_window_should_close(cx, |window, cx| {
         save_window_size(window, cx);
+        main_window::leave(window, cx);
         let busy = {
             let jobs = AppState::get(cx).jobs.read(cx);
             jobs.running(cx).any(|j| !j.read(cx).game_running)

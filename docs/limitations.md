@@ -1713,8 +1713,11 @@ Functional limits:
   made with `ferrite` while the window is open may not show until then (the
   profile list until the window is restarted). The two do not lock
   against each other, as with two launchers.
-- **One window**: no tray icon, no notifications outside the window, no
-  automatic updates of Ferrite itself.
+- **No tray icon**, no notifications outside the window, and no automatic
+  updates of Ferrite itself.
+- **On Wayland the desktop decides** whether the window may come to the
+  front. Ferrite passes on the token that the desktop gives to a second start.
+  Without one, some desktops only mark the window.
 - **Settings while the game runs**: as with the command, switching
   resource packs or shaders while the game runs may be undone when the
   game saves its options.

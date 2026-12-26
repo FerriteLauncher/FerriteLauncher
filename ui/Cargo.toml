@@ -40,14 +40,26 @@ async-channel = "2"
 # Already built for gpui; used to shrink mod and pack icons for the cache.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 anyhow = "1"
+# A second start talks to the running copy through this: a named pipe on
+# Windows, a UNIX socket elsewhere.
+interprocess = "2.4"
 
 # Linux: Wayland only (no X11 backend, no xcb libraries).
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland"] }
+# To bring the window to the front with the token of a second start or of
+# the tray, which gpui 0.3 has no way for. All are already built for gpui.
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 # macOS shows no text at all without font-kit, and no error either.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 # Debug builds optimize every dependency, leaving only ferrite-ui itself
 # unoptimized (the core crates count as dependencies here, as they are not

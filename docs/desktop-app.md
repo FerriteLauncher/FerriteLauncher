@@ -181,6 +181,11 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   again. When it is not certain which folder it is, the page of the
   profile lists the ones it could be, and Play waits until one is chosen.
   See [Usage](usage.md).
+- **One window**: starting Ferrite while it is open brings its window to the
+  front, also when it is minimised, or closed while a game runs. Only another
+  data directory (`FERRITE_ROOT`) gets a window of its own. A copy that
+  crashed is never in the way of the next start, and one that hangs is waited
+  for for ten seconds. The `ferrite` command works beside the window.
 - **Play time**: a profile's page and its card tell how long it was
   played, up to the last game that ended. Ferrite measures it while the
   game runs. So when you close the window during a game, Ferrite goes on

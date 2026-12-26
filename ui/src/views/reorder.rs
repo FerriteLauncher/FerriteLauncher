@@ -13,7 +13,7 @@ use ferrite_launcher::{Profile, Spot, group_key};
 use gpui::{
     App, AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Point, Render, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _};
@@ -84,14 +84,14 @@ pub fn draggable(element: Stateful<Div>, p: &Profile) -> Stateful<Div> {
     })
 }
 
-/// Escape ends a drag, and nothing is moved.
-pub fn escape_ends_drag(cx: &mut App) {
+/// Escape ends a drag, and nothing is moved, as long as the subscription
+/// is kept.
+pub fn escape_ends_drag(cx: &mut App) -> Subscription {
     cx.intercept_keystrokes(|e, window, cx| {
         if e.keystroke.key == "escape" && cx.stop_active_drag(window) {
             cx.stop_propagation()
         }
     })
-    .detach();
 }
 
 /// How the profiles of a list follow each other.
@@ -427,10 +427,14 @@ mod tests {
         list.profiles.into_iter().map(|p| p.name).collect()
     }
 
+    fn home(window: &mut Window, cx: &mut Context<Shell>) -> Shell {
+        Shell::new(Route::Home, window, cx)
+    }
+
     #[gpui::test]
     fn dragged_between_others(cx: &mut TestAppContext) {
         let profiles = ["A", "B", "C", "D"];
-        let (_dir, shell, mut cx) = window_with(&profiles, cx, Shell::new);
+        let (_dir, shell, mut cx) = window_with(&profiles, cx, home);
         let cx = &mut cx;
         let store = cx.read(AppState::services).profiles();
         store.mark_played("c", 5).unwrap();
@@ -488,7 +492,7 @@ mod tests {
 
     #[gpui::test]
     fn dragged_into_groups(cx: &mut TestAppContext) {
-        let (_dir, _, mut cx) = window_with(&["A", "B", "C", "D"], cx, Shell::new);
+        let (_dir, _, mut cx) = window_with(&["A", "B", "C", "D"], cx, home);
         let cx = &mut cx;
         let store = cx.read(AppState::services).profiles();
         store.set_group(&["c", "d"], Some("Modded")).unwrap();
