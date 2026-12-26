@@ -11,6 +11,9 @@
 //! ([`ModManager::update_ran`]) are kept as one, so going back leads to
 //! the mods that worked and not to a state between two broken ones.
 //!
+//! Jars that the user added as files ([`crate::jars`]) have no record, so what
+//! became of them is kept by their names.
+//!
 //! Going back keeps the jars it takes out in the same way, so it can be
 //! taken back too ([`KeptUpdate::undone`]).
 //!
@@ -21,9 +24,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ferrite_net::download::{DownloadTask, is_up_to_date};
+use ferrite_net::download::{DownloadTask, file_sha1, is_up_to_date};
 use serde::{Deserialize, Serialize};
 
+use crate::jars::{LeavingJar, PlannedJar};
 use crate::model::is_safe_jar_name;
 use crate::switch::{Place, disk_name, place, same_contents};
 use crate::{
@@ -66,6 +70,23 @@ impl Change {
     }
 }
 
+/// A jar without a record that an update put in or took out: one that the
+/// user added as a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct OwnJar {
+    /// Its name in the mods folder while it is on.
+    file: String,
+    title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    sha1: String,
+    /// The kept jar, when it was taken out. `None`: it was put in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jar: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    off: bool,
+}
+
 /// A mod that an update left alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Other {
@@ -97,6 +118,8 @@ pub struct KeptUpdate {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     aside: bool,
     changes: Vec<Change>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own_jars: Vec<OwnJar>,
     others: Vec<Other>,
 }
 
@@ -117,8 +140,12 @@ pub struct UndoStep {
     pub puts_in: Option<(PathBuf, String)>,
     /// The mod is switched off, and so is the one that comes back.
     pub off: bool,
+    /// The update took the mod out for another copy of it, which goes.
+    pub made_way: bool,
     now: Option<InstalledMod>,
     then: Option<InstalledMod>,
+    /// It is about a jar without a record.
+    own: Option<OwnJar>,
 }
 
 /// What going back does, or what keeps a mod out of it.
@@ -182,6 +209,8 @@ impl KeptUpdate {
             let file = |m: &Option<InstalledMod>| m.as_ref().map(|m| m.file_name.clone());
             [c.jar.clone(), file(&c.before), file(&c.after)]
         });
+        let own = kept.own_jars.iter();
+        let names = names.chain(own.flat_map(|o| [o.jar.clone(), Some(o.file.clone()), None]));
         if let Some(name) = names.flatten().find(|n| !is_safe_jar_name(n)) {
             return Err(bad(format!("unsafe file name {name:?}")));
         }
@@ -200,6 +229,29 @@ impl KeptUpdate {
     /// want to go back to where the game did not work, or was not tried.
     fn goes_on(&self) -> bool {
         !self.undone && !self.aside && self.run != Some(UpdateRun::Worked)
+    }
+
+    /// The names of the kept jars.
+    fn jars(&self) -> impl Iterator<Item = &String> {
+        let own = self.own_jars.iter().filter_map(|o| o.jar.as_ref());
+        self.changes
+            .iter()
+            .filter_map(|c| c.jar.as_ref())
+            .chain(own)
+    }
+
+    /// Note what became of a jar without a record. One that comes and goes
+    /// again, or the other way round, is as it was.
+    fn note_own(&mut self, own: OwnJar) {
+        let undoes = |o: &OwnJar| {
+            o.jar.is_some() != own.jar.is_some()
+                && o.sha1 == own.sha1
+                && o.file.eq_ignore_ascii_case(&own.file)
+        };
+        match self.own_jars.iter().position(undoes) {
+            Some(i) => drop(self.own_jars.remove(i)),
+            None => self.own_jars.push(own),
+        }
     }
 }
 
@@ -247,16 +299,27 @@ fn is_as_recorded(path: &Path, m: &InstalledMod) -> bool {
 
 impl Keeping {
     /// Keep the update, which is about to be recorded. `installed` are the
-    /// new entries. Puts back what the update wrote over when this fails.
-    pub(crate) fn finish(mut self, installed: &[InstalledMod]) -> Result<()> {
-        let result = self.try_finish(installed);
+    /// new entries and `jars` those without one. Puts back what the update
+    /// wrote over when this fails.
+    pub(crate) fn finish(mut self, installed: &[InstalledMod], jars: &[PlannedJar]) -> Result<()> {
+        let result = self.try_finish(installed, jars);
         if result.is_err() {
             self.give_up();
         }
         result
     }
 
-    fn try_finish(&mut self, installed: &[InstalledMod]) -> Result<()> {
+    fn try_finish(&mut self, installed: &[InstalledMod], jars: &[PlannedJar]) -> Result<()> {
+        for jar in jars {
+            self.kept.note_own(OwnJar {
+                file: jar.file_name.clone(),
+                title: jar.title.clone(),
+                version: jar.version.clone(),
+                sha1: jar.sha1.clone(),
+                jar: None,
+                off: false,
+            });
+        }
         for m in installed {
             if let Some(c) = self.kept.changes.iter_mut().find(|c| c.is_about(m)) {
                 c.after = Some(m.clone());
@@ -272,6 +335,7 @@ impl Keeping {
         // Two updates can lead back to where the first began.
         self.kept.changes.retain(|c| match (&c.before, &c.after) {
             (Some(b), Some(a)) => b.version_id != a.version_id,
+            (None, None) => false,
             _ => true,
         });
         self.kept.write(&self.dir)?;
@@ -279,7 +343,7 @@ impl Keeping {
         // Versions that came and went between the updates kept as one.
         for (jar, _) in &self.overwritten {
             let name = jar.file_name().and_then(|n| n.to_str());
-            if !self.kept.changes.iter().any(|c| c.jar.as_deref() == name) {
+            if !self.kept.jars().any(|jar| Some(jar.as_str()) == name) {
                 if let Some(name) = name {
                     let _ = fs::remove_file(self.last.join(name));
                 }
@@ -306,8 +370,8 @@ impl ModManager {
     }
 
     /// Before `plan` changes the mods folder: keep the jars it replaces.
-    /// `None` when it replaces no mod with another version, or when no
-    /// place to keep them is set.
+    /// `None` when it replaces no mod with another version or copy, or when
+    /// no place to keep them is set.
     pub(crate) fn keep_replaced(
         &self,
         plan: &InstallPlan,
@@ -321,9 +385,27 @@ impl ModManager {
                 (old.version_id != m.version.id).then_some(old)
             })
             .collect();
-        let Some(update_dir) = self.update_dir.as_ref().filter(|_| !replaced.is_empty()) else {
+        // Those that leave have a record, or are the user's own.
+        let recorded = |file: &str| {
+            let mut mods = manifest.mods.iter();
+            mods.find(|m| m.file_name.eq_ignore_ascii_case(file))
+        };
+        let left: Vec<&InstalledMod> = plan
+            .leaving
+            .iter()
+            .filter_map(|l| recorded(&l.file))
+            .filter(|m| !replaced.iter().any(|r| r.is(m.source, &m.project_id)))
+            .collect();
+        let own: Vec<&LeavingJar> = plan
+            .leaving
+            .iter()
+            .filter(|l| recorded(&l.file).is_none())
+            .collect();
+        let nothing = replaced.is_empty() && plan.leaving.is_empty();
+        let Some(update_dir) = self.update_dir.as_ref().filter(|_| !nothing) else {
             return Ok(None);
         };
+        let replaced: Vec<&InstalledMod> = replaced.into_iter().chain(left.clone()).collect();
         let (dir, last) = (update_dir.join("new"), update_dir.join("last"));
         // One that cannot be read is given up for the new one.
         let earlier = KeptUpdate::read(update_dir)
@@ -343,13 +425,14 @@ impl ModManager {
                 run: None,
                 aside: false,
                 changes: Vec::new(),
+                own_jars: Vec::new(),
                 others: others(manifest, &replaced),
             },
         };
         let mut overwritten = Vec::new();
         let result = (|| -> Result<()> {
             if let Some((from, _)) = &earlier {
-                for jar in kept.changes.iter().filter_map(|c| c.jar.as_ref()) {
+                for jar in kept.jars() {
                     link_or_copy(&from.join(jar), &dir.join(jar))?;
                 }
             }
@@ -372,6 +455,26 @@ impl ModManager {
                         jar,
                     });
                 }
+            }
+            for old in left {
+                let mut changes = kept.changes.iter_mut();
+                if let Some(c) = changes.find(|c| c.is_about(old)) {
+                    c.after = None;
+                }
+            }
+            for old in own {
+                let place = self.mods_dir().join(old.disk_name());
+                let jar = format!("{}.jar", free_number(&dir));
+                link_or_copy(&place, &dir.join(&jar))?;
+                overwritten.push((dir.join(&jar), place.clone()));
+                kept.note_own(OwnJar {
+                    file: old.file.clone(),
+                    title: old.title.clone(),
+                    version: old.version.clone(),
+                    sha1: file_sha1(&place).map_err(io_err(&place))?,
+                    jar: Some(jar),
+                    off: old.off,
+                });
             }
             Ok(())
         })();
@@ -422,6 +525,8 @@ impl ModManager {
             return Ok(());
         };
         let manifest = self.manifest()?;
+        let dir_of_mods = self.mods_dir();
+        let is_there = |o: &OwnJar| o.jar.is_none() && self.has_own(&dir_of_mods, o);
         // A mod that the update left at a version.
         let aside = !kept.changes.iter().any(|c| {
             c.after.as_ref().is_some_and(|after| {
@@ -429,7 +534,7 @@ impl ModManager {
                     .get(after.source, &after.project_id)
                     .is_some_and(|now| now.version_id == after.version_id)
             })
-        });
+        }) && !kept.own_jars.iter().any(is_there);
         if aside == kept.aside {
             return Ok(());
         }
@@ -497,9 +602,42 @@ impl ModManager {
                 takes_out: now.filter(|_| there).map(|m| m.file_name.clone()),
                 puts_in,
                 off: now.is_some_and(|m| m.off),
+                made_way: now.is_none() && change.after.is_none(),
                 now: now.cloned(),
                 then: then.cloned(),
+                own: None,
             });
+        }
+        for own in &kept.own_jars {
+            let there = self.has_own(&mods_dir, own);
+            let place = place(&mods_dir, &own.file);
+            let step = |from, to| UndoStep {
+                title: own.title.clone(),
+                from,
+                to,
+                changed_by_hand: false,
+                takes_out: None,
+                puts_in: None,
+                off: own.off,
+                made_way: own.jar.is_some(),
+                now: None,
+                then: None,
+                own: Some(own.clone()),
+            };
+            let version = Some(own.version.clone().unwrap_or_else(|| own.file.clone()));
+            match &own.jar {
+                None if place != Place::Missing => plan.steps.push(UndoStep {
+                    changed_by_hand: !there,
+                    takes_out: Some(own.file.clone()),
+                    off: place == Place::Off,
+                    ..step(version, None)
+                }),
+                Some(jar) if !there => plan.steps.push(UndoStep {
+                    puts_in: Some((dir.join(jar), own.file.clone())),
+                    ..step(None, version)
+                }),
+                _ => {}
+            }
         }
         keep_needed(&mut plan, &kept, &manifest);
         for m in &manifest.mods {
@@ -548,6 +686,7 @@ impl ModManager {
             run: None,
             aside: false,
             changes: Vec::new(),
+            own_jars: Vec::new(),
             others: others(&manifest, &[]),
         };
         for step in &plan.steps {
@@ -575,11 +714,26 @@ impl ModManager {
                     }
                     None => None,
                 };
-                back.changes.push(Change {
-                    before: step.now.clone(),
-                    after: step.then.clone(),
-                    jar,
-                });
+                match &step.own {
+                    Some(own) => back.own_jars.push(OwnJar {
+                        // Someone may have put another one there.
+                        sha1: match &jar {
+                            Some(jar) => {
+                                let path = new.join(jar);
+                                file_sha1(&path).map_err(io_err(&path))?
+                            }
+                            None => own.sha1.clone(),
+                        },
+                        jar,
+                        off: step.off,
+                        ..own.clone()
+                    }),
+                    None => back.changes.push(Change {
+                        before: step.now.clone(),
+                        after: step.then.clone(),
+                        jar,
+                    }),
+                }
                 if let Some((kept, part)) = &parts[i] {
                     link_or_copy(kept, part)?;
                 }
@@ -638,6 +792,14 @@ impl ModManager {
             let _ = finish(&new, &last);
         }
         Ok(())
+    }
+
+    /// Whether the jar without a record is in the mods folder as it was put
+    /// in or taken out.
+    fn has_own(&self, mods_dir: &Path, own: &OwnJar) -> bool {
+        let off = place(mods_dir, &own.file) == Place::Off;
+        let path = mods_dir.join(disk_name(&own.file, off));
+        file_sha1(&path).is_ok_and(|sha1| sha1 == own.sha1)
     }
 
     /// The names of the jars that come back are free, or taken by the very

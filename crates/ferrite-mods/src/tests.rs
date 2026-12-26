@@ -7,6 +7,7 @@ use ferrite_net::memory::MemoryTransport;
 
 use super::*;
 
+mod jars;
 mod switch;
 mod undo;
 mod versions;

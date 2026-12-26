@@ -33,6 +33,7 @@
 //! * [`model`] - what a mod is, whichever source it comes from.
 //! * [`scan`] - what the jars in a `mods` folder say about themselves.
 //! * [`check`] - whether those mods fit the game and each other.
+//! * [`jars`] - mods from jar files that the user has.
 //! * [`culprit`] - which of them causes a problem, by leaving some out.
 //! * [`switch`] - switching mods off and on without removing them.
 //! * [`overrides`] - telling the loader to ignore what a mod requires.
@@ -40,6 +41,7 @@
 
 pub mod check;
 pub mod culprit;
+pub mod jars;
 mod maven;
 mod metadata;
 pub mod model;
@@ -56,6 +58,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::jars::{Copies, LeavingJar, PlannedJar};
 use crate::scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
 use crate::switch::{Place, disk_name, off_name, place};
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
@@ -140,6 +143,8 @@ pub enum ModsError {
     NothingToUndo,
     #[error("the mods changed meanwhile; look at what would change again")]
     ChangedMeanwhile,
+    #[error("{0} changed while it was being added; add it again")]
+    FileChanged(PathBuf),
     #[error("{path}: {error}")]
     Io {
         path: PathBuf,
@@ -209,6 +214,17 @@ pub struct PlannedMod {
     /// Its author did not make this version for the Minecraft version and
     /// loader it is going into.
     pub unfit: bool,
+    /// The user's own copy of the file, which is taken in place of a
+    /// download.
+    pub from: Option<PathBuf>,
+}
+
+impl PlannedMod {
+    /// Whether its author wants it to be downloaded from its page, and the
+    /// user did not do that yet.
+    pub fn by_hand_only(&self) -> bool {
+        self.version.file.url.is_none() && self.from.is_none()
+    }
 }
 
 /// An installed mod that is switched off and that a plan switches on.
@@ -278,11 +294,20 @@ pub struct InstallPlan {
     /// Installed mods that are switched off and go on, because they were
     /// asked for or a planned mod requires them.
     pub switch_on: Vec<SwitchedOn>,
+    /// Jars of the user's that no source knows.
+    pub jars: Vec<PlannedJar>,
+    /// Jars that make way for another copy of the same mod.
+    pub leaving: Vec<LeavingJar>,
 }
 
 impl InstallPlan {
     pub fn is_empty(&self) -> bool {
-        self.mods.is_empty() && self.switch_on.is_empty()
+        self.mods.is_empty() && self.switch_on.is_empty() && self.jars.is_empty()
+    }
+
+    /// How many mods come into the folder, new or in another version.
+    pub fn coming(&self) -> usize {
+        self.mods.len() + self.jars.len()
     }
 }
 
@@ -865,7 +890,7 @@ impl ModManager {
         if plan.is_empty() {
             return Ok(Vec::new());
         }
-        if plan.mods.is_empty() {
+        if plan.coming() == 0 {
             self.switch_on(plan)?;
             return Ok(Vec::new());
         }
@@ -880,20 +905,27 @@ impl ModManager {
                     file_name: m.version.file.file_name.clone(),
                 });
             }
-            if m.version.file.url.is_none() {
+            if m.by_hand_only() {
                 return Err(not_downloadable(m));
             }
         }
+        let copies = Copies::make(&plan.jars, &dir)?;
         let keeping = self.keep_replaced(plan, &manifest)?;
         let mut tasks = Vec::new();
         let mut created = Vec::new();
+        let mut changed = None;
         for m in &plan.mods {
             let file = &m.version.file;
             let dest = dir.join(disk_name(&file.file_name, m.off));
             if !dest.exists() {
                 created.push(dest.clone());
             }
-            self.copy_from_cache(&m.version, &dest);
+            match &m.from {
+                None => self.copy_from_cache(&m.version, &dest),
+                Some(from) if copy_verified(from, file, &dest) => {}
+                Some(from) if file.url.is_none() => changed = Some(from.clone()),
+                Some(_) => {}
+            }
             tasks.push(
                 DownloadTask::new(file.url.clone().unwrap_or_default(), dest)
                     .sha1(file.sha1.clone())
@@ -905,12 +937,19 @@ impl ModManager {
                 let _ = fs::remove_file(path);
             }
         };
-        if let Err(e) = self.downloader.run(tasks, cancel, on_progress) {
+        let arrived = match changed {
+            Some(path) => Err(ModsError::FileChanged(path)),
+            None => self
+                .downloader
+                .run(tasks, cancel, on_progress)
+                .map_err(ModsError::from),
+        };
+        if let Err(e) = arrived {
             delete_created();
             if let Some(keeping) = keeping {
                 keeping.give_up();
             }
-            return Err(e.into());
+            return Err(e);
         }
 
         let switched = match self.switch_on(plan) {
@@ -947,18 +986,36 @@ impl ModManager {
         }
         self.join_packs(plan, &mut installed);
         if let Some(keeping) = keeping {
-            if let Err(e) = keeping.finish(&installed) {
+            if let Err(e) = keeping.finish(&installed, &plan.jars) {
                 delete_created();
                 let _ = self.switch(&switched, false);
                 return Err(e);
             }
         }
+        // Its name may be the one of a new jar.
+        let coming = |name: &str| {
+            let is = |new: &str| new.eq_ignore_ascii_case(name);
+            installed.iter().any(|m| is(&m.disk_name()))
+                || plan.jars.iter().any(|j| is(&j.file_name))
+        };
+        for old in &plan.leaving {
+            let recorded = |m: &&InstalledMod| m.file_name.eq_ignore_ascii_case(&old.file);
+            if let Some(m) = manifest.mods.iter().find(recorded).cloned() {
+                manifest.remove(m.source, &m.project_id);
+            }
+            if !coming(&old.disk_name()) {
+                let path = dir.join(old.disk_name());
+                match fs::remove_file(&path) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_err(&path)(e)),
+                    _ => {}
+                }
+            }
+        }
+        copies.place()?;
         for entry in &installed {
             if let Some(old) = manifest.upsert(entry.clone()) {
-                // Its name may be the one of another new jar.
                 let old_name = old.disk_name();
-                let in_use = |m: &InstalledMod| old_name.eq_ignore_ascii_case(&m.disk_name());
-                if !installed.iter().any(in_use) {
+                if !coming(&old_name) {
                     let old_path = dir.join(&old_name);
                     match fs::remove_file(&old_path) {
                         Ok(()) => {}
@@ -1018,26 +1075,8 @@ impl ModManager {
     /// the published SHA-1, so the download that follows is skipped.
     /// Without a SHA-1 the cache is not trusted and the file is downloaded.
     fn copy_from_cache(&self, version: &ModVersion, dest: &Path) {
-        let file = &version.file;
-        if file.sha1.is_none() {
-            return;
-        }
-        let wanted = |path: &Path| {
-            DownloadTask::new("", path)
-                .sha1(file.sha1.clone())
-                .size(file.size)
-        };
-        let cached = self.cache_path(version);
-        if ferrite_net::download::is_up_to_date(&wanted(dest))
-            || !ferrite_net::download::is_up_to_date(&wanted(&cached))
-        {
-            return;
-        }
-        let mut tmp = dest.as_os_str().to_owned();
-        tmp.push(".ferrite-part");
-        let tmp = PathBuf::from(tmp);
-        if fs::copy(&cached, &tmp).is_err() || fs::rename(&tmp, dest).is_err() {
-            let _ = fs::remove_file(&tmp);
+        if version.file.sha1.is_some() {
+            copy_verified(&self.cache_path(version), &version.file, dest);
         }
     }
 
@@ -1110,6 +1149,29 @@ impl ModManager {
             kept_unused,
         })
     }
+}
+
+/// Have `dest` be the copy of `file` at `from`. Returns whether it is, which
+/// it cannot be when `from` holds something else.
+fn copy_verified(from: &Path, file: &ModFile, dest: &Path) -> bool {
+    let is_that = |path: &Path| {
+        let task = DownloadTask::new("", path).sha1(file.sha1.clone());
+        ferrite_net::download::is_up_to_date(&task.size(file.size))
+    };
+    if is_that(dest) {
+        return true;
+    }
+    if !is_that(from) {
+        return false;
+    }
+    let mut tmp = dest.as_os_str().to_owned();
+    tmp.push(".ferrite-part");
+    let tmp = PathBuf::from(tmp);
+    if fs::copy(from, &tmp).is_err() || !is_that(&tmp) || fs::rename(&tmp, dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
 }
 
 fn not_downloadable(m: &PlannedMod) -> ModsError {
@@ -1213,13 +1275,13 @@ impl<'a> Planner<'a> {
     /// downloaded or read; a note says why.
     fn scan(&mut self, version: &ModVersion) -> Option<ScannedJar> {
         let file = &version.file;
-        let url = file.url.as_ref()?;
-        if !is_safe_jar_name(&file.file_name) {
-            return None;
-        }
         let path = self.manager.cache_path(version);
         if let Some(jar) = self.scanned.get(&path) {
             return Some(jar.clone());
+        }
+        let url = file.url.as_ref()?;
+        if !is_safe_jar_name(&file.file_name) {
+            return None;
         }
         let task = DownloadTask::new(url.clone(), &path)
             .sha1(file.sha1.clone())
@@ -1366,6 +1428,7 @@ impl<'a> Planner<'a> {
             required_by,
             needs: Vec::new(),
             off: false,
+            from: None,
         });
         let i = self.plan.mods.len() - 1;
         self.pending.push_back(i);
@@ -1570,16 +1633,17 @@ impl<'a> Planner<'a> {
         let unmet = self.index().unmet(loader);
         let mut added = false;
         for u in unmet {
-            let Some(parent) = self
-                .plan
-                .mods
-                .iter()
-                .position(|m| m.version.file.file_name.eq_ignore_ascii_case(&u.needed_by))
-            else {
+            let is_it = |file: &str| file.eq_ignore_ascii_case(&u.needed_by);
+            let mut mods = self.plan.mods.iter();
+            let mut jars = self.plan.jars.iter();
+            let (title, source) = if let Some(m) = mods.find(|m| is_it(&m.version.file.file_name)) {
+                (m.project.title.clone(), m.project.source)
+            } else if let Some(j) = jars.find(|j| is_it(&j.file_name)) {
+                (j.title.clone(), ModSource::Modrinth)
+            } else {
                 // Only the mods being installed get their needs filled.
                 continue;
             };
-            let title = self.plan.mods[parent].project.title.clone();
             let r = &u.requirement;
             if let Some((file, version)) = &u.found {
                 self.note(format!(
@@ -1610,7 +1674,6 @@ impl<'a> Planner<'a> {
             if !self.looked_up.insert(r.id.clone()) {
                 continue;
             }
-            let source = self.plan.mods[parent].project.source;
             match self.look_up(r, source, channel) {
                 Lookup::Found(found) => {
                     let (project, version) = *found;
@@ -1857,7 +1920,16 @@ impl<'a> Planner<'a> {
     /// with another mod's file or a file the user put there.
     fn check_files(&self) -> Result<()> {
         let dir = self.manager.mods_dir();
-        let mut names = HashSet::new();
+        let mut names: HashSet<String> = self
+            .plan
+            .jars
+            .iter()
+            .map(|j| j.file_name.to_ascii_lowercase())
+            .collect();
+        let leaves = |file: &str| {
+            let mut leaving = self.plan.leaving.iter();
+            leaving.any(|l| l.file.eq_ignore_ascii_case(file))
+        };
         for m in &self.plan.mods {
             let file = &m.version.file;
             if !is_safe_jar_name(&file.file_name) {
@@ -1866,7 +1938,7 @@ impl<'a> Planner<'a> {
                     file_name: file.file_name.clone(),
                 });
             }
-            if file.url.is_none() {
+            if m.by_hand_only() {
                 return Err(not_downloadable(m));
             }
             if !names.insert(file.file_name.to_ascii_lowercase()) {
@@ -1891,7 +1963,7 @@ impl<'a> Planner<'a> {
                             .file_name
                             .eq_ignore_ascii_case(&owner.file_name)
                 });
-                if !replaced {
+                if !replaced && !leaves(&owner.file_name) {
                     return Err(ModsError::FileConflict {
                         file_name: file.file_name.clone(),
                         owner: format!("installed for {}", owner.title),
@@ -1907,7 +1979,7 @@ impl<'a> Planner<'a> {
                 .map(|off| dir.join(disk_name(&file.file_name, off)))
                 .into_iter()
                 .find(|p| p.exists());
-            if let Some(there) = there.filter(|_| !tracked) {
+            if let Some(there) = there.filter(|_| !tracked && !leaves(&file.file_name)) {
                 // A file the user placed there: keep it unless it is the
                 // very same file.
                 let same = file.sha1.is_some()

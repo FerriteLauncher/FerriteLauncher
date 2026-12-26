@@ -170,6 +170,13 @@ impl ScannedJar {
         self.mods.iter().flat_map(ModEntry::ids)
     }
 
+    /// Whether one of its own mods is an own mod of `other`, so that they
+    /// cannot both be loaded.
+    pub fn has_mod_of(&self, other: &ScannedJar) -> bool {
+        let is_there = |id: &str| other.mods.iter().any(|m| m.id == id);
+        self.mods.iter().any(|m| is_there(&m.id))
+    }
+
     /// Every id the jar provides: its own mods and the bundled ones.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.own_ids()
