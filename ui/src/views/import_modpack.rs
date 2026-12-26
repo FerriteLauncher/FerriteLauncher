@@ -31,7 +31,7 @@ use gpui_kit_assets::IconName;
 use super::new_profile::check_panel;
 use super::pack_picker::{PackPicker, PackVersions, Picked, VersionPicked, pack_facts, pack_head};
 use super::problem::problem_panel;
-use super::project_details::beside;
+use super::project_details::{DetailsPanel, beside};
 use super::shell::Route;
 use crate::background;
 use crate::models::downloads::{DownloadsModel, HandFile};
@@ -121,7 +121,15 @@ impl ImportView {
 
     /// Whether what the packs are about shows beside them.
     pub fn has_details(&self, cx: &App) -> bool {
-        self.job.is_none() && self.picker.read(cx).details().is_some()
+        self.job.is_none() && self.details(cx).is_some()
+    }
+
+    /// Those of a pack from a file are not known, and what was looked at in the
+    /// results is another one.
+    fn details(&self, cx: &App) -> Option<Entity<DetailsPanel>> {
+        let is_file = matches!(self.source, Some(PackSource::File(_)));
+        let shown = self.prepared.is_none() || !is_file;
+        self.picker.read(cx).details().filter(|_| shown).cloned()
     }
 
     #[cfg(test)]
@@ -495,6 +503,7 @@ impl ImportView {
 impl Render for ImportView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = v_flex().gap_3();
+        let details = self.details(cx);
         // Above everything: the results and the details fill the window.
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("import-problem", problem, None, cx));
@@ -503,7 +512,6 @@ impl Render for ImportView {
             body = body.child(self.render_job(&job, cx));
         } else if let Some(prepared) = self.prepared.take() {
             let preview = self.render_preview(&prepared, cx).into_any_element();
-            let details = self.picker.read(cx).details().cloned();
             body = body.child(beside(preview, details.as_ref(), window, cx));
             self.prepared = Some(prepared);
         } else {

@@ -342,7 +342,9 @@ impl Render for AddPackView {
         match &self.prepared {
             Some(prepared) => {
                 let preview = self.render_preview(prepared, cx).into_any_element();
-                let details = self.picker.read(cx).details().cloned();
+                // Those in the results are not of a pack from a file.
+                let is_file = matches!(self.source, Some(PackSource::File(_)));
+                let details = self.picker.read(cx).details().filter(|_| !is_file).cloned();
                 body.child(beside(preview, details.as_ref(), window, cx))
             }
             None => body.child(self.picker.clone()),
