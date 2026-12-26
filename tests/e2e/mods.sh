@@ -271,4 +271,56 @@ check 'Moss has no version "9"'
 fails mod add moss --version mo4
 check "does not support Fabric 1.21.1"
 
+echo "== jars on the computer are added as they are"
+run profile create Hand 1.21.1 --loader fabric
+hand="$work/root/instances/hand/mods"
+dl="$work/downloads"
+mkdir "$dl"
+in_hand() {
+    [ "$(ls "$hand" | paste -sd' ' -)" = "$*" ] || { ls "$hand"; echo "FAILED: expected $*" >&2; exit 1; }
+}
+curl -fsS "$base/files/fastmod-1.0.jar" -o "$dl/fastmod (1).jar"
+own_jar() { # FILE VERSION DEPENDS
+    python3 -I - "$dl/$1" "$2" "$3" <<'PY'
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": "own_mod", "name": "Own Mod",
+        "version": sys.argv[2], "depends": json.loads(sys.argv[3])}))
+PY
+}
+own_jar own.jar 1.0 '{"cloth_config": "*"}'
+run mod add "$dl/fastmod (1).jar" "$dl/own.jar" --dry-run --profile hand
+[ ! -e "$hand" ] || [ -z "$(ls -A "$hand")" ] || { echo "FAILED: a dry run added something" >&2; exit 1; }
+run mod add "$dl/fastmod (1).jar" "$dl/own.jar" --profile hand
+check "Add Fast Mod 1.0"
+check "Add Fab Lib 1.0 .*(required by Fast Mod)"
+check "Add Own Mod 1.0 own.jar (no source knows it"
+check "Add Cloth Config 15.0.140 .*(required by Own Mod)"
+check "4 mod(s) added"
+in_hand cloth-config-15.0.140.jar fablib-1.0.jar fastmod-1.0.jar own.jar
+[ -f "$dl/own.jar" ] && [ -f "$dl/fastmod (1).jar" ] || { echo "FAILED: a file was moved away" >&2; exit 1; }
+run mod add "$dl/own.jar" --profile hand
+check "installed already"
+run mod update fastmod --profile hand
+in_hand cloth-config-15.0.140.jar fablib-1.0.jar fastmod-2.0.jar own.jar
+
+echo "== a new build takes the place of the old one, and undo brings that back"
+own_jar own-new.jar 1.1 '{}'
+run mod add "$dl/own-new.jar" --profile hand
+check "Replaces 1.0, which is installed"
+check "Take out Own Mod 1.0 own.jar"
+in_hand cloth-config-15.0.140.jar fablib-1.0.jar fastmod-2.0.jar own-new.jar
+run mod undo --profile hand
+in_hand cloth-config-15.0.140.jar fablib-1.0.jar fastmod-1.0.jar own.jar
+
+echo "== what does not fit is told, and changes nothing"
+own_jar old.jar 0.9 '{"minecraft": "~1.20"}'
+printf 'not a jar' >"$dl/broken.jar"
+fails mod add "$dl/old.jar" "$dl/broken.jar" --profile hand
+check "old.jar: It requires minecraft ~1.20, but Minecraft 1.21.1 is installed"
+check "old.jar: --incompatible adds the file all the same"
+check "broken.jar: This file cannot be read"
+check "2 file(s) cannot be added; nothing was changed"
+in_hand cloth-config-15.0.140.jar fablib-1.0.jar fastmod-1.0.jar own.jar
+
 echo "mods e2e: OK"

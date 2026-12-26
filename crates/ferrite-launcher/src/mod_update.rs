@@ -7,7 +7,7 @@ use std::mem::discriminant;
 use ferrite_modpack::Runs;
 use ferrite_mods::check::{Environment, Found, Issue, Problem, Report, Severity, check_with};
 use ferrite_mods::model::ModVersion;
-use ferrite_mods::scan::{ModIndex, ScanError, scan_dir};
+use ferrite_mods::scan::{ModIndex, ScanError, read_jar, scan_dir};
 use ferrite_mods::{InstallPlan, ModManager, Update};
 use ferrite_net::download::Progress;
 use ferrite_profile::Profile;
@@ -36,6 +36,7 @@ impl ModUpdate {
             .iter()
             .all(|m| m.required_by.is_none() && !m.unfit)
             && plan.switch_on.is_empty()
+            && plan.leaving.is_empty()
             && plan.missing.is_empty()
             && self.along.is_empty()
             && self.problems.is_empty()
@@ -81,17 +82,7 @@ impl Launcher {
         chosen: &[Update],
         other: &[Update],
     ) -> Result<ModUpdate, LauncherError> {
-        let (mods, env) = match runs {
-            Runs::Client => {
-                let env = self.expected_mod_environment(profile)?;
-                (self.mods(profile)?, Some(env))
-            }
-            Runs::Server => {
-                let record = self.server_dir(profile).record()?;
-                let env = record.and_then(|r| self.server_mod_environment(profile, &r, None));
-                (self.server_mods(profile)?, env)
-            }
-        };
+        let (mods, env) = self.mods_with_environment(runs, profile)?;
         // What a server will run is known once it is installed.
         let Some(env) = env else {
             return Ok(ModUpdate {
@@ -101,6 +92,47 @@ impl Launcher {
             });
         };
         self.plan_checked(&mods, &env, profile, chosen, other)
+    }
+
+    /// The mods of `profile` or of its server, with the game they run in as
+    /// far as that is known.
+    pub(crate) fn mods_with_environment(
+        &self,
+        runs: Runs,
+        profile: &Profile,
+    ) -> Result<(ModManager, Option<Environment>), LauncherError> {
+        Ok(match runs {
+            Runs::Client => {
+                let env = self.expected_mod_environment(profile)?;
+                (self.mods(profile)?, Some(env))
+            }
+            Runs::Server => {
+                let record = self.server_dir(profile).record()?;
+                let env = record.and_then(|r| self.server_mod_environment(profile, &r, None));
+                (self.server_mods(profile)?, env)
+            }
+        })
+    }
+
+    /// `plan` with what would not fit any more once it is carried out.
+    pub(crate) fn look_at_plan(
+        &self,
+        mods: &ModManager,
+        env: &Environment,
+        profile: &Profile,
+        mut plan: InstallPlan,
+    ) -> Result<ModUpdate, LauncherError> {
+        let overrides = profile.overrides();
+        let dir = mods.mods_dir();
+        let (index, unreadable) = scan_dir(&dir, env.loader)
+            .map_err(|source| LauncherError::ModsFolder { path: dir, source })?;
+        let check = |index: &ModIndex| check_with(index, &unreadable, env, &overrides);
+        let new = new_errors(&check(&index), &check(&after(&index, &plan, mods)));
+        Ok(ModUpdate {
+            problems: untold(new, &mut plan),
+            along: Vec::new(),
+            plan,
+        })
     }
 
     fn plan_checked(
@@ -188,8 +220,13 @@ struct Along {
 /// The title of the planned mod whose jar is `file`.
 fn title_of(plan: &InstallPlan, file: &str) -> Option<String> {
     let mut mods = plan.mods.iter();
+    let mut jars = plan.jars.iter();
     mods.find(|m| m.version.file.file_name.eq_ignore_ascii_case(file))
         .map(|m| m.project.title.clone())
+        .or_else(|| {
+            let jar = jars.find(|j| j.file_name.eq_ignore_ascii_case(file))?;
+            Some(jar.title.clone())
+        })
 }
 
 /// The mods in `index` once `plan` is carried out.
@@ -198,10 +235,22 @@ fn after(index: &ModIndex, plan: &InstallPlan, mods: &ModManager) -> ModIndex {
     for old in plan.mods.iter().filter_map(|m| m.replaces.as_ref()) {
         index.remove(&old.file_name);
     }
+    for old in &plan.leaving {
+        index.remove(&old.file);
+    }
     // One that is off comes switched off, and does nothing.
     for m in plan.mods.iter().filter(|m| !m.off) {
-        if let Some(jar) = mods.read_version(&m.version) {
+        let jar = match &m.from {
+            Some(from) => read_jar(from, mods.target().loader).ok(),
+            None => mods.read_version(&m.version),
+        };
+        if let Some(jar) = jar {
             index.insert(m.version.file.file_name.clone(), jar);
+        }
+    }
+    for j in &plan.jars {
+        if let Ok(jar) = read_jar(&j.path, mods.target().loader) {
+            index.insert(j.file_name.clone(), jar);
         }
     }
     for s in &plan.switch_on {

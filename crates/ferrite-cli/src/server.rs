@@ -14,7 +14,7 @@ use ferrite_net::download::CancelToken;
 use ferrite_process::Stream;
 use ferrite_server::mods::{Basis, SharedMod};
 
-use crate::mods::{parse_channel, split_source};
+use crate::mods::{AddFiles, add_files, is_local, parse_channel, split_source};
 use crate::{output, progress};
 
 #[derive(Subcommand)]
@@ -131,8 +131,10 @@ pub enum ServerModAction {
         #[arg(long)]
         profile: Option<String>,
     },
-    /// Download mods for the server alone (with their dependencies).
+    /// Download mods for the server alone, or copy `.jar` files there, with
+    /// their dependencies.
     Add {
+        /// Project ids or slugs, or paths of `.jar` files.
         #[arg(required = true)]
         projects: Vec<String>,
         #[arg(long)]
@@ -595,6 +597,15 @@ fn mods(action: ServerModAction, with_server: &OpenServer<'_>) -> Result<()> {
         } => {
             let (p, launcher) = with_server(profile.as_deref())?;
             let manager = launcher.server_mods(&p)?;
+            let (files, projects): (Vec<_>, Vec<_>) =
+                projects.into_iter().partition(|p| is_local(p));
+            let options = AddFiles {
+                dependencies: true,
+                incompatible: None,
+                dry_run,
+            };
+            let runs = ferrite_launcher::PackRuns::Server;
+            let mut added = add_files(&launcher, runs, &p, &manager, &files, options)?;
             let requests: Vec<InstallRequest> = projects
                 .iter()
                 .map(|spec| {
@@ -606,7 +617,7 @@ fn mods(action: ServerModAction, with_server: &OpenServer<'_>) -> Result<()> {
                 })
                 .collect();
             let plan = manager.plan_install_many(&requests)?;
-            let added = crate::mods::apply(&manager, &plan, dry_run)?;
+            added += crate::mods::apply(&manager, &plan, dry_run)?;
             if !dry_run {
                 println!("{added} mod(s) added to the server of {}.", p.name);
             }

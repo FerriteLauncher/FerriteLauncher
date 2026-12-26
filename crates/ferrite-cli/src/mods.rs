@@ -1,13 +1,15 @@
 //! `ferrite mod ...`: search Modrinth and CurseForge, and add, list,
 //! update, check and remove the mods of a profile that has a mod loader.
 
+use std::path::PathBuf;
+
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use ferrite_launcher::modpacks;
 use ferrite_launcher::{
-    Channel, InstallPlan, InstallRequest, Launcher, LauncherConfig, LauncherError, ModListError,
-    ModListFormat, ModManager, ModSource, ModUpdate, ModpackError, ModsError, PacksError, Profile,
-    ProviderError, ShownVersions, Update,
+    Channel, InstallPlan, InstallRequest, JarNews, JarWay, Launcher, LauncherConfig, LauncherError,
+    ModListError, ModListFormat, ModManager, ModSource, ModUpdate, ModpackError, ModsError,
+    PackRuns, PacksError, Profile, ProviderError, ShownVersions, Update,
 };
 use ferrite_net::download::CancelToken;
 
@@ -45,10 +47,15 @@ pub enum ModAction {
         #[arg(long)]
         incompatible: bool,
     },
-    /// Download mods (and their required dependencies) into the profile.
+    /// Download mods into the profile, or copy `.jar` files there, with
+    /// their required dependencies.
+    ///
+    /// A file is recognised by its contents: one that Modrinth or CurseForge
+    /// knows is updated like a downloaded mod. An older copy of the same mod
+    /// makes way.
     Add {
         /// Project ids or slugs (prefix with `modrinth:` or `curseforge:`
-        /// to pick the source).
+        /// to pick the source), or paths of `.jar` files.
         #[arg(required = true)]
         projects: Vec<String>,
         #[command(flatten)]
@@ -302,6 +309,15 @@ pub fn run(mut cfg: LauncherConfig, action: ModAction) -> Result<()> {
                 bail!("--version needs exactly one project");
             }
             let (profile, mods) = open(&launcher, common.profile.as_deref())?;
+            let (files, projects): (Vec<_>, Vec<_>) =
+                projects.into_iter().partition(|p| is_local(p));
+            let options = AddFiles {
+                dependencies: !no_deps,
+                incompatible: Some(shown.incompatible),
+                dry_run,
+            };
+            let runs = PackRuns::Client;
+            let mut added = add_files(&launcher, runs, &profile, &mods, &files, options)?;
             // One plan for all of them, so shared dependencies are
             // checked together and nothing is downloaded unless every
             // mod can be installed.
@@ -320,7 +336,7 @@ pub fn run(mut cfg: LauncherConfig, action: ModAction) -> Result<()> {
                 })
                 .collect();
             let plan = mods.plan_install_many(&requests)?;
-            let added = apply(&mods, &plan, dry_run)?;
+            added += apply(&mods, &plan, dry_run)?;
             if !dry_run {
                 println!("{added} mod(s) added to {}.", profile.name);
             }
@@ -591,6 +607,90 @@ fn versions(launcher: &Launcher, common: &Common, spec: &str, all: bool) -> Resu
     Ok(())
 }
 
+/// Whether `spec` is a file and not a project.
+pub(crate) fn is_local(spec: &str) -> bool {
+    spec.to_ascii_lowercase().ends_with(".jar")
+}
+
+/// How [`add_files`] adds.
+pub(crate) struct AddFiles {
+    pub dependencies: bool,
+    /// Also add files that do not fit. `None` when there is no flag for it.
+    pub incompatible: Option<bool>,
+    pub dry_run: bool,
+}
+
+/// Copy the jars `files` into the mods folder of `profile`, or of its server,
+/// with what they need. Returns how many mods that added. Nothing changes
+/// when one of them does not fit.
+pub(crate) fn add_files(
+    launcher: &Launcher,
+    runs: PackRuns,
+    profile: &Profile,
+    mods: &ModManager,
+    files: &[String],
+    options: AddFiles,
+) -> Result<usize> {
+    if files.is_empty() {
+        return Ok(0);
+    }
+    let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let offer = launcher.offer_jars(runs, profile, &paths)?;
+    if offer.maybe_known() {
+        for (source, why) in &offer.not_asked {
+            eprintln!(
+                "warning: could not ask {source} which mods the files are ({why}); one that only \
+                 {source} knows gets no updates. Add it again to have it looked up."
+            );
+        }
+    }
+    let mut chosen = Vec::new();
+    let mut misfits = 0;
+    for jar in offer.jars {
+        let name = jar.file.name();
+        let anyway = options.incompatible == Some(true) && jar.ways.contains(&JarWay::Add);
+        let is_double = matches!(jar.news[..], [JarNews::Double(_)]);
+        let way = match &jar.ways[0] {
+            way @ (JarWay::Add | JarWay::SwitchOn) => way.clone(),
+            JarWay::Leave if jar.is_there() || is_double => JarWay::Leave,
+            _ if anyway => JarWay::Add,
+            _ => {
+                misfits += 1;
+                JarWay::Leave
+            }
+        };
+        for news in jar.news_for(&way) {
+            println!("{name}: {}", news.message(&offer.target));
+        }
+        if way == JarWay::Leave {
+            for other in &jar.ways {
+                if let (JarWay::Instead(v), Some(published)) = (other, &jar.file.published) {
+                    let (source, id) = (v.source.key(), &published.0);
+                    let id = id.slug.as_ref().unwrap_or(&id.id);
+                    println!(
+                        "{name}: version {} fits; give {source}:{id} in place of the file to \
+                         download it.",
+                        v.version_number
+                    );
+                }
+            }
+            if options.incompatible.is_some() && jar.ways.contains(&JarWay::Add) {
+                println!("{name}: --incompatible adds the file all the same.");
+            }
+        }
+        chosen.push((jar, way));
+    }
+    if misfits > 0 {
+        bail!("{misfits} file(s) cannot be added; nothing was changed");
+    }
+    let update = launcher.plan_jars(runs, profile, &chosen, options.dependencies)?;
+    for p in &update.problems {
+        let who = p.mod_id.as_deref().unwrap_or(&p.file);
+        eprintln!("warning: then {who} {}", p.message());
+    }
+    apply(mods, &update.plan, options.dry_run)
+}
+
 /// Print the plan and, unless `dry_run`, carry it out. Returns how many
 /// mods were installed.
 pub(crate) fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Result<usize> {
@@ -617,6 +717,17 @@ pub(crate) fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Res
             m.version.version_number, m.version.channel, m.version.file.file_name
         );
     }
+    for j in &plan.jars {
+        let version = j.version.as_deref().unwrap_or_default();
+        println!(
+            "Add {} {version} {} (no source knows it, so it is not updated)",
+            j.title, j.file_name
+        );
+    }
+    for l in &plan.leaving {
+        let version = l.version.as_deref().unwrap_or_default();
+        println!("Take out {} {version} {}", l.title, l.file);
+    }
     for s in &plan.switch_on {
         let why = s.required_by.as_ref();
         let why = why
@@ -642,7 +753,7 @@ pub(crate) fn apply(mods: &ModManager, plan: &InstallPlan, dry_run: bool) -> Res
     let printer = progress::Printer::new();
     let installed = mods.apply(plan, &CancelToken::new(), &|p| printer.download("mods", p))?;
     printer.finish();
-    Ok(installed.len())
+    Ok(installed.len() + plan.jars.len())
 }
 
 fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {

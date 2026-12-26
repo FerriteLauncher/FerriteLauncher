@@ -399,6 +399,7 @@ target/release/ferrite mod versions sodium                  # fitting versions, 
 target/release/ferrite mod add sodium lithium               # newest release + required dependencies
 target/release/ferrite mod add curseforge:jei --channel beta
 target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
+target/release/ferrite mod add ~/Downloads/sodium.jar       # a jar you have (see below)
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
 target/release/ferrite mod update sodium                    # only this one, and what does not fit it then
@@ -438,6 +439,24 @@ and a mod id that cannot be found anywhere is printed as a `warning:`
 with the mods that need it. Files read during planning are kept in
 `<root>/cache/mods` until they are installed, so nothing is downloaded
 twice.
+
+**A jar you have** is added by its path, which has to end in `.jar`. It is
+copied, so yours stays where it is.
+
+- Modrinth, and CurseForge with an API key, are asked which mod it is, by
+  its contents and not by its name. A mod that one of them knows is from
+  then on like a downloaded one, with updates and other versions. One that
+  neither knows counts as added by hand. What it needs is added in both
+  cases.
+- When the same mod is there already, that jar makes way, also one that you
+  put there by hand; `mod undo` brings it back. The very same file is not
+  added twice, but one that you put into the folder yourself is recorded if
+  a source knows it.
+- A file that is no mod, one for another loader, and one that by its own
+  word does not run with the Minecraft version are told with the reason, and
+  then nothing is added at all. If the mod has a version that fits, it is
+  named. `--incompatible` adds a mod for another game all the same.
+- Of several files with the same mod, the newest one that fits is added.
 
 **A mod that is switched off** keeps its jar, with `.disabled` behind the
 file name, as other launchers do it; the loaders pass over such files. When
@@ -519,6 +538,8 @@ target/release/ferrite mod redo           # makes the update again
 - **Warnings** name the worlds opened since the update (older mods may
   drop from them what only the newer ones know; copy such a world first),
   and mods that would then miss something.
+- A jar of yours that took the place of an older copy of the mod counts as
+  an update as well.
 - The replaced jars are in `<root>/mod-updates/<profile>` until the next
   update, or until the profile is deleted.
 
@@ -1106,7 +1127,7 @@ profile (`server.left_out`, `server.kept`). The list names shared mods
 whose requirements only a left-out mod provides. Before each start the
 shared jars are copied into the server's `mods` folder and the ones no
 longer shared are taken out; files the server has of its own (mods added
-with `server mod add`, recorded in the server folder's
+with `server mod add`, which takes jar files too, recorded in the server folder's
 `.ferrite/mods.json`, and jars put there by hand) are never touched. The
 mods check runs on the server's folder as the server loads mods
 (relations declared for the client only are skipped), with the profile's

@@ -91,6 +91,7 @@ have nothing else in common need it:
 | `ferrite_mods::version` | Compare mod version strings; Fabric version predicates | No |
 | `ferrite_mods::maven` | Compare versions and match ranges the way Maven, and so NeoForge, does | No |
 | `ferrite_mods::metadata` | Parse `fabric.mod.json`, `neoforge.mods.toml` / `mods.toml` and jar-in-jar lists: mod ids, versions, provided ids, every relation (required, recommended, optional, incompatible, discouraged) and the language loader | No |
+| `ferrite_mods::jars` | Mods from jar files that the user has: what each is, which project published it, and a plan that copies them | Network, disk |
 | `ferrite_mods::scan` | Read the mods inside a jar (following nested jars, with size and depth limits) and index a `mods` folder by the ids it provides | Disk |
 | `ferrite_mods::check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
 | `ferrite_mods::culprit` | Decide with which mods to start the game next to find the ones behind a problem: starts that hold what their mods require, mods that cause it together, starts that tell nothing | No |

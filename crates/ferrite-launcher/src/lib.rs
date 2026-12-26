@@ -95,7 +95,7 @@ pub use ferrite_mods::undo::{UndoPlan, UndoStep, UpdateRun};
 pub use ferrite_mods::{
     Channel, DependencyKind, InstallPlan, InstallRequest, InstalledMod, Latest, ModFile,
     ModManager, ModManifest, ModSource, ModVersion, ModsError, PlannedMod, Project, ProviderError,
-    Removed, SearchPage, ShownVersions, Update, UpdateCheck, is_update, pick_version,
+    Removed, SearchPage, ShownVersions, SwitchedOn, Update, UpdateCheck, is_update, pick_version,
 };
 pub use ferrite_profile::{
     DEFAULT_GIT_REMOTE, DependencyOverride, FolderCandidate, FolderProblem, FolderProblemKind,
@@ -109,6 +109,7 @@ mod crash_cause;
 mod culprit;
 mod going_back;
 mod history;
+mod jars;
 mod libraries;
 mod migrate;
 mod mirror;
@@ -142,6 +143,7 @@ use ferrite_modpack::installed::PackRecords;
 pub use ferrite_modpack::installed::{
     self as modpacks, ADDED_FILE as ADDED_MODPACKS_FILE, Modpack,
 };
+pub use ferrite_mods::jars::{JarFile, LeavingJar, PlannedJar, SameMod};
 pub use ferrite_multiplayer::list::{Server as ListedServer, ServerList, ServerListError};
 pub use ferrite_packs::model::{InstalledPack, PackKind, PackManifest};
 pub use ferrite_packs::options::{OptionsError as PackOptionsError, ShaderMod, ShaderSelection};
@@ -170,6 +172,7 @@ pub use history::{
     HistoryEvent, HistoryKind, HistoryStart, PROFILE_SNAPSHOT_FILE, PendingPush, SERVER_GITIGNORE,
     SETTING_SNAPSHOT_FILE,
 };
+pub use jars::{JarNews, JarWay, OfferedJar, OfferedJars};
 pub use libraries::{LibraryLine, LibraryProbe, ProfileLibraries};
 pub use migrate::{
     MigrateChoice, MigrateError, MigrateEvent, MigratePlan, Migrated, ModsChoice, MovedPack,

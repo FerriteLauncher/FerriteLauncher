@@ -55,6 +55,7 @@ fn step(s: &UndoStep) -> String {
     let title = &s.title;
     match (&s.from, &s.to) {
         (Some(from), Some(to)) => format!("{title} {from} -> {to}"),
+        (None, Some(to)) if s.made_way => format!("{title} {to} comes back"),
         (None, Some(to)) => format!("{title} {to} comes back (it was removed since)"),
         (Some(from), None) => format!("{title} {from} goes (it came with the update)"),
         (None, None) => title.clone(),
