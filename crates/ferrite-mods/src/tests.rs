@@ -127,6 +127,21 @@ impl ModProvider for FakeProvider {
             .cloned()
             .ok_or_else(|| ProviderError::NotFound(version_id.into()))
     }
+
+    fn published(
+        &self,
+        files: &[&Path],
+    ) -> Result<Vec<Option<(Project, ModVersion)>>, ProviderError> {
+        let versions = self.versions.lock().unwrap();
+        let of = |file: &&Path| {
+            let sha1 = bytes_sha1(&fs::read(file).unwrap());
+            let mut versions = versions.iter();
+            let version = versions.find(|v| v.file.sha1.as_ref() == Some(&sha1))?;
+            let project = self.projects.lock().unwrap()[&version.project_id].clone();
+            Some((project, version.clone()))
+        };
+        Ok(files.iter().map(of).collect())
+    }
 }
 
 struct Env {

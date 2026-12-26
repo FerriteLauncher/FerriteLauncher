@@ -13,8 +13,10 @@ use ferrite_mods::model::{
     Target, latest_of,
 };
 use ferrite_packs::model::{PackKind, PackProvider, PackQuery};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
+use ferrite_net::download::file_sha1;
 use ferrite_net::url::UrlBuilder;
 use ferrite_net::{Body, Client, Request};
 use serde::Deserialize;
@@ -347,6 +349,22 @@ impl Modrinth {
         Ok(out)
     }
 
+    /// The projects and versions that published files with these SHA-1
+    /// hashes, by hash. Those that Modrinth does not know are left out.
+    pub fn published_by_sha1(
+        &self,
+        hashes: &[String],
+    ) -> Result<BTreeMap<String, (Project, ModVersion)>, ProviderError> {
+        let versions = self.versions_by_sha1(hashes)?;
+        let ids: BTreeSet<String> = versions.values().map(|v| v.project_id.clone()).collect();
+        let projects = self.projects(&ids.into_iter().collect::<Vec<_>>())?;
+        let with_project = |(hash, version): (String, ModVersion)| {
+            let project = projects.iter().find(|p| p.id == version.project_id)?;
+            Some((hash, (project.clone(), version)))
+        };
+        Ok(versions.into_iter().filter_map(with_project).collect())
+    }
+
     /// The long description, links and pictures of a project of any type.
     pub fn details(&self, id: &str) -> Result<ProjectDetails, ProviderError> {
         let url = self.url(&["project", id]).build();
@@ -533,6 +551,17 @@ impl ModProvider for Modrinth {
             });
         }
         self.convert(raw)
+    }
+
+    fn published(
+        &self,
+        files: &[&Path],
+    ) -> Result<Vec<Option<(Project, ModVersion)>>, ProviderError> {
+        let hashes: Vec<Option<String>> = files.iter().map(|f| file_sha1(f).ok()).collect();
+        let known: Vec<String> = hashes.iter().flatten().cloned().collect();
+        let found = self.published_by_sha1(&known)?;
+        let of = |hash: Option<String>| found.get(&hash?).cloned();
+        Ok(hashes.into_iter().map(of).collect())
     }
 }
 
@@ -1289,6 +1318,19 @@ mod tests {
                 "client_side": "required", "server_side": "unsupported"}])
             .to_string(),
         );
+        let dir = tempfile::tempdir().unwrap();
+        let (jar, other) = (dir.path().join("a.jar"), dir.path().join("b.jar"));
+        std::fs::write(&jar, "jar").unwrap();
+        std::fs::write(&other, "other").unwrap();
+        let sha1 = ferrite_net::download::bytes_sha1(b"jar");
+        let version = version_json("v1", "P1", "release", "d", json!([]));
+        let known = json!({ sha1: version }).to_string();
+        t.route(&format!("{API}/version_files"), 200, known);
+        let found = m.published(&[&other, &jar]).unwrap();
+        assert!(found[0].is_none());
+        let (project, version) = found[1].as_ref().unwrap();
+        assert_eq!((&*project.title, &*version.id), ("Sodium", "v1"));
+
         let projects = m.projects(&["P1".to_owned()]).unwrap();
         assert_eq!(projects[0].title, "Sodium");
         assert_eq!(projects[0].server, Some(ServerSupport::Unsupported));

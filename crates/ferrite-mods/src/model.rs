@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
 pub use ferrite_profile::ModLoader;
@@ -426,6 +427,14 @@ pub trait ModProvider: Send + Sync {
 
     /// One version of a project by its id.
     fn version(&self, project_id: &str, version_id: &str) -> Result<ModVersion, ProviderError>;
+
+    /// The project and version that published each of `files`, in their
+    /// order, found by what is in the file and not by its name. `None` for
+    /// one that this source does not know.
+    fn published(
+        &self,
+        files: &[&Path],
+    ) -> Result<Vec<Option<(Project, ModVersion)>>, ProviderError>;
 }
 
 /// What `provider` has for the installed mod `m`, by its list of versions.

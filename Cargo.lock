@@ -1065,6 +1065,7 @@ dependencies = [
  "ferrite-packs",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

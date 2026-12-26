@@ -6,7 +6,7 @@
 //! not needed for that. [`Launcher::recognise`] then asks the sources about
 //! mods that the other launcher noted nothing about.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -730,14 +730,10 @@ impl Launcher {
     ) -> Result<(), ferrite_mods::model::ProviderError> {
         let modrinth = self.modrinth();
         let hashes: Vec<String> = files.iter().map(|f| f.sha1.clone()).collect();
-        let versions = modrinth.versions_by_sha1(&hashes)?;
-        let ids: BTreeSet<String> = versions.values().map(|v| v.project_id.clone()).collect();
-        let projects = by_id(modrinth.projects(&ids.into_iter().collect::<Vec<_>>())?);
+        let known = modrinth.published_by_sha1(&hashes)?;
         for (i, f) in files.iter().enumerate() {
-            let version = versions.get(&f.sha1);
-            let project = version.and_then(|v| projects.get(&v.project_id));
-            if let Some((version, project)) = version.zip(project) {
-                found.insert(i, (project.clone(), version.clone()));
+            if let Some(published) = known.get(&f.sha1) {
+                found.insert(i, published.clone());
             }
         }
         Ok(())
@@ -755,18 +751,10 @@ impl Launcher {
             .filter_map(|&i| Some((i, fingerprint(&fs::read(&files[i].path).ok()?))))
             .collect();
         let numbers: Vec<u32> = prints.iter().map(|(_, p)| *p).collect();
-        let versions = curseforge.files_by_fingerprint(&numbers)?;
-        let ids: BTreeSet<u64> = versions
-            .values()
-            .filter_map(|v| v.project_id.parse().ok())
-            .collect();
-        let projects = curseforge.projects(&ids.into_iter().collect::<Vec<_>>())?;
-        let projects = by_id(projects.into_iter().map(|p| p.project).collect());
+        let known = curseforge.published_by_fingerprint(&numbers)?;
         for (i, print) in prints {
-            let version = versions.get(&print);
-            let project = version.and_then(|v| projects.get(&v.project_id));
-            if let Some((version, project)) = version.zip(project) {
-                found.insert(i, (project.clone(), version.clone()));
+            if let Some(published) = known.get(&print) {
+                found.insert(i, published.clone());
             }
         }
         Ok(())
@@ -780,10 +768,6 @@ struct File {
     name: String,
     path: PathBuf,
     sha1: String,
-}
-
-fn by_id(projects: Vec<Project>) -> HashMap<String, Project> {
-    projects.into_iter().map(|p| (p.id.clone(), p)).collect()
 }
 
 /// The files directly in `dir`, by name.

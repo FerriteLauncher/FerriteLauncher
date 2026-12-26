@@ -11,7 +11,9 @@
 //! The API then gives a file no download URL, and this module reports the
 //! file with `url: None` rather than guessing a CDN address.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::Path;
 
 use ferrite_mods::model::{
     Channel, Dependency, DependencyKind, InstalledMod, Latest, ModFile, ModProvider, ModSource,
@@ -469,6 +471,26 @@ impl CurseForge {
         Ok(out)
     }
 
+    /// The projects and files that CurseForge knows by their
+    /// [`fingerprint`], by fingerprint. Those it does not know are left out.
+    pub fn published_by_fingerprint(
+        &self,
+        fingerprints: &[u32],
+    ) -> Result<HashMap<u32, (Project, ModVersion)>, ProviderError> {
+        let versions = self.files_by_fingerprint(fingerprints)?;
+        let ids: BTreeSet<u64> = versions
+            .values()
+            .filter_map(|v| v.project_id.parse().ok())
+            .collect();
+        let projects = self.projects(&ids.into_iter().collect::<Vec<_>>())?;
+        let with_project = |(print, version): (u32, ModVersion)| {
+            let mut projects = projects.iter().map(|p| &p.project);
+            let project = projects.find(|p| p.id == version.project_id)?;
+            Some((print, (project.clone(), version)))
+        };
+        Ok(versions.into_iter().filter_map(with_project).collect())
+    }
+
     /// The long description, links and pictures of a project of any class.
     pub fn details(&self, id: &str) -> Result<ProjectDetails, ProviderError> {
         numeric_id(id, "project")?;
@@ -815,6 +837,18 @@ impl ModProvider for CurseForge {
         )?;
         Ok(convert(raw.data))
     }
+
+    fn published(
+        &self,
+        files: &[&Path],
+    ) -> Result<Vec<Option<(Project, ModVersion)>>, ProviderError> {
+        let print = |f: &&Path| Some(fingerprint(&fs::read(f).ok()?));
+        let prints: Vec<Option<u32>> = files.iter().map(print).collect();
+        let known: Vec<u32> = prints.iter().flatten().copied().collect();
+        let found = self.published_by_fingerprint(&known)?;
+        let of = |print: Option<u32>| found.get(&print?).cloned();
+        Ok(prints.into_iter().map(of).collect())
+    }
 }
 
 #[derive(Deserialize)]
@@ -1074,6 +1108,30 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(b).unwrap(),
             json!({"fingerprints": [123_456_789u32, 9]})
+        );
+    }
+
+    #[test]
+    fn knows_a_file_by_its_contents() {
+        let (t, c) = provider(Some("k"));
+        let dir = tempfile::tempdir().unwrap();
+        let (jar, other) = (dir.path().join("a.jar"), dir.path().join("b.jar"));
+        fs::write(&jar, "jar").unwrap();
+        fs::write(&other, "other").unwrap();
+        let mut file = file_json(7, 1, "d", None);
+        file["fileFingerprint"] = json!(fingerprint(b"jar"));
+        let matches = json!({"data": {"exactMatches": [{"id": 10, "file": file}]}});
+        let url = format!("{API}/v1/fingerprints/432");
+        t.route(&url, 200, matches.to_string());
+        let projects = json!({"data": [mod_json(10, "ten")]}).to_string();
+        t.route(&format!("{API}/v1/mods"), 200, projects);
+        let found = c.published(&[&other, &jar]).unwrap();
+        assert!(found[0].is_none());
+        let (project, version) = found[1].as_ref().unwrap();
+        assert_eq!((&*project.id, &*version.id), ("10", "7"));
+        assert_eq!(
+            version.file.url, None,
+            "its author wants no other downloads"
         );
     }
 
