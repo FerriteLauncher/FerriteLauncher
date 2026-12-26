@@ -17,6 +17,7 @@
 //!   profiles/<id>.json         (launch profiles)
 //!   profiles/_state.json       (selected profile)
 //!   profiles/_folders.json     (where each profile's game directory is)
+//!   profiles/_order.json       (the user's own order of the profiles)
 //!   instances/<id>/            (per-profile game directories; the user
 //!                              may give them other names)
 //!   instances/.importing-*/    (what is being copied from another launcher)
@@ -239,6 +240,11 @@ impl Layout {
     /// Where the game directory of each profile was seen the last time.
     pub fn folders_file(&self) -> PathBuf {
         self.profiles_dir().join("_folders.json")
+    }
+
+    /// The order the user gave the profiles.
+    pub fn order_file(&self) -> PathBuf {
+        self.profiles_dir().join("_order.json")
     }
 
     /// Directory holding one JSON file per profile template.

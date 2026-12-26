@@ -9,7 +9,8 @@
 //! one into a launch is `ferrite-launcher`'s job. The two kinds of
 //! overrides a profile can hold are in [`dep_override`] and
 //! [`library_override`], the groups that sort the profile list in
-//! [`groups`], and how much memory a profile's game gets in [`memory`].
+//! [`groups`], the user's own order of it in [`order`], and how much memory a
+//! profile's game gets in [`memory`].
 //!
 //! A profile is stored as JSON. Fields this version does not know are
 //! kept in [`Profile::extra`] and written back unchanged, so a profile
@@ -26,6 +27,7 @@ mod folders;
 pub mod groups;
 pub mod library_override;
 pub mod memory;
+pub mod order;
 pub mod play_time;
 pub mod store;
 

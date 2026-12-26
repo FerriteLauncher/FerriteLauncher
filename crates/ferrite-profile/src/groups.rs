@@ -89,7 +89,8 @@ pub(crate) fn known_group<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Stri
 
 impl ProfileStore {
     /// Put the profiles `keys` (ids or names) into `group`, or into none.
-    /// A group that does not exist yet begins with them. Nothing changes
+    /// A group that does not exist yet begins with them. Where the user has
+    /// an order of their own, they come last in the group. Nothing changes
     /// when one of the profiles does not exist. Returns the profiles as
     /// they are now.
     pub fn set_group(&self, keys: &[impl AsRef<str>], group: Option<&str>) -> Result<Vec<Profile>> {
@@ -98,6 +99,7 @@ impl ProfileStore {
             .iter()
             .map(|k| self.read(k.as_ref()))
             .collect::<Result<Vec<_>>>()?;
+        let mut moved = Vec::new();
         for p in &mut profiles {
             let before = p.group.clone();
             p.group.clone_from(&group);
@@ -105,7 +107,11 @@ impl ProfileStore {
             if p.group != before {
                 self.save(p)?;
             }
+            if p.group.as_deref().map(group_key) != before.as_deref().map(group_key) {
+                moved.push(p.id.as_str());
+            }
         }
+        self.order_last(&moved)?;
         Ok(profiles)
     }
 
@@ -135,7 +141,10 @@ impl ProfileStore {
         let group = groups
             .get(name)
             .ok_or_else(|| ProfilesError::NoGroup(name.to_owned()))?;
-        self.write_group(group, None)
+        let profiles = self.write_group(group, None)?;
+        let ids: Vec<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
+        self.order_last(&ids)?;
+        Ok(profiles)
     }
 
     fn write_group(&self, group: &Group<'_>, name: Option<String>) -> Result<Vec<Profile>> {

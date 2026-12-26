@@ -151,6 +151,7 @@ pub use ferrite_packs::{
 };
 pub use ferrite_profile::groups::{Group, Grouped, group_key, grouped};
 pub use ferrite_profile::memory::{Fit, java_decides, most_that_fits};
+pub use ferrite_profile::order::{Order, Spot};
 pub use ferrite_profile::play_time::GameClock;
 pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStore, ProfilesError};
 pub use ferrite_sandbox::SandboxLevel;

@@ -14,6 +14,9 @@
 //! [`ProfileStore::read`] return such a profile with the problem in
 //! [`Profile::folder`], and [`ProfileStore::use_folder`] settles it.
 //!
+//! The order the user gave the profiles, if any, is in
+//! `<root>/profiles/_order.json`; see [`crate::order`].
+//!
 //! The store has no cache and no lock: every call reads the files again,
 //! and two programs saving the same profile at the same time keep the
 //! last write.
@@ -26,6 +29,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::folder::FolderProblem;
 use crate::folders::Folders;
+use crate::groups::group_key;
+use crate::order::Order;
 use crate::{GameDir, Profile, ProfileDefaults, ProfileEdit, ProfileError, play_time};
 use ferrite_paths::Layout;
 use serde::{Deserialize, Serialize};
@@ -93,8 +98,10 @@ type Result<T, E = ProfilesError> = std::result::Result<T, E>;
 /// All readable profiles, plus the files that could not be read.
 #[derive(Debug, Default)]
 pub struct ProfileList {
-    /// Sorted by name (ignoring case).
+    /// In the user's own order, or sorted by name (ignoring case).
     pub profiles: Vec<Profile>,
+    /// The user's own order, if there is one.
+    pub order: Option<Order>,
     /// Files that are unreadable, corrupt or invalid. They are left
     /// untouched so that nothing is lost.
     pub problems: Vec<(PathBuf, ProfilesError)>,
@@ -158,10 +165,16 @@ impl ProfileStore {
             p.play_time = play_time::read(&self.layout, &p.id);
         }
         folders.save();
+        // The list matters more than its order.
+        list.order = self.order().unwrap_or(None);
+        if let Some(order) = &list.order {
+            order.sort(&mut list.profiles);
+        }
         Ok(list)
     }
 
-    fn read_all(&self) -> Result<ProfileList> {
+    /// Every profile, by name.
+    pub(crate) fn read_all(&self) -> Result<ProfileList> {
         let dir = self.layout.profiles_dir();
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
@@ -371,12 +384,15 @@ impl ProfileStore {
     }
 
     /// Store a copy of the profile `key` under a new name. The copy gets
-    /// its own id; game files are not copied.
+    /// its own id, and its place after the original where the user has an
+    /// order of their own; game files are not copied.
     pub fn duplicate(&self, key: &str, new_name: &str) -> Result<Profile> {
         let source = self.load_by(key)?;
         let new_name = new_name.trim();
         crate::validate_name(new_name)?;
-        self.insert(source.duplicate(self.free_id(new_name), new_name))
+        let copy = self.insert(source.duplicate(self.free_id(new_name), new_name))?;
+        self.order_after(&copy.id, &source.id)?;
+        Ok(copy)
     }
 
     fn insert(&self, mut profile: Profile) -> Result<Profile> {
@@ -392,11 +408,15 @@ impl ProfileStore {
     /// changes, also when the name does.
     pub fn update(&self, key: &str, edit: &ProfileEdit) -> Result<Profile> {
         let mut profile = self.load_by(key)?;
+        let before = profile.group.as_deref().map(group_key);
         edit.apply(&mut profile)?;
         if edit.group.is_some() {
             self.adopt_group_spelling(&mut profile)?;
         }
         self.write(&profile)?;
+        if profile.group.as_deref().map(group_key) != before {
+            self.order_last(&[&profile.id])?;
+        }
         Ok(self.found(profile))
     }
 
@@ -486,6 +506,8 @@ impl ProfileStore {
         if let Some(dir) = own_dir.as_ref().filter(|_| !delete_game_dir) {
             crate::folders::remove_if_empty(dir);
         }
+        // Failing to is no reason to keep the profile's files.
+        let _ = self.order_without_deleted();
         let mut folders = Folders::open(&self.layout);
         folders.forget(&profile.id);
         folders.save();
