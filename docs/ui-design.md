@@ -225,6 +225,7 @@ ui/                   its own workspace (see section 2), not under crates/
       history_tab.rs  the tabs
       going_back.rs   the commits of a history, and going back to one
       new_profile.rs, profile_actions.rs (copy, delete), version_fields.rs
+      memory_field.rs  how much memory: slider, number and who decides
       installed_mods.rs  the list of mods with the modpacks, for a profile or a server
       add_dialog.rs   search and plan for mods, resource packs and shaders
       add_modpack.rs  the Modpacks tab of Add mods
@@ -654,8 +655,18 @@ place that shows its progress in full.
   the sides, the outer layer's depth or how a cape hangs.
 - **Settings:** data folder (read-only, with "Open"), Microsoft client id
   (empty for Ferrite's own), CurseForge API key (stored in the keychain),
-  concurrency, theme, and a collapsed "Mirrors" section for the endpoint
-  URLs.
+  concurrency, theme, the memory of all profiles, and a collapsed "Mirrors"
+  section for the endpoint URLs.
+- **Memory** (`memory_field.rs`; Versions & Java, Settings, a template, the
+  Server tab): who decides, a slider as long as the computer's memory in
+  steps of 512 MB, and the exact number beside it, which also takes "6 GB".
+  Without an amount of its own a profile shows the default for all profiles,
+  or about what Java takes (a quarter of the computer's memory); moving the
+  slider gives it an amount of its own. The slider is amber above three
+  quarters of the computer's memory and red from nine tenths on, with a line
+  that says why. A server does not go by the default, because it runs beside
+  the game. The first heap size (`-Xms`) only shows when it is set or asked
+  for.
 
 ## 7. Errors and confirmation-style flows
 

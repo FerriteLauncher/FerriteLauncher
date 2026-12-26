@@ -31,6 +31,7 @@ both front ends share one data directory and behave the same.
 | 1x | Going back in a git history: a list of the commits with what each changed, and mods, packs, settings or single worlds put back as they were in one | Done (Linux, with the git command) |
 | 1y | Long logs: every line of a game's or a server's log can be read, copied and searched in the desktop app, and what does not fit in memory is on the disk while Ferrite runs | Done (Linux) |
 | 1ab | Modpacks as one item of a profile, its server or a template: searched, added, switched off as a whole and removed; every mod can be switched off | Done; tried with one real Modrinth pack, CurseForge only against the fake API |
+| 1ac | A default for the memory of all profiles, and an amount that fits the computer | Done (Linux) |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
 
 ## Stage 1: core crates and CLI
@@ -1587,6 +1588,32 @@ Functional limits:
   server they are left out when their jar says so (Fabric only).
 - **Profiles from an earlier Ferrite** show the pack they were made from as
   one item too, with the mods whose files still have their names.
+
+## Stage 1ac: a default for the memory
+
+What was verified:
+
+- Unit tests on Linux: which amount counts, the default file, what a pack
+  gets.
+- `tests/e2e/run.sh` (what Java is started with) and `modpack.sh`.
+- By hand in the window: the slider and the number in a profile, a server, a
+  template and Settings, an amount that is too large, following the default,
+  a default set with the command meanwhile, what an import says about the
+  memory of a pack, the smallest window.
+
+Not verified: macOS and Windows, a computer with another amount of memory
+than 16 GB, a real game that runs out of memory.
+
+Functional limits:
+
+- **What Java takes by itself is an estimate**, a quarter of the computer's
+  memory. An unusual Java, or `JAVA_TOOL_OPTIONS`, can take another amount.
+- **The game uses more than the amount set here**: that is Java's heap, and
+  Java itself, the mods' libraries and the graphics driver come on top.
+- **The computer's memory is rounded up to whole GB**, because systems count
+  what is left after they took a little. Limits of a container are not seen.
+- **Only `-Xmx` and the like in the profile's own Java arguments are seen**,
+  not those in a file named with `@`.
 
 ## Stage 2: gpui UI
 

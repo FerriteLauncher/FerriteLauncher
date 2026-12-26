@@ -136,6 +136,7 @@ target/release/ferrite profile list                  # * marks the selected prof
 target/release/ferrite profile show "Modded 1.21"    # --json for scripts
 target/release/ferrite profile edit pvp --loader neoforge --loader-version 21.1.77 --memory default
 target/release/ferrite profile copy pvp "PvP test"   # settings only, not game files
+target/release/ferrite profile defaults --memory 6144    # for all profiles without an amount of their own
 target/release/ferrite profile edit pvp --open-tab multiplayer      # in the desktop app; `last` for the tab left last
 target/release/ferrite profile edit pvp --no-log-on-play            # stay on that tab when the game starts there
 target/release/ferrite profile group add "Friends server" "Modded 1.21" pvp   # sort the list into groups
@@ -149,6 +150,21 @@ target/release/ferrite profile launch --offline Steve          # the selected pr
 target/release/ferrite profile launch "Modded 1.21" --dry-run
 target/release/ferrite profile delete "PvP test" --delete-game-dir
 ```
+
+**Memory.** How much memory the game may use (Java's `-Xmx`) is, in this
+order:
+
+1. what the profile's own Java arguments say, such as `-Xmx8G`;
+2. the profile's own amount (`--memory`);
+3. the default for all profiles (`ferrite profile defaults --memory`, or
+   Settings in the desktop app), kept in `profiles/_defaults.json`;
+4. what Java decides: about a quarter of the computer's memory.
+
+`profile defaults` alone shows the default, how much memory the computer has
+and which profiles have an amount of their own; `--memory default` takes the
+default away again. Profiles whose Java arguments say anything about the heap
+do not get the default. Servers and `ferrite launch` (which uses no profile)
+do not either: a server runs beside the game and takes its memory on top.
 
 **Play time.** Ferrite adds up how long each profile is played, from the
 start of the game to its end; `profile list` and `profile show` tell it.
@@ -191,8 +207,9 @@ differ only in case are the same group. The group is kept in the profile's
 own file, and a copy of a profile starts in the same group. Renaming a
 group to the name of another one is refused.
 
-Each profile is a file `profiles/<id>.json` under the data directory, and
-the selected profile is kept in `profiles/_state.json`. The id comes from
+Each profile is a file `profiles/<id>.json` under the data directory. The
+selected profile is kept in `profiles/_state.json`, and the default memory in
+`profiles/_defaults.json`. The id comes from
 the name when the profile is created and never changes, so renaming a
 profile keeps its files. Front ends use the same data through
 `ferrite-launcher`: `Launcher::profiles()` returns the store,
@@ -791,7 +808,9 @@ The import creates a profile named after the pack (`"Name (2)"` when the
 name is taken, or `--name`) with the pack's Minecraft version and its mod
 loader **pinned to the pack's loader version**, its own game directory,
 and, for CurseForge packs that say so, the maximum memory the author
-recommends. Into that (empty) game directory it downloads every file the
+recommends: the default for all profiles when that is as much, otherwise an
+amount of its own, though not more than three quarters of the computer's
+memory. Into that (empty) game directory it downloads every file the
 pack lists, each checked against its SHA-1, then copies the pack's
 overrides (`overrides/`, then `client-overrides/` on top for Modrinth;
 the folder the manifest names for CurseForge). The game, the loader and

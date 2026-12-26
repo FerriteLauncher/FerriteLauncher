@@ -154,7 +154,9 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   game runs. So when you close the window during a game, Ferrite goes on
   without it until the game has ended, and then quits; the git history is
   committed then, too. [Usage](usage.md) says what is counted.
-- **Settings** (at the bottom of the sidebar) hold the theme, the
+- **Settings** (at the bottom of the sidebar) hold the memory of every
+  profile without an amount of its own (kept in `profiles/_defaults.json`,
+  where the `ferrite` command finds it too), the theme, the
   Microsoft client ID to sign in with instead of Ferrite's own (see
   [Accounts and sign-in](accounts.md#signing-in)), the CurseForge API key (kept in the OS keychain), the number of
   parallel downloads and other download addresses. They are saved in
