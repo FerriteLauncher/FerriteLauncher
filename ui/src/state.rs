@@ -235,6 +235,23 @@ pub mod testing {
         cx: &mut TestAppContext,
         build: impl FnOnce(&mut Window, &mut gpui::Context<V>) -> V,
     ) -> (tempfile::TempDir, Entity<V>, VisualTestContext) {
+        let dir = app_with(profiles, net, cx);
+        let mut view = None;
+        let window = cx.add_window(|window, cx| {
+            let v = cx.new(|cx| build(window, cx));
+            view = Some(v.clone());
+            Root::new(v, window, cx)
+        });
+        let cx = VisualTestContext::from_window(window.into(), cx);
+        (dir, view.unwrap(), cx)
+    }
+
+    /// The app with these profiles, without a window.
+    pub fn app_with(
+        profiles: &[&str],
+        net: ferrite_net::Client,
+        cx: &mut TestAppContext,
+    ) -> tempfile::TempDir {
         cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         let mut config = LauncherConfig::new(dir.path());
@@ -259,14 +276,7 @@ pub mod testing {
             let state = AppState::get(cx);
             state.profiles.read(cx).loaded && state.accounts.read(cx).loaded
         });
-        let mut view = None;
-        let window = cx.add_window(|window, cx| {
-            let v = cx.new(|cx| build(window, cx));
-            view = Some(v.clone());
-            Root::new(v, window, cx)
-        });
-        let cx = VisualTestContext::from_window(window.into(), cx);
-        (dir, view.unwrap(), cx)
+        dir
     }
 
     /// A window with nothing in it but the dialogs that are opened.

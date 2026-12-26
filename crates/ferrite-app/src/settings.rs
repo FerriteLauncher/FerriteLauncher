@@ -89,6 +89,24 @@ impl From<ThemeSetting> for ThemeOnDisk {
     }
 }
 
+/// What closing the window of the desktop app does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnClose {
+    /// Quit. A game that is played goes on, and its play time counts.
+    #[default]
+    Quit,
+    /// Stay in the system tray while something of a profile runs: its game,
+    /// its server or a search for problem mods. Quit otherwise.
+    StayWhileRunning,
+    /// Stay in the system tray until the user quits there.
+    Stay,
+}
+
+impl OnClose {
+    pub const ALL: [OnClose; 3] = [OnClose::Quit, OnClose::StayWhileRunning, OnClose::Stay];
+}
+
 /// Endpoint URLs that replace the official services (mirrors, proxies,
 /// tests). `None` keeps the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +249,12 @@ pub struct AppSettings {
     pub theme: ThemeSetting,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowSize>,
+    /// What closing the window does.
+    pub on_close: OnClose,
+    /// Whether the user was told where Ferrite is after its window closed
+    /// for the first time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tray_explained: bool,
     /// Which versions of mods and modpacks there are to choose from,
     /// wherever one is added, updated or changed.
     pub shown_versions: ShownVersions,
@@ -365,6 +389,8 @@ mod tests {
                 width: 1100,
                 height: 720,
             }),
+            on_close: OnClose::StayWhileRunning,
+            tray_explained: true,
             shown_versions: ShownVersions {
                 channel: Channel::Alpha,
                 unfit: true,

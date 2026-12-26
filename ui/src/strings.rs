@@ -187,9 +187,58 @@ pub const FAILED: &str = "Failed";
 pub const CANCELLED: &str = "Cancelled";
 pub const RUNNING: &str = "Running";
 pub const QUIT_WHILE_RUNNING_TITLE: &str = "Work is still running";
-pub const QUIT_WHILE_RUNNING: &str =
-    "Closing the window cancels downloads and installs. A game that is running keeps running.";
+pub const QUIT_WHILE_RUNNING: &str = "Closing the window cancels downloads and installs, and stops servers. A game that is running keeps running.";
 pub const CLOSE_ANYWAY: &str = "Close anyway";
+
+// The icon in the system tray, and closing the window
+pub const TRAY_OPEN: &str = "Open Ferrite";
+pub const TRAY_QUIT: &str = "Quit Ferrite";
+pub const TRAY_EXPLAINED_TITLE: &str = if cfg!(target_os = "macos") {
+    "Ferrite stays in the menu bar"
+} else {
+    "Ferrite stays in the system tray"
+};
+pub const CLOSE_WINDOW: &str = "Close the window";
+pub const KEEP_OPEN: &str = "Keep it open";
+pub const ON_CLOSE: &str = "When the window is closed";
+pub const ON_CLOSE_QUIT: &str = if cfg!(target_os = "macos") {
+    "Stay in the Dock"
+} else {
+    "Quit"
+};
+pub const ON_CLOSE_STAY_WHILE_RUNNING: &str = if cfg!(target_os = "macos") {
+    "Stay in the menu bar while a profile runs"
+} else {
+    "Stay in the tray while a profile runs"
+};
+pub const ON_CLOSE_STAY: &str = if cfg!(target_os = "macos") {
+    "Always stay in the menu bar"
+} else {
+    "Always stay in the tray"
+};
+pub const ON_CLOSE_HELP: &str = "A profile runs while its game or its server does. Afterwards Ferrite quits. As long as it stays, downloads and installs go on too.";
+pub const NO_TRAY: &str = "This desktop shows no tray icons, so closing the window quits Ferrite whatever is chosen here. On GNOME the extension \"AppIndicator and KStatusNotifierItem Support\" adds them.";
+
+/// Said when the window is closed to the tray for the first time.
+/// `until_done`: only until nothing runs any more.
+pub fn tray_explained(until_done: bool) -> String {
+    let use_it = if cfg!(target_os = "macos") {
+        "Click its icon there to open the window again or to quit."
+    } else {
+        "Click its icon there to open the window again, or right-click it to quit."
+    };
+    let hidden = if cfg!(windows) {
+        " Windows may keep the icon behind the arrow beside the clock."
+    } else {
+        ""
+    };
+    let until = if until_done {
+        " Ferrite quits by itself when nothing runs any more."
+    } else {
+        ""
+    };
+    format!("It goes on without its window. {use_it}{hidden}{until}")
+}
 
 pub fn job_play(profile: &str) -> String {
     format!("Play {profile}")

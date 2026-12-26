@@ -1713,11 +1713,20 @@ Functional limits:
   made with `ferrite` while the window is open may not show until then (the
   profile list until the window is restarted). The two do not lock
   against each other, as with two launchers.
-- **No tray icon**, no notifications outside the window, and no automatic
-  updates of Ferrite itself.
+- **No notifications outside the window**, and no automatic updates of
+  Ferrite itself.
+- **The system tray** was tried on Linux only (sway with Waybar). On Windows
+  CI closes the window to the tray and opens it again with a second start;
+  nobody looked at the icon and its menu there, or at the one in the menu bar
+  of macOS. A tray that goes away while Ferrite is in it (the panel is
+  restarted, an extension is switched off) takes the icon with it until it is
+  back; starting Ferrite again opens the window all the same.
+- **The window is made anew when it comes back from the tray.** It shows the
+  page it showed, and what runs, but not what was typed and not saved, an
+  open dialog, or how far a list was scrolled.
 - **On Wayland the desktop decides** whether the window may come to the
-  front. Ferrite passes on the token that the desktop gives to a second start.
-  Without one, some desktops only mark the window.
+  front. Ferrite passes on the token that the desktop gives to a second start
+  or to a click in the tray. Without one, some desktops only mark the window.
 - **Settings while the game runs**: as with the command, switching
   resource packs or shaders while the game runs may be undone when the
   game saves its options.

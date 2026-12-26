@@ -182,18 +182,32 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   profile lists the ones it could be, and Play waits until one is chosen.
   See [Usage](usage.md).
 - **One window**: starting Ferrite while it is open brings its window to the
-  front, also when it is minimised, or closed while a game runs. Only another
+  front, also when it is minimised or closed to the system tray. Only another
   data directory (`FERRITE_ROOT`) gets a window of its own. A copy that
   crashed is never in the way of the next start, and one that hangs is waited
   for for ten seconds. The `ferrite` command works beside the window.
+- **Closing the window** quits Ferrite, unless **Settings > When the window is
+  closed** says to stay in the system tray (on macOS the menu bar): while a
+  profile runs, which is its game, its server or a search for a problem mod,
+  or always. In the tray everything goes on, downloads and installs too. A
+  click on the icon opens the window again, on the page it was on, and its
+  menu has "Quit Ferrite", which asks first when that would end some work.
+  When something fails meanwhile, such as a game that crashes, the window
+  opens by itself and shows it. With "while a profile runs" Ferrite quits
+  when nothing runs any more. GNOME shows no tray icons without the extension
+  "AppIndicator and KStatusNotifierItem Support"; Settings says so, and
+  closing the window quits there.
 - **Play time**: a profile's page and its card tell how long it was
   played, up to the last game that ended. Ferrite measures it while the
   game runs. So when you close the window during a game, Ferrite goes on
   without it until the game has ended, and then quits; the git history is
-  committed then, too. [Usage](usage.md) says what is counted.
+  committed then, too. Starting Ferrite meanwhile brings the window back. A
+  server is stopped first, and Ferrite waits until it has saved its world.
+  [Usage](usage.md) says what is counted.
 - **Settings** (at the bottom of the sidebar) hold the memory of every
   profile without an amount of its own (kept in `profiles/_defaults.json`,
-  where the `ferrite` command finds it too), the theme, the
+  where the `ferrite` command finds it too), the theme, what closing the
+  window does, the
   Microsoft client ID to sign in with instead of Ferrite's own (see
   [Accounts and sign-in](accounts.md#signing-in)), the CurseForge API key (kept in the OS keychain), the number of
   parallel downloads and other download addresses. They are saved in

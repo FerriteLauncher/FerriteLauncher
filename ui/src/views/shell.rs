@@ -32,7 +32,7 @@ use super::templates::TemplatesPage;
 use crate::assets;
 use crate::main_window;
 use crate::models::downloads::FilesPlaced;
-use crate::models::jobs::JobsModel;
+use crate::models::jobs::{Job, JobKind, JobState, JobsModel};
 use crate::models::profiles::List;
 use crate::state::AppState;
 use crate::strings as s;
@@ -201,6 +201,41 @@ impl Shell {
         view.update(cx, |v, cx| v.play(None, window, cx));
         if shows_log {
             self.navigate(Route::Profile(id.to_owned()), cx);
+        }
+    }
+
+    /// The profile whose page shows, and the tab of that.
+    pub fn tab(&self, cx: &App) -> Option<(String, ProfileTab)> {
+        let id = &self.current_profile(cx)?.id;
+        let view = self.profile_views.get(id)?;
+        Some((id.clone(), view.read(cx).tab()))
+    }
+
+    /// Show what became of `job` in a window that opened for it.
+    pub fn show_job(job: &Entity<Job>, window: &mut Window, cx: &mut App) {
+        let (kind, profile, title, state) = {
+            let job = job.read(cx);
+            let (profile, title) = (job.profile.clone(), job.title.clone());
+            (job.kind, profile, title, job.state.clone())
+        };
+        let tab = match kind {
+            JobKind::Play | JobKind::Install => Some(ProfileTab::Log),
+            JobKind::Server => Some(ProfileTab::Server),
+            JobKind::Culprit => Some(ProfileTab::Mods),
+            _ => None,
+        };
+        let shell = AppState::get(cx).shell.as_ref().and_then(|s| s.upgrade());
+        if let (Some(shell), Some(tab), Some(id)) = (shell, tab, profile) {
+            let id = id.strip_prefix("server:").unwrap_or(&id).to_owned();
+            shell.update(cx, |shell, cx| {
+                shell.show_tab(&id, tab, window, cx);
+            });
+        } else if let JobState::Failed(problem) = state {
+            // The tabs above say it themselves.
+            let note = Notification::error(problem.full_text())
+                .title(title)
+                .autohide(false);
+            window.push_notification(note, cx);
         }
     }
 
@@ -627,12 +662,19 @@ impl Render for Shell {
                 add_files::dropped_elsewhere(paths, window, cx)
             })
             .child(
-                TitleBar::new().child(
-                    h_flex()
-                        .gap_2()
-                        .child(img(assets::ICON).size(px(18.)))
-                        .child(div().text_sm().font_medium().child(s::APP_NAME)),
-                ),
+                TitleBar::new()
+                    // The button that the window draws itself (Linux).
+                    .on_close_window(|_, window, cx| {
+                        if main_window::may_close(window, cx) {
+                            window.remove_window();
+                        }
+                    })
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(img(assets::ICON).size(px(18.)))
+                            .child(div().text_sm().font_medium().child(s::APP_NAME)),
+                    ),
             )
             .child(
                 h_flex()
@@ -683,61 +725,5 @@ impl Shell {
                             .on_click(|_, window, cx| add_profile::open(Way::Launcher, window, cx)),
                     )
             })
-    }
-}
-
-/// Ask before the window closes while jobs run, and keep the window size
-/// for the next start.
-pub fn confirm_close_while_busy(window: &mut Window, cx: &mut App) {
-    // Of the window before this one.
-    CLOSE_CONFIRMED.with(|c| c.set(false));
-    window.on_window_should_close(cx, |window, cx| {
-        save_window_size(window, cx);
-        main_window::leave(window, cx);
-        let busy = {
-            let jobs = AppState::get(cx).jobs.read(cx);
-            jobs.running(cx).any(|j| !j.read(cx).game_running)
-        };
-        if !busy || CLOSE_CONFIRMED.with(|c| c.get()) {
-            return true;
-        }
-        window.open_alert_dialog(cx, |alert, _, _| {
-            alert
-                .icon(Icon::new(IconName::TriangleAlert))
-                .title(s::QUIT_WHILE_RUNNING_TITLE)
-                .description(s::QUIT_WHILE_RUNNING)
-                .show_cancel(true)
-                .ok_text(s::CLOSE_ANYWAY)
-                .on_ok(|_, window, cx| {
-                    let jobs = AppState::get(cx).jobs.read(cx);
-                    for j in jobs.running(cx) {
-                        j.read(cx).cancel.cancel();
-                    }
-                    CLOSE_CONFIRMED.with(|c| c.set(true));
-                    window.remove_window();
-                    true
-                })
-        });
-        false
-    });
-}
-
-thread_local! {
-    static CLOSE_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn save_window_size(window: &Window, cx: &App) {
-    let size = window.window_bounds().get_bounds().size;
-    let state = AppState::get(cx);
-    let mut settings = state.settings.clone();
-    settings.window = Some(ferrite_app::settings::WindowSize {
-        width: f32::from(size.width).round() as u32,
-        height: f32::from(size.height).round() as u32,
-    });
-    if settings != state.settings {
-        // Written right away: the process may end with the window.
-        if let Err(e) = settings.save(&state.root) {
-            eprintln!("warning: {}", ferrite_app::Problem::from_error(&e));
-        }
     }
 }

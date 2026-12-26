@@ -205,9 +205,10 @@ ui/                   its own workspace (see section 2), not under crates/
   linux/ferrite.desktop
   src/
     main.rs           Wayland check, one copy per data folder, load settings, start gpui
-    main_window.rs    open and raise the window; what goes on without it
+    main_window.rs    open, raise and close the window; what goes on without it
     running_copy.rs   the lock of the copy that runs, and how a second start reaches it
     raise.rs          bring the window to the front (Wayland tokens)
+    tray.rs           the icon in the system tray: ksni on Linux, tray-icon elsewhere
     state.rs          AppState (Global): Services, settings, model entities
     background.rs     run short blocking work on a thread, await the result
     icons.rs          fetch or read a mod's or pack's picture, shrink it, cache it
@@ -375,9 +376,10 @@ Job {
 - A running game has **Stop** instead of Cancel: the play flow kills the
   process (section 3.3), then still runs `after_exit` so the git history
   is committed.
-- Closing the window while jobs run asks first. Quitting cancels the jobs
-  and waits for them up to a few seconds; a running game is left running
-  (it is a separate process) unless the user chooses to stop it.
+- Closing the window while jobs run asks first, unless Ferrite stays in the
+  system tray, where they go on. Quitting cancels the jobs and stops servers;
+  Ferrite then waits without a window for the servers to save their worlds,
+  and for games that are played, which are left running.
 
 ### 5.4 Who may run at the same time
 

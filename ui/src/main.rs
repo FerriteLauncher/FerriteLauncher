@@ -17,6 +17,7 @@ mod running_copy;
 mod state;
 mod strings;
 mod theme;
+mod tray;
 mod views;
 mod widgets;
 

@@ -129,6 +129,17 @@ impl Job {
     pub fn is_running(&self) -> bool {
         self.state.is_running()
     }
+
+    /// Whether this is a server that runs, which saves its world when it is
+    /// stopped.
+    pub fn serves(&self) -> bool {
+        self.kind == JobKind::Server && self.game_running
+    }
+
+    /// Whether the job goes on only after an answer of the user.
+    pub fn asks_the_user(&self) -> bool {
+        self.is_running() && self.culprit.as_ref().is_some_and(|c| c.ask.is_some())
+    }
 }
 
 /// Sends a job's events to its entity.
@@ -280,6 +291,15 @@ impl JobsModel {
             })
             .cloned()
             .collect()
+    }
+
+    /// Whether something of a profile runs or is about to: its game, its
+    /// server, or a search for problem mods, which starts the game.
+    pub fn a_profile_runs(&self, cx: &App) -> bool {
+        self.running(cx).any(|j| {
+            let kind = j.read(cx).kind;
+            matches!(kind, JobKind::Play | JobKind::Server | JobKind::Culprit)
+        })
     }
 
     /// Whether a job that works on `profile` runs (a game, an install,

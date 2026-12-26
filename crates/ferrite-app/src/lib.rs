@@ -42,4 +42,4 @@ pub use problems::{Hint, Problem};
 pub use progress::JobProgress;
 pub use secrets::{KeychainSecrets, MemorySecrets, SecretStore};
 pub use services::Services;
-pub use settings::{AppSettings, Mirrors, ThemeSetting};
+pub use settings::{AppSettings, Mirrors, OnClose, ThemeSetting};

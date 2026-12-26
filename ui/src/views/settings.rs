@@ -3,7 +3,7 @@
 //! and mirrors.
 
 use ferrite_app::secrets::CURSEFORGE_API_KEY;
-use ferrite_app::{AppSettings, MemorySecrets, SecretStore as _, Services, ThemeSetting};
+use ferrite_app::{AppSettings, MemorySecrets, OnClose, SecretStore as _, Services, ThemeSetting};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -63,6 +63,9 @@ pub struct SettingsView {
     stored_key: Option<String>,
     concurrency: Entity<InputState>,
     theme: ThemeSetting,
+    on_close: OnClose,
+    /// The desktop shows no tray icons.
+    no_tray: bool,
     mirrors: Vec<(&'static str, Entity<InputState>)>,
     mirrors_open: bool,
     error: Option<SharedString>,
@@ -124,6 +127,16 @@ impl SettingsView {
             .detach();
         }
 
+        cx.spawn(async move |this, cx| {
+            let no_tray = !crate::tray::available().await;
+            this.update(cx, |this, cx| {
+                this.no_tray = no_tray;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+
         let saved_memory = default_memory(cx);
         let of = MemoryOf::AllProfiles;
         let memory = cx.new(|cx| MemoryField::new(of, saved_memory, window, cx));
@@ -138,6 +151,8 @@ impl SettingsView {
             stored_key: None,
             concurrency,
             theme: settings.theme,
+            on_close: settings.on_close,
+            no_tray: false,
             mirrors,
             mirrors_open: settings.mirrors != Default::default(),
             error: None,
@@ -188,6 +203,7 @@ impl SettingsView {
         settings.microsoft_client_id = value(&self.client_id, cx);
         settings.concurrency = concurrency;
         settings.theme = self.theme;
+        settings.on_close = self.on_close;
         let mirror_values: Vec<Option<String>> = self
             .mirrors
             .iter()
@@ -330,6 +346,26 @@ impl Render for SettingsView {
                 }
             }));
 
+        let on_close_buttons = ButtonGroup::new("on-close")
+            .outline()
+            .small()
+            .children(OnClose::ALL.into_iter().enumerate().map(|(ix, c)| {
+                let label = match c {
+                    OnClose::Quit => s::ON_CLOSE_QUIT,
+                    OnClose::StayWhileRunning => s::ON_CLOSE_STAY_WHILE_RUNNING,
+                    OnClose::Stay => s::ON_CLOSE_STAY,
+                };
+                Button::new(("on-close", ix))
+                    .label(label)
+                    .selected(self.on_close == c)
+            }))
+            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                if let Some(i) = selected.first() {
+                    this.on_close = OnClose::ALL[*i];
+                    cx.notify();
+                }
+            }));
+
         let mut mirrors = v_flex().gap_3();
         if self.mirrors_open {
             mirrors = mirrors.child(help(s::MIRRORS_HELP, cx));
@@ -387,6 +423,18 @@ impl Render for SettingsView {
                             .child(self.memory.clone())
                             .when(!own_memory.is_empty(), |d| {
                                 d.child(help(s::own_memory(&own_memory), cx))
+                            }),
+                        cx,
+                    ))
+                    .child(field(
+                        s::ON_CLOSE,
+                        None,
+                        v_flex()
+                            .gap_1p5()
+                            .child(on_close_buttons)
+                            .child(help(s::ON_CLOSE_HELP, cx))
+                            .when(self.no_tray, |d| {
+                                d.child(div().text_xs().text_color(theme.warning).child(s::NO_TRAY))
                             }),
                         cx,
                     ))
