@@ -159,6 +159,12 @@ enum Command {
         #[command(subcommand)]
         action: server::ServerAction,
     },
+    /// The singleplayer worlds of a profile.
+    #[command(alias = "worlds")]
+    World {
+        #[command(subcommand)]
+        action: worlds::WorldAction,
+    },
     /// The game's Multiplayer list of a profile: servers to join. (The
     /// server that Ferrite runs itself is `ferrite server`.)
     Multiplayer {
@@ -465,6 +471,7 @@ fn run() -> Result<()> {
         ),
         Command::Mod { action } => mods::run(cfg, action),
         Command::Server { action } => server::run(cfg, action),
+        Command::World { action } => worlds::run(cfg, action),
         Command::Multiplayer { action } => multiplayer::run(cfg, action),
         Command::Resourcepack { action } => {
             packs::run(cfg, ferrite_launcher::PackKind::ResourcePack, action)

@@ -116,6 +116,25 @@ echo "== the strict sandbox needs no network for a world"
 run profile launch --offline Steve --world castle --sandbox strict
 check "--quickPlaySingleplayer New World"
 
+echo "== a world from a zip or a folder is added beside the others"
+downloads="$work/downloads"
+saves="$downloads/zipped" put_world Island "The island" 1700000500
+mkdir -p "$downloads/zipped/Island/region" && echo chunks >"$downloads/zipped/Island/region/r.0.0.mca"
+(cd "$downloads/zipped" && python3 -Im zipfile -c "$downloads/map.zip" Island/)
+run world add "$downloads/map.zip"
+check 'Added "The island" (folder "Island")'
+cmp "$downloads/zipped/Island/region/r.0.0.mca" "$saves/Island/region/r.0.0.mca"
+run world add "$downloads/zipped/Island"
+check "There is a world with this name. It stays"
+check 'folder "Island (1)"'
+run profile launch --offline Steve --world "Island (1)"
+check "--quickPlaySingleplayer Island (1)"
+fails world add "$saves/Island"
+check "one of the profile's worlds already"
+echo text >"$downloads/text.zip"
+fails world add "$downloads/text.zip"
+check "cannot be read"
+
 echo "== with a mod loader"
 run profile create Modded e2e-1.0 --loader fabric --loader-version 0.1.0
 saves="$work/root/instances/modded/saves" put_world Base Base 1700000000

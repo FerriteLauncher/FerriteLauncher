@@ -28,7 +28,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use contents::check_contents;
-use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
+use ferrite_net::download::{
+    CancelToken, DownloadError, DownloadTask, Downloader, Progress, file_sha1,
+};
+use ferrite_tree::{Step, Tree, TreeError};
 pub use model::{
     Channel, InstalledPack, ManifestError, ModSource, ModVersion, PackKind, PackManifest,
     PackProvider, PackQuery, Project, ProviderError, SearchPage, is_safe_pack_name,
@@ -37,6 +40,8 @@ pub use model::{
 
 /// File name of the installed-packs record inside the game directory.
 pub const MANIFEST_FILE: &str = ".ferrite/packs.json";
+/// Longest name given to a pack, without a number and `.zip` behind it.
+const MAX_STEM_BYTES: usize = 180;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PacksError {
@@ -109,6 +114,12 @@ pub enum PacksError {
     },
     #[error(transparent)]
     Download(#[from] DownloadError),
+    #[error("the pack {name:?} was not added: {error}")]
+    NotAdded {
+        name: String,
+        #[source]
+        error: TreeError,
+    },
 }
 
 fn for_game(game_version: &Option<String>) -> String {
@@ -220,6 +231,15 @@ pub struct LocalAdd {
     pub file_name: String,
     /// Why the file may not work as this kind of pack, if it looks wrong.
     pub warning: Option<String>,
+}
+
+/// A pack that somebody has as a zip file, inside one, or as a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundPack {
+    /// What the pack holds, with its `pack.mcmeta` or `shaders` at the top.
+    pub tree: Tree,
+    /// The zip file is the pack, and can be copied as it is.
+    pub is_whole_zip: bool,
 }
 
 /// Resource packs and shader packs of one game directory.
@@ -705,20 +725,119 @@ impl PackManager {
             });
         }
         let warning = check_contents(path, kind);
-        fs::create_dir_all(&dir).map_err(io_err(&dir))?;
-        let tmp = dir.join(format!(".{name}.ferrite-part"));
-        if let Err(e) = fs::copy(path, &tmp) {
-            let _ = fs::remove_file(&tmp);
-            return Err(io_err(path)(e));
-        }
-        fs::rename(&tmp, &dest).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            io_err(&dest)(e)
+        self.put(kind, &name, |tmp| {
+            fs::copy(path, tmp).map(drop).map_err(io_err(path))
         })?;
         Ok(LocalAdd {
             file_name: name,
             warning,
         })
+    }
+
+    /// Have `write` make the file `name` in the folder of `kind`. It is there
+    /// once all of it is written.
+    fn put(
+        &self,
+        kind: PackKind,
+        name: &str,
+        write: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<()> {
+        let dir = self.dir(kind);
+        let dest = dir.join(name);
+        fs::create_dir_all(&dir).map_err(io_err(&dir))?;
+        let tmp = dir.join(format!(".{name}.ferrite-part"));
+        let _ = fs::remove_file(&tmp);
+        write(&tmp)
+            .and_then(|()| fs::rename(&tmp, &dest).map_err(io_err(&dest)))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&tmp);
+            })
+    }
+
+    /// The file in the folder of `kind` with the very contents of the file
+    /// `path`.
+    pub fn same_file(&self, kind: PackKind, path: &Path) -> Result<Option<String>> {
+        let dir = self.dir(kind);
+        let size = fs::metadata(path).map_err(io_err(path))?.len();
+        let is_long = |e: &fs::DirEntry| e.metadata().is_ok_and(|m| m.is_file() && m.len() == size);
+        let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
+        let mut sha1 = None;
+        for entry in entries.filter(is_long) {
+            if sha1.is_none() {
+                sha1 = Some(file_sha1(path).map_err(io_err(path))?);
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with('.') && file_sha1(&entry.path()).ok() == sha1 {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The file name for `pack` in the folder of `kind`, and whether it is
+    /// the pack's own and no other than that.
+    pub fn name_for(&self, kind: PackKind, pack: &FoundPack) -> Result<(String, bool)> {
+        let path = pack.tree.path();
+        let own = match pack.tree.is_zip() {
+            true => path.file_stem(),
+            false => path.file_name(),
+        };
+        let own = safe_stem(&own.unwrap_or_default().to_string_lossy());
+        let manifest = self.manifest()?;
+        let dir = self.dir(kind);
+        let mut taken = Vec::new();
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            taken.push(entry.file_name().to_string_lossy().to_lowercase());
+        }
+        let is_free = |name: &String| {
+            !taken.contains(&name.to_lowercase()) && manifest.by_file(kind, name).is_none()
+        };
+        let first = format!("{own}.zip");
+        if is_free(&first) {
+            return Ok((first, true));
+        }
+        let mut numbered = (2..).map(|n| format!("{own} ({n}).zip"));
+        let name = numbered.find(is_free).expect("some number is free");
+        Ok((name, false))
+    }
+
+    /// Put `pack` into the folder of `kind`, always as a zip file, and give
+    /// the name it got. Like [`PackManager::add_local`], it counts as added
+    /// by hand and replaces nothing.
+    pub fn add_found(&self, kind: PackKind, pack: &FoundPack, step: Step<'_>) -> Result<String> {
+        let (name, _) = self.name_for(kind, pack)?;
+        let path = pack.tree.path();
+        self.put(kind, &name, |tmp| match pack.is_whole_zip {
+            true => fs::copy(path, tmp).map(drop).map_err(io_err(path)),
+            false => pack
+                .tree
+                .zip_to(tmp, step)
+                .map_err(|error| PacksError::NotAdded {
+                    name: name.clone(),
+                    error,
+                }),
+        })?;
+        Ok(name)
+    }
+}
+
+/// `name` without what a file name may not have.
+fn safe_stem(name: &str) -> String {
+    let is_safe = |name: &str| is_safe_pack_name(&format!("{name}.zip"));
+    let is_bad = |c: char| !is_safe(&format!("x{c}x"));
+    let mut safe = String::new();
+    for c in name.trim().chars() {
+        if safe.len() + c.len_utf8() > MAX_STEM_BYTES {
+            break;
+        }
+        safe.push(if is_bad(c) { '_' } else { c });
+    }
+    let safe = safe.trim_end();
+    match is_safe(safe) {
+        true => safe.to_owned(),
+        false => format!("pack {}", safe.trim_matches(['.', ' ']))
+            .trim_end()
+            .to_owned(),
     }
 }
 

@@ -395,4 +395,4 @@ fn leave_doubles(jars: &mut [OfferedJar]) {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

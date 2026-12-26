@@ -20,6 +20,7 @@ ferrite-loaders.workspace = true
 ferrite-profile.workspace = true
 ferrite-templates.workspace = true
 ferrite-worlds.workspace = true
+ferrite-tree.workspace = true
 ferrite-sandbox.workspace = true
 ferrite-confine.workspace = true
 ferrite-mods.workspace = true

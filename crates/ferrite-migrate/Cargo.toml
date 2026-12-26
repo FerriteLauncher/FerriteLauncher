@@ -13,6 +13,7 @@ ferrite-net.workspace = true
 ferrite-paths.workspace = true
 ferrite-profile.workspace = true
 ferrite-worlds.workspace = true
+ferrite-tree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

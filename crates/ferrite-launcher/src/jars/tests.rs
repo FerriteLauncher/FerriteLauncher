@@ -20,22 +20,22 @@ fn zip(name: &str, text: &str) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-fn jar(id: &str, version: &str, more: Value) -> Vec<u8> {
+pub fn jar(id: &str, version: &str, more: Value) -> Vec<u8> {
     let mut meta = json!({"schemaVersion": 1, "id": id, "version": version});
     let all = meta.as_object_mut().unwrap();
     all.extend(more.as_object().unwrap().clone());
     zip("fabric.mod.json", &meta.to_string())
 }
 
-struct Env {
-    dir: tempfile::TempDir,
+pub struct Env {
+    pub dir: tempfile::TempDir,
     net: Arc<MemoryTransport>,
-    launcher: Launcher,
-    profile: Profile,
+    pub launcher: Launcher,
+    pub profile: Profile,
 }
 
 impl Env {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let net = Arc::new(MemoryTransport::new());
         let config = LauncherConfig::new(dir.path());
@@ -55,7 +55,7 @@ impl Env {
         }
     }
 
-    fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+    pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let dir = self.dir.path().join("downloads");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(name), bytes).unwrap();

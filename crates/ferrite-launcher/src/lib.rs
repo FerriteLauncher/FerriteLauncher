@@ -107,6 +107,7 @@ pub use ferrite_profile::{
 
 mod crash_cause;
 mod culprit;
+mod files;
 mod going_back;
 mod history;
 mod jars;
@@ -164,6 +165,9 @@ pub use ferrite_templates::{
     TemplateError, TemplateList, TemplateStore, TemplatesError,
 };
 pub use ferrite_worlds::{World, WorldsError};
+pub use files::{
+    AddedFile, AddedFiles, FileKind, FileNews, FileWay, OfferedFile, OfferedFiles, is_cancelled,
+};
 pub use going_back::{
     GoingBack, HistoryCommit, HistoryPart, ItemChange, PartChange, VersionChange, WentBack,
     WorldChange,

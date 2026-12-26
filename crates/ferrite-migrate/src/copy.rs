@@ -15,6 +15,7 @@ use std::time::Duration;
 use ferrite_net::disk::free_space;
 use ferrite_net::download::CancelToken;
 use ferrite_paths::IMPORT_DIR_PREFIX;
+pub use ferrite_tree::Progress;
 use sha2::Digest as _;
 
 use crate::survey::{Entry, Part};
@@ -68,14 +69,6 @@ pub fn space_for<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u64 {
         .into_iter()
         .map(|e| e.size.max(1).next_multiple_of(BLOCK_BYTES))
         .sum()
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Progress {
-    pub files: u64,
-    pub total_files: u64,
-    pub bytes: u64,
-    pub total_bytes: u64,
 }
 
 /// The checksums of a copied mod or pack.

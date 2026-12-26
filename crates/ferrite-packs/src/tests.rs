@@ -459,6 +459,53 @@ fn adds_local_zip_files_with_a_content_check() {
 }
 
 #[test]
+fn a_pack_becomes_a_zip_whatever_it_was() {
+    let e = env();
+    let kind = PackKind::ResourcePack;
+    let (zip, folder) = (e.root.join("Look.zip"), e.root.join("Look"));
+    let bytes = zip_with(&["In/pack.mcmeta", "In/assets/a.png", "read me.txt"]);
+    fs::write(&zip, &bytes).unwrap();
+    fs::create_dir_all(folder.join("assets")).unwrap();
+    fs::write(folder.join("pack.mcmeta"), "x").unwrap();
+    let go_on = |_| true;
+    let add = |tree: Tree, is_whole_zip| {
+        let pack = FoundPack { tree, is_whole_zip };
+        let is_own = e.manager.name_for(kind, &pack).unwrap().1;
+        (e.manager.add_found(kind, &pack, &go_on).unwrap(), is_own)
+    };
+    // One folder down in a zip, where the game does not find it.
+    let inner = Tree::read(&zip).unwrap().sub("In").unwrap();
+    let added = add(inner, false);
+    assert_eq!(added, ("Look.zip".to_owned(), true));
+    let there = e.manager.dir(kind).join("Look.zip");
+    assert_eq!(check_contents(&there, kind), None);
+    let files = Tree::read(&there).unwrap();
+    assert_eq!(files.files().count(), 2);
+    // A folder. What has the name stays.
+    let added = add(Tree::read(&folder).unwrap(), false);
+    assert_eq!(added, ("Look (2).zip".to_owned(), false));
+
+    assert_eq!(e.manager.same_file(kind, &zip).unwrap(), None);
+    assert_eq!(add(Tree::read(&zip).unwrap(), true).0, "Look (3).zip");
+    let copy = fs::read(e.manager.dir(kind).join("Look (3).zip")).unwrap();
+    assert_eq!(copy, bytes);
+    let same = e.manager.same_file(kind, &zip).unwrap();
+    assert_eq!(same.as_deref(), Some("Look (3).zip"));
+    let names = fs::read_dir(e.manager.dir(kind)).unwrap();
+    assert_eq!(names.count(), 3);
+}
+
+#[test]
+fn a_pack_gets_a_name_that_can_be_a_file() {
+    let long = "日本語".repeat(50);
+    for name in ["§aLook/1", "a:b", "..", "", "con", "Look v1.2", &long] {
+        let safe = safe_stem(name);
+        assert!(is_safe_pack_name(&format!("{safe}.zip")), "{name}: {safe}");
+    }
+    assert_eq!(safe_stem("Look v1.2"), "Look v1.2");
+}
+
+#[test]
 fn search_uses_the_profile_version_unless_asked() {
     let e = env();
     e.project(PackKind::ResourcePack, "RP", "Faithful");
