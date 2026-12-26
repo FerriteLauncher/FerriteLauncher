@@ -27,7 +27,8 @@ use ferrite_mods::model::{
 };
 use ferrite_mods::{ModManager, ModsError};
 use ferrite_net::download::{CancelToken, DownloadTask, Downloader};
-use ferrite_profile::{GameDir, Profile, ProfileEdit};
+use ferrite_profile::memory::{java_decides, most_that_fits};
+use ferrite_profile::{GameDir, HeapSource, MEMORY_RANGE_MB, Profile, ProfileEdit};
 use ferrite_sources::ModpackQuery;
 use ferrite_sources::curseforge::CurseForge;
 use ferrite_sources::details::ProjectDetails;
@@ -39,6 +40,17 @@ pub use ferrite_modpack::import::{
     BlockedFile, ImportError as ModpackError, LeftOut, LeftOutReason, PackFile, PackFormat,
     PackInfo, PackLoader, PackPath, RECORD_FILE as MODPACK_RECORD_FILE, Side as PackSide,
 };
+
+/// The memory a new profile gets for a pack, see
+/// [`Launcher::memory_for_pack`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackMemory {
+    /// The default for all profiles is enough.
+    Default { mb: u32 },
+    /// An amount of its own; `less` than is recommended when the computer
+    /// has not enough.
+    Own { mb: u32, less: bool },
+}
 
 /// Where a pack comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -721,10 +733,48 @@ impl Launcher {
         ]
     }
 
+    /// The memory a new profile gets for a pack whose author recommends
+    /// `recommended_mb`: the default for all profiles when that is enough,
+    /// otherwise what is recommended, as far as this computer has it.
+    pub fn memory_for_pack(&self, recommended_mb: u32) -> PackMemory {
+        let (least, most) = MEMORY_RANGE_MB;
+        let fits = self.config.computer_memory_mb.map_or(most, most_that_fits);
+        let mb = recommended_mb.min(fits).clamp(least, most);
+        match self.config.default_memory_mb {
+            Some(default) if default >= mb => PackMemory::Default { mb: default },
+            _ => PackMemory::Own {
+                mb,
+                less: mb < recommended_mb,
+            },
+        }
+    }
+
+    /// How much memory the game of `profile` or its server may use now, if
+    /// that is known. It is an estimate when Java decides.
+    pub fn memory_now(&self, profile: &Profile, runs: Runs) -> Option<u32> {
+        let (max_mb, java) = match runs {
+            Runs::Client => {
+                let heap = profile.heap(self.config.default_memory_mb);
+                if heap.source == HeapSource::Arguments {
+                    return None;
+                }
+                (heap.max_mb, heap.source == HeapSource::Java)
+            }
+            Runs::Server => {
+                let own = profile.server.as_ref().and_then(|s| s.max_memory_mb);
+                (own, own.is_none())
+            }
+        };
+        match self.config.computer_memory_mb {
+            Some(all) if java => Some(java_decides(all)),
+            _ => max_mb,
+        }
+    }
+
     /// The profile a pack would be imported as (not saved): named after
     /// the pack (or `name`), with a name no other profile has, the pack's
     /// Minecraft version and pinned loader, its own game directory, and
-    /// the memory the pack's author recommends.
+    /// the memory of [`Self::memory_for_pack`].
     pub fn modpack_profile(
         &self,
         plan: &ImportPlan,
@@ -756,7 +806,10 @@ impl Launcher {
             loader: Some(plan.loader.as_ref().map(|l| l.kind)),
             loader_version: Some(plan.loader.as_ref().and_then(|l| l.version.clone())),
             game_dir: Some(GameDir::Instance),
-            max_memory_mb: plan.recommended_ram_mb.map(Some),
+            max_memory_mb: match plan.recommended_ram_mb.map(|mb| self.memory_for_pack(mb)) {
+                Some(PackMemory::Own { mb, .. }) => Some(Some(mb)),
+                Some(PackMemory::Default { .. }) | None => None,
+            },
             ..ProfileEdit::default()
         };
         let mut profile = Profile::new("new", &name, &plan.info.minecraft);
@@ -935,6 +988,54 @@ mod tests {
             .import_modpack(&mut pack, &plan, None, &CancelToken::new(), &|_| {})
             .unwrap();
         assert_eq!(second.name, "My Pack (2)");
+    }
+
+    #[test]
+    fn a_pack_gets_enough_memory() {
+        let gb = 1024;
+        let get = |recommended, default, computer| {
+            let mut config = LauncherConfig::new("/r");
+            config.default_memory_mb = default;
+            config.computer_memory_mb = computer;
+            Launcher::new(config).memory_for_pack(recommended)
+        };
+        let own = |mb| PackMemory::Own { mb, less: false };
+        assert_eq!(get(6 * gb, None, Some(16 * gb)), own(6 * gb));
+        assert_eq!(get(6 * gb, Some(4 * gb), Some(16 * gb)), own(6 * gb));
+        for default in [6 * gb, 8 * gb] {
+            assert_eq!(
+                get(6 * gb, Some(default), Some(16 * gb)),
+                PackMemory::Default { mb: default }
+            );
+        }
+        // More than the computer has to give.
+        assert_eq!(
+            get(12 * gb, Some(4 * gb), Some(8 * gb)),
+            PackMemory::Own {
+                mb: 6 * gb,
+                less: true
+            }
+        );
+        assert_eq!(get(12 * gb, None, None), own(12 * gb));
+        // A profile cannot have so little.
+        assert_eq!(get(1, None, Some(16 * gb)), own(MEMORY_RANGE_MB.0));
+    }
+
+    #[test]
+    fn the_memory_a_pack_is_added_to() {
+        let mut config = LauncherConfig::new("/r");
+        config.computer_memory_mb = Some(16 * 1024);
+        let mut p = Profile::new("p", "P", "1.21.1");
+        let now = |config: &LauncherConfig, p: &Profile, runs| {
+            Launcher::new(config.clone()).memory_now(p, runs)
+        };
+        assert_eq!(now(&config, &p, Runs::Client), Some(4096));
+        config.default_memory_mb = Some(6144);
+        assert_eq!(now(&config, &p, Runs::Client), Some(6144));
+        // The default is for the game, not for servers.
+        assert_eq!(now(&config, &p, Runs::Server), Some(4096));
+        p.jvm_args = vec!["-Xmx9G".into()];
+        assert_eq!(now(&config, &p, Runs::Client), None);
     }
 
     #[test]

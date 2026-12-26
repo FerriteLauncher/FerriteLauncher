@@ -10,8 +10,8 @@ use clap::{Args, Subcommand};
 use ferrite_launcher::modpacks::{self, Modpack, Outside, PackState};
 use ferrite_launcher::{
     BlockedFile, Downloads, FillReport, Filling, ImportEvent, ImportPlan, Launcher, LauncherConfig,
-    LeftOutReason, ModManager, ModSource, ModpackQuery, PackFormat, PackRecord, PackRuns,
-    PackSource, Profile, pack_reference,
+    LeftOutReason, ModManager, ModSource, ModpackQuery, PackFormat, PackMemory, PackRecord,
+    PackRuns, PackSource, Profile, pack_reference,
 };
 use ferrite_net::download::CancelToken;
 
@@ -327,7 +327,15 @@ fn import(
     progress.finish();
     eprintln!("Reading {}...", pack.archive.info().title());
     let plan = launcher.plan_modpack(&mut pack, no_optional)?;
-    print_plan(&plan, true);
+    print_plan(&plan, |mb| match launcher.memory_for_pack(mb) {
+        PackMemory::Own { less: false, .. } => "; the profile is set to that".to_owned(),
+        PackMemory::Own { mb, less: true } => {
+            format!("; the profile gets {mb} MiB, as this computer has no more to give")
+        }
+        PackMemory::Default { mb } => {
+            format!("; the default for all profiles, {mb} MiB, is enough")
+        }
+    });
 
     let (candidate, _) = launcher.modpack_profile(&plan, name)?;
     crate::profile::check_versions(launcher, &candidate, force)?;
@@ -389,8 +397,8 @@ pub fn print_event(progress: &progress::Printer, event: &ImportEvent) {
     }
 }
 
-/// `new` when the pack becomes a profile.
-fn print_plan(plan: &ImportPlan, new: bool) {
+/// `memory` says what the profile has when that much is recommended.
+fn print_plan(plan: &ImportPlan, memory: impl Fn(u32) -> String) {
     let info = &plan.info;
     let loader = info
         .loader
@@ -451,12 +459,7 @@ fn print_plan(plan: &ImportPlan, new: bool) {
         );
     }
     if let Some(mb) = plan.recommended_ram_mb {
-        let set = if new {
-            "; the profile is set to that"
-        } else {
-            ""
-        };
-        eprintln!("  the pack recommends {mb} MiB of memory{set}");
+        eprintln!("  the pack recommends {mb} MiB of memory{}", memory(mb));
     }
     for note in &plan.notes {
         eprintln!("warning: {note}");
@@ -631,7 +634,12 @@ fn add(
         &|p| progress.download("modpack", p),
     )?;
     progress.finish();
-    print_plan(&prepared.plan.import, false);
+    print_plan(&prepared.plan.import, |mb| {
+        match launcher.memory_now(&profile, runs) {
+            Some(now) if now < mb => format!("; there are only {now} MiB now"),
+            _ => String::new(),
+        }
+    });
     print_already(&prepared.plan.already);
     let title = prepared.plan.import.info.title();
     let place = place_name(&profile, runs);

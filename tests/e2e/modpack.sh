@@ -245,6 +245,14 @@ check "Put mods/locked-1.0.jar in place"
 check "Start it with \`ferrite profile launch from-file\`"
 exists "$instances/from-file/mods/locked-1.0.jar"
 
+echo "== the default memory of all profiles is used when it is enough"
+run profile defaults --memory 5120
+check "CF Pack has its own: 4096 MiB"
+run modpack import "$work/cf-pack.zip" --name "Default" --force --dry-run
+check "the default for all profiles, 5120 MiB, is enough"
+run profile defaults --memory default
+check "Java decides"
+
 echo "== files that arrive while a command watches the folder"
 run modpack import "$work/cf-pack.zip" --name "Watched" --force --from "$work/dl"
 check "1 file(s) of the pack were NOT installed"

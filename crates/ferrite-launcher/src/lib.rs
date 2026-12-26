@@ -184,8 +184,8 @@ pub use mod_undo::ModUndo;
 pub use mod_update::ModUpdate;
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, ModpackUpdate,
-    OpenedPack, PackFile, PackFormat, PackInfo, PackLoader, PackPath, PackSide, PackSource,
-    pack_reference,
+    OpenedPack, PackFile, PackFormat, PackInfo, PackLoader, PackMemory, PackPath, PackSide,
+    PackSource, pack_reference,
 };
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};
