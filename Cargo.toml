@@ -30,6 +30,7 @@ ferrite-profile = { path = "crates/ferrite-profile" }
 ferrite-sandbox = { path = "crates/ferrite-sandbox" }
 ferrite-skin = { path = "crates/ferrite-skin" }
 ferrite-worlds = { path = "crates/ferrite-worlds" }
+ferrite-tree = { path = "crates/ferrite-tree" }
 ferrite-templates = { path = "crates/ferrite-templates" }
 ferrite-nbt = { path = "crates/ferrite-nbt" }
 ferrite-server = { path = "crates/ferrite-server" }

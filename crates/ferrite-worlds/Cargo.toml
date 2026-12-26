@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-worlds"
-description = "Read which singleplayer worlds a game directory has: folder, name, version, last played, icon."
+description = "The singleplayer worlds of a game directory: folder, name, version, last played, icon; and adding one from a folder or a zip file."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ferrite-nbt.workspace = true
+ferrite-tree.workspace = true
 flate2 = "1"
 thiserror.workspace = true
 
@@ -16,3 +17,4 @@ libc.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }

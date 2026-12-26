@@ -1,5 +1,6 @@
 //! The singleplayer worlds of a game directory, as the game's own list
-//! shows them. Nothing here writes: the worlds are the game's.
+//! shows them, and adding one from somewhere else ([`new`]). A world that
+//! is there is never written to: it is the game's.
 //!
 //! A world is a folder in `saves`. Its name in the game is a value in the
 //! folder's `level.dat` and often another one than the folder's: two
@@ -14,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 use ferrite_nbt::{Document, plain_text};
 use flate2::read::GzDecoder;
+
+pub mod new;
 
 /// Folder of the worlds in the game directory.
 pub const SAVES_DIR: &str = "saves";
@@ -40,6 +43,14 @@ pub enum WorldsError {
     NotFound { world: String, saves: PathBuf },
     #[error("{name:?} is the name of more than one world; use the folder: {}", .folders.join(", "))]
     Ambiguous { name: String, folders: Vec<String> },
+    #[error("the world {0:?} is open in a game; close the game first")]
+    Open(String),
+    #[error("the world {name:?} was not added: {error}")]
+    NotAdded {
+        name: String,
+        #[source]
+        error: ferrite_tree::TreeError,
+    },
 }
 
 /// One world.
@@ -85,7 +96,10 @@ pub fn list(game_dir: &Path) -> Result<Vec<World>, WorldsError> {
     let mut worlds = Vec::new();
     for entry in entries {
         let entry = entry.map_err(io_err)?;
-        if let Ok(folder) = entry.file_name().into_string() {
+        let folder = entry.file_name().into_string();
+        if let Ok(folder) = folder
+            && !folder.starts_with(new::PART_PREFIX)
+        {
             worlds.extend(read_world(&entry.path(), folder));
         }
     }
@@ -247,7 +261,11 @@ fn read_icon(path: &Path) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     let fits = bytes.len() as u64 <= MAX_ICON_BYTES;
-    (fits && bytes.starts_with(b"\x89PNG\r\n\x1a\n")).then_some(bytes)
+    (fits && is_png(&bytes)).then_some(bytes)
+}
+
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
 }
 
 /// Open a regular file. Reading a pipe the game left there would never

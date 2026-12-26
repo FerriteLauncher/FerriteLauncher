@@ -5,7 +5,7 @@ use flate2::write::GzEncoder;
 
 use super::*;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\npicture";
+pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\npicture";
 
 fn field(kind: u8, name: &str, value: &[u8]) -> Vec<u8> {
     let mut b = vec![kind];
@@ -32,7 +32,7 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// A `level.dat` like the game's, with values this crate does not read.
-fn level(name: &str, played_ms: i64, version: Option<&str>) -> Vec<u8> {
+pub fn level(name: &str, played_ms: i64, version: Option<&str>) -> Vec<u8> {
     let mut data = vec![
         field(3, "GameType", &[0, 0, 0, 1]),
         text("LevelName", name),
@@ -48,24 +48,24 @@ fn level(name: &str, played_ms: i64, version: Option<&str>) -> Vec<u8> {
     gzip(&group("", &[group("Data", &data)]))
 }
 
-struct Game(tempfile::TempDir);
+pub struct Game(tempfile::TempDir);
 
 impl Game {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self(tempfile::tempdir().unwrap())
     }
 
-    fn dir(&self) -> &Path {
+    pub fn dir(&self) -> &Path {
         self.0.path()
     }
 
-    fn put(&self, folder: &str, file: &str, bytes: &[u8]) {
+    pub fn put(&self, folder: &str, file: &str, bytes: &[u8]) {
         let dir = self.dir().join(SAVES_DIR).join(folder);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(file), bytes).unwrap();
     }
 
-    fn folders(&self) -> Vec<String> {
+    pub fn folders(&self) -> Vec<String> {
         let worlds = list(self.dir()).unwrap();
         worlds.into_iter().map(|w| w.folder).collect()
     }

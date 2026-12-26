@@ -1082,14 +1082,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-tree"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "ferrite-worlds"
 version = "0.1.0"
 dependencies = [
  "ferrite-nbt",
+ "ferrite-tree",
  "flate2",
  "libc",
  "tempfile",
  "thiserror",
+ "zip",
 ]
 
 [[package]]
