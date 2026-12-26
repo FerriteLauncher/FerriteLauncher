@@ -2,7 +2,9 @@
 # Starts the desktop app with an empty data directory, waits for its window
 # and takes a picture of it. Fails when the app exits, shows no window
 # within a minute, or shows one in which the words of the first page cannot
-# be read.
+# be read. Then it starts the app once more, which has to end and leave the
+# first one. On Linux it closes the window as well: there is no system tray in
+# this session, so the app has to quit although its settings say to stay.
 #
 #   tests/smoke/window.sh path/to/ferrite-ui picture.png
 #
@@ -48,6 +50,8 @@ SWIFT
 else
     export XDG_RUNTIME_DIR="$work/run"
     mkdir -m 700 "$XDG_RUNTIME_DIR"
+    # Not the tray of the desktop that this may be run on.
+    unset DBUS_SESSION_BUS_ADDRESS
     echo "output HEADLESS-1 resolution 1280x800" >"$work/sway.conf"
     env -u DISPLAY -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
         SWAYSOCK="$work/sway.sock" sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
@@ -66,6 +70,8 @@ else
 fi
 
 export FERRITE_ROOT="$work/root"
+mkdir "$FERRITE_ROOT"
+echo '{"on_close": "stay", "tray_explained": true}' >"$FERRITE_ROOT/settings.json"
 "$app" >"$work/app.log" 2>&1 &
 app_pid=$!
 
@@ -106,3 +112,37 @@ if ! grep -q "New profile" <<<"$words"; then
     exit 1
 fi
 echo "The window showed and is in $picture."
+
+"$app" >"$work/second.log" 2>&1 &
+second_pid=$!
+for _ in $(seq 120); do
+    kill -0 "$second_pid" 2>/dev/null || break
+    sleep 0.25
+done
+if kill "$second_pid" 2>/dev/null; then
+    cat "$work/second.log"
+    echo "FAILED: a second start did not end" >&2
+    exit 1
+fi
+if ! wait "$second_pid"; then
+    cat "$work/second.log"
+    echo "FAILED: a second start ended with an error" >&2
+    exit 1
+fi
+running
+echo "A second start ended and left the first one."
+
+if [ "$(uname)" != Darwin ]; then
+    swaymsg '[app_id="ferrite"] kill' >/dev/null
+    for _ in $(seq 60); do
+        kill -0 "$app_pid" 2>/dev/null || break
+        sleep 0.25
+    done
+    if kill -0 "$app_pid" 2>/dev/null; then
+        cat "$work/app.log"
+        echo "FAILED: without a tray the app has to quit with its window" >&2
+        exit 1
+    fi
+    app_pid=""
+    echo "Without a tray the app quit with its window."
+fi

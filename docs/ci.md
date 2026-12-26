@@ -15,7 +15,10 @@ request. It can also be started by hand from the Actions page.
 The window and end-to-end tests run what was packaged, not a separate
 build. `tests/smoke/window.sh` and `window.ps1` start the app with an
 empty data directory, wait for its window, take a picture of it and check
-that the words in it can be read.
+that the words in it can be read. Then they start it a second time, which
+has to end and leave the first one alone. On Windows the window is closed to
+the system tray and opened again by another start; on Linux it is closed
+without a tray, which has to end the app.
 
 GitHub has few free Macs. A job that gets none within a quarter of an hour
 shows as cancelled, and the run as failed: **Re-run failed jobs** on the

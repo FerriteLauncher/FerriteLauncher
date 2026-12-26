@@ -1,7 +1,10 @@
 # Starts the desktop app with an empty data directory, waits for its window
 # and takes a picture of the screen. Fails when the app exits, shows no
 # window within a minute, or shows one in which the words of the first page
-# cannot be read. window.sh does the same on Linux and macOS.
+# cannot be read. Then it starts the app once more, which has to end and
+# leave the first one, closes the window to the system tray, and has a third
+# start open it again. window.sh does the same on Linux and macOS, as far as
+# it can.
 #
 #   pwsh tests\smoke\window.ps1 path\to\ferrite-ui.exe picture.png
 param(
@@ -14,6 +17,31 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "ferrite-smoke-$PID"
 New-Item -ItemType Directory -Path $work | Out-Null
 $log = Join-Path $work "app.log"
 $env:FERRITE_ROOT = Join-Path $work "root"
+
+# Closing the window leaves the app in the system tray, without the dialog
+# that explains it the first time.
+New-Item -ItemType Directory -Path $env:FERRITE_ROOT | Out-Null
+Set-Content (Join-Path $env:FERRITE_ROOT "settings.json") '{"on_close": "stay", "tray_explained": true}'
+
+# Starts the app while it runs already.
+function Start-Again {
+    $second = Start-Process -FilePath $App -PassThru
+    $null = $second.Handle
+    if (-not $second.WaitForExit(30000)) { $second.Kill(); throw "a second start did not end" }
+    if ($second.ExitCode -ne 0) { throw "a second start ended with code $($second.ExitCode)" }
+    $process.Refresh()
+    if ($process.HasExited) { throw "a second start ended the first one" }
+}
+
+function Wait-Window([bool]$Open) {
+    foreach ($try in 1..60) {
+        $process.Refresh()
+        if ($process.HasExited) { throw "$App exited with code $($process.ExitCode)" }
+        if (($process.MainWindowHandle -ne 0) -eq $Open) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    if ($Open) { throw "the window did not open again" } else { throw "the window did not close" }
+}
 
 function Save-Screen {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -51,6 +79,19 @@ try {
     $words | Write-Host
     if (-not ($words -match "New profile")) { throw "the window shows no readable text; see $Picture" }
     Write-Host "The window showed and is in $Picture."
+
+    Start-Again
+    Write-Host "A second start ended and left the first one."
+    $process.Refresh()
+    if (-not $process.CloseMainWindow()) { throw "the window could not be closed" }
+    Wait-Window $false
+    # It must still be there after a while.
+    Start-Sleep -Seconds 3
+    Wait-Window $false
+    Write-Host "The window closed and the app stayed."
+    Start-Again
+    Wait-Window $true
+    Write-Host "Another start opened the window again."
 } finally {
     if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
