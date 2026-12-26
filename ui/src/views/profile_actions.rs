@@ -1,6 +1,6 @@
 //! Renaming, copying and deleting a profile.
 
-use ferrite_launcher::{GameDir, Profile, ProfileEdit};
+use ferrite_launcher::{GameDir, Profile, ProfileEdit, ProfilesError};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
@@ -170,7 +170,10 @@ impl CopyView {
         }
         let name = self.name.read(cx).value().trim().to_owned();
         let (services, id) = (AppState::services(cx), self.id.clone());
-        let work = background::run(move || services.profiles().duplicate(&id, &name));
+        let work = background::run(move || {
+            let store = services.profiles();
+            Ok::<_, ProfilesError>((store.duplicate(&id, &name)?, store.order()?))
+        });
         self.busy = true;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -178,10 +181,10 @@ impl CopyView {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(Ok(p)) => {
+                    Ok(Ok((p, order))) => {
                         let id = p.id.clone();
                         let profiles = AppState::get(cx).profiles.clone();
-                        profiles.update(cx, |m, cx| m.put(p, cx));
+                        profiles.update(cx, |m, cx| m.take(vec![p], order, cx));
                         AppState::navigate(Route::Profile(id), cx);
                         window.close_dialog(cx);
                     }

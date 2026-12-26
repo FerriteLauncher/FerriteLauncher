@@ -413,33 +413,42 @@ keeps the same assumption for anything that writes:
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **Sidebar:** profiles (recently played first, a loader badge each),
-  those without a group first and then each group by name, under a row
-  that folds it and shows how many profiles it has (highlighted when it
-  is folded over the profile on show). A profile's context menu has
-  "Rename…" (a dialog with the name; Enter saves), then the groups, "No
-  group" and "New group…"; a group's has Rename and Dissolve.
-  Profiles can be dragged onto a group, or onto the "Profiles" title to
-  take them out. Folded groups are kept in `settings.json`, groups
-  themselves only in the profiles (`ferrite_profile::groups`). Below:
-  "New profile", "Templates", the account switcher, Settings.
+- **Sidebar:** profiles (recently played first until the user puts them in
+  an order of their own, a loader badge each), those without a group first
+  and then each group by name, under a row that folds it and shows how
+  many profiles it has (highlighted when it is folded over the profile on
+  show). A profile's context menu has "Rename…" (a dialog with the name;
+  Enter saves), then the groups, "No group" and "New group…"; a group's
+  has Rename and Dissolve. Profiles are dragged (`views/reorder.rs`)
+  between two others, where a line shows the place, or onto the name of a
+  group or the "Profiles" title, which is highlighted; that puts them into
+  the group or out of any. The two never show together, and nothing shows
+  where a drop changes nothing. A place in a group is also a way into it.
+  Escape gives a drag up. Near its upper and lower edge a list scrolls
+  while something is dragged. The first profile put to a place makes the
+  order as it was shown there the user's own (`ferrite_profile::order`),
+  the same in the sidebar and on All profiles; a button beside the title
+  then sorts automatically again, after a question. Folded groups are kept
+  in `settings.json`, groups themselves only in the profiles
+  (`ferrite_profile::groups`). Below: "New profile", "Templates", the
+  account switcher, Settings.
 - **Main area:** the selected profile, also when Ferrite starts. With no
   profiles, the main area shows an empty state with "New profile" and,
   smaller, a link to its "From another launcher" tab.
 - **All profiles** (`views/overview.rs`, opened from the top of the
   sidebar): every profile as a card in as many columns as fit, those
   without a group first and then each group with its "…" menu. Groups are
-  not folded here, whatever the sidebar does, and the profiles of each are
-  sorted by name, so that no card moves from under the pointer when a game
-  starts or ends. A card shows version, loader and number of mods (read on
-  a worker thread when the page opens, when the profiles change and when a
-  job ends), then when it was last played, the progress of its launch or
-  that this failed, below it how long it was played, and Play, Stop or
-  Cancel. Play does what it does on the profile's page: it goes to the Log
-  tab unless "On play" is off, and then the page stays and a failure is told in
-  a notification. The context menu and dragging are the sidebar's. A filter
-  keeps the profiles in which every word is found (name, group, version,
-  loader).
+  not folded here, whatever the sidebar does. Without an order of the
+  user's own the profiles of each are sorted by name, so that no card
+  moves from under the pointer when a game starts or ends. A card shows
+  version, loader and number of mods (read on a worker thread when the
+  page opens, when the profiles change and when a job ends), then when it
+  was last played, the progress of its launch or that this failed, below
+  it how long it was played, and Play, Stop or Cancel. Play does what it
+  does on the profile's page: it goes to the Log tab unless "On play" is
+  off, and then the page stays and a failure is told in a notification.
+  The context menu and dragging are the sidebar's. A filter keeps the
+  profiles in which every word is found (name, group, version, loader).
 - **Status bar:** running jobs and the newest progress; it opens the jobs
   panel (a sheet) with every job, its warnings and errors.
 

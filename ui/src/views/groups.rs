@@ -1,7 +1,7 @@
-//! Groups of the profile list: the menus of profiles and
-//! groups, dragging a profile into a group, and the name dialog.
+//! Groups of the profile list: the menus of profiles and groups, and the
+//! name dialog.
 
-use ferrite_launcher::{Profile, ProfilesError, group_key, grouped};
+use ferrite_launcher::{Order, Profile, ProfilesError, group_key, grouped};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div,
@@ -20,32 +20,6 @@ use gpui_kit_assets::IconName;
 use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
-
-/// A profile being dragged.
-#[derive(Clone)]
-pub struct DraggedProfile {
-    pub id: String,
-    pub name: SharedString,
-}
-
-impl Render for DraggedProfile {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .max_w(px(220.))
-            .px_3()
-            .py_1p5()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .text_sm()
-            .font_medium()
-            .truncate()
-            .child(self.name.clone())
-    }
-}
 
 /// The names of all groups, sorted.
 pub fn group_names(cx: &App) -> Vec<String> {
@@ -94,9 +68,9 @@ pub fn move_profile(id: &str, group: Option<String>, window: &mut Window, cx: &m
     );
 }
 
-/// Change groups on a worker thread, then show the result, or say why it
-/// did not work.
-fn change(
+/// Change groups or the order on a worker thread, then show the result, or
+/// say why it did not work.
+pub fn change(
     work: impl FnOnce(ferrite_launcher::ProfileStore) -> Result<Vec<Profile>, ProfilesError>
     + Send
     + 'static,
@@ -104,16 +78,20 @@ fn change(
     cx: &mut App,
 ) {
     let services = AppState::services(cx);
-    let work = background::run(move || work(services.profiles()));
+    let work = background::run(move || {
+        let store = services.profiles();
+        Ok::<_, ProfilesError>((work(services.profiles())?, store.order()?))
+    });
     window
         .spawn(cx, async move |cx| {
             let result = work.await;
             cx.update(|window, cx| match result {
-                Ok(Ok(profiles)) => take(profiles, cx),
+                Ok(Ok((profiles, order))) => take(profiles, order, cx),
                 Ok(Err(e)) => {
                     let text = ferrite_app::Problem::from_error(&e).full_text();
                     window.push_notification(Notification::error(text), cx);
-                    // Some of the group's profiles may have changed.
+                    // Some profiles may have changed, and what shows
+                    // already may not have.
                     let model = AppState::get(cx).profiles.clone();
                     model.update(cx, |m, cx| m.reload(cx));
                 }
@@ -124,13 +102,9 @@ fn change(
         .detach();
 }
 
-fn take(profiles: Vec<Profile>, cx: &mut App) {
+fn take(profiles: Vec<Profile>, order: Option<Order>, cx: &mut App) {
     let model = AppState::get(cx).profiles.clone();
-    model.update(cx, |m, cx| {
-        for p in profiles {
-            m.put(p, cx);
-        }
-    });
+    model.update(cx, |m, cx| m.take(profiles, order, cx));
 }
 
 /// The right-click menu of the profile `id`: its name, and its group.
@@ -306,10 +280,11 @@ impl NameView {
         let new_name = name.clone();
         let work = background::run(move || {
             let store = services.profiles();
-            match job {
+            let profiles = match job {
                 NameFor::NewGroup { id, .. } => store.set_group(&[id], Some(&new_name)),
                 NameFor::Rename(old) => store.rename_group(&old, &new_name),
-            }
+            }?;
+            Ok::<_, ProfilesError>((profiles, store.order()?))
         });
         self.busy = true;
         self.error = None;
@@ -319,8 +294,8 @@ impl NameView {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(Ok(profiles)) => {
-                        take(profiles, cx);
+                    Ok(Ok((profiles, order))) => {
+                        take(profiles, order, cx);
                         change_folded(cx, |settings| match &this.job {
                             // An earlier group of that name may have been
                             // folded; the new one shows its profile.

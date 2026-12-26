@@ -42,6 +42,11 @@ pub fn dissolve_group_question(name: &str, profiles: usize) -> String {
     format!("Dissolve the group {name}? {kept}, in no group.")
 }
 
+pub const SORT_AGAIN: &str = "Sort the profiles automatically";
+pub const SORT_AGAIN_TOOLTIP: &str = "In your own order. Click to sort automatically";
+pub const SORT_AGAIN_QUESTION: &str = "The sidebar will begin with the profiles played last, and All profiles will sort by name. Your own order is lost, the groups stay.";
+pub const SORT_AGAIN_OK: &str = "Sort automatically";
+
 // All profiles
 pub const ALL_PROFILES: &str = "All profiles";
 pub const FILTER_PROFILES: &str = "Filter";

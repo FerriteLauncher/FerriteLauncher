@@ -45,11 +45,18 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   profiles cannot have the same name.
 - **Groups** sort the profile list in the sidebar. Right-click a profile
   (or use the folder button on its page) to put it into a group, a new one
-  or none, or drag it onto a group; dropping it on "Profiles" at the top
-  takes it out. Profiles without a group come first, then the groups by
-  name. Click a group to fold it, which is remembered; its "…" menu renames
-  or dissolves it, and dissolving keeps the profiles. A group is there as
-  long as a profile is in it.
+  or none, or drag it onto the group's name; dropping it on "Profiles" at
+  the top takes it out. Profiles without a group come first, then the
+  groups by name. Click a group to fold it, which is remembered; its "…"
+  menu renames or dissolves it, and dissolving keeps the profiles. A group
+  is there as long as a profile is in it.
+- **Your own order:** drag a profile between two others, in the sidebar or
+  in All profiles. A line shows where it will be, also in another group,
+  and a long list scrolls when you hold the profile near its edge. Escape
+  gives up. Until then the sidebar has the profiles played last at the top
+  and All profiles sorts by name. From then on both keep your order,
+  whatever is played: new profiles come last and a copy after its
+  original. The button beside "Profiles" sorts automatically again.
 - **New profile** starts from nothing (or a template), from a modpack or
   from another launcher; the tabs at the top of the dialog choose which.
   Looking at another tab keeps what was entered. A modpack file or a

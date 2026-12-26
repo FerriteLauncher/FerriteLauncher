@@ -33,6 +33,7 @@ pub mod problem;
 pub mod profile;
 pub mod profile_actions;
 pub mod project_details;
+pub mod reorder;
 pub mod server_tab;
 pub mod settings;
 pub mod shell;

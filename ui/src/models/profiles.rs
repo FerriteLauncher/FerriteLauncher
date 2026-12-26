@@ -1,15 +1,26 @@
 //! The profiles on disk.
 
-use ferrite_launcher::Profile;
+use ferrite_launcher::{Order, Profile, Spot};
 use gpui::Context;
 
 use crate::background;
 use crate::state::AppState;
 
+/// The places that list every profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Sidebar,
+    /// All profiles.
+    Cards,
+}
+
 #[derive(Default)]
 pub struct ProfilesModel {
-    /// Most recently played first, then by name.
+    /// In the user's own order. While there is none, most recently played
+    /// first, then by name.
     pub profiles: Vec<Profile>,
+    /// The user's own order, once a profile was put somewhere.
+    pub order: Option<Order>,
     /// The profile `ferrite profile launch` uses by default.
     pub selected: Option<String>,
     /// Profile files that could not be read.
@@ -38,9 +49,9 @@ impl ProfilesModel {
                 this.loaded = true;
                 match result {
                     Ok(Ok((list, selected))) => {
-                        let mut profiles = list.profiles;
-                        sort(&mut profiles);
-                        this.profiles = profiles;
+                        this.profiles = list.profiles;
+                        this.order = list.order;
+                        this.sort();
                         this.skipped = list
                             .problems
                             .iter()
@@ -83,13 +94,65 @@ impl ProfilesModel {
             Some(p) => *p = profile,
             None => self.profiles.push(profile),
         }
-        sort(&mut self.profiles);
+        self.sort();
         cx.notify();
+    }
+
+    /// Replace profiles that changed, and the order.
+    pub fn take(&mut self, profiles: Vec<Profile>, order: Option<Order>, cx: &mut Context<Self>) {
+        self.order = order;
+        for p in profiles {
+            self.put(p, cx);
+        }
+        self.sort();
+        cx.notify();
+    }
+
+    /// The profiles as All profiles has them: by name, not by when they
+    /// were played, while there is no order of the user's own. A card must
+    /// not move from under the pointer when a game starts or ends.
+    pub fn cards(&self) -> Vec<&Profile> {
+        let mut cards: Vec<&Profile> = self.profiles.iter().collect();
+        if self.order.is_none() {
+            cards.sort_by_cached_key(|p| p.name.to_lowercase());
+        }
+        cards
+    }
+
+    /// The order in which `list` shows the profiles.
+    pub fn shown(&self, list: List) -> Order {
+        match list {
+            List::Sidebar => Order::of(&self.profiles),
+            List::Cards => Order::of(self.cards()),
+        }
+    }
+
+    /// Show the profile `id` at `spot`, as `ProfileStore::place` will put
+    /// it.
+    pub fn place(&mut self, id: &str, spot: &Spot, shown: &Order, cx: &mut Context<Self>) {
+        let Some(group) = self.get(spot.beside()).map(|p| p.group.clone()) else {
+            return;
+        };
+        let order = self.order.get_or_insert_with(|| shown.clone());
+        order.fill(&self.profiles);
+        order.place(id, spot);
+        if let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
+            p.group = group;
+        }
+        self.sort();
+        cx.notify();
+    }
+
+    fn sort(&mut self) {
+        match &self.order {
+            Some(order) => order.sort(&mut self.profiles),
+            None => sort(&mut self.profiles),
+        }
     }
 }
 
 /// Most recently played first; never played ones after, by name.
-pub fn sort(profiles: &mut [Profile]) {
+fn sort(profiles: &mut [Profile]) {
     profiles.sort_by(|a, b| {
         b.last_played
             .cmp(&a.last_played)

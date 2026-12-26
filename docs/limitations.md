@@ -254,6 +254,9 @@ Functional limits:
 - **Groups are one level deep**, sorted by name, and a profile is in one at
   most. An empty group cannot be kept, and `modpack import` has no option
   for a group: put the profile into one afterwards.
+- **The groups themselves cannot be put in another order**, only the
+  profiles. In the window that is done with the mouse; without one, with
+  `ferrite profile order`.
 - **A group name that cannot be used** (edited by hand, or written by a
   newer launcher) counts as no group and is lost at the next change of the
   profile.

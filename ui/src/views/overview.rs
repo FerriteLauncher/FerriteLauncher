@@ -17,11 +17,13 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::groups::{self, DraggedProfile};
+use super::groups;
 use super::play::{stop_button, stop_or_cancel};
-use super::shell::{Route, SIDEBAR_WIDTH, drop_target, profile_subtitle};
+use super::reorder::{self, Along, EdgeScroll, Slots};
+use super::shell::{Route, SIDEBAR_WIDTH, profile_subtitle};
 use crate::background;
 use crate::models::jobs::{Job, JobState};
+use crate::models::profiles::List;
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::picture_tile;
@@ -38,6 +40,7 @@ pub struct Overview {
     mods: HashMap<String, usize>,
     counting: Option<Task<()>>,
     jobs_running: usize,
+    edges: EdgeScroll,
 }
 
 impl Overview {
@@ -70,6 +73,7 @@ impl Overview {
             mods: HashMap::new(),
             counting: None,
             jobs_running: jobs.read(cx).running(cx).count(),
+            edges: EdgeScroll::default(),
         };
         this.count_mods(cx);
         this
@@ -106,10 +110,6 @@ impl Overview {
     fn render_card(&self, p: &Profile, cx: &App) -> gpui::AnyElement {
         let theme = cx.theme();
         let (id, for_menu) = (p.id.clone(), p.id.clone());
-        let dragged = DraggedProfile {
-            id: p.id.clone(),
-            name: p.name.clone().into(),
-        };
         let jobs = AppState::get(cx).jobs.read(cx);
         let launch = jobs.newest_launch(&p.id, cx);
         let (status, color) = match status(p, launch.as_ref().map(|j| j.read(cx))) {
@@ -128,8 +128,9 @@ impl Overview {
             subtitle.push_str(&format!(" · {}", s::mods_count(*n)));
         }
         let muted = theme.muted_foreground;
-        v_flex()
+        let card = v_flex()
             .id(SharedString::from(format!("card-{}", p.id)))
+            .debug_selector(|| format!("card-{}", p.id))
             .size_full()
             .justify_between()
             .p_3()
@@ -177,14 +178,15 @@ impl Overview {
                     )
                     .child(play_button(p, launch, cx)),
             )
-            .on_click(move |_, _, cx| AppState::navigate(Route::Profile(id.clone()), cx))
-            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            .on_click(move |_, _, cx| AppState::navigate(Route::Profile(id.clone()), cx));
+        reorder::draggable(card, p)
             .context_menu(move |menu, _, cx| groups::profile_menu(&for_menu, menu, cx))
             .into_any_element()
     }
 
     /// The cards of one group (`None`: of the profiles in no group). A
-    /// profile dropped on them goes into it.
+    /// profile dropped on its title goes into it, and one that is dropped
+    /// between two cards goes there.
     fn render_section(
         &self,
         group: Option<&str>,
@@ -193,16 +195,35 @@ impl Overview {
         columns: u16,
         cx: &App,
     ) -> gpui::AnyElement {
+        let slots = Slots {
+            list: List::Cards,
+            profiles,
+            along: match columns {
+                1 => Along::Down,
+                _ => Along::Across,
+            },
+            gap: GAP,
+        };
         let cards = profiles
             .iter()
-            .map(|p| div().min_w_0().child(self.render_card(p, cx)));
-        let section = v_flex()
+            .enumerate()
+            .map(|(ix, p)| slots.around(ix, self.render_card(p, cx), cx).min_w_0());
+        let in_last_row = profiles.len() as u16 % columns;
+        v_flex()
             .gap_2()
-            .when(titled, |d| {
-                d.child(section_title(group, profiles.len(), cx))
-            })
-            .child(div().grid().grid_cols(columns).gap(px(GAP)).children(cards));
-        drop_target(section, group.map(str::to_owned), cx).into_any_element()
+            .when(titled, |d| d.child(section_title(group, &slots, cx)))
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(columns)
+                    .gap(px(GAP))
+                    .children(cards)
+                    .when(in_last_row > 0, |d| {
+                        let space = div().col_span(columns - in_last_row);
+                        d.child(slots.rest(space, cx))
+                    }),
+            )
+            .into_any_element()
     }
 }
 
@@ -268,10 +289,13 @@ fn play_button(p: &Profile, launch: Option<Entity<Job>>, cx: &App) -> Button {
     }
 }
 
-fn section_title(group: Option<&str>, count: usize, cx: &App) -> impl IntoElement {
+fn section_title(group: Option<&str>, slots: &Slots, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    h_flex()
-        .h(px(24.))
+    let title = h_flex()
+        .h(px(28.))
+        // The names are in line with the cards.
+        .mx(px(-9.))
+        .px_2()
         .gap_2()
         .text_sm()
         .child(
@@ -284,7 +308,7 @@ fn section_title(group: Option<&str>, count: usize, cx: &App) -> impl IntoElemen
         .child(
             div()
                 .text_color(theme.muted_foreground)
-                .child(count.to_string()),
+                .child(slots.profiles.len().to_string()),
         )
         .when_some(group.map(str::to_owned), |d, group| {
             let key = group_key(&group);
@@ -295,21 +319,16 @@ fn section_title(group: Option<&str>, count: usize, cx: &App) -> impl IntoElemen
                     .icon(Icon::new(IconName::Ellipsis))
                     .dropdown_menu(move |menu, _, _| groups::manage_menu(&group, menu)),
             )
-        })
+        });
+    reorder::onto_group(title, group.map(str::to_owned), slots, cx)
 }
 
 impl Render for Overview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model = AppState::get(cx).profiles.read(cx);
         let query = self.filter.read(cx).value();
-        let mut shown: Vec<&Profile> = model
-            .profiles
-            .iter()
-            .filter(|p| matches(p, &query))
-            .collect();
-        // By name, not by when they were played as in the sidebar: a card
-        // must not move from under the pointer when a game starts or ends.
-        shown.sort_by_cached_key(|p| p.name.to_lowercase());
+        let mut shown = model.cards();
+        shown.retain(|p| matches(p, &query));
         let columns = columns(f32::from(window.viewport_size().width) - SIDEBAR_WIDTH);
         let has_groups = model.profiles.iter().any(|p| p.group.is_some());
         let sorted = grouped(shown.iter().copied());
@@ -344,7 +363,7 @@ impl Render for Overview {
                 h_flex()
                     .px(px(MARGIN))
                     .pt_5()
-                    .pb_4()
+                    .pb_3()
                     .gap_3()
                     .child(
                         div()
@@ -372,12 +391,12 @@ impl Render for Overview {
                     ),
             )
             .child(
-                div()
-                    .id("overview-scroll")
+                self.edges
+                    .on(div().id("overview-scroll").overflow_y_scroll())
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .px(px(MARGIN))
+                    .pt_1()
                     .pb_5()
                     .child(sections),
             )

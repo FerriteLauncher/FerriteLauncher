@@ -20,21 +20,25 @@ use gpui_kit_assets::IconName;
 use super::accounts::AccountsView;
 use super::add_profile::{self, Way};
 use super::appearance::AppearanceView;
-use super::groups::{self, DraggedProfile};
+use super::groups;
 use super::jobs::JobsPanel;
 use super::overview::Overview;
 use super::profile::ProfileView;
+use super::reorder::{self, Along, EdgeScroll, Slots};
 use super::settings::SettingsView;
 use super::template_edit::TemplateView;
 use super::templates::TemplatesPage;
 use crate::assets;
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::JobsModel;
+use crate::models::profiles::List;
 use crate::state::AppState;
 use crate::strings as s;
 use crate::widgets::nav_item;
 
 pub const SIDEBAR_WIDTH: f32 = 248.;
+/// Space between two profiles in the sidebar.
+const ROW_GAP: f32 = 2.;
 
 /// What the main area shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +70,8 @@ pub struct Shell {
     /// The last word about each profile whose modpack got files while the
     /// window was not in use.
     placed_while_away: HashMap<String, FilesPlaced>,
+    /// Of the list of profiles in the sidebar.
+    edges: EdgeScroll,
 }
 
 /// Say that files of a modpack arrived. The user is likely looking at
@@ -138,6 +144,7 @@ impl Shell {
             crate::theme::apply(setting, Some(window), cx);
         })
         .detach();
+        reorder::escape_ends_drag(cx);
         Self {
             route: Route::Home,
             overview: None,
@@ -148,6 +155,7 @@ impl Shell {
             templates_page: None,
             template_views: HashMap::new(),
             placed_while_away: HashMap::new(),
+            edges: EdgeScroll::default(),
         }
     }
 
@@ -255,10 +263,12 @@ impl Shell {
         let on_accounts = matches!(self.route, Route::Accounts | Route::Appearance(_));
         let on_templates = matches!(self.route, Route::Templates | Route::Template(_));
 
-        let mut list = v_flex()
-            .id("profile-list")
-            .gap_0p5()
-            .overflow_y_scroll()
+        let mut list = self
+            .edges
+            .on(v_flex().id("profile-list").overflow_y_scroll())
+            // Room for the lines above the first and below the last one.
+            .py(px(ROW_GAP))
+            .gap(px(ROW_GAP))
             .flex_1()
             .min_h_0();
         if !model.loaded {
@@ -274,35 +284,34 @@ impl Shell {
         let on_profile = !on_overview && !on_settings && !on_accounts && !on_templates;
         let is_active = |p: &Profile| on_profile && current.as_deref() == Some(p.id.as_str());
         let grouped = grouped(&model.profiles);
-        for p in &grouped.ungrouped {
-            list = list.child(self.render_profile_row(p, is_active(p), false, cx));
+        let slots = |profiles| Slots {
+            list: List::Sidebar,
+            profiles,
+            along: Along::Down,
+            gap: ROW_GAP,
+        };
+        let ungrouped = slots(&grouped.ungrouped);
+        for (ix, p) in grouped.ungrouped.iter().enumerate() {
+            let row = self.render_profile_row(p, is_active(p), false, cx);
+            list = list.child(ungrouped.around(ix, row, cx));
         }
         for g in &grouped.groups {
             let folded = groups::is_folded(&g.name, cx);
             let holds_active = folded && g.profiles.iter().any(|p| is_active(p));
-            let mut rows = v_flex().gap_0p5();
-            if !folded {
-                rows = rows.children(
-                    g.profiles
-                        .iter()
-                        .map(|p| self.render_profile_row(p, is_active(p), true, cx)),
-                );
+            let header = groups::group_header(&g.name, g.profiles.len(), folded, holds_active, cx);
+            let slots = slots(&g.profiles);
+            list = list.child(
+                reorder::onto_group(div(), Some(g.name.clone()), &slots, cx)
+                    .mt_1()
+                    .child(header),
+            );
+            if folded {
+                continue;
             }
-            list = list.child(drop_target(
-                v_flex()
-                    .pt_1()
-                    .gap_0p5()
-                    .child(groups::group_header(
-                        &g.name,
-                        g.profiles.len(),
-                        folded,
-                        holds_active,
-                        cx,
-                    ))
-                    .child(rows),
-                Some(g.name.clone()),
-                cx,
-            ));
+            for (ix, p) in g.profiles.iter().enumerate() {
+                let row = self.render_profile_row(p, is_active(p), true, cx);
+                list = list.child(slots.around(ix, row, cx));
+            }
         }
         if !model.skipped.is_empty() {
             list = list.child(
@@ -314,6 +323,25 @@ impl Shell {
                     .child(s::skipped_profiles(model.skipped.len())),
             );
         }
+
+        if grouped.groups.is_empty() {
+            list = list.child(ungrouped.rest(div().flex_1().min_h_0(), cx));
+        }
+
+        let title = reorder::onto_group(
+            h_flex()
+                .h(px(28.))
+                .pl(px(11.))
+                .pr_1()
+                .text_xs()
+                .font_semibold()
+                .text_color(theme.muted_foreground)
+                .child(div().flex_1().child(s::PROFILES))
+                .children(reorder::sort_again_button(cx)),
+            None,
+            &ungrouped,
+            cx,
+        );
 
         let account = state
             .accounts
@@ -342,18 +370,7 @@ impl Shell {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Overview, cx))),
             )
-            .child(drop_target(
-                div()
-                    .px_3()
-                    .pt_1()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(theme.muted_foreground)
-                    .child(s::PROFILES),
-                None,
-                cx,
-            ))
-            .child(list)
+            .child(v_flex().flex_1().min_h_0().child(title).child(list))
             .child(
                 v_flex()
                     .gap_0p5()
@@ -420,12 +437,9 @@ impl Shell {
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let (id, for_menu) = (p.id.clone(), p.id.clone());
-        let dragged = DraggedProfile {
-            id: p.id.clone(),
-            name: p.name.clone().into(),
-        };
-        v_flex()
+        let row = v_flex()
             .id(SharedString::from(format!("profile-{}", p.id)))
+            .debug_selector(|| format!("profile-{}", p.id))
             .px_3()
             .when(in_group, |d| d.pl_5())
             .py_1p5()
@@ -460,8 +474,8 @@ impl Shell {
             )
             .on_click(
                 cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),
-            )
-            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            );
+        reorder::draggable(row, p)
             .context_menu(move |menu, _, cx| groups::profile_menu(&for_menu, menu, cx))
             .into_any_element()
     }
@@ -510,19 +524,6 @@ impl Shell {
                     })),
             )
     }
-}
-
-/// A part of the window onto which a profile can be dropped to put it into
-/// `group` (`None`: into no group).
-pub fn drop_target(element: gpui::Div, group: Option<String>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (radius, over) = (theme.radius, theme.drop_target);
-    element
-        .rounded(radius)
-        .drag_over::<DraggedProfile>(move |d, _, _, _| d.bg(over))
-        .on_drop(move |dragged: &DraggedProfile, window, cx| {
-            groups::move_profile(&dragged.id, group.clone(), window, cx)
-        })
 }
 
 /// "1.21.1 · Fabric" and the like.
