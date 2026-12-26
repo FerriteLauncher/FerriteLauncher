@@ -13,6 +13,7 @@ mod modpack_update;
 mod modpacks;
 mod mods;
 mod multiplayer;
+mod order;
 mod output;
 mod overrides;
 mod packs;

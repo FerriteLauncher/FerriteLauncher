@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end test of profile groups: `ferrite profile group`, `--group`
-# and `profile list`. Needs no server (the versions are not looked up) and
+# End-to-end test of profile groups and of the order of the profile list:
+# `ferrite profile group`, `--group`, `profile order` and `profile list`. Needs no server (the versions are not looked up) and
 # starts no game.
 set -euo pipefail
 
@@ -103,5 +103,31 @@ echo "== a group that cannot be used does not hide the profile"
 sed -i.bak 's/"group": "Animals"/"group": 7/' "$profiles/delta.json"
 rm "$profiles/delta.json.bak"
 order "Alpha Bravo Charlie Delta Echo Foxtrot"
+
+echo "== an order of one's own begins as the list is"
+if [ -e "$profiles/_order.json" ]; then echo "FAILED: an order was written" >&2; exit 1; fi
+fails profile order move echo
+fails profile order move echo --before alpha --after bravo
+fails profile order move echo --after nobody
+check 'no profile "nobody"'
+run profile order move echo --before BRAVO
+check '"Echo" is before "Bravo" now, in no group'
+order "Alpha Echo Bravo Charlie Delta Foxtrot"
+
+echo "== groups, new profiles and copies follow it"
+run profile group add Zoo foxtrot alpha
+order "Echo Bravo Charlie Delta Zoo: Foxtrot Alpha"
+run profile order move delta --after foxtrot
+check '"Delta" is after "Foxtrot" now, in group "Zoo"'
+order "Echo Bravo Charlie Zoo: Foxtrot Delta Alpha"
+run profile create Aaron 1.21.1 --force
+run profile copy echo Zulu
+order "Echo Zulu Bravo Charlie Aaron Zoo: Foxtrot Delta Alpha"
+run profile delete zulu
+order "Echo Bravo Charlie Aaron Zoo: Foxtrot Delta Alpha"
+
+echo "== by name again"
+run profile order reset
+order "Aaron Bravo Charlie Echo Zoo: Alpha Delta Foxtrot"
 
 echo "OK"

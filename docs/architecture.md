@@ -74,6 +74,7 @@ have nothing else in common need it:
 | `ferrite-profile` | Launch profile model: settings, validation, ids, partial edits | No |
 | `ferrite_profile::folders` | Find a profile's game directory again after its folder was renamed, by the id in it, and tell it from its copies; say so when it is not certain which one it is | Disk |
 | `ferrite_profile::groups` | Groups of the profile list: sort profiles into them, move, rename, dissolve | Disk |
+| `ferrite_profile::order` | The user's own order of the profile list: put a profile beside another one, and where new ones and copies go | Disk |
 | `ferrite_profile::play_time` | How long each profile was played: measure a game while it runs, record it, add the games up, with the time from another launcher | Disk |
 | `ferrite_profile::store` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
 | `ferrite_profile::dep_override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |

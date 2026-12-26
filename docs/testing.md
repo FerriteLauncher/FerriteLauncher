@@ -14,7 +14,7 @@ bash tests/e2e/skins.sh       # end-to-end skin and cape commands against fake M
 bash tests/e2e/kept_skin.sh   # a kept skin and cape put back before launches of the fake game
 bash tests/e2e/skin_library.sh  # the skin library against fake Minecraft services
 bash tests/e2e/templates.sh   # profile templates against the fake Modrinth API
-bash tests/e2e/groups.sh      # sorting the profile list into groups
+bash tests/e2e/groups.sh      # sorting the profile list into groups, and its order
 bash tests/e2e/folders.sh     # game folders that got another name
 bash tests/e2e/history.sh     # the commits of a git history, and going back to one
 bash tests/e2e/server.sh      # profile servers against fake server jars and the fake APIs

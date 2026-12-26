@@ -131,6 +131,11 @@ pub enum ProfileAction {
         #[command(subcommand)]
         action: Option<GroupAction>,
     },
+    /// Put the profile list in an order of your own.
+    Order {
+        #[command(subcommand)]
+        action: crate::order::OrderAction,
+    },
     /// Keep the profile's game directory in git (commits before each
     /// launch and after the game exits, optional push).
     Git {
@@ -598,6 +603,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
         ProfileAction::Group { action } => {
             return crate::groups::run(&launcher, action.unwrap_or(GroupAction::List));
         }
+        ProfileAction::Order { action } => return crate::order::run(&launcher, action),
         ProfileAction::Git { action } => return crate::history::run(&launcher, action),
         ProfileAction::Library { action } => return crate::libraries::run(&launcher, action),
         ProfileAction::Folder {

@@ -144,6 +144,8 @@ target/release/ferrite profile edit pvp --no-group              # or --group NAM
 target/release/ferrite profile group rename "Friends server" Friends
 target/release/ferrite profile group dissolve Friends           # its profiles are kept
 target/release/ferrite profile list --group Friends
+target/release/ferrite profile order move pvp --before "Modded 1.21"   # or --after; into the group of that one
+target/release/ferrite profile order reset                      # by name again
 target/release/ferrite profile folder "Modded 1.21"             # which folder its game directory is
 target/release/ferrite profile select pvp
 target/release/ferrite profile launch --offline Steve          # the selected profile
@@ -206,6 +208,15 @@ first profile put into it and is gone when the last one leaves. Names that
 differ only in case are the same group. The group is kept in the profile's
 own file, and a copy of a profile starts in the same group. Renaming a
 group to the name of another one is refused.
+
+The list is sorted by itself (`ferrite profile list` by name, the window's
+sidebar by when a profile was last played) until a profile is put
+somewhere, with `ferrite profile order move` or by dragging it in the
+window. From then on the profiles stay in that order everywhere, also when
+one is played: a new one comes last, a copy after its original, and one
+that is put into a group last there. The groups themselves are always
+sorted by name. The order is kept in `profiles/_order.json`, and `ferrite
+profile order reset` gives it up.
 
 Each profile is a file `profiles/<id>.json` under the data directory. The
 selected profile is kept in `profiles/_state.json`, and the default memory in
