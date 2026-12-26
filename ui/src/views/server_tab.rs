@@ -19,7 +19,7 @@ use ferrite_launcher::{
     InstalledMod, LauncherError, ModCheck, ModsError, PackRuns, Profile, ServerEvent,
     ServerSetting, ServerState, ServerStep,
 };
-use ferrite_server::mods::{Basis, SharedMod};
+use ferrite_server::mods::{Basis, SharedMod, is_synced};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -37,6 +37,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding};
+use super::add_jars;
 use super::console::Console;
 use super::history_tab::HistoryTab;
 use super::installed_mods::{ModList, ModListEvent};
@@ -473,8 +474,16 @@ impl ServerTab {
                 ),
                 false => (Vec::new(), None),
             };
+            let state = launcher.server_state(&profile)?;
+            let own = own.map(|mut own| {
+                // The copies of the profile's mods are listed above.
+                let record = state.record.as_ref();
+                let is_copy = |file: &str| record.is_some_and(|r| is_synced(r, file));
+                own.untracked.retain(|u| !is_copy(&u.file));
+                own
+            });
             Ok(Loaded {
-                state: launcher.server_state(&profile)?,
+                state,
                 props: flow::properties(&launcher, &profile)?,
                 shared,
                 packs,
@@ -1357,7 +1366,7 @@ impl ServerTab {
             true => help(s::SERVER_OWN_MODS_EMPTY, cx).into_any_element(),
             false => self.own.clone().into_any_element(),
         };
-        v_flex()
+        add_jars::drop_area("own-mods-drop", profile, PackRuns::Server, cx)
             .gap_2()
             .child(
                 h_flex()
@@ -1517,7 +1526,7 @@ pub fn start_server_apply(
                 let installed = launcher
                     .server_mods(&profile)?
                     .apply(&plan, &r.cancel, &|p| r.emit(p.clone()))?;
-                Ok(installed.len())
+                Ok(installed.len() + plan.jars.len())
             },
             |job, p| job.progress.download(s::DOWNLOADING_MODS, &p),
             |job, result, _| match result {

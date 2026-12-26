@@ -12,9 +12,9 @@ use ferrite_launcher::{
     PackKind, PackPlan, PackRuns, Profile, Project, SearchPage, Target,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -27,6 +27,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::add_jars;
 use super::add_modpack::AddPackView;
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
 use super::mods_tab::{plan_panel, start_apply};
@@ -109,12 +110,16 @@ pub fn open(profile: &Profile, what: Adding, window: &mut Window, cx: &mut App) 
         }
     };
     let profile = profile.clone();
+    let files_into = Some((profile.clone(), runs));
     let view = cx.new(|cx| {
         let mods = cx.new(|cx| AddView::new(&profile, what, None, Vec::new(), window, cx));
         let packs: MakePacks = Box::new(move |window, cx| {
             cx.new(|cx| AddPackView::new(&profile, runs, None, Vec::new(), window, cx))
         });
-        AddModsView::new(mods, packs, Tab::Mods, window, cx)
+        AddModsView {
+            files_into,
+            ..AddModsView::new(mods, packs, Tab::Mods, window, cx)
+        }
     });
     show(what.title(), view, window, cx);
 }
@@ -194,6 +199,8 @@ struct AddModsView {
     packs: Option<Entity<AddPackView>>,
     /// Makes `packs` when it shows for the first time.
     make_packs: Option<MakePacks>,
+    /// Where jar files can be added too.
+    files_into: Option<(Profile, PackRuns)>,
 }
 
 impl AddModsView {
@@ -209,6 +216,7 @@ impl AddModsView {
             mods,
             packs: None,
             make_packs: Some(packs),
+            files_into: None,
         };
         this.go(tab, window, cx);
         this
@@ -245,7 +253,27 @@ impl Render for AddModsView {
             (Tab::Modpacks, Some(packs)) => packs.clone().into_any_element(),
             _ => self.mods.clone().into_any_element(),
         };
-        v_flex().gap_4().child(tabs).child(shown)
+        let from_file = self.files_into.clone().map(|(profile, runs)| {
+            let from = Button::new("add-from-file")
+                .small()
+                .outline()
+                .icon(Icon::new(IconName::FileArchive))
+                .label(s::ADD_FROM_FILE)
+                .on_click(move |_, window, cx| add_jars::choose(&profile, runs, true, window, cx));
+            div().absolute().right_0().top_0().child(from)
+        });
+        let body = v_flex()
+            .id("add-mods-drop")
+            .gap_4()
+            .child(div().relative().child(tabs).children(from_file))
+            .child(shown);
+        match self.files_into.clone() {
+            None => body,
+            Some((profile, runs)) => body.on_drop(move |paths: &ExternalPaths, window, cx| {
+                window.close_dialog(cx);
+                add_jars::add(&profile, runs, paths.paths().to_vec(), window, cx);
+            }),
+        }
     }
 }
 

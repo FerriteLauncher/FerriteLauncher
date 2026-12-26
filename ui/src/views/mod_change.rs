@@ -9,8 +9,8 @@ use std::rc::Rc;
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
 use ferrite_launcher::{
-    InstallPlan, InstalledMod, LauncherError, ModLoader, ModSource, ModUpdate, ModVersion,
-    PackRuns, Profile, ShownVersions, Target, Update,
+    InstallPlan, InstalledMod, LauncherError, ModLoader, ModProblem, ModSource, ModUpdate,
+    ModVersion, PackRuns, Profile, ShownVersions, Target, Update,
 };
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _,
@@ -110,7 +110,8 @@ pub fn is_busy(profile: &Profile, runs: PackRuns, cx: &App) -> bool {
     AppState::get(cx).jobs.read(cx).profile_busy(&key, cx)
 }
 
-fn start(profile: &Profile, runs: PackRuns, plan: InstallPlan, cx: &mut App) {
+/// Carry `plan` out, and show it in the rows of the mods it is about.
+pub fn start(profile: &Profile, runs: PackRuns, plan: InstallPlan, cx: &mut App) {
     let to = plan.mods.iter().map(|m| {
         let item = Item::Mod(m.project.source, m.project.id.clone());
         (item, m.version.version_number.clone())
@@ -283,59 +284,60 @@ fn plan(
 
 /// What a plan does besides what was asked for, and what it breaks.
 fn review(title: &str, here: &str, update: &ModUpdate, cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
     let planned = update.plan.mods.iter();
     let unfit: Vec<String> = planned
         .filter(|m| m.unfit)
         .map(|m| format!("{} {}", m.project.title, m.version.version_number))
         .collect();
-    let problems = update.problems.iter().map(|p| {
-        let who = p.mod_id.as_deref().unwrap_or(&p.file);
-        div().child(format!("{who}: {}", p.message()))
-    });
-    let warning = |text: String| {
-        h_flex()
-            .gap_2()
-            .items_start()
-            .text_sm()
-            .font_medium()
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .small()
-                    .mt_0p5()
-                    .text_color(theme.warning),
-            )
-            .child(div().flex_1().min_w_0().child(text))
-    };
+    let problems: Vec<&ModProblem> = update.problems.iter().collect();
     v_flex()
         .gap_3()
         .when(!unfit.is_empty(), |d| {
-            d.child(warning(s::unfit_versions(&unfit, here)))
+            d.child(warning(s::unfit_versions(&unfit, here), cx))
         })
         .when(!update.along.is_empty(), |d| {
             let text = s::updated_along(title, &update.along);
             d.child(div().text_sm().child(text))
         })
         .child(plan_panel(&update.plan, cx))
-        .when(!update.problems.is_empty(), |d| {
-            d.child(
-                v_flex()
-                    .gap_1()
-                    .text_sm()
-                    .child(warning(s::MAY_NOT_START.into()))
-                    .children(problems),
-            )
-        })
+        .children(problem_lines(&problems, cx))
+}
+
+fn warning(text: String, cx: &App) -> impl IntoElement {
+    h_flex()
+        .gap_2()
+        .items_start()
+        .text_sm()
+        .font_medium()
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .small()
+                .mt_0p5()
+                .text_color(cx.theme().warning),
+        )
+        .child(div().flex_1().min_w_0().child(text))
+}
+
+/// Why the game may not start once a plan is carried out, if there is
+/// anything.
+pub fn problem_lines(problems: &[&ModProblem], cx: &App) -> Option<impl IntoElement> {
+    let lines = problems.iter().map(|p| {
+        let who = p.mod_id.as_deref().unwrap_or(&p.file);
+        div().child(format!("{who}: {}", p.message()))
+    });
+    let heading = (!problems.is_empty()).then(|| warning(s::MAY_NOT_START.into(), cx))?;
+    let panel = v_flex().gap_1().text_sm().child(heading);
+    Some(panel.children(lines))
 }
 
 /// Whether the game can be expected to run with it.
-fn is_sound(update: &ModUpdate) -> bool {
+pub fn is_sound(update: &ModUpdate) -> bool {
     let plan = &update.plan;
     update.problems.is_empty() && plan.missing.is_empty() && !plan.mods.iter().any(|m| m.unfit)
 }
 
 /// How high what scrolls in a dialog may be, for its buttons to stay in view.
-fn body_height(window: &Window) -> gpui::Pixels {
+pub fn body_height(window: &Window) -> gpui::Pixels {
     (window.viewport_size().height - px(300.)).clamp(px(140.), px(420.))
 }
 
@@ -879,7 +881,7 @@ pub mod tests {
         }
     }
 
-    fn jars(game: &Path) -> Vec<String> {
+    pub fn jars(game: &Path) -> Vec<String> {
         let names = fs::read_dir(game.join("mods")).unwrap();
         let mut names: Vec<String> = names
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -923,8 +925,10 @@ pub mod tests {
             profiles.update(cx, |m, cx| m.put(p.clone(), cx));
             ModsTab::new(&p, window, cx)
         });
-        wait_for(&mut cx, |cx| {
-            entry(cx, |e| e.is_some_and(Entry::has_answer))
+        // Without mods nothing is asked.
+        wait_for(&mut cx, |cx| match ids {
+            [] => !tab.read(cx).is_working(cx),
+            _ => entry(cx, |e| e.is_some_and(Entry::has_answer)),
         });
         (dir, tab, cx)
     }
@@ -971,7 +975,7 @@ pub mod tests {
         entry(cx, |e| e.unwrap().on_its_way(&item(id), cx)).map(|w| w.part)
     }
 
-    fn game(cx: &App) -> std::path::PathBuf {
+    pub fn game(cx: &App) -> std::path::PathBuf {
         let services = AppState::services(cx);
         services.launcher().layout().instance_dir("p")
     }

@@ -558,7 +558,55 @@ pub const OPEN_MODS: &str = "Open Mods";
 pub const EXPORT_LIST: &str = "Export list";
 pub const IMPORT_LIST: &str = "Import list";
 pub const NO_LOADER_FOR_MODS: &str = "This profile has no mod loader. Choose Fabric, Quilt, Forge or NeoForge in Versions & Java to add mods.";
-pub const NO_MODS: &str = "No mods yet. Add some from Modrinth or CurseForge.";
+pub const NO_MODS: &str =
+    "No mods yet. Add some from Modrinth or CurseForge, or drop jar files here.";
+pub const ADD_THIS_FILE: &str = "Add this file";
+pub const SWITCH_IT_ON: &str = "Switch it on";
+pub const LEAVE_OUT: &str = "Leave out";
+pub const NOT_ADDED: &str = "Not added";
+pub const ADD_ANYWAY: &str = "Add anyway";
+
+pub fn add_n_mods(n: usize) -> String {
+    format!("Add {}", n_mods(n))
+}
+
+pub const LOOKING_WHAT_THEY_NEED: &str = "Looking for what they need…";
+
+pub fn get_instead(version: &str) -> String {
+    format!("Get {version} instead")
+}
+
+pub fn looking_at_files(paths: &[std::path::PathBuf]) -> String {
+    match paths {
+        [one] => {
+            let name = one.file_name().unwrap_or(one.as_os_str());
+            format!("Looking at {}…", name.to_string_lossy())
+        }
+        more => format!("Looking at {} files…", more.len()),
+    }
+}
+
+pub fn files_installed_already(titles: &[String]) -> String {
+    match titles {
+        [one] => format!("{one} is installed already."),
+        more => format!("All {} mods are installed already.", more.len()),
+    }
+}
+
+pub fn files_not_looked_up(sources: &[&str]) -> String {
+    let sources = sources.join(" and ");
+    format!(
+        "{sources} could not be asked which mods these files are. They get no updates until you \
+         add them again."
+    )
+}
+
+pub fn jar_picker_failed(why: &str) -> String {
+    format!(
+        "{} Drop the files onto the list of mods instead.",
+        file_picker_failed(why)
+    )
+}
 pub const COL_NAME: &str = "Name";
 pub const COL_VERSION: &str = "Version";
 pub const COL_SOURCE: &str = "Source";
@@ -595,8 +643,7 @@ pub fn n_mods(n: usize) -> String {
 pub const NOT_ASKED: &str = "Not everything could be looked up:";
 pub const DISMISS: &str = "Dismiss";
 pub const MODS_CHECK_CLEAN: &str = "The mods check found no problems.";
-pub const UNTRACKED_HELP: &str =
-    "Mods that were added by hand or by another tool are not updated or removed by Ferrite.";
+pub const UNTRACKED_HELP: &str = "Mods that were added by hand or by another tool are not updated or removed by Ferrite. To replace one, drop a newer jar of it here.";
 pub const OVERRIDES_TITLE: &str = "Dependency overrides";
 pub const OVERRIDES_HELP: &str = "Make the loader ignore what a mod declares about another mod (a requirement, a version range, an incompatibility). The mod's jar is not changed.";
 pub const OVERRIDE_PLACEHOLDER: &str = "mod:dependency, e.g. create:flywheel";
@@ -2604,7 +2651,7 @@ pub const SHARED_MODS: &str = "Mods from the profile";
 pub const SHARED_MODS_HELP: &str = "The server gets the profile's mods that work on a server. Switch one off to leave it out, or on to give the server a mod made for the client.";
 pub const SERVER_OWN_MODS: &str = "Mods of the server alone";
 pub const SERVER_OWN_MODS_HELP: &str = "These are only on the server, not in the profile.";
-pub const SERVER_OWN_MODS_EMPTY: &str = "None yet.";
+pub const SERVER_OWN_MODS_EMPTY: &str = "None yet. You can drop jar files here.";
 pub const ADD_SERVER_MODS: &str = "Add mods";
 pub const ADD_SERVER_MODS_TITLE: &str = "Add mods to the server";
 pub const NO_LOADER_SERVER_MODS: &str = "A server without a mod loader has no mods.";

@@ -116,6 +116,16 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   finds, for what counts as the newest version, and for updates. One for
   another Minecraft version or loader is marked, and a dialog says so before it
   is put in place.
+- **Jar files on the computer** are added by dropping them onto the Mods tab,
+  onto the server's own mods in the Server tab, or onto the "Add mods"
+  dialog, or with "Add from file" there and behind the arrow of "Add mods".
+  They are copied. A file that fits is added at once, recognised by its
+  contents, so that it gets updates if Modrinth or CurseForge knows it. In
+  all other cases a dialog says what is up with each file before anything is
+  copied, and what can be done: a mod for another loader or Minecraft
+  version can be replaced with the version that fits, or added all the same;
+  one that is there in another version is replaced; what the mods need is
+  listed and downloaded with them; a file that is no mod is left out.
 - **Newer versions** show in the Mods tab without asking for them: in green on
   the row of the mod, and as one line above the list. Ferrite looks when the
   list opens and the last look is more than half an hour ago; "Check for

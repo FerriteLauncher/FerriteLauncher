@@ -10,17 +10,18 @@ use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
 use ferrite_launcher::{
     CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModVersion,
-    ModsError, PackRuns, Profile, UndoPlan, Update, overrides_file_for,
+    ModsError, PackRuns, PlannedMod, Profile, SwitchedOn, UndoPlan, Update, overrides_file_for,
 };
 use ferrite_net::download::Progress;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, Entity,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
+use gpui_component::menu::PopupMenuItem;
 use gpui_component::notification::Notification;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
@@ -29,6 +30,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::add_jars;
 use super::culprit::{Begin, CulpritPanel, open_setup};
 use super::installed_mods::{ModList, ModListEvent};
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
@@ -62,7 +64,7 @@ pub fn start_apply(profile: &Profile, plan: InstallPlan, cx: &mut App) -> Entity
                 let installed = launcher
                     .mods(&profile)?
                     .apply(&plan, &r.cancel, &|p| r.emit(p.clone()))?;
-                Ok(installed.len())
+                Ok(installed.len() + plan.jars.len())
             },
             |job, p| job.progress.download(s::DOWNLOADING_MODS, &p),
             |job, result, _| match result {
@@ -90,36 +92,54 @@ const MOVE: Duration = Duration::from_millis(250);
 
 /// The lines of a plan, as the dialog and the updates panel show them.
 pub fn plan_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
-    let mut lines = Vec::new();
-    for m in &plan.mods {
-        let title = &m.project.title;
-        let to = &m.version.version_number;
-        let mut text = match mods::action(m) {
-            PlanAction::Add => s::plan_add(title, to),
-            PlanAction::Update { from } => s::plan_update(title, &from, to),
-            PlanAction::Reinstall => s::plan_reinstall(title, to),
-        };
-        if let Some(by) = &m.required_by {
-            text = format!("{text} ({})", s::required_by(by));
-        }
-        if m.unfit {
-            text = format!("{text} ({})", s::made_for(&made_for(&m.version)));
-        }
-        if m.version.file.url.is_none() {
-            text = format!("{text} ({})", s::MANUAL_DOWNLOAD_ONLY);
-        }
-        lines.push((m.unfit, text));
-    }
-    for m in &plan.switch_on {
-        let mut text = s::plan_switch_on(&m.title);
-        if let Some(by) = &m.required_by {
-            text = format!("{text} ({})", s::required_by(by));
-        }
-        lines.push((false, text));
-    }
+    let mods = plan.mods.iter().map(mod_line);
+    let switched = plan.switch_on.iter().map(switch_line);
+    let mut lines: Vec<(bool, String)> = mods.chain(switched).collect();
     for m in &plan.unchanged {
         lines.push((false, s::already_installed(&m.title, &m.version_number)));
     }
+    lines.extend(remark_lines(plan));
+    lines
+}
+
+/// The lines about what a plan does besides what was asked for.
+pub fn besides_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
+    let mods = plan.mods.iter().filter(|m| m.required_by.is_some());
+    let switched = plan.switch_on.iter().filter(|m| m.required_by.is_some());
+    let mods = mods.map(mod_line).chain(switched.map(switch_line));
+    mods.chain(remark_lines(plan)).collect()
+}
+
+fn mod_line(m: &PlannedMod) -> (bool, String) {
+    let title = &m.project.title;
+    let to = &m.version.version_number;
+    let mut text = match mods::action(m) {
+        PlanAction::Add => s::plan_add(title, to),
+        PlanAction::Update { from } => s::plan_update(title, &from, to),
+        PlanAction::Reinstall => s::plan_reinstall(title, to),
+    };
+    if let Some(by) = &m.required_by {
+        text = format!("{text} ({})", s::required_by(by));
+    }
+    if m.unfit {
+        text = format!("{text} ({})", s::made_for(&made_for(&m.version)));
+    }
+    if m.by_hand_only() {
+        text = format!("{text} ({})", s::MANUAL_DOWNLOAD_ONLY);
+    }
+    (m.unfit, text)
+}
+
+fn switch_line(m: &SwitchedOn) -> (bool, String) {
+    let mut text = s::plan_switch_on(&m.title);
+    if let Some(by) = &m.required_by {
+        text = format!("{text} ({})", s::required_by(by));
+    }
+    (false, text)
+}
+
+fn remark_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
+    let mut lines = Vec::new();
     for note in &plan.notes {
         lines.push((false, note.clone()));
     }
@@ -134,10 +154,14 @@ pub fn plan_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
 
 /// Plan lines as a panel; warnings in the warning colour.
 pub fn plan_panel(plan: &InstallPlan, cx: &App) -> impl IntoElement {
+    lines_panel(plan_lines(plan), cx)
+}
+
+pub fn lines_panel(lines: Vec<(bool, String)>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
         .gap_1()
-        .children(plan_lines(plan).into_iter().map(|(warning, line)| {
+        .children(lines.into_iter().map(|(warning, line)| {
             h_flex()
                 .gap_2()
                 .items_start()
@@ -466,13 +490,34 @@ impl ModsTab {
             .gap_2()
             .flex_wrap()
             .child(
-                Button::new("add-mods")
+                DropdownButton::new("add-mods-ways")
                     .primary()
-                    .icon(Icon::new(IconName::Plus))
-                    .label(s::ADD_MODS)
+                    .button(
+                        Button::new("add-mods")
+                            .primary()
+                            .icon(Icon::new(IconName::Plus))
+                            .label(s::ADD_MODS)
+                            .on_click(move |_, window, cx| {
+                                let what = super::add_dialog::Adding::Mods;
+                                super::add_dialog::open(&p, what, window, cx)
+                            }),
+                    )
                     .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        super::add_dialog::open(&p, super::add_dialog::Adding::Mods, window, cx)
+                    .menu_accessibility_label(s::ADD_FROM_FILE)
+                    .dropdown_menu({
+                        let p = profile.clone();
+                        move |menu, _, _| {
+                            let p = p.clone();
+                            let choose =
+                                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                    add_jars::choose(&p, PackRuns::Client, false, window, cx)
+                                };
+                            menu.item(
+                                PopupMenuItem::new(s::ADD_FROM_FILE)
+                                    .icon(IconName::FileArchive)
+                                    .on_click(choose),
+                            )
+                        }
                     }),
             )
             .child({
@@ -937,8 +982,9 @@ impl Render for ModsTab {
                 .child(div().child(self.render_overrides(&profile, cx)))
                 .into_any_element();
         }
-        let mut body = v_flex()
+        let mut body = add_jars::drop_area("mods-drop", &profile, PackRuns::Client, cx)
             .gap(px(GAP))
+            .min_h_full()
             .child(self.render_toolbar(&profile, cx));
         if self.culprit.read(cx).shows() {
             body = body.child(self.culprit.clone());
