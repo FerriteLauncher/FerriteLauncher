@@ -15,7 +15,7 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::menu::DropdownMenu as _;
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::notification::Notification;
 use gpui_component::progress::Progress;
 use gpui_component::tab::{Tab, TabBar};
@@ -449,7 +449,7 @@ impl ProfileView {
                 .disabled(!folder_known)
                 .on_click(cx.listener(|this, _, window, cx| this.play(None, window, cx))),
         };
-        let p = profile.clone();
+        let (p, for_menu) = (profile.clone(), profile.id.clone());
         h_flex()
             .px_6()
             .pt_5()
@@ -458,6 +458,7 @@ impl ProfileView {
             .child(icon_button(profile, cx))
             .child(
                 v_flex()
+                    .id("profile-title")
                     .flex_1()
                     .min_w_0()
                     .gap_1()
@@ -473,7 +474,10 @@ impl ProfileView {
                             .text_sm()
                             .text_color(theme.muted_foreground)
                             .child(format!("{} · {played}", profile_subtitle(profile))),
-                    ),
+                    )
+                    .context_menu(move |menu, window, cx| {
+                        super::groups::profile_menu(&for_menu, menu, window, cx)
+                    }),
             )
             .child({
                 let id = profile.id.clone();

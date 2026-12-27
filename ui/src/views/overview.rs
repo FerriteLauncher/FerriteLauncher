@@ -178,7 +178,7 @@ impl Overview {
             )
             .on_click(move |_, _, cx| AppState::navigate(Route::Profile(id.clone()), cx));
         reorder::draggable(add_files::takes_files(card, p, cx), p)
-            .context_menu(move |menu, _, cx| groups::profile_menu(&for_menu, menu, cx))
+            .context_menu(move |menu, window, cx| groups::profile_menu(&for_menu, menu, window, cx))
             .into_any_element()
     }
 
@@ -287,7 +287,7 @@ fn play_button(p: &Profile, launch: Option<Entity<Job>>, cx: &App) -> Button {
     }
 }
 
-fn section_title(group: Option<&str>, slots: &Slots, cx: &App) -> impl IntoElement {
+fn section_title(group: Option<&str>, slots: &Slots, cx: &App) -> gpui::AnyElement {
     let theme = cx.theme();
     let title = h_flex()
         .h(px(28.))
@@ -318,7 +318,14 @@ fn section_title(group: Option<&str>, slots: &Slots, cx: &App) -> impl IntoEleme
                     .dropdown_menu(move |menu, _, _| groups::manage_menu(&group, menu)),
             )
         });
-    reorder::onto_group(title, group.map(str::to_owned), slots, cx)
+    let title = reorder::onto_group(title, group.map(str::to_owned), slots, cx);
+    let Some(group) = group.map(str::to_owned) else {
+        return title.into_any_element();
+    };
+    title
+        .id(SharedString::from(format!("section-{}", group_key(&group))))
+        .context_menu(move |menu, _, _| groups::manage_menu(&group, menu))
+        .into_any_element()
 }
 
 impl Render for Overview {
@@ -396,7 +403,8 @@ impl Render for Overview {
                     .px(px(MARGIN))
                     .pt_1()
                     .pb_5()
-                    .child(sections),
+                    .child(sections)
+                    .context_menu(|menu, _, cx| groups::list_menu(menu, cx)),
             )
     }
 }

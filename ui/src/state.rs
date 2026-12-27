@@ -311,6 +311,20 @@ pub mod testing {
         cx.update(gpui_component::WindowExt::has_active_dialog)
     }
 
+    /// Right-click `what` and press `keys` in the menu that opens.
+    pub fn in_menu_of(what: &'static str, keys: &'static str, cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        let at = cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}"));
+        // Not on a button at its end.
+        let at = at.origin + gpui::point(gpui::px(30.), gpui::px(12.));
+        let (right, none) = (gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_down(at, right, none);
+        cx.simulate_mouse_up(at, right, none);
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
     /// Wait for work on other threads until `done`.
     pub fn wait_for(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
         for _ in 0..1000 {

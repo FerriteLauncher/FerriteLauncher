@@ -19,6 +19,7 @@ pub mod import_modpack;
 pub mod installed_mods;
 pub mod jobs;
 pub mod memory_field;
+pub mod menu;
 pub mod migrate;
 pub mod mod_change;
 pub mod mod_fix;

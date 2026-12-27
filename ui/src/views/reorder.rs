@@ -296,7 +296,7 @@ pub fn sort_again_button(cx: &App) -> Option<Button> {
     })
 }
 
-fn ask_to_sort_again(window: &mut Window, cx: &mut App) {
+pub fn ask_to_sort_again(window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, |alert, _, _| {
         alert
             .icon(Icon::new(IconName::ListRestart))

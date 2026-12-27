@@ -55,6 +55,14 @@ pub const SORT_AGAIN_TOOLTIP: &str = "In your own order. Click to sort automatic
 pub const SORT_AGAIN_QUESTION: &str = "The sidebar goes by what was played last again, and All profiles by name. Your own order is lost, the groups stay.";
 pub const SORT_AGAIN_OK: &str = "Sort automatically";
 
+// Right-click menus. Three dots say that a dialog comes first.
+pub const OPEN_FOLDER_MENU: &str = "Open folder";
+pub const COPY_MENU: &str = "Copy…";
+pub const SAVE_AS_TEMPLATE_MENU: &str = "Save as template…";
+pub const DELETE_MENU: &str = "Delete…";
+pub const NEW_PROFILE_MENU: &str = "New profile…";
+pub const SORT_AGAIN_MENU: &str = "Sort automatically…";
+
 // All profiles
 pub const ALL_PROFILES: &str = "All profiles";
 pub const FILTER_PROFILES: &str = "Filter";

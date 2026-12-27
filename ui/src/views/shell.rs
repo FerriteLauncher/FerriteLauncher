@@ -431,7 +431,15 @@ impl Shell {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Overview, cx))),
             )
-            .child(v_flex().flex_1().min_h_0().child(title).child(list))
+            .child(
+                v_flex()
+                    .id("profiles")
+                    .flex_1()
+                    .min_h_0()
+                    .child(title)
+                    .child(list)
+                    .context_menu(|menu, _, cx| groups::list_menu(menu, cx)),
+            )
             .child(
                 v_flex()
                     .gap_0p5()
@@ -543,7 +551,7 @@ impl Shell {
                 cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),
             );
         reorder::draggable(add_files::takes_files(row, p, cx), p)
-            .context_menu(move |menu, _, cx| groups::profile_menu(&for_menu, menu, cx))
+            .context_menu(move |menu, window, cx| groups::profile_menu(&for_menu, menu, window, cx))
             .into_any_element()
     }
 

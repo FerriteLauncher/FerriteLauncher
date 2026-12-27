@@ -17,6 +17,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::play::{stop_button, stop_or_cancel};
+use super::{add_profile, menu, profile_actions, reorder};
 use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
@@ -107,28 +109,96 @@ fn take(profiles: Vec<Profile>, order: Option<Order>, cx: &mut App) {
     model.update(cx, |m, cx| m.take(profiles, order, cx));
 }
 
-/// The right-click menu of the profile `id`: its name, its icon and
-/// its group.
-pub fn profile_menu(id: &str, menu: PopupMenu, cx: &App) -> PopupMenu {
-    let Some(profile) = AppState::get(cx).profiles.read(cx).get(id).cloned() else {
+/// The right-click menu of the profile `id`: what the buttons of its page
+/// do, its name and its icon.
+pub fn profile_menu(
+    id: &str,
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let state = AppState::get(cx);
+    let Some(profile) = state.profiles.read(cx).get(id).cloned() else {
         return menu;
     };
-    let for_icon = profile.clone();
-    let menu = menu
+    let launch = state.jobs.read(cx).newest_launch(id, cx);
+    let launch = launch.filter(|j| j.read(cx).is_running());
+    let folder_known = profile.folder.problem.is_none();
+    let is_running = launch.is_some();
+    let play = match launch {
+        Some(job) => {
+            let (icon, label, _) = stop_button(job.read(cx));
+            menu::entry(icon, label, move |_, cx| stop_or_cancel(&job, cx))
+        }
+        None => {
+            let id = profile.id.clone();
+            menu::entry(IconName::Play, s::PLAY, move |window, cx| {
+                AppState::play(&id, window, cx)
+            })
+            .disabled(!folder_known)
+        }
+    };
+    let layout = ferrite_paths::Layout::new(state.root.clone());
+    let folder = menu::open_folder(profile.game_dir_path(&layout));
+    let about = |icon, label, open: fn(&Profile, &mut Window, &mut App)| {
+        let profile = profile.clone();
+        menu::entry(icon, label, move |window, cx| open(&profile, window, cx))
+    };
+    let of_group = profile.id.clone();
+    let group = Some(Icon::new(IconName::FolderInput));
+    menu.item(play)
+        .item(folder.disabled(!folder_known))
+        .separator()
+        .item(about(
+            IconName::Pencil,
+            s::RENAME_MENU,
+            profile_actions::open_rename,
+        ))
+        .item(about(
+            IconName::Image,
+            s::CHANGE_ICON_MENU,
+            super::icon_picker::open,
+        ))
+        .submenu_with_icon(group, s::GROUP, window, cx, move |menu, _, cx| {
+            group_menu(&of_group, menu, cx)
+        })
+        .item(about(
+            IconName::Copy,
+            s::COPY_MENU,
+            profile_actions::open_copy,
+        ))
         .item(
-            PopupMenuItem::new(s::RENAME_MENU)
-                .icon(Icon::new(IconName::Pencil))
-                .on_click(move |_, window, cx| {
-                    super::profile_actions::open_rename(&profile, window, cx)
-                }),
+            about(
+                IconName::LayoutTemplate,
+                s::SAVE_AS_TEMPLATE_MENU,
+                |p, window, cx| super::templates::open_new(Some(p), window, cx),
+            )
+            .disabled(!folder_known),
         )
+        .separator()
         .item(
-            PopupMenuItem::new(s::CHANGE_ICON_MENU)
-                .icon(Icon::new(IconName::Image))
-                .on_click(move |_, window, cx| super::icon_picker::open(&for_icon, window, cx)),
+            about(
+                IconName::Trash,
+                s::DELETE_MENU,
+                profile_actions::open_delete,
+            )
+            .danger()
+            .disabled(is_running),
         )
-        .separator();
-    group_menu(id, menu, cx)
+}
+
+/// The menu of the room around the profiles.
+pub fn list_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
+    let ordered = AppState::get(cx).profiles.read(cx).order.is_some();
+    let new = menu::entry(IconName::Plus, s::NEW_PROFILE_MENU, |window, cx| {
+        add_profile::open(add_profile::Way::New, window, cx)
+    });
+    let sort = menu::entry(
+        IconName::ListRestart,
+        s::SORT_AGAIN_MENU,
+        reorder::ask_to_sort_again,
+    );
+    menu.item(new).when(ordered, |m| m.item(sort))
 }
 
 /// The menu that puts the profile `id` into a group: every group, none,
@@ -139,10 +209,7 @@ pub fn group_menu(id: &str, menu: PopupMenu, cx: &App) -> PopupMenu {
     };
     let names = group_names(cx);
     let current = profile.group.as_deref().map(group_key);
-    let mut menu = menu
-        .max_h(px(360.))
-        .scrollable(names.len() > 8)
-        .label(s::GROUP);
+    let mut menu = menu.max_h(px(360.)).scrollable(names.len() > 8);
     for name in names {
         let checked = current.as_deref() == Some(group_key(&name).as_str());
         let (id, to) = (profile.id.clone(), name.clone());
@@ -418,4 +485,46 @@ pub fn group_header(
         })
         .context_menu(move |menu, _, _| manage_menu(&for_row, menu))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::state::testing::{in_menu_of, wait_for, window_with};
+    use crate::views::shell::{Route, Shell};
+
+    #[gpui::test]
+    fn the_menu_of_a_profile(cx: &mut TestAppContext) {
+        let (_dir, shell, mut cx) = window_with(&["A", "B"], cx, |window, cx| {
+            Shell::new(Route::Home, window, cx)
+        });
+        let cx = &mut cx;
+        // Play, the folder, then the name.
+        in_menu_of("profile-b", "down down down enter", cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        cx.update(|window, cx| window.close_all_dialogs(cx));
+
+        // The last entry deletes, after a question.
+        shell.update(cx, |s, cx| s.navigate(Route::Overview, cx));
+        in_menu_of("card-b", "up enter", cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        let there = |cx: &App| AppState::get(cx).profiles.read(cx).profiles.len();
+        assert_eq!(cx.read(there), 2);
+        cx.update(|window, cx| window.close_all_dialogs(cx));
+
+        // The menu inside of it: a new group, which asks for a name, and
+        // no group.
+        let store = cx.read(AppState::services).profiles();
+        store.set_group(&["a"], Some("Mods")).unwrap();
+        cx.update(|_, cx| AppState::reload_from_disk(cx));
+        let group = |id: &str, cx: &App| {
+            let model = AppState::get(cx).profiles.read(cx);
+            model.get(id).unwrap().group.clone()
+        };
+        wait_for(cx, |cx| group("a", cx).is_some());
+        in_menu_of("card-b", "down down down down down right enter", cx);
+        wait_for(cx, |cx| group("b", cx).as_deref() == Some("Mods"));
+    }
 }
