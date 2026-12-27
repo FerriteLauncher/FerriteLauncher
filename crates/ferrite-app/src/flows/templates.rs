@@ -304,6 +304,7 @@ pub struct ItemFit {
     pub source: ModSource,
     pub project_id: String,
     pub title: String,
+    pub icon_url: Option<String>,
     pub fit: Fit,
 }
 
@@ -541,6 +542,7 @@ fn fit_of(kind: TemplateItemKind, i: &TemplateItem, fit: Fit) -> ItemFit {
         source: i.source,
         project_id: i.project_id.clone(),
         title: i.title.clone(),
+        icon_url: i.icon_url.clone(),
         fit,
     }
 }

@@ -148,6 +148,17 @@ pub struct UndoStep {
     own: Option<OwnJar>,
 }
 
+impl UndoStep {
+    /// Address of the project's icon, if it is recorded.
+    pub fn icon_url(&self) -> Option<&str> {
+        let sides = [&self.then, &self.now];
+        sides
+            .into_iter()
+            .flatten()
+            .find_map(|m| m.icon_url.as_deref())
+    }
+}
+
 /// What going back does, or what keeps a mod out of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UndoPlan {

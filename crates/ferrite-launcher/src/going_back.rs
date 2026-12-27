@@ -76,6 +76,8 @@ pub struct HistoryCommit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemChange {
     pub name: String,
+    /// Address of the icon of its project, if it is recorded.
+    pub icon_url: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
 }
@@ -267,6 +269,7 @@ impl State<'_> {
 struct Recorded {
     key: (String, String),
     title: String,
+    icon_url: Option<String>,
     version: (String, String),
     path: String,
 }
@@ -278,6 +281,7 @@ fn recorded(repo: &Repo, state: State, part: &HistoryPart) -> Vec<Recorded> {
         mods.map(|m| Recorded {
             key: (m.source.to_string(), m.project_id),
             title: m.title,
+            icon_url: m.icon_url,
             version: (m.version_id, m.version_number),
             path: format!("mods/{}", m.file_name),
         })
@@ -289,6 +293,7 @@ fn recorded(repo: &Repo, state: State, part: &HistoryPart) -> Vec<Recorded> {
             .map(|p| Recorded {
                 key: (p.source.to_string(), p.project_id),
                 title: p.title,
+                icon_url: p.icon_url,
                 version: (p.version_id, p.version_number),
                 path: format!("{}/{}", p.kind.folder(), p.file_name),
             })
@@ -334,9 +339,11 @@ fn items(
                 covered.insert(off_name(&r.path));
                 covered.insert(r.path.clone());
             }
+            let icon_url = sides.iter().flatten().find_map(|r| r.icon_url.clone());
             let title = sides.into_iter().flatten().next().map(|r| r.title);
             out.push(ItemChange {
                 name: title.unwrap_or_default(),
+                icon_url,
                 from,
                 to,
             });
@@ -356,6 +363,7 @@ fn items(
         };
         out.push(ItemChange {
             name: name.to_owned(),
+            icon_url: None,
             from: c.old.is_some().then(String::new),
             to: c.new.is_some().then(String::new),
         });
@@ -378,9 +386,9 @@ fn switched(
     };
     let gone = paths(|c| c.old.is_some() && c.new.is_none());
     let came = paths(|c| c.old.is_none() && c.new.is_some());
-    let titles: HashMap<String, String> = recorded(repo, state, &HistoryPart::Mods)
+    let known: HashMap<String, Recorded> = recorded(repo, state, &HistoryPart::Mods)
         .into_iter()
-        .map(|r| (r.path, r.title))
+        .map(|r| (r.path.clone(), r))
         .collect();
     let mut out = Vec::new();
     for (jars, others, from, to) in [(&gone, &came, "on", "off"), (&came, &gone, "off", "on")] {
@@ -390,8 +398,10 @@ fn switched(
                 continue;
             }
             let file = jar.strip_prefix("mods/").unwrap_or(jar);
+            let known = known.get(jar);
             out.push(ItemChange {
-                name: titles.get(jar).map_or(file, String::as_str).to_owned(),
+                name: known.map_or(file, |r| r.title.as_str()).to_owned(),
+                icon_url: known.and_then(|r| r.icon_url.clone()),
                 from: Some(from.to_owned()),
                 to: Some(to.to_owned()),
             });

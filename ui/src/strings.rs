@@ -3017,6 +3017,7 @@ mod tests {
                 name: "Base".into(),
                 existed,
                 exists: true,
+                    icon_url: None,
                 played_before: before,
                 played_after: after,
             }),
