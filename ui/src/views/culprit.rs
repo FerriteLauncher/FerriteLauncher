@@ -40,6 +40,7 @@ use super::play::{PlayMsg, fold_play};
 use super::problem::problem_panel;
 use super::version_fields::label_row;
 use crate::background;
+use crate::mod_icons::{ModNames, ModsOf};
 use crate::models::culprit::{Asked, CulpritRun};
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
 use crate::state::AppState;
@@ -181,12 +182,6 @@ fn drop_repeated(lines: &mut Vec<String>, old: usize) {
     }
 }
 
-/// The names of the mods in `files`.
-fn titles(files: &BTreeSet<String>, search: &CulpritSearch) -> String {
-    let title = |f: &String| search.jar(f).map_or(f.as_str(), |j| j.title()).to_owned();
-    s::listed(&files.iter().map(title).collect::<Vec<_>>())
-}
-
 /// Which mods a start has, and why.
 fn attempt_text(attempt: &CulpritAttempt, search: &CulpritSearch) -> String {
     let (mods, all) = (attempt.mods.len(), search.jars.len());
@@ -194,11 +189,17 @@ fn attempt_text(attempt: &CulpritAttempt, search: &CulpritSearch) -> String {
         CulpritPurpose::Reproduce => s::culprit_with_all(all),
         CulpritPurpose::WithoutMods => s::culprit_without(mods),
         CulpritPurpose::Narrow => s::culprit_narrow(mods, all, attempt.suspects.len()),
-        CulpritPurpose::Alone => {
-            s::culprit_alone(&titles(&attempt.suspects, search), attempt.suspects.len())
-        }
-        CulpritPurpose::Confirm => s::culprit_confirm(&titles(&attempt.suspects, search)),
+        CulpritPurpose::Alone => s::culprit_alone(attempt.suspects.len()),
+        CulpritPurpose::Confirm => s::CULPRIT_CONFIRM.to_owned(),
     }
+}
+
+/// Whether [`attempt_text`] is about the suspects themselves.
+fn names_suspects(attempt: &CulpritAttempt) -> bool {
+    matches!(
+        attempt.purpose,
+        CulpritPurpose::Alone | CulpritPurpose::Confirm
+    )
 }
 
 fn outcome_text(outcome: CulpritOutcome) -> &'static str {
@@ -383,6 +384,37 @@ impl CulpritPanel {
         });
     }
 
+    fn mods(&self) -> ModsOf {
+        ModsOf {
+            profile: self.id.clone(),
+            server: false,
+        }
+    }
+
+    /// The mods in `files`.
+    fn names(&self, files: &BTreeSet<String>, search: &CulpritSearch) -> ModNames {
+        let of = self.mods();
+        let icon = |f: &String| {
+            let title = search.jar(f).map_or(f.as_str(), |j| j.title());
+            of.icon(f).titled(title.to_owned())
+        };
+        ModNames::new(files.iter().map(icon).collect())
+    }
+
+    /// Which mods a start has, and why.
+    fn render_attempt(
+        &self,
+        text: String,
+        attempt: &CulpritAttempt,
+        search: &CulpritSearch,
+    ) -> gpui::Div {
+        let named = names_suspects(attempt).then(|| self.names(&attempt.suspects, search));
+        v_flex()
+            .gap_1()
+            .child(div().text_sm().child(text))
+            .children(named)
+    }
+
     fn render_running(&self, run: &Running, cx: &Context<Self>) -> gpui::Div {
         let muted = cx.theme().muted_foreground;
         let Some(search) = &run.search else {
@@ -397,7 +429,8 @@ impl CulpritPanel {
                 .gap_2()
                 .child(self.title(IconName::Search, s::CULPRIT_RUNNING, step, cx));
         if let Some((_, attempt)) = &run.start {
-            body = body.child(div().text_sm().child(attempt_text(attempt, search)));
+            let text = attempt_text(attempt, search);
+            body = body.child(self.render_attempt(text, attempt, search));
         }
         body = match &run.ask {
             Some(ask) => body.child(self.render_ask(ask, search, cx)),
@@ -540,7 +573,7 @@ impl CulpritPanel {
                     let step = s::culprit_start(search.starts.len() + 1, attempt.starts_left);
                     let next = s::culprit_next(&attempt_text(attempt, search));
                     body.child(self.title(IconName::Search, s::CULPRIT_PAUSED, Some(step), cx))
-                        .child(div().text_sm().child(next))
+                        .child(self.render_attempt(next, attempt, search))
                 } else {
                     body.child(self.title(IconName::Search, s::CULPRIT_NOT_STARTED, None, cx))
                 };
@@ -641,10 +674,12 @@ impl CulpritPanel {
                             body.children(rows.map(|f| self.render_mod(f, Some(part), search, cx)));
                     }
                 }
-                body.child(text(s::culprit_gone_without(
-                    &titles(leave_out, search),
-                    *confirmed,
-                )))
+                // With one mod it is plain which one.
+                let all = n > 1 || !confirmed;
+                body.when(all, |d| {
+                    d.child(text(s::culprit_gone_without(*confirmed).into()))
+                        .child(self.names(leave_out, search))
+                })
                 .child(help(s::CULPRIT_UNCHANGED, cx))
             }
         }
@@ -663,8 +698,9 @@ impl CulpritPanel {
         let title = jar.map_or(file, |j| j.title()).to_owned();
         let version = jar.and_then(|j| j.version.clone()).unwrap_or_default();
         let required_by = part
-            .map(|p| titles(&p.required_by, search))
-            .filter(|t| !t.is_empty());
+            .map(|p| &p.required_by)
+            .filter(|mods| !mods.is_empty())
+            .map(|mods| self.names(mods, search));
         let busy = self.busy(cx);
         let installed = self.tab.upgrade().and_then(|t| t.read(cx).find_file(file));
         let id = |what: &str| SharedString::from(format!("culprit-{what}-{file}"));
@@ -694,6 +730,7 @@ impl CulpritPanel {
             Some(FileState::Gone) => help(s::CULPRIT_REMOVED, cx).into_any_element(),
             None => div().into_any_element(),
         };
+        let icon = self.mods().icon(file.to_owned()).titled(title.clone());
         h_flex()
             .gap_3()
             .p_2()
@@ -701,6 +738,7 @@ impl CulpritPanel {
             .bg(theme.background)
             .border_1()
             .border_color(theme.border)
+            .child(icon.size(px(32.)))
             .child(
                 v_flex()
                     .flex_1()
@@ -714,7 +752,13 @@ impl CulpritPanel {
                     )
                     .child(help(file.to_owned(), cx))
                     .when_some(required_by, |d, by| {
-                        d.child(help(s::culprit_required_by(&by), cx))
+                        d.child(
+                            v_flex()
+                                .pt_1()
+                                .gap_0p5()
+                                .child(help(s::NEEDED_BY, cx))
+                                .child(by),
+                        )
                     }),
             )
             .child(action)
@@ -1036,11 +1080,13 @@ impl SetupView {
 
     fn render_more(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let of = ModsOf::new(&self.profile, PackRuns::Client);
         let mods = self.choices.iter().flat_map(|c| &c.mods).enumerate();
         let keep = mods.map(|(i, (file, title))| {
             let kept = file.clone();
             Checkbox::new(("culprit-keep", i))
-                .label(title.clone())
+                .child(of.icon(file).titled(title.clone()).with_title())
+                .accessibility_label(title.clone())
                 .checked(self.keep.contains(file))
                 .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                     if *checked {

@@ -1406,15 +1406,6 @@ pub fn more_causes(count: usize) -> String {
     format!("And {count} more. Check mods in the Mods tab shows everything.")
 }
 
-/// "A, B and C".
-pub fn listed(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
 pub fn job_culprit(profile: &str) -> String {
     format!("Find the problem mod in {profile}")
 }
@@ -1444,18 +1435,17 @@ pub fn culprit_narrow(mods: usize, all: usize, suspects: usize) -> String {
     format!("With {mods} of {all} mods. {suspects} mods may still be the cause.")
 }
 
-pub fn culprit_alone(mods: &str, n: usize) -> String {
+/// The mods themselves are listed below.
+pub fn culprit_alone(n: usize) -> String {
     let they = if n == 1 {
-        "it requires"
+        "this mod and what it requires"
     } else {
-        "they require"
+        "these mods and what they require"
     };
-    format!("With only {mods} and what {they}.")
+    format!("With only {they}:")
 }
 
-pub fn culprit_confirm(mods: &str) -> String {
-    format!("Without {mods}, to make sure that the problem is gone.")
-}
+pub const CULPRIT_CONFIRM: &str = "To make sure that the problem is gone, without:";
 
 pub fn culprit_next(what: &str) -> String {
     format!("Next start: {what}")
@@ -1492,11 +1482,12 @@ pub fn culprit_found(n: usize) -> String {
     }
 }
 
-pub fn culprit_gone_without(mods: &str, confirmed: bool) -> String {
+/// The mods are listed below.
+pub fn culprit_gone_without(confirmed: bool) -> &'static str {
     if confirmed {
-        format!("The problem was gone without {mods}.")
+        "The problem was gone without:"
     } else {
-        format!("It could not be told whether the problem is gone without {mods}.")
+        "It could not be told whether the problem is gone without:"
     }
 }
 

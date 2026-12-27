@@ -1,7 +1,9 @@
 //! What is known about a crash of the game: its causes, each marked as
 //! said by the crash or as a guess, and what to try, with the way there.
 
-use ferrite_launcher::{CrashBasis, CrashCause, CrashExplanation, FixPlace, Profile, ProfileTab};
+use ferrite_launcher::{
+    CrashBasis, CrashCause, CrashExplanation, FixPlace, PackRuns, Profile, ProfileTab,
+};
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -11,6 +13,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
+use crate::mod_icons::ModsOf;
 use crate::strings as s;
 use crate::widgets::help;
 
@@ -31,6 +34,7 @@ pub fn crash_panel(
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
+    let of = ModsOf::new(profile, PackRuns::Client);
     let certain = crash.is_certain();
     let title = match (certain, crash.causes.is_empty()) {
         (true, _) => s::CRASH_WHY,
@@ -56,7 +60,13 @@ pub fn crash_panel(
                     .gap_2()
                     .max_h(px(260.))
                     .overflow_y_scroll()
-                    .children(crash.causes.iter().take(MAX_CAUSES).map(|c| cause(c, cx)))
+                    .children(
+                        crash
+                            .causes
+                            .iter()
+                            .take(MAX_CAUSES)
+                            .map(|c| cause(c, &of, cx)),
+                    )
                     .when(more > 0, |d| d.child(help(s::more_causes(more), cx))),
             )
         })
@@ -117,7 +127,7 @@ pub fn crash_panel(
         })
 }
 
-fn cause(cause: &CrashCause, cx: &App) -> impl IntoElement {
+fn cause(cause: &CrashCause, of: &ModsOf, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     // The warning color is too light for text on its own tint.
     let (label, color, text) = match cause.basis {
@@ -139,6 +149,11 @@ fn cause(cause: &CrashCause, cx: &App) -> impl IntoElement {
                 .text_color(text)
                 .child(label),
         )
+        .children(cause.who.as_ref().map(|m| {
+            let icon = of.icon(m.file.clone().unwrap_or_else(|| m.name.clone()));
+            let icon = icon.or_named(m.name.clone()).titled(m.name.clone());
+            div().flex_none().mt(px(1.)).child(icon)
+        }))
         .child(
             v_flex()
                 .flex_1()
