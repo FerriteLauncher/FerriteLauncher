@@ -27,6 +27,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::notification::Notification;
 use gpui_component::progress::Progress;
 use gpui_component::switch::Switch;
@@ -42,6 +43,7 @@ use super::console::Console;
 use super::history_tab::HistoryTab;
 use super::installed_mods::{ModList, ModListEvent};
 use super::memory_field::{MemoryField, MemoryOf};
+use super::menu;
 use super::mod_fix::{Place, report_list};
 use super::problem::problem_panel;
 use super::version_fields::{label_row, tall_label_row};
@@ -1330,6 +1332,7 @@ impl ServerTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let file = Some(client_mods.join(&m.file_name));
+        let path = file.clone();
         let icon = IconRequest::new(m.icon_url.as_deref(), file);
         let icon = project_icon(icon.as_ref(), &m.title, px(32.), cx);
         let theme = cx.theme().clone();
@@ -1349,7 +1352,25 @@ impl ServerTab {
                 d.child(badge(s::DEPENDENCY_BADGE, theme.muted_foreground))
             });
         let row = m.clone();
+        let (for_menu, view) = (m.clone(), cx.entity().downgrade());
         h_flex()
+            .id(SharedString::from(format!("shared-row-{}", m.key)))
+            .context_menu(move |menu, _, _| {
+                let (m, view) = (for_menu.clone(), view.clone());
+                let (icon, label) = match m.included {
+                    true => (IconName::ToggleLeft, s::LEAVE_OUT),
+                    false => (IconName::ToggleRight, s::INCLUDE),
+                };
+                let switch = menu::entry(icon, label, move |window, cx| {
+                    view.update(cx, |t, cx| t.toggle(&m, !m.included, window, cx))
+                        .ok();
+                });
+                let menu = menu.item(switch.disabled(busy));
+                match &path {
+                    Some(path) => menu.item(menu::show_file(path.clone())),
+                    None => menu,
+                }
+            })
             .size_full()
             .gap_3()
             .px_3()
