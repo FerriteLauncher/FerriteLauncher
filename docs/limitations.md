@@ -29,7 +29,7 @@ both front ends share one data directory and behave the same.
 | 1t | Problem mods: starting the game with parts of the mods, in a copy of the game directory, until the ones behind a problem are found | Done; what a crash and a finished start look like checked against the real game, no whole search done with it |
 | 1u | Crashes explained: the mod behind a crash and what to try, from the crash report, the log and the installed jars | Done; checked with the real game and 19 crashes made on purpose, not with crashes in a world |
 | 1x | Going back in a git history: a list of the commits with what each changed, and mods, packs, settings or single worlds put back as they were in one | Done (Linux, with the git command) |
-| 1y | Long logs: every line of a game's or a server's log can be read, copied and searched in the desktop app, and what does not fit in memory is on the disk while Ferrite runs | Done (Linux) |
+| 1y | Long logs: every line of a game's or a server's log can be read, selected, copied and searched in the desktop app, and what does not fit in memory is on the disk while Ferrite runs; the logs of earlier games opened in the same place | Done (Linux) |
 | 1ab | Modpacks as one item of a profile, its server or a template: searched, added, switched off as a whole and removed; every mod can be switched off | Done; tried with one real Modrinth pack, CurseForge only against the fake API |
 | 1ac | A default for the memory of all profiles, and an amount that fits the computer | Done (Linux) |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
@@ -1440,12 +1440,27 @@ What was verified:
 - Counting a word in those 1,500,000 lines took up to a quarter of a
   second in a release build.
 
-Not verified: Windows and macOS, a real game that logs that much.
+- Selecting with the mouse: gpui tests (across lines while new ones come,
+  words, lines, Shift, beyond the edge), and by hand on Linux.
+- Logs of earlier games: unit tests with plain, compressed, damaged and
+  growing files, a gpui test, and by hand on Linux with made-up files, one of
+  them with 1,500,000 lines (open in about a second).
+
+Not verified: the window on Windows and macOS, a real game that logs that
+much, logs in the code page of Windows.
 
 Functional limits:
 
-- **The log is there while Ferrite runs.** When Ferrite ends, it is gone;
-  the game's own `logs` folder keeps what the game writes there.
+- **What Ferrite adds to the log is there while Ferrite runs.** Afterwards,
+  and for games before, there is what the game itself wrote to its `logs`
+  folder, and nothing of a game that failed before it wrote anything.
+- **A list of logs has only what the game keeps.** Ferrite does not delete
+  old logs, and does not upload any.
+- **The time of an earlier game comes from the name and the first lines of
+  its file,** or else from when the file was written.
+- **Logs that are not UTF-8,** which games on Windows write with a Java older
+  than 18, are read in the code page of that Windows. On other systems, letters
+  that are not ASCII show as a question mark.
 - **The file with the older lines** (in `<root>/cache/logs`) has no name, so
   the folder looks empty. It takes about as much room as the lines have
   text. Only when a computer that runs Windows loses its power can it be

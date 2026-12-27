@@ -104,8 +104,20 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   one on, however long it gets. It follows the newest line. Scroll up to
   read, and it stays there; a button says how many lines came since and
   goes back to them. Long lines are read by scrolling sideways (Shift and
-  the wheel, a touchpad, the arrow keys or the scrollbar). "Copy" takes all
-  of it, or the newest 256 MiB. The console in the Server tab is the same.
+  the wheel, a touchpad, the arrow keys or the scrollbar). "Copy all" takes
+  all of it, or the newest 256 MiB. The console in the Server tab is the same.
+- **Select text of the log** with the mouse, across as many lines as you
+  like: it scrolls on while you drag beyond the edge. A double click selects a
+  word, a triple click a line, and Shift and a click go on to that place.
+  Ctrl+C (Cmd+C on macOS), the right mouse button or "Copy selection" copies
+  it, and Ctrl+A selects everything. New lines do not move what you select.
+- **Open the logs of earlier games** with the list above the log. It has the
+  files of the game's `logs` folder, also the compressed ones, with the day
+  and time the game started, and the crash reports. Type a part of the date
+  to find one. They are searched, selected and copied like the log of the
+  running game. Before the first game since Ferrite started, the log of the
+  last one shows. A log that a game still writes to goes on. When you press
+  Play, the new game's log shows.
 - **Search the log** with "Search" or Ctrl+F (Cmd+F on macOS). All lines are
   searched, not only those that show, and upper and lower case are the
   same. Enter goes to the next match, Shift+Enter to the one before, and
