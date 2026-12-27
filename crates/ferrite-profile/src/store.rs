@@ -72,6 +72,8 @@ pub enum ProfilesError {
         "{0} cannot be the profile's folder: it is not a folder in {1}, or another profile uses it"
     )]
     NotAFolder(PathBuf, PathBuf),
+    #[error("not a PNG picture of at most 1 MiB")]
+    NotAPicture,
     #[error("the profile uses the shared game directory; it has no folder of its own")]
     SharedFolder,
     #[error("the game directory of {id:?} was not deleted")]
@@ -458,6 +460,13 @@ impl ProfileStore {
             }
             folders.save();
         }
+        // One that cannot be read may have the picture.
+        if let Some(before) = before.filter(|p| p.icon != profile.icon) {
+            if others.problems.is_empty() {
+                let now = others.profiles.iter().filter(|p| p.id != profile.id);
+                self.drop_picture(before.icon.as_ref(), now);
+            }
+        }
         Ok(())
     }
 
@@ -471,8 +480,9 @@ impl ProfileStore {
     /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
     /// whatever game directory the profile uses. A search for the mods
     /// behind a problem (`culprit/<id>`) holds only copies and always goes,
-    /// and so do the jars kept to undo an update (`mod-updates/<id>`) and
-    /// the play time (`play-time/<id>`).
+    /// and so do the jars kept to undo an update (`mod-updates/<id>`),
+    /// the play time (`play-time/<id>`) and the picture of its icon when no
+    /// other profile has it.
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
         let profile = self.read(key)?;
         // Which folder to delete is never guessed.
@@ -484,6 +494,11 @@ impl ProfileStore {
         if was_selected {
             let next = self.read_all()?.recent().first().map(|p| p.id.clone());
             self.set_selected(next)?;
+        }
+        if let Ok(left) = self.read_all() {
+            if left.problems.is_empty() {
+                self.drop_picture(profile.icon.as_ref(), &left.profiles);
+            }
         }
         // What cannot be deleted keeps its id from being used again.
         let _ = fs::remove_dir_all(self.layout.culprit_dir(&profile.id));
@@ -1050,7 +1065,7 @@ mod tests {
         let path = s.layout().profile_file(&p.id);
         let mut json: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        json["icon"] = "diamond".into();
+        json["badge"] = "diamond".into();
         fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
         s.update(
             "keep",
@@ -1061,7 +1076,7 @@ mod tests {
         )
         .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(json["icon"], "diamond");
+        assert_eq!(json["badge"], "diamond");
         assert_eq!(json["version"], "1.20.4");
     }
 }

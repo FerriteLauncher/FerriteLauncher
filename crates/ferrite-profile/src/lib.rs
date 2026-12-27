@@ -9,8 +9,8 @@
 //! one into a launch is `ferrite-launcher`'s job. The two kinds of
 //! overrides a profile can hold are in [`dep_override`] and
 //! [`library_override`], the groups that sort the profile list in
-//! [`groups`], the user's own order of it in [`order`], and how much memory a
-//! profile's game gets in [`memory`].
+//! [`groups`], the user's own order of it in [`order`], the icons in
+//! [`icon`], and how much memory a profile's game gets in [`memory`].
 //!
 //! A profile is stored as JSON. Fields this version does not know are
 //! kept in [`Profile::extra`] and written back unchanged, so a profile
@@ -25,6 +25,7 @@ pub mod dep_override;
 mod folder;
 mod folders;
 pub mod groups;
+pub mod icon;
 pub mod library_override;
 pub mod memory;
 pub mod order;
@@ -35,6 +36,7 @@ pub use dep_override::{DependencyOverride, OverrideError, Overrides};
 use ferrite_paths::Layout;
 pub use ferrite_sandbox::SandboxLevel;
 pub use folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
+pub use icon::{IconColor, ProfileIcon};
 pub use library_override::{
     LibraryChange, LibraryKey, LibraryOverride, LibraryOverrides, LibrarySource,
     OverrideError as LibraryOverrideError,
@@ -91,6 +93,8 @@ pub enum ProfileError {
     EmptyAccount,
     #[error("group name must have 1 to {MAX_NAME_LEN} characters and no control characters")]
     InvalidGroup,
+    #[error("invalid icon")]
+    InvalidIcon,
     #[error("profile file format {0} is newer than this launcher supports ({SCHEMA_VERSION})")]
     UnsupportedSchema(u32),
     #[error("dependency override: {0}")]
@@ -576,6 +580,13 @@ pub struct Profile {
         skip_serializing_if = "Option::is_none"
     )]
     pub group: Option<String>,
+    /// What lists show beside the name; the first letter of it when `None`.
+    #[serde(
+        default,
+        deserialize_with = "icon::known_icon",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<ProfileIcon>,
     /// Minecraft version id, or `latest-release` / `latest-snapshot`.
     pub version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -667,6 +678,7 @@ impl Profile {
             id: id.into(),
             name: name.into(),
             group: None,
+            icon: None,
             version: version.into(),
             loader: None,
             game_dir: GameDir::default(),
@@ -706,6 +718,9 @@ impl Profile {
         validate_name(&self.name)?;
         if let Some(group) = &self.group {
             groups::clean_group_name(group)?;
+        }
+        if self.icon.as_ref().is_some_and(|i| !i.is_valid()) {
+            return Err(ProfileError::InvalidIcon);
         }
         if !ferrite_paths::is_valid_version_id(&self.version) {
             return Err(ProfileError::InvalidVersion(self.version.clone()));
@@ -974,6 +989,8 @@ pub struct ProfileEdit {
     pub name: Option<String>,
     /// `Some(None)` takes the profile out of its group.
     pub group: Option<Option<String>>,
+    /// `Some(None)` takes the icon away.
+    pub icon: Option<Option<ProfileIcon>>,
     pub version: Option<String>,
     /// `Some(None)` removes the mod loader (vanilla).
     pub loader: Option<Option<ModLoader>>,
@@ -1012,6 +1029,9 @@ impl ProfileEdit {
         }
         if let Some(group) = &self.group {
             p.group = group.as_deref().map(groups::clean_group_name).transpose()?;
+        }
+        if let Some(icon) = &self.icon {
+            p.icon = icon.clone();
         }
         if let Some(v) = &self.version {
             if *v != p.version {
@@ -1114,7 +1134,7 @@ mod tests {
             "game_dir": {"mode": "custom", "path": "/games/a"},
             "java": {"mode": "path", "path": "/opt/java/bin/java"},
             "download_java": false,
-            "icon": "grass", "future": {"x": 1}
+            "badge": "grass", "future": {"x": 1}
         }"#;
         let p: Profile = serde_json::from_str(json).unwrap();
         assert_eq!(p.loader.as_ref().unwrap().kind, ModLoader::NeoForge);
@@ -1125,7 +1145,7 @@ mod tests {
             }
         );
         assert!(!p.download_java);
-        assert_eq!(p.extra["icon"], "grass");
+        assert_eq!(p.extra["badge"], "grass");
         let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.extra["future"]["x"], 1);

@@ -1015,6 +1015,7 @@ dependencies = [
  "ferrite-sandbox",
  "serde",
  "serde_json",
+ "sha1_smol",
  "tempfile",
  "thiserror",
  "windows-sys 0.61.2",

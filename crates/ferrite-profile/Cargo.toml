@@ -12,6 +12,7 @@ ferrite-notes.workspace = true
 ferrite-sandbox.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1_smol = "1"
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]

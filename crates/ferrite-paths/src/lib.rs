@@ -247,6 +247,11 @@ impl Layout {
         self.profiles_dir().join("_order.json")
     }
 
+    /// Directory of the pictures that profiles have as their icon.
+    pub fn profile_icons_dir(&self) -> PathBuf {
+        self.root.join("profile-icons")
+    }
+
     /// Directory holding one JSON file per profile template.
     pub fn templates_dir(&self) -> PathBuf {
         self.root.join("templates")
