@@ -1282,7 +1282,7 @@ impl AddView {
                 )
             })
             .map(|d| match self.what {
-                Adding::Mods | Adding::ServerMods => d.child(shown_boxes(true, cx)),
+                Adding::Mods | Adding::ServerMods => d.child(shown_boxes(cx)),
                 Adding::Packs(_) => d.child(
                     Checkbox::new("allow-beta")
                         .label(s::ALLOW_BETA)
@@ -1484,9 +1484,7 @@ impl Render for AddView {
                             })),
                     )
                 })
-                .when(self.what.runs().is_some(), |d| {
-                    d.child(shown_boxes(false, cx))
-                })
+                .when(self.what.runs().is_some(), |d| d.child(shown_boxes(cx)))
                 .child(self.render_results(results, cx));
         }
         if let Some(problem) = &self.problem {

@@ -441,14 +441,8 @@ impl PacksTab {
     }
 
     fn render_toolbar(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let busy = self.busy(cx);
         let (p, kind) = (profile.clone(), self.kind);
-        let version = self
-            .list
-            .as_ref()
-            .map(|l| s::packs_for(&l.game_version))
-            .unwrap_or_default();
         h_flex()
             .gap_2()
             .flex_wrap()
@@ -483,18 +477,12 @@ impl PacksTab {
                     .on_click(cx.listener(|this, _, window, cx| this.check_updates(window, cx))),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(version),
-            )
             .when_some(self.dir.clone(), |d, dir| {
                 d.child(
                     Button::new("open-pack-dir")
                         .ghost()
                         .icon(Icon::new(IconName::FolderOpen))
-                        .label(s::OPEN_MODS_FOLDER)
+                        .tooltip(s::OPEN_MODS_FOLDER)
                         .on_click(move |_, _, cx| {
                             let _ = std::fs::create_dir_all(&dir);
                             cx.open_with_system(&dir);
@@ -828,7 +816,6 @@ impl PacksTab {
                     body = body.child(
                         v_flex()
                             .child(div().text_sm().font_medium().child(s::ON_HIGHEST_FIRST))
-                            .child(help(s::PACKS_ON_HELP, cx))
                             .children(rows),
                     );
                 }

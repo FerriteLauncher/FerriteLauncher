@@ -607,9 +607,8 @@ pub const OPEN_MODS_FOLDER: &str = "Open folder";
 pub const OPEN_MODS: &str = "Open Mods";
 pub const EXPORT_LIST: &str = "Export list";
 pub const IMPORT_LIST: &str = "Import list";
-pub const NO_LOADER_FOR_MODS: &str = "This profile has no mod loader. Choose Fabric, Quilt, Forge or NeoForge in Versions & Java to add mods.";
-pub const NO_MODS: &str =
-    "No mods yet. Add some from Modrinth or CurseForge, or drop files on this page.";
+pub const NO_LOADER_FOR_MODS: &str = "Mods need a mod loader. Choose one in Versions & Java.";
+pub const NO_MODS: &str = "No mods yet. Add some, or drop files here.";
 pub const ADD_THIS_FILE: &str = "Add this file";
 pub const SWITCH_IT_ON: &str = "Switch it on";
 pub const LEAVE_OUT: &str = "Leave out";
@@ -622,10 +621,10 @@ pub fn add_n_mods(n: usize) -> String {
 
 /// Follows what is dragged over a profile's page.
 pub const DROP_FILES: &str = "Drop to add: mods, resource packs, shaders, worlds, modpacks";
-pub const DROP_ON_PROFILE: &str = "Drop files onto the page of a profile, or onto a profile in the list. A modpack can become a new profile anywhere.";
+pub const DROP_ON_PROFILE: &str =
+    "Drop files onto a profile or its page. A modpack can become a new profile anywhere.";
 pub const DROP_NEEDS_PROFILE: &str = "Create a profile first, then drop files onto its page.";
-pub const FILES_LOCKED: &str =
-    "Files can be added once the game and the profile's other jobs have finished.";
+pub const FILES_LOCKED: &str = "Files can be added once the game and other jobs have finished.";
 pub const COPYING_FILES: &str = "Copying files";
 pub const RESOURCE_PACK: &str = "Resource pack";
 pub const SHADER_PACK: &str = "Shader pack";
@@ -720,8 +719,7 @@ pub const COL_VERSION: &str = "Version";
 pub const COL_SOURCE: &str = "Source";
 pub const COL_REQUIRED_BY: &str = "Required by";
 pub const FILE_MISSING: &str = "File missing";
-pub const MODS_LOCKED: &str =
-    "The mods can be changed once the game and the profile's other jobs have finished.";
+pub const MODS_LOCKED: &str = "Mods can be changed once the game and other jobs have finished.";
 pub const ALL_UP_TO_DATE: &str = "All mods are up to date.";
 pub const UPDATE_ALL: &str = "Update all";
 pub const UPDATE: &str = "Update";
@@ -729,9 +727,9 @@ pub const UPDATE_ANYWAY: &str = "Update anyway";
 pub const MAY_NOT_START: &str = "The game may not start then:";
 pub const SHOW_UNSTABLE: &str = "Beta and alpha versions";
 pub const SHOW_UNFIT: &str = "Incompatible versions";
+pub const SHOW_UNSTABLE_HELP: &str = "Counts for every mod.";
 pub const SHOW_UNFIT_HELP: &str =
     "Versions for other Minecraft versions or mod loaders. The game may not start with them.";
-pub const SHOWN_FOR_ALL: &str = "Remembered for every mod you add, update or change.";
 pub const CHANGE_VERSION: &str = "Change version";
 pub const CHOOSE_VERSION: &str = "Choose version";
 pub const USE_THIS_VERSION: &str = "Use this version";
@@ -766,7 +764,7 @@ pub const FIX_IGNORE: &str = "Ignore this";
 pub const IGNORE: &str = "Ignore";
 pub const IGNORE_TITLE: &str = "Ignore what a mod says";
 pub const IGNORE_UNDO: &str =
-    "You can take this back under \"Dependency overrides\" in the Mods tab.";
+    "You can take this back in the Mods tab, under \"Dependency overrides\".";
 
 pub fn fix_version(title: &str) -> String {
     format!("Change {title}")
@@ -891,17 +889,14 @@ pub fn more_findings(n: usize) -> String {
     }
 }
 
-pub const UNTRACKED_HELP: &str = "Mods that were added by hand or by another tool are not updated or removed by Ferrite. To replace one, drop a newer jar of it here.";
+pub const UNTRACKED_HELP: &str =
+    "Ferrite does not update mods that were added by hand. To replace one, drop a newer jar here.";
 pub const OVERRIDES_TITLE: &str = "Dependency overrides";
-pub const OVERRIDES_HELP: &str = "Make the loader ignore what a mod declares about another mod (a requirement, a version range, an incompatibility). The mod's jar is not changed.";
+pub const OVERRIDES_HELP: &str =
+    "Make the loader ignore what a mod says about another one, such as a version it needs.";
 pub const OVERRIDE_PLACEHOLDER: &str = "mod:dependency, e.g. create:flywheel";
-pub const NO_OVERRIDES: &str = "No overrides.";
 pub const DOWNLOADING_MODS: &str = "Downloading mods";
 pub const REMOVE_MOD: &str = "Remove mod";
-
-pub fn mods_target(target: &str) -> String {
-    format!("Mods for {target}")
-}
 
 pub fn picked_for(target: &str) -> String {
     format!("Picked for {target}")
@@ -972,8 +967,7 @@ pub fn does_not_work_with(title: &str, n: usize) -> String {
     format!("The new version of {title} does not work with {these} as installed:")
 }
 
-pub const ALONG_HELP: &str =
-    "Off only skips the update: the mod stays enabled, with the version it has.";
+pub const ALONG_HELP: &str = "Switched off here, a mod keeps the version it has and stays on.";
 pub const KEEP_VERSION: &str = "Do not update this mod";
 pub const TAKE_ALONG: &str = "Update this mod too";
 
@@ -985,11 +979,7 @@ pub fn mods_report(summary: &str) -> String {
     format!("Mods check: {summary}")
 }
 
-pub fn override_written_to(file: &str) -> String {
-    format!("Written to {file} before each launch.")
-}
-
-pub const OVERRIDES_UNUSED: &str = "Not used: the profile has no mod loader.";
+pub const OVERRIDES_UNUSED: &str = "Not used, as the profile has no mod loader.";
 
 pub fn job_mods(profile: &str) -> String {
     format!("Mods of {profile}")
@@ -1158,9 +1148,7 @@ pub const UNDO_UPDATE: &str = "Undo update";
 pub const REDO_UPDATE: &str = "Redo update";
 pub const UNDO_PACK_UPDATE: &str = "Undo modpack update";
 pub const REDO_PACK_UPDATE: &str = "Redo modpack update";
-pub const UNDO_UPDATE_HELP: &str = "Goes back to the mods from before the update. Your worlds, settings and other mods stay as they are. You can redo the update later.";
-pub const REDO_UPDATE_HELP: &str =
-    "Makes the update again that you undid. Your worlds, settings and other mods stay as they are.";
+pub const UNDO_UPDATE_HELP: &str = "Your worlds, settings and other mods stay as they are.";
 pub const NOTHING_TO_UNDO: &str = "The mods are already as they were before the update.";
 
 fn mods_were(n: usize) -> String {
@@ -1674,7 +1662,7 @@ pub fn selection_heading(n: usize, mods: bool) -> String {
         (false, 1) => "pack",
         (false, _) => "packs",
     };
-    format!("{n} {what} selected. Pick a version for each, or keep the newest.")
+    format!("{n} {what} selected")
 }
 
 pub const SELECTION_BLOCKED: &str =
@@ -1699,13 +1687,10 @@ pub const USE_FIRST_AFTER: &str = "Use the first one after adding (only one shad
 pub const SWITCH_ON_ALL_AFTER: &str = "Switch them on after adding";
 pub const ANY_MINECRAFT_VERSION: &str = "Any Minecraft version";
 pub const PACK_PLAN_INTRO: &str = "These files are added to the pack folder:";
-pub const NO_RESOURCE_PACKS: &str =
-    "No resource packs yet. Add some from Modrinth or CurseForge, or from a .zip file.";
-pub const NO_SHADER_PACKS: &str =
-    "No shader packs yet. Add some from Modrinth or CurseForge, or from a .zip file.";
+pub const NO_RESOURCE_PACKS: &str = "No resource packs yet. Add some, or drop a .zip file here.";
+pub const NO_SHADER_PACKS: &str = "No shader packs yet. Add some, or drop a .zip file here.";
 pub const ON_HIGHEST_FIRST: &str = "On, highest priority first";
 pub const OFF: &str = "Off";
-pub const PACKS_ON_HELP: &str = "Packs higher in the list win where they change the same thing.";
 pub const ADDED_BY_HAND: &str = "Added by hand";
 pub const FOLDER: &str = "Folder";
 pub const ANY_VERSION_BADGE: &str = "Any version";
@@ -1715,15 +1700,13 @@ pub const IN_USE_SHADER: &str = "In use";
 pub const USE_SHADER: &str = "Use";
 pub const SHADERS_OFF: &str = "Turn shaders off";
 pub const SHADERS_ARE_OFF: &str = "Shaders are off.";
-pub const SHADERS_NEED_LOADER: &str = "Shader packs load through a shader mod, which needs a mod loader. Choose Fabric or NeoForge in Versions & Java first.";
-pub const SHADERS_NEED_MOD: &str =
-    "Shader packs load through a shader mod such as Iris, which this profile does not have yet.";
+pub const SHADERS_NEED_LOADER: &str = "Shader packs need a shader mod, and that needs a mod loader. Choose Fabric or NeoForge in Versions & Java.";
+pub const SHADERS_NEED_MOD: &str = "Shader packs need a shader mod such as Iris.";
 pub const ADD_SHADER_MOD: &str = "Add a shader mod";
 pub const REMOVE_PACK: &str = "Remove pack";
 pub const DOWNLOADING_PACKS: &str = "Downloading packs";
 pub const ALL_PACKS_UP_TO_DATE: &str = "All packs are up to date.";
-pub const PACKS_LOCKED: &str =
-    "The packs can be changed once the game and the profile's other jobs have finished.";
+pub const PACKS_LOCKED: &str = "Packs can be changed once the game and other jobs have finished.";
 
 pub fn file_picker_failed(why: &str) -> String {
     format!("The file picker could not open ({why}).")
@@ -1734,10 +1717,6 @@ pub fn file_picker_failed_drop(why: &str) -> String {
         "{} Drop the .zip file onto this tab instead.",
         file_picker_failed(why)
     )
-}
-
-pub fn packs_for(version: &str) -> String {
-    format!("For Minecraft {version}")
 }
 
 pub fn shaders_load_through(name: &str) -> String {
@@ -2485,15 +2464,17 @@ pub fn server_commit_by_hand(profile: &str) -> String {
 // Mod lists (export and import)
 pub const EXPORT_MOD_LIST: &str = "Export mod list";
 pub const IMPORT_MOD_LIST: &str = "Import mod list";
-pub const EXPORT_LIST_HELP: &str = "A mod list names where each mod is downloaded from. It holds no mod files: the launcher that reads it downloads the mods itself.";
+pub const EXPORT_LIST_HELP: &str = "The list says where each mod is from. It holds no mod files.";
 pub const LIST_FORMAT_MODRINTH: &str = "Modrinth (.mrpack)";
 pub const LIST_FORMAT_CURSEFORGE: &str = "CurseForge (.zip)";
-pub const LIST_FORMAT_MODRINTH_HELP: &str = "Read by the Modrinth App, Prism Launcher, ATLauncher and others. Each mod is looked up on Modrinth by its file.";
-pub const LIST_FORMAT_CURSEFORGE_HELP: &str = "Read by the CurseForge app, Prism Launcher and others. Mods from elsewhere are looked up on CurseForge by their file, which needs an API key.";
+pub const LIST_FORMAT_MODRINTH_HELP: &str =
+    "For the Modrinth App, Prism Launcher, ATLauncher and others.";
+pub const LIST_FORMAT_CURSEFORGE_HELP: &str = "For the CurseForge app, Prism Launcher and others. Mods from elsewhere are looked up on CurseForge, which needs an API key.";
 pub const SAVE_TO: &str = "Save to";
 pub const SAVE_LIST: &str = "Save list";
 pub const LIST_PATH_HELP: &str = "Type the path to save the list to.";
-pub const IMPORT_LIST_HELP: &str = "Add the mods of a Modrinth .mrpack or CurseForge modpack zip to this profile. Mods already installed stay as they are; versions are picked to fit this profile.";
+pub const IMPORT_LIST_HELP: &str =
+    "A Modrinth .mrpack or CurseForge modpack zip. Mods already installed stay as they are.";
 pub const LIST_FILE_PLACEHOLDER: &str = "Path to a .mrpack or .zip";
 pub const LIST_FILE_HELP: &str = "Choose the file or type its path.";
 pub const READ_LIST: &str = "Read";

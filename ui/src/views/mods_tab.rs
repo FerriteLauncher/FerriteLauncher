@@ -10,7 +10,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::mods::{self, InstalledMods, InstalledRow, PlanAction};
 use ferrite_launcher::{
     CulpritProblem, DependencyOverride, InstallPlan, LauncherError, ModCheckReport, ModVersion,
-    ModsError, PackRuns, PlannedMod, Profile, SwitchedOn, UndoPlan, Update, overrides_file_for,
+    ModsError, PackRuns, PlannedMod, Profile, SwitchedOn, UndoPlan, Update,
 };
 use ferrite_net::download::Progress;
 use gpui::{
@@ -458,13 +458,7 @@ impl ModsTab {
     }
 
     fn render_toolbar(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let busy = self.busy(cx);
-        let target = self
-            .list
-            .as_ref()
-            .map(|l| s::mods_target(&l.target.to_string()))
-            .unwrap_or_default();
         let p = profile.clone();
         h_flex()
             .gap_2()
@@ -517,6 +511,18 @@ impl ModsTab {
                     .label(s::EXPORT_LIST)
                     .on_click(move |_, window, cx| super::mod_list::open_export(&p, window, cx))
             })
+            .when_some(self.mods_dir.clone(), |d, dir| {
+                d.child(
+                    Button::new("open-mods-dir")
+                        .outline()
+                        .icon(Icon::new(IconName::FolderOpen))
+                        .tooltip(s::OPEN_MODS_FOLDER)
+                        .on_click(move |_, _, cx| {
+                            let _ = std::fs::create_dir_all(&dir);
+                            cx.open_with_system(&dir);
+                        }),
+                )
+            })
             .child({
                 let updates = AppState::updates(cx);
                 let entry = updates.read(cx).get(&self.id, PackRuns::Client);
@@ -552,25 +558,6 @@ impl ModsTab {
                     .on_click(move |_, window, cx| {
                         open_setup(&id, Begin::New(CulpritProblem::StartCrash), window, cx)
                     })
-            })
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(target),
-            )
-            .when_some(self.mods_dir.clone(), |d, dir| {
-                d.child(
-                    Button::new("open-mods-dir")
-                        .ghost()
-                        .icon(Icon::new(IconName::FolderOpen))
-                        .label(s::OPEN_MODS_FOLDER)
-                        .on_click(move |_, _, cx| {
-                            let _ = std::fs::create_dir_all(&dir);
-                            cx.open_with_system(&dir);
-                        }),
-                )
             })
     }
 
@@ -756,7 +743,7 @@ impl ModsTab {
             .bg(theme.primary.opacity(0.06))
             .child(heading)
             .when(open, |d| {
-                d.child(shown_boxes(true, cx))
+                d.child(shown_boxes(cx))
                     .children(pack_lines)
                     .when(n > 0, |d| d.child(list))
             })
@@ -849,19 +836,7 @@ impl ModsTab {
     fn render_overrides(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let busy = self.busy(cx) || self.saving_overrides;
-        let written = match &profile.loader {
-            Some(l) => s::override_written_to(overrides_file_for(l.kind)),
-            None => s::OVERRIDES_UNUSED.to_owned(),
-        };
         let mut list = v_flex().gap_1();
-        if profile.dependency_overrides.is_empty() {
-            list = list.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(s::NO_OVERRIDES),
-            );
-        }
         for (i, o) in profile.dependency_overrides.iter().enumerate() {
             let o2 = o.clone();
             list = list.child(
@@ -922,7 +897,9 @@ impl ModsTab {
             .when_some(self.override_error.clone(), |d, e| {
                 d.child(div().text_xs().text_color(theme.danger).child(e))
             })
-            .child(help(written, cx))
+            .when(profile.loader.is_none(), |d| {
+                d.child(help(s::OVERRIDES_UNUSED, cx))
+            })
     }
 }
 

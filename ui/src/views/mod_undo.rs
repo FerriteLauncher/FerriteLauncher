@@ -289,12 +289,7 @@ impl Render for UndoView {
             .when(self.loading, |d| d.child(help(s::LOADING, cx)))
             .when(nothing, |d| d.child(help(s::NOTHING_TO_UNDO, cx)))
             .when_some(self.undo.as_ref(), |d, undo| {
-                let text = if again {
-                    s::REDO_UPDATE_HELP
-                } else {
-                    s::UNDO_UPDATE_HELP
-                };
-                d.child(div().text_sm().child(text)).child(
+                d.child(help(s::UNDO_UPDATE_HELP, cx)).child(
                     v_flex()
                         .id("undo-lines")
                         .gap_3()

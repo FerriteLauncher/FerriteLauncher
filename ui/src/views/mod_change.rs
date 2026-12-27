@@ -47,8 +47,7 @@ const LINE: f32 = 32.;
 const LINES: f32 = 8.5;
 
 /// Two boxes for which versions show. What is ticked counts for all mods.
-/// `explained` says so below them.
-pub fn shown_boxes(explained: bool, cx: &App) -> impl IntoElement {
+pub fn shown_boxes(cx: &App) -> impl IntoElement {
     let shown = AppState::shown_versions(cx);
     let change = |change: fn(&mut ShownVersions, bool)| {
         move |on: &bool, _: &mut Window, cx: &mut App| {
@@ -57,28 +56,26 @@ pub fn shown_boxes(explained: bool, cx: &App) -> impl IntoElement {
             AppState::show_versions(shown, cx);
         }
     };
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .gap_x_4()
-                .gap_y_1()
-                .flex_wrap()
-                .child(
-                    Checkbox::new("show-unstable")
-                        .label(s::SHOW_UNSTABLE)
-                        .checked(shown.unstable())
-                        .on_click(change(ShownVersions::set_unstable)),
-                )
-                .child(
-                    Checkbox::new("show-unfit")
-                        .label(s::SHOW_UNFIT)
-                        .tooltip(s::SHOW_UNFIT_HELP)
-                        .checked(shown.unfit)
-                        .on_click(change(|shown, on| shown.unfit = on)),
-                ),
-        )
-        .when(explained, |d| d.child(help(s::SHOWN_FOR_ALL, cx)))
+    v_flex().gap_1().child(
+        h_flex()
+            .gap_x_4()
+            .gap_y_1()
+            .flex_wrap()
+            .child(
+                Checkbox::new("show-unstable")
+                    .label(s::SHOW_UNSTABLE)
+                    .tooltip(s::SHOW_UNSTABLE_HELP)
+                    .checked(shown.unstable())
+                    .on_click(change(ShownVersions::set_unstable)),
+            )
+            .child(
+                Checkbox::new("show-unfit")
+                    .label(s::SHOW_UNFIT)
+                    .tooltip(s::SHOW_UNFIT_HELP)
+                    .checked(shown.unfit)
+                    .on_click(change(|shown, on| shown.unfit = on)),
+            ),
+    )
 }
 
 /// What a version was made for, as `Fabric 1.21.4`.
@@ -1001,7 +998,7 @@ impl Render for VersionsView {
         };
         v_flex()
             .gap_3()
-            .child(shown_boxes(true, cx))
+            .child(shown_boxes(cx))
             .child(
                 div()
                     .rounded(theme.radius)
