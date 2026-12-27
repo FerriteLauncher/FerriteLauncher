@@ -1183,8 +1183,8 @@ pub fn updated_before_failure(n: usize) -> String {
 
 pub const PACK_CHANGES_NOTHING: &str = "No mods and files change.";
 pub const PACK_YOURS_STAYS: &str = "Stays as you have it";
-pub const PACK_UPDATE_HELP: &str = "Mods and files that you added, your options, server list and worlds are not touched. You can undo the update.";
-pub const UNDO_PACK_HELP: &str = "Your worlds stay as they are. So does what you changed since.";
+pub const PACK_UPDATE_HELP: &str = "Your own mods, files, options, server list and worlds stay as they are. You can undo the update.";
+pub const UNDO_PACK_HELP: &str = "Your worlds and what you changed since stay as they are.";
 
 pub fn update_pack_to(name: &str, version: &str) -> String {
     format!("Update {name} to {version}")
@@ -1214,7 +1214,7 @@ pub fn pack_changes(updated: usize, added: usize, removed: usize, files: usize) 
 
 pub fn pack_for_other(made_for: &str, here: &str) -> String {
     format!(
-        "This version is for {made_for}, and the profile has {here}. Ferrite does not move a profile to another Minecraft version with a pack: your worlds and other mods may not work there. You can make a new profile of it and keep this one."
+        "This version is for {made_for}, and the profile has {here}. Your worlds and other mods may not work there, so this profile stays as it is. You can make a new one from the modpack."
     )
 }
 
@@ -1247,7 +1247,7 @@ pub fn pack_by_hand(n: usize) -> String {
 
 pub fn pack_guessed(from: &str) -> String {
     format!(
-        "The files of {from} could not be had for comparison, so every file that differs counts as changed by you."
+        "The files of {from} could not be downloaded to compare, so every file that differs counts as changed by you."
     )
 }
 
@@ -1999,7 +1999,7 @@ pub const ADD_MODPACKS: &str = "Add modpacks";
 pub const TEMPLATE_NO_MODPACKS: &str = "No modpacks.";
 pub const PROFILE_FROM_PACK: &str = "Make a profile of it instead";
 pub const NOTHING_REPLACED: &str = "Mods and settings that are already there stay as they are.";
-pub const SERVER_PACK_SIDES: &str = "CurseForge does not say which mods only run in the game. Those whose jar says so are left out; if the server does not start, switch off the ones it names.";
+pub const SERVER_PACK_SIDES: &str = "CurseForge does not say which mods only run in the game. If the server does not start, switch off the ones it names.";
 pub const READ_PACK: &str = "Read pack";
 pub const READING_PACK: &str = "Getting and reading the pack…";
 pub const IMPORT_PROFILE_NAME: &str = "Profile name";
@@ -2013,7 +2013,7 @@ pub const IMPORT_FAILED: &str = "The import failed; nothing was left behind.";
 pub const IMPORTED_ALL: &str = "Everything is in place.";
 pub const OPEN_PROFILE: &str = "Open profile";
 pub const MISSING_FILES_TITLE: &str = "Files to download by hand";
-pub const MISSING_FILES_HELP: &str = "The authors of these files only allow downloads from CurseForge itself. Download each one from its page: Ferrite puts it in place by itself when the download is finished, and leaves the downloaded file where it is. The game may not start without them.";
+pub const MISSING_FILES_HELP: &str = "Their authors allow downloads only from CurseForge itself. Download each one from its page, and Ferrite puts it in place. The game may not start without them.";
 pub const LOOK_AGAIN: &str = "Look in Downloads again";
 pub const LOOK_IN_FOLDER: &str = "Look in another folder…";
 pub const NO_DOWNLOADS_FOLDER: &str =
@@ -2021,7 +2021,7 @@ pub const NO_DOWNLOADS_FOLDER: &str =
 pub const ALL_FILES_IN_PLACE: &str = "All files are in place.";
 pub const FILE_IN_PLACE: &str = "In place";
 pub const FILES_HELD: &str =
-    "This profile is in use. Files that arrive now are put in place once that ended.";
+    "This profile is in use. Files that arrive now are put in place afterwards.";
 pub const SHOW: &str = "Show";
 
 pub fn pack_by(author: &str) -> String {
@@ -2699,7 +2699,8 @@ pub fn skins_added(n: usize) -> String {
 pub const TEMPLATES: &str = "Templates";
 pub const TEMPLATE: &str = "Template";
 pub const NEW_TEMPLATE: &str = "New template";
-pub const TEMPLATES_HELP: &str = "A template is a mod loader with mods, modpacks, resource packs, shader packs and settings. Pick one when you make a new profile: Ferrite picks the versions that fit the Minecraft version you choose, and the mods they require.";
+pub const TEMPLATES_HELP: &str =
+    "Mods, packs and settings to start new profiles from. Ferrite picks the versions that fit.";
 pub const NO_TEMPLATES: &str = "No templates yet";
 pub const NO_TEMPLATES_HELP: &str =
     "Save a profile as a template from its page, or start an empty one here.";
@@ -2713,8 +2714,7 @@ pub const START_FROM: &str = "Start from";
 pub const START_EMPTY: &str = "Empty";
 pub const START_PROFILE: &str = "A profile";
 pub const PROFILE: &str = "Profile";
-pub const EMPTY_TEMPLATE_HELP: &str =
-    "Add mods and packs on the template's page after creating it.";
+pub const EMPTY_TEMPLATE_HELP: &str = "Mods and packs are added after creating it.";
 pub const CREATE_TEMPLATE: &str = "Create template";
 pub const IN_TEMPLATE: &str = "In the template";
 pub const TEMPLATE_GONE: &str = "This template no longer exists.";
@@ -2728,9 +2728,10 @@ pub const SWITCHED_ON: &str = "On";
 pub const TAKE_OUT: &str = "Take out of the template";
 pub const NEW_PROFILE_SETTINGS: &str = "Settings of new profiles";
 pub const AS_A_NEW_PROFILE: &str = "Default";
-pub const TEMPLATE_LOADER_HELP: &str = "New profiles use the newest stable version of the loader for their Minecraft version. Without a loader the template holds no mods.";
+pub const TEMPLATE_LOADER_HELP: &str =
+    "New profiles get its newest stable version. Without a loader, the template holds no mods.";
 pub const UNSAVED_CHANGES: &str = "There are changes that are not saved.";
-pub const TEMPLATE_USE_HELP: &str = "Only the mods added on purpose are kept; the mods they require are found for each new profile.";
+pub const TEMPLATE_USE_HELP: &str = "Mods that these need are found for each new profile.";
 pub const NO_TEMPLATE: &str = "No template";
 pub const CHECKING_TEMPLATE: &str = "Looking for versions that fit…";
 pub const NO_FITTING_VERSION_SHORT: &str = "no version for this Minecraft; left out";
