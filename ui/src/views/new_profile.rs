@@ -6,7 +6,8 @@ use ferrite_app::flows::profile::{self, SaveError};
 use ferrite_app::flows::templates::{self as template_flow, CreateError, Fit, TemplatePlan};
 use ferrite_app::jobs::CancelToken;
 use ferrite_launcher::{
-    GameDir, LauncherError, ModsError, PacksError, Profile, ProfileEdit, Template, VersionCheck,
+    GameDir, LauncherError, ModsError, PacksError, PlannedMod, Profile, ProfileEdit, Template,
+    VersionCheck,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -28,6 +29,7 @@ use super::problem::problem_panel;
 use super::shell::Route;
 use super::version_fields::{LATEST_RELEASE, VersionFields, label_row};
 use crate::background;
+use crate::mod_icons::{ModIcon, ModNames};
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -324,7 +326,7 @@ impl NewProfileView {
                     .clone()
                     .unwrap_or_else(|| plan.profile.version.clone());
                 let fitting = plan.fits.iter().filter(|f| f.fits()).count();
-                let mut rows = v_flex().gap_0p5();
+                let mut rows = v_flex().gap_1();
                 for f in &plan.fits {
                     let (icon, color, text) = match &f.fit {
                         Fit::Version(v) => (IconName::CircleCheck, theme.success, v.clone()),
@@ -347,7 +349,12 @@ impl NewProfileView {
                             .gap_2()
                             .text_xs()
                             .child(Icon::new(icon).small().text_color(color))
-                            .child(div().w(px(200.)).truncate().child(f.title.clone()))
+                            .child(
+                                ModIcon::from_url(&f.title, f.icon_url.as_deref())
+                                    .with_title()
+                                    .w(px(220.))
+                                    .flex_none(),
+                            )
                             .child(
                                 div()
                                     .w(px(90.))
@@ -384,14 +391,14 @@ impl NewProfileView {
                         )
                     })
                     .when(plan.dependencies() > 0, |d| {
-                        let mods: Vec<String> = plan
-                            .mods
-                            .mods
-                            .iter()
-                            .filter(|m| !m.explicit)
-                            .map(|m| format!("{} {}", m.project.title, m.version.version_number))
-                            .collect();
-                        d.child(help(s::template_dependencies(&mods), cx))
+                        let added = plan.mods.mods.iter().filter(|m| !m.explicit);
+                        let icon = |m: &PlannedMod| {
+                            let p = &m.project;
+                            let name = format!("{} {}", p.title, m.version.version_number);
+                            ModIcon::from_url(name, p.icon_url.as_deref())
+                        };
+                        d.child(help(s::TEMPLATE_DEPENDENCIES, cx))
+                            .child(ModNames::new(added.map(icon).collect()).text_xs())
                     })
                     .children(
                         plan.notes

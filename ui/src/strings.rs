@@ -2824,9 +2824,7 @@ pub fn template_fit_summary(fitting: usize, total: usize, minecraft: &str) -> St
     }
 }
 
-pub fn template_dependencies(mods: &[String]) -> String {
-    format!("Added because the mods need them: {}", mods.join(", "))
-}
+pub const TEMPLATE_DEPENDENCIES: &str = "Added because the mods need them:";
 
 pub fn template_left_out(minecraft: &str, titles: &[&str]) -> String {
     format!(
