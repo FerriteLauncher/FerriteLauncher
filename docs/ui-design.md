@@ -212,6 +212,7 @@ ui/                   its own workspace (see section 2), not under crates/
     state.rs          AppState (Global): Services, settings, model entities
     background.rs     run short blocking work on a thread, await the result
     icons.rs          fetch or read a mod's or pack's picture, shrink it, cache it
+    mod_icons.rs      the picture beside a mod's name in lines, buttons and dialogs
     strings.rs        every user-facing text (for a later translation)
     models/
       profiles.rs     ProfilesModel: list, selection, reload
@@ -291,6 +292,14 @@ name's first letter; each is shrunk to a 64 px square PNG under
 `<root>/cache/icons`, named by a hash of its address or of the file's
 path, size and time of change. Nothing prunes that folder yet; the files
 are a few kilobytes each.
+
+A mod is never shown by its name alone: `mod_icons.rs` puts its picture
+beside it in what the mods check and a crash say, in the buttons there, in
+plans, questions, the history and the lists of what requires a mod. Such
+places know a title, a file or an id. `ModsOf` finds the picture among the
+installed mods with it, which `IconsModel` reads once for a folder. Several
+mods in one sentence become a row of pictures with names (`ModNames`) under
+the sentence. Notifications and the titles of jobs are text only.
 
 Name: crate `ferrite-ui`; the binary is `ferrite-ui` while it is built, and
 the packaged app is called "Ferrite" (section 9).
@@ -698,6 +707,15 @@ place that shows its progress in full.
   that says why. A server does not go by the default, because it runs beside
   the game. The first heap size (`-Xms`) only shows when it is set or asked
   for.
+
+### 6.4 Texts
+
+- What a page or a control already shows is not said again below it.
+- Help under a control is one short sentence, and only where a player could
+  choose wrongly without it. What is rarely needed is in the control's
+  tooltip or in [usage.md](usage.md).
+- A question or a warning says what is lost, what stays and what cannot be
+  known. Making it shorter never leaves one of these out.
 
 ## 7. Errors and confirmation-style flows
 
