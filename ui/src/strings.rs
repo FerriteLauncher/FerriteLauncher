@@ -1491,10 +1491,6 @@ pub fn culprit_gone_without(confirmed: bool) -> &'static str {
     }
 }
 
-pub fn culprit_required_by(mods: &str) -> String {
-    format!("Required by {mods}")
-}
-
 pub fn culprit_mods_changed(change: &str) -> String {
     format!(
         "The mods changed since it began ({change}). Put them back, or start over with the mods as they are now."
@@ -2347,16 +2343,36 @@ fn item_line(i: &ItemChange) -> String {
     }
 }
 
-fn item_lines(items: &[ItemChange], most: usize) -> Vec<String> {
-    let mut out: Vec<String> = items.iter().take(most).map(item_line).collect();
-    if items.len() > most {
-        out.push(format!("and {} more", items.len() - most));
+/// The first `most` of `items`, and one line for the others.
+fn item_lines(items: &[ItemChange], most: usize) -> Vec<Told<'_>> {
+    let told = items.iter().take(most).map(|i| Told {
+        text: item_line(i),
+        about: Some(i),
+    });
+    let more = (items.len() > most).then(|| Told::from(and_more(items.len() - most)));
+    told.chain(more).collect()
+}
+
+/// A line about what changed, and the one thing that it is about.
+pub struct Told<'a> {
+    pub text: String,
+    pub about: Option<&'a ItemChange>,
+}
+
+impl From<String> for Told<'_> {
+    fn from(text: String) -> Self {
+        Self { text, about: None }
     }
-    out
+}
+
+impl From<&str> for Told<'_> {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
 }
 
 /// What a commit changed in a part, at most `most` lines and one more.
-pub fn part_lines(part: &PartChange, most: usize) -> Vec<String> {
+pub fn part_lines(part: &PartChange, most: usize) -> Vec<Told<'_>> {
     match &part.world {
         Some(w) if !w.existed => vec!["New".into()],
         Some(w) if !w.exists => vec!["Deleted".into()],
@@ -2375,7 +2391,7 @@ pub fn going_back_title(part: &PartChange, version: bool) -> String {
 }
 
 /// What going back does to a part.
-pub fn going_back_lines(part: &PartChange, most: usize, now: u64) -> Vec<String> {
+pub fn going_back_lines(part: &PartChange, most: usize, now: u64) -> Vec<Told<'_>> {
     if !part.can_go() {
         return vec![
             "Cannot go back: .gitignore leaves files of this world out of the history.".into(),
@@ -2388,13 +2404,14 @@ pub fn going_back_lines(part: &PartChange, most: usize, now: u64) -> Vec<String>
             if let (Some(is), Some(was)) = (w.played_before, w.played_after) {
                 out.push(if was > is {
                     // Forward again, after going back.
-                    format!("Last played {}; then {}.", ago(is, now), ago(was, now))
+                    format!("Last played {}; then {}.", ago(is, now), ago(was, now)).into()
                 } else {
                     format!(
                         "Last played {}; goes back to when that was {}.",
                         ago(is, now),
                         ago(was, now)
                     )
+                    .into()
                 });
             }
             out.push("What was played since stays only in the history.".into());
@@ -2402,7 +2419,12 @@ pub fn going_back_lines(part: &PartChange, most: usize, now: u64) -> Vec<String>
         }
         None => item_lines(&part.items, most),
     };
-    out.extend(part.left_out.iter().take(most).map(|f| file_left_out(f)));
+    out.extend(
+        part.left_out
+            .iter()
+            .take(most)
+            .map(|f| file_left_out(f).into()),
+    );
     out
 }
 
@@ -2995,6 +3017,7 @@ mod tests {
                 .iter()
                 .map(|(name, from, to)| ItemChange {
                     name: (*name).into(),
+                    icon_url: None,
                     from: from.map(str::to_owned),
                     to: to.map(str::to_owned),
                 })
@@ -3031,9 +3054,14 @@ mod tests {
             "Sodium 0.5 → 0.6",
             "by-hand.jar changed",
         ];
-        assert_eq!(part_lines(&mods, 5)[..4], all);
-        assert_eq!(part_lines(&mods, 5)[4], "+ new.jar");
-        assert_eq!(part_lines(&mods, 4)[4], "and 1 more");
+        let lines = |most| -> Vec<String> {
+            let told = part_lines(&mods, most).into_iter();
+            told.map(|l| l.text).collect()
+        };
+        assert_eq!(lines(5)[..4], all);
+        assert_eq!(lines(5)[4], "+ new.jar");
+        assert_eq!(lines(4)[4], "and 1 more");
+        assert_eq!(part_lines(&mods, 4)[0].about.unwrap().name, "Iris");
     }
 
     #[test]
@@ -3043,13 +3071,15 @@ mod tests {
                 name: "Base".into(),
                 existed,
                 exists: true,
-                    icon_url: None,
                 played_before: before,
                 played_after: after,
             }),
             ..part(HistoryPart::World("Base".into()), &[])
         };
-        let lines = |p: &PartChange| going_back_lines(p, 6, 7200 * 2);
+        let lines = |p: &PartChange| -> Vec<String> {
+            let told = going_back_lines(p, 6, 7200 * 2).into_iter();
+            told.map(|l| l.text).collect()
+        };
         assert_eq!(
             lines(&world(true, Some(7200), Some(0)))[0],
             "Last played 2 hours ago; goes back to when that was 4 hours ago."

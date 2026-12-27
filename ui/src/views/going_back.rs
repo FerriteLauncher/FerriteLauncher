@@ -27,6 +27,7 @@ use gpui_kit_assets::IconName;
 use super::history_tab::busy_key;
 use super::problem::problem_panel;
 use crate::background;
+use crate::mod_icons::ModIcon;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -216,12 +217,9 @@ impl CommitList {
                         .when(changes.is_none(), |d| d.child(help(s::LOADING, cx)))
                         .children(changes.into_iter().flatten().map(|part| {
                             v_flex()
+                                .gap_0p5()
                                 .child(div().text_xs().font_medium().child(s::part_title(part)))
-                                .children(
-                                    s::part_lines(part, MOST_IN_COMMIT)
-                                        .into_iter()
-                                        .map(|line| help(line, cx)),
-                                )
+                                .children(told(s::part_lines(part, MOST_IN_COMMIT), part, cx))
                         })),
                 )
             })
@@ -279,6 +277,23 @@ impl Render for CommitList {
             )
             .into_any_element()
     }
+}
+
+/// The lines about `part`, those about a mod or a pack with its picture.
+fn told(lines: Vec<s::Told>, part: &PartChange, cx: &App) -> Vec<AnyElement> {
+    let pictures = matches!(part.part, HistoryPart::Mods | HistoryPart::Packs);
+    let line = |l: s::Told| {
+        let about = l.about.filter(|_| pictures);
+        let text = help(l.text, cx);
+        match about {
+            Some(i) => {
+                let icon = ModIcon::from_url(&i.name, i.icon_url.as_deref());
+                icon.size(px(16.)).beside(text).into_any_element()
+            }
+            None => text.into_any_element(),
+        }
+    };
+    lines.into_iter().map(line).collect()
 }
 
 /// Say what going back to the commit `hash` changes, and do it when the
@@ -419,14 +434,9 @@ impl GoBackView {
             .and_then(|p| p.version.as_ref())
             .filter(|_| part.part == HistoryPart::Mods);
         let (key, on) = (part.part.clone(), self.chosen.contains(&part.part));
-        let lines = version
-            .map(|v| s::undo_changes("Minecraft", &v.from, &v.to))
-            .into_iter()
-            .chain(s::going_back_lines(
-                part,
-                MOST_IN_DIALOG,
-                ferrite_accounts::auth::now_unix(),
-            ));
+        let game = version.map(|v| s::undo_changes("Minecraft", &v.from, &v.to));
+        let now = ferrite_accounts::auth::now_unix();
+        let lines = told(s::going_back_lines(part, MOST_IN_DIALOG, now), part, cx);
         v_flex()
             .child(
                 Checkbox::new(("go-back-part", index))
@@ -437,7 +447,13 @@ impl GoBackView {
                         cx.listener(move |this, on: &bool, _, cx| this.choose(&key, *on, cx)),
                     ),
             )
-            .child(v_flex().pl_6().children(lines.map(|line| help(line, cx))))
+            .child(
+                v_flex()
+                    .pl_6()
+                    .gap_0p5()
+                    .children(game.map(|line| help(line, cx)))
+                    .children(lines),
+            )
             .into_any_element()
     }
 }
