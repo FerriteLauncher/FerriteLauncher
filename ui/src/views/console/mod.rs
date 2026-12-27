@@ -744,6 +744,18 @@ pub(super) mod tests {
         assert_ne!(first_shown(&console, cx), newest);
     }
 
+    /// The keys that copy, and those that take all of it before.
+    const COPY: &str = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    const COPY_ALL: &str = if cfg!(target_os = "macos") {
+        "cmd-a cmd-c"
+    } else {
+        "ctrl-a ctrl-c"
+    };
+
     #[gpui::test]
     fn selects_with_the_mouse(cx: &mut TestAppContext) {
         let (_dir, console, log) = with_job(cx);
@@ -794,22 +806,22 @@ pub(super) mod tests {
         cx.simulate_mouse_move(end, Some(left), Default::default());
         release(end, cx);
         let three = format!("{line}\nline {}\nline {}", number + 1, number + 2);
-        assert_eq!(copied("ctrl-c", cx), three);
+        assert_eq!(copied(COPY, cx), three);
         assert_eq!(first_shown(&console, cx), line);
 
         // A word, a line, and more with Shift.
         click(2, first, false, cx);
         release(first, cx);
-        assert_eq!(copied("ctrl-c", cx), "line");
+        assert_eq!(copied(COPY, cx), "line");
         click(3, first, false, cx);
         release(first, cx);
-        assert_eq!(copied("ctrl-c", cx), line);
+        assert_eq!(copied(COPY, cx), line);
         click(1, first, false, cx);
         release(first, cx);
         assert!(!console.read_with(cx, |c, _| c.has_selection()));
         click(1, end, true, cx);
         release(end, cx);
-        assert_eq!(copied("ctrl-c", cx), three);
+        assert_eq!(copied(COPY, cx), three);
 
         // Beyond the upper edge it scrolls there, as long as the button is
         // down.
@@ -823,11 +835,11 @@ pub(super) mod tests {
         }
         assert_eq!(first_shown(&console, cx), "line 0");
         release(above, cx);
-        let text = copied("ctrl-c", cx);
+        let text = copied(COPY, cx);
         assert!(text.starts_with("line 0\nline 1\n") && text.ends_with(&three));
         assert!(console.read_with(cx, |c, _| c.dragging.is_none()));
 
-        assert_eq!(copied("ctrl-a ctrl-c", cx).lines().count(), 700);
+        assert_eq!(copied(COPY_ALL, cx).lines().count(), 700);
     }
 
     #[gpui::test]
