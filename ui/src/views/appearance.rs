@@ -31,6 +31,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::notification::Notification;
 use gpui_component::spinner::Spinner;
 use gpui_component::switch::Switch;
@@ -40,6 +41,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::menu;
 use super::problem::problem_panel;
 use super::shell::Route;
 use crate::background;
@@ -736,11 +738,8 @@ impl AppearanceView {
         .detach();
     }
 
-    /// Take the chosen skin out of the library; it stays pending.
-    fn remove_library_skin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.library_choice.clone() else {
-            return;
-        };
+    /// Take the skin `id` out of the library; a pending one stays pending.
+    fn remove_library_skin(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.change_library(
             move |launcher| skin_library::remove(launcher, &id),
             |_, _, window, cx| {
@@ -1034,7 +1033,9 @@ impl AppearanceView {
         let mut grid = h_flex().gap_2().flex_wrap();
         for item in &self.library {
             let skin = &item.skin;
-            let id = skin.id.clone();
+            let (id, skin_id) = (skin.id.clone(), skin.id.clone());
+            let view = cx.entity().downgrade();
+            let (for_menu, busy) = ((view.clone(), view), self.library_busy);
             let selected = marked == Some(skin.id.as_str());
             let note = if look.library_id.as_deref() == Some(skin.id.as_str()) {
                 SharedString::from(s::IN_USE)
@@ -1100,7 +1101,38 @@ impl AppearanceView {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_library_skin(id.clone(), window, cx)
-                    })),
+                    }))
+                    .context_menu(move |menu, _, _| {
+                        let (choosing, removing) = for_menu.clone();
+                        let (chosen, removed) = (skin_id.clone(), skin_id.clone());
+                        menu.item(menu::entry(
+                            IconName::Shirt,
+                            s::CHOOSE,
+                            move |window, cx| {
+                                choosing
+                                    .update(cx, |t, cx| {
+                                        t.choose_library_skin(chosen.clone(), window, cx)
+                                    })
+                                    .ok();
+                            },
+                        ))
+                        .separator()
+                        .item(
+                            menu::entry(
+                                IconName::Trash,
+                                s::REMOVE_FROM_LIBRARY,
+                                move |window, cx| {
+                                    removing
+                                        .update(cx, |t, cx| {
+                                            t.remove_library_skin(removed.clone(), window, cx)
+                                        })
+                                        .ok();
+                                },
+                            )
+                            .danger()
+                            .disabled(busy),
+                        )
+                    }),
             );
         }
         v_flex()
@@ -1151,7 +1183,9 @@ impl AppearanceView {
                                 .label(s::REMOVE_FROM_LIBRARY)
                                 .disabled(self.library_busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.remove_library_skin(window, cx)
+                                    if let Some(id) = this.library_choice.clone() {
+                                        this.remove_library_skin(id, window, cx)
+                                    }
                                 })),
                         ),
                 )
