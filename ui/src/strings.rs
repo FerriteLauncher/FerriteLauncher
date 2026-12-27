@@ -64,6 +64,8 @@ pub const REMOVE_MENU: &str = "Remove…";
 pub const SHOW_IN_FOLDER: &str = "Show in folder";
 pub const CHANGE_VERSION_MENU: &str = "Change version…";
 pub const COPY_TO_PROFILE: &str = "Copy to profile";
+pub const EDIT_MENU: &str = "Edit…";
+pub const COPY_ADDRESS: &str = "Copy address";
 pub const NEW_PROFILE_MENU: &str = "New profile…";
 pub const SORT_AGAIN_MENU: &str = "Sort automatically…";
 

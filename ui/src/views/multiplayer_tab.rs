@@ -19,6 +19,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_component::notification::Notification;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -27,6 +28,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::carry::{self, Carried, CopyOf};
+use super::menu;
 use super::problem::problem_panel;
 use crate::models::jobs::JobKind;
 use crate::models::servers::Answer;
@@ -191,9 +194,16 @@ impl MultiplayerTab {
 
     /// Move the server at `from` one place up (`-1`) or down (`1`).
     fn shift(&mut self, from: usize, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(to) = from.checked_add_signed(by) else {
+        if let Some(to) = from.checked_add_signed(by) {
+            self.put(from, to, window, cx);
+        }
+    }
+
+    /// Move the server at `from` to the place `to`.
+    fn put(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy(cx) {
             return;
-        };
+        }
         self.change(from, move |list, at| list.move_to(at, to), None, window, cx);
     }
 
@@ -294,7 +304,23 @@ impl MultiplayerTab {
             }
             None => (Vec::new(), None),
         };
-        h_flex()
+        let mut carried =
+            Carried::new(name.clone()).copy(&self.id, Some(CopyOf::Server(row.server.clone())));
+        if count.is_some() && !busy {
+            carried = carried.within(cx.entity_id(), index.to_string(), Some(index));
+        }
+        let entries = RowEntries {
+            index,
+            count,
+            server: row.server.clone(),
+            can_join,
+        };
+        let for_menu = cx.entity().downgrade();
+        let line = h_flex()
+            .id(id("server"))
+            .debug_selector(|| format!("server-{}", row.server.address));
+        let line = carry::draggable(line, carried)
+            .context_menu(move |menu, window, cx| entries.menu(&for_menu, menu, window, cx))
             .gap_3()
             .py_2()
             .px_2()
@@ -382,8 +408,82 @@ impl MultiplayerTab {
                     .tooltip(s::JOIN_TOOLTIP)
                     .disabled(busy || !can_join)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Join(to_join.clone())))),
-            )
-            .into_any_element()
+            );
+        if count.is_none() {
+            return line.into_any_element();
+        }
+        let tab = cx.entity().downgrade();
+        let put = move |from: &SharedString, to: usize, window: &mut Window, cx: &mut App| {
+            if let Ok(from) = from.parse() {
+                tab.update(cx, |t, cx| t.put(from, to, window, cx)).ok();
+            }
+        };
+        carry::slot(index, line, cx.entity_id(), put, cx).into_any_element()
+    }
+}
+
+/// What the menu of a server is about.
+struct RowEntries {
+    index: usize,
+    /// How many there are, when it can be moved.
+    count: Option<usize>,
+    server: ListedServer,
+    can_join: bool,
+}
+
+impl RowEntries {
+    fn menu(
+        &self,
+        tab: &WeakEntity<MultiplayerTab>,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let Some(view) = tab.upgrade() else {
+            return menu;
+        };
+        let (busy, profile) = (view.read(cx).busy(cx), view.read(cx).id.clone());
+        let (index, server) = (self.index, &self.server);
+        let (to_join, joining) = (server.clone(), tab.clone());
+        let join = menu::entry(IconName::Play, s::JOIN, move |_, cx| {
+            joining
+                .update(cx, |_, cx| cx.emit(Join(to_join.clone())))
+                .ok();
+        });
+        let (to_edit, editing) = (server.clone(), tab.clone());
+        let edit = menu::entry(IconName::Pencil, s::EDIT_MENU, move |window, cx| {
+            open_entry(editing.clone(), Some((index, to_edit.clone())), window, cx)
+        });
+        let mut menu = menu
+            .item(join.disabled(busy || !self.can_join))
+            .separator()
+            .item(edit.disabled(busy));
+        let count = self.count.unwrap_or(0);
+        let moves = [
+            (IconName::ArrowUp, s::MOVE_UP, -1, count > 0 && index > 0),
+            (IconName::ArrowDown, s::MOVE_DOWN, 1, index + 1 < count),
+        ];
+        for (icon, label, by, _) in moves.into_iter().filter(|m| m.3) {
+            let tab = tab.clone();
+            let shift = menu::entry(icon, label, move |window, cx| {
+                tab.update(cx, |t, cx| t.shift(index, by, window, cx)).ok();
+            });
+            menu = menu.item(shift.disabled(busy));
+        }
+        menu = menu
+            .separator()
+            .item(menu::copy_text(s::COPY_ADDRESS, server.address.clone()));
+        menu = carry::copy_to_menu(
+            menu,
+            &profile,
+            Some(CopyOf::Server(server.clone())),
+            window,
+            cx,
+        );
+        let (to_remove, tab) = (server.clone(), tab.clone());
+        let remove =
+            menu::remove(move |window, cx| open_remove(tab.clone(), index, &to_remove, window, cx));
+        menu.separator().item(remove.disabled(busy))
     }
 }
 
@@ -789,4 +889,71 @@ fn open_remove(
                     ),
             )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use ferrite_launcher::ProfileTab;
+    use gpui::{TestAppContext, point};
+
+    use super::*;
+    use crate::state::testing::{
+        drag_onto, drag_to, in_menu_of, wait_for, wait_to_see, window_with,
+    };
+    use crate::views::shell::{Route, Shell};
+
+    #[gpui::test]
+    fn servers_by_mouse(cx: &mut TestAppContext) {
+        let (_dir, shell, mut cx) = window_with(&["P", "Q"], cx, |window, cx| {
+            let services = AppState::services(cx);
+            let p = services.profiles().get("p").unwrap();
+            let mut list = services.launcher().server_list(&p).unwrap();
+            for name in ["a", "b", "c"] {
+                list.add(name, &format!("{name}.invalid")).unwrap();
+            }
+            list.save().unwrap();
+            Shell::new(Route::Home, window, cx)
+        });
+        let cx = &mut cx;
+        let services = cx.read(AppState::services);
+        let names = |id: &str| -> String {
+            let profile = services.profiles().get(id).unwrap();
+            let list = services.launcher().server_list(&profile).unwrap();
+            list.servers().into_iter().map(|s| s.name).collect()
+        };
+        cx.update(|window, cx| {
+            cx.global_mut::<AppState>().shell = Some(shell.downgrade());
+            AppState::show_tab("p", ProfileTab::Multiplayer, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        wait_to_see("server-c.invalid", cx);
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..50 {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+
+        let a = cx.debug_bounds("server-a.invalid").unwrap();
+        drag_to("server-c.invalid", a.origin + point(px(60.), px(4.)), cx);
+        wait_for(cx, |_| names("p") == "cab");
+        settle(cx);
+        // Join, edit, up, down.
+        in_menu_of("server-a.invalid", "down down down enter", cx);
+        wait_for(cx, |_| names("p") == "acb");
+        settle(cx);
+
+        // Twice onto another profile: it is there once.
+        for _ in 0..2 {
+            drag_onto("server-b.invalid", "profile-q", cx);
+            wait_for(cx, |_| names("q") == "b");
+            settle(cx);
+        }
+        assert_eq!((names("p"), names("q")), ("acb".into(), "b".into()));
+
+        // Removing asks.
+        in_menu_of("server-b.invalid", "up enter", cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert_eq!(names("p"), "acb");
+    }
 }

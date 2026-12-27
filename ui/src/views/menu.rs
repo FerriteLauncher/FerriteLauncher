@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use ferrite_launcher::{ModSource, PageOf, project_page};
-use gpui::{App, SharedString, Window};
+use gpui::{App, ClipboardItem, SharedString, Window};
 use gpui_component::Icon;
 use gpui_component::menu::PopupMenuItem;
 use gpui_kit_assets::IconName;
@@ -53,6 +53,13 @@ pub fn open_page(source: ModSource, of: PageOf, id: &str, slug: Option<&str>) ->
 pub fn show_file(file: PathBuf) -> PopupMenuItem {
     entry(IconName::FolderOpen, s::SHOW_IN_FOLDER, move |_, cx| {
         cx.reveal_path(&file)
+    })
+}
+
+/// `text` for the clipboard.
+pub fn copy_text(label: &'static str, text: String) -> PopupMenuItem {
+    entry(IconName::ClipboardCopy, label, move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
     })
 }
 
