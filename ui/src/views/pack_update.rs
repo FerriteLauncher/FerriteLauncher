@@ -28,10 +28,12 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::installed_mods::affected;
 use super::mod_change::{is_busy, made_for};
 use super::problem::problem_panel;
 use super::server_tab::server_key;
 use crate::background;
+use crate::mod_icons::{ModIcon, ModNames, ModsOf, dialog_title};
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::models::updates::Item;
 use crate::rows::rows;
@@ -68,10 +70,11 @@ pub fn open(profile: &Profile, runs: PackRuns, key: &str, window: &mut Window, c
     };
     let version = update.latest.version_number.clone();
     let title = s::update_pack_to(&update.name, &version);
+    let icon = ModsOf::new(profile, runs).icon(&update.name);
     let view = cx.new(|cx| UpdateView::new(profile.clone(), runs, update, cx));
     window.open_dialog(cx, move |d, _, _| {
         crate::widgets::enter_for_focused(d)
-            .title(title.clone())
+            .title(dialog_title(icon.clone(), title.clone()))
             .w(px(620.))
             .child(view.clone())
     });
@@ -97,8 +100,8 @@ impl Drop for UpdateView {
     }
 }
 
-/// A line of what changes: its sign, and what it says.
-fn line(plan: &UpdatePlan, i: usize) -> (IconName, String) {
+/// A line of what changes: its sign, what it says, and the mod it is about.
+fn line(plan: &UpdatePlan, i: usize) -> (IconName, String, Option<&str>) {
     let icon = |change: FileChange| match change {
         FileChange::Added => IconName::Plus,
         FileChange::Changed => IconName::ArrowUp,
@@ -106,13 +109,14 @@ fn line(plan: &UpdatePlan, i: usize) -> (IconName, String) {
     };
     let Some(m) = plan.mods.get(i) else {
         let (path, change) = &plan.files[i - plan.mods.len()];
-        return (icon(*change), path.to_string());
+        return (icon(*change), path.to_string(), None);
     };
-    match (&m.from, &m.to) {
-        (Some(from), Some(to)) => (icon(FileChange::Changed), s::from_to(&m.title, from, to)),
-        (None, _) => (icon(FileChange::Added), m.name()),
-        (Some(_), None) => (icon(FileChange::Removed), m.name()),
-    }
+    let (change, text) = match (&m.from, &m.to) {
+        (Some(from), Some(to)) => (FileChange::Changed, s::from_to(&m.title, from, to)),
+        (None, _) => (FileChange::Added, m.name()),
+        (Some(_), None) => (FileChange::Removed, m.name()),
+    };
+    (icon(change), text, Some(&m.title))
 }
 
 /// How many mods are updated, added and removed, and how many other files
@@ -236,9 +240,10 @@ impl UpdateView {
             let Some(prepared) = &this.prepared else {
                 return Vec::new();
             };
+            let of = ModsOf::new(&this.profile, this.runs);
             let lines = range.map(|i| line(&prepared.plan, i));
             lines
-                .map(|(icon, text)| {
+                .map(|(icon, text, title)| {
                     let color = match icon {
                         IconName::Minus => theme.danger,
                         _ => theme.success,
@@ -249,6 +254,7 @@ impl UpdateView {
                         .pr_4()
                         .text_sm()
                         .child(Icon::new(icon).xsmall().flex_none().text_color(color))
+                        .children(title.map(|t| of.icon(t.to_owned())))
                         .child(div().min_w_0().truncate().child(text))
                         .into_any_element()
                 })
@@ -278,13 +284,16 @@ impl UpdateView {
             let small = div().text_xs().text_color(theme.muted_foreground);
             small.child(text)
         };
-        let own_mods: Vec<String> = plan
+        let of = ModsOf::new(&self.profile, self.runs);
+        let own_mods: Vec<ModIcon> = plan
             .own_mods
             .iter()
-            .map(|m| s::own_mod(&m.title, &m.version, &m.of_pack))
+            .map(|m| {
+                of.icon(&m.title)
+                    .titled(s::own_mod(&m.title, &m.version, &m.of_pack))
+            })
             .collect();
         let own_files: Vec<String> = plan.own_files.iter().map(|p| p.to_string()).collect();
-        let needed: Vec<String> = plan.needed.iter().map(|a| a.title.clone()).collect();
         let anything = !own_mods.is_empty() || !own_files.is_empty() || !plan.gone.is_empty();
         let take = |id: &'static str, label: String, on: bool, set: fn(&mut Take, bool)| {
             Checkbox::new(id)
@@ -304,7 +313,7 @@ impl UpdateView {
                 d.child(
                     v_flex()
                         .gap_0p5()
-                        .child(muted(s::some_of(&own_mods)))
+                        .child(ModNames::new(own_mods.clone()))
                         .child(take(
                             "take-mods",
                             s::take_pack_mods(own_mods.len()),
@@ -327,10 +336,13 @@ impl UpdateView {
                 )
             })
             .when(!plan.gone.is_empty(), |d| {
-                d.child(muted(s::pack_gone(&s::some_of(&plan.gone))))
+                let words = muted(s::PACK_GONE.into());
+                d.child(v_flex().gap_0p5().child(words).child(of.names(&plan.gone)))
             })
-            .when(!needed.is_empty(), |d| {
-                d.child(muted(s::stays_needed(&needed)))
+            .when(!plan.needed.is_empty(), |d| {
+                let needed = ModNames::new(affected(&of, &plan.needed));
+                let words = muted(s::STAYS_NEEDED.into());
+                d.child(v_flex().gap_0p5().child(words).child(needed))
             })
     }
 
@@ -718,16 +730,25 @@ impl Render for UndoView {
         let busy = is_busy(&self.profile, self.runs, cx);
         let nothing = !self.loading && self.undo.is_none() && self.problem.is_none();
         let again = self.undo.as_ref().is_some_and(|u| u.update.again);
+        let of = ModsOf::new(&self.profile, self.runs);
+        let muted = cx.theme().muted_foreground;
+        let stay = |what: AnyElement| {
+            let words = div().text_sm().text_color(muted).child(s::CHANGED_SINCE);
+            v_flex().gap_1().child(words).child(what).into_any_element()
+        };
         let lines = self.undo.as_ref().map(|undo| {
             let [from, to] =
                 [&undo.update.from, &undo.update.to].map(|v| v.as_deref().unwrap_or_default());
-            let mut lines = vec![s::from_to(&undo.update.name, from, to)];
+            let text = s::from_to(&undo.update.name, from, to);
+            let icon = of.icon(&undo.update.name).titled(text);
+            let mut lines = vec![icon.with_title().text_sm().into_any_element()];
             if !undo.mods_stay.is_empty() {
-                lines.push(s::changed_since(&s::some_of(&undo.mods_stay)));
+                lines.push(stay(of.names(&undo.mods_stay).into_any_element()));
             }
             if !undo.files_stay.is_empty() {
                 let files: Vec<String> = undo.files_stay.iter().map(|p| p.to_string()).collect();
-                lines.push(s::changed_since(&s::some_of(&files)));
+                let files = div().text_sm().child(s::some_of(&files));
+                lines.push(stay(files.into_any_element()));
             }
             lines
         });
@@ -735,12 +756,7 @@ impl Render for UndoView {
             .gap_3()
             .when(self.loading, |d| d.child(help(s::LOADING, cx)))
             .when(nothing, |d| d.child(help(s::NOTHING_TO_UNDO, cx)))
-            .children(
-                lines
-                    .into_iter()
-                    .flatten()
-                    .map(|l| div().text_sm().child(l)),
-            )
+            .children(lines.into_iter().flatten())
             .when(self.undo.is_some(), |d| {
                 d.child(help(s::UNDO_PACK_HELP, cx))
             })

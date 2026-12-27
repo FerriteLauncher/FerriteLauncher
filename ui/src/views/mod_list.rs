@@ -14,7 +14,7 @@ use ferrite_app::flows::modpack::default_downloads;
 use ferrite_app::jobs::CancelToken;
 use ferrite_launcher::{
     LauncherError, ModListApplied, ModListError, ModListExport, ModListFormat, ModListImport,
-    ModsError, Profile,
+    ModsError, PackRuns, Profile,
 };
 use ferrite_net::download::Progress;
 use gpui::{
@@ -34,6 +34,7 @@ use gpui_kit_assets::IconName;
 use super::mods_tab::plan_lines;
 use super::problem::problem_panel;
 use crate::background;
+use crate::mod_icons::{Line, ModsOf, lines_panel};
 use crate::models::jobs::{JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -60,25 +61,6 @@ pub fn open_import(profile: &Profile, window: &mut Window, cx: &mut App) {
 }
 
 /// A line with a dot, or a warning sign and the warning colour.
-fn line(warning: bool, text: String, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    h_flex()
-        .gap_2()
-        .items_start()
-        .text_sm()
-        .when(warning, |d| d.text_color(theme.warning))
-        .child(
-            Icon::new(if warning {
-                IconName::TriangleAlert
-            } else {
-                IconName::Dot
-            })
-            .small()
-            .mt_0p5(),
-        )
-        .child(div().flex_1().min_w_0().child(text))
-}
-
 /// A note of the core as a sentence: capital first letter, full stop.
 fn sentence(note: &str) -> String {
     let mut chars = note.trim().chars();
@@ -264,13 +246,14 @@ impl ExportView {
     fn render_plan(&self, plan: &ModListExport, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let format = self.format;
-        let mut rows = v_flex().gap_1();
+        let of = ModsOf::new(&self.profile, PackRuns::Client);
+        let mut rows = v_flex().gap_1p5();
         for l in &plan.listed {
             rows = rows.child(
                 h_flex()
                     .gap_2()
                     .text_sm()
-                    .child(Icon::new(IconName::Check).small())
+                    .child(of.icon(&l.file_name).or_named(&l.title).titled(&l.title))
                     .child(div().flex_1().min_w_0().child(l.title.clone()))
                     .child(
                         div()
@@ -280,16 +263,13 @@ impl ExportView {
                     ),
             );
         }
-        for l in &plan.left_out {
-            rows = rows.child(line(
-                true,
-                s::list_left_out(&l.title, &l.reason.describe(format)),
-                cx,
-            ));
-        }
-        for n in &plan.notes {
-            rows = rows.child(line(false, sentence(n), cx));
-        }
+        let left_out = plan.left_out.iter().map(|l| {
+            let icon = of.icon(&l.file_name).or_named(&l.title).titled(&l.title);
+            let text = s::list_left_out(&l.title, &l.reason.describe(format));
+            Line::new(icon, text).warning(true)
+        });
+        let notes = plan.notes.iter().map(|n| Line::text(sentence(n)));
+        let rows = rows.child(lines_panel(left_out.chain(notes), cx));
         v_flex()
             .gap_2()
             .child(
@@ -544,45 +524,44 @@ impl ImportView {
             .loader
             .as_ref()
             .map_or(s::VANILLA.to_owned(), |l| l.to_string());
-        let mut lines: Vec<(bool, String)> = Vec::new();
+        let of = ModsOf::new(&self.profile, PackRuns::Client);
+        let about = |title: &String, text: String| Line::new(of.icon(title), text);
+        let mut lines = Vec::new();
         for d in &plan.direct {
-            lines.push((false, s::list_direct(&d.file_name)));
+            lines.push(about(&d.file_name, s::list_direct(&d.file_name)));
         }
-        lines.extend(plan_lines(&plan.install));
+        lines.extend(plan_lines(&plan.install, &of));
         for k in &plan.kept {
-            lines.push((
-                false,
-                if k.version.is_empty() {
-                    s::list_file_present(&k.title)
-                } else {
-                    s::already_installed(&k.title, &k.version)
-                },
-            ));
+            let text = match k.version.is_empty() {
+                true => s::list_file_present(&k.title),
+                false => s::already_installed(&k.title, &k.version),
+            };
+            lines.push(about(&k.title, text));
         }
         for v in &plan.other_versions {
-            lines.push((false, s::list_other_version(&v.title, &v.listed, &v.chosen)));
+            let text = s::list_other_version(&v.title, &v.listed, &v.chosen);
+            lines.push(about(&v.title, text));
         }
         for t in &plan.unavailable {
-            lines.push((true, s::list_unavailable(t)));
+            lines.push(about(t, s::list_unavailable(t)).warning(true));
         }
         for m in &plan.manual {
-            lines.push((true, s::list_manual(&m.title, &m.file_name)));
+            let text = s::list_manual(&m.title, &m.file_name);
+            lines.push(about(&m.title, text).warning(true));
         }
         for u in &plan.unknown {
-            lines.push((true, s::list_unknown(u)));
+            lines.push(about(u, s::list_unknown(u)).warning(true));
         }
         for l in &plan.left_out {
-            lines.push((false, s::list_left_out_of_import(l)));
+            lines.push(Line::text(s::list_left_out_of_import(l)));
         }
         if plan.not_mods > 0 {
-            lines.push((false, s::list_not_mods(plan.not_mods)));
+            lines.push(Line::text(s::list_not_mods(plan.not_mods)));
         }
         if plan.override_files > 0 {
-            lines.push((false, s::list_overrides(plan.override_files)));
+            lines.push(Line::text(s::list_overrides(plan.override_files)));
         }
-        for n in &plan.notes {
-            lines.push((false, sentence(n)));
-        }
+        lines.extend(plan.notes.iter().map(|n| Line::text(sentence(n))));
         v_flex()
             .gap_2()
             .child(
@@ -606,11 +585,7 @@ impl ImportView {
                     .id("import-rows")
                     .max_h(px(300.))
                     .overflow_y_scroll()
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .children(lines.into_iter().map(|(w, t)| line(w, t, cx))),
-                    ),
+                    .child(lines_panel(lines, cx)),
             )
     }
 }

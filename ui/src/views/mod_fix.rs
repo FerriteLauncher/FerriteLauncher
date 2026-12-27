@@ -8,13 +8,13 @@ use ferrite_app::Problem;
 use ferrite_app::flows::fixes::{self, Switched};
 use ferrite_app::jobs::JobId;
 use ferrite_launcher::{
-    CheckFix, FixPlan, InstallPlan, Launcher, LauncherError, ModCheckReport, ModProblem,
+    CheckFix, FixPlan, InstallPlan, Launcher, LauncherError, ModCheckReport, ModIssue, ModProblem,
     ModVersion, NoFix, PackRuns, Profile, ProfileTab, Severity, Update,
 };
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
+    HighlightStyle, Hsla, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -24,11 +24,13 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::installed_mods::{Act, Look, ask, switch_title, these};
+use super::installed_mods::{About, Act, Look, Say, affected, ask, switch_title, these};
 use super::mod_change::{self, Asked, Review, Subject, Then, is_busy, is_sound, target_text};
-use super::play::{problem_line, start_install};
+use super::play::start_install;
 use super::server_tab::install_server;
 use crate::background;
+use crate::icons::IconRequest;
+use crate::mod_icons::{IN_TEXT, ModIcon, ModsOf, button_with, dialog_title};
 use crate::models::checks::{Entry, Fixing, ModsChanged};
 use crate::models::jobs::{Job, JobState};
 use crate::state::AppState;
@@ -80,6 +82,10 @@ impl Place {
         is_busy(&self.profile, PackRuns::Client, cx) || is_busy(&self.profile, self.runs, cx)
     }
 
+    fn mods(&self) -> ModsOf {
+        ModsOf::new(&self.profile, self.runs)
+    }
+
     /// What the mod in the jar `file` is called.
     fn title_of(&self, report: &ModCheckReport, file: &str, cx: &App) -> String {
         let updates = AppState::get(cx).updates.read(cx);
@@ -121,19 +127,90 @@ pub fn report_list(
                 Severity::Error => theme.danger,
                 _ => theme.warning,
             };
+            // Below the text, not below the picture.
+            let below = v_flex()
+                .pl(IN_TEXT + px(6.))
+                .gap_1p5()
+                .child(buttons((id, i), report, p, place, cx))
+                .children(told(p, place, cx));
             v_flex()
                 .gap_1p5()
                 // Room for the scrollbar, which lies on top.
                 .pr_3()
-                .child(div().text_xs().text_color(color).child(problem_line(p)))
-                .child(buttons((id, i), report, p, place, cx))
-                .children(told(p, place, cx))
+                .child(finding(p, report, place, color, cx))
+                .child(below)
         }))
         .when(more > 0, |d| {
             let text = s::more_findings(more);
             let muted = theme.muted_foreground;
             d.child(div().text_xs().text_color(muted).child(text))
         })
+}
+
+/// The mod that `problem` is about, and what is wrong with it.
+fn finding(
+    problem: &ModProblem,
+    report: &ModCheckReport,
+    place: &Place,
+    color: Hsla,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let named = |id: &str| {
+        let mut mods = report.jars.iter().flat_map(|j| &j.mods);
+        let named = mods.find(|m| m.id == id && m.name.is_some());
+        named.and_then(|m| m.name.clone())
+    };
+    let own = |id: &str| {
+        let jar = report.jars.iter().find(|j| j.file == problem.file);
+        jar.is_some_and(|j| j.mods.iter().any(|m| m.id == id && !m.bundled))
+    };
+    let who = match problem.mod_id.as_deref() {
+        // One inside of a jar has another name than the jar.
+        Some(id) if !own(id) => named(id).unwrap_or_else(|| id.to_owned()),
+        _ => place.title_of(report, &problem.file, cx),
+    };
+    let text = s::finding(problem, |id| named(id).unwrap_or_else(|| id.to_owned()));
+    let icon = match problem.issue {
+        // Not about a mod.
+        ModIssue::GameVersionUnknown { .. } => None,
+        _ => Some(place.mods().icon(problem.file.clone()).titled(who.clone())),
+    };
+    finding_line(who, text, icon, color)
+}
+
+/// What may keep the game from starting, for a dialog that has not read what
+/// all mods are called.
+pub fn problem_line(problem: &ModProblem, of: &ModsOf, color: Hsla, cx: &App) -> gpui::Div {
+    let id = problem.mod_id.as_deref().unwrap_or(&problem.file);
+    let icon = of.icon(problem.file.clone()).or_named(id.to_owned());
+    let text = s::finding(problem, |id| of.title(id, cx));
+    let who = of.title(id, cx);
+    let icon = icon.titled(who.clone());
+    finding_line(who, text, Some(icon), color)
+}
+
+/// A line that says `text` about the mod called `who`.
+fn finding_line(who: String, text: String, icon: Option<ModIcon>, color: Hsla) -> gpui::Div {
+    let bold = HighlightStyle {
+        color: Some(color),
+        font_weight: Some(FontWeight::MEDIUM),
+        ..Default::default()
+    };
+    let name = 0..who.len();
+    let text = StyledText::new(format!("{who} {text}")).with_highlights([(name, bold)]);
+    let icon = match icon {
+        Some(icon) => icon.into_any_element(),
+        None => Icon::new(IconName::TriangleAlert)
+            .size(IN_TEXT)
+            .text_color(color)
+            .into_any_element(),
+    };
+    h_flex()
+        .items_start()
+        .gap_1p5()
+        .text_sm()
+        .child(div().flex_none().mt(px(1.)).child(icon))
+        .child(div().min_w_0().child(text))
 }
 
 /// Why `problem` could not be settled.
@@ -175,10 +252,12 @@ fn buttons(
             fix,
         });
         let act = ways.clone();
-        let button = Button::new(id.clone())
-            .xsmall()
-            .outline()
-            .label(label)
+        let button = Button::new(id.clone()).xsmall().outline();
+        let button = match ways.icon().filter(|_| !now) {
+            Some(icon) => button_with(button, icon, label),
+            None => button.label(label),
+        };
+        let button = button
             .max_w(px(280.))
             .loading(now)
             .when_some(tip(&ways.fix), |b, tip| b.tooltip(tip))
@@ -296,6 +375,21 @@ struct Ways {
 }
 
 impl Ways {
+    /// The picture of the mod that it is about, if it is about one.
+    fn icon(&self) -> Option<ModIcon> {
+        let named = match &self.fix {
+            CheckFix::Version { file }
+            | CheckFix::DownloadAgain { file }
+            | CheckFix::SwitchOn { file }
+            | CheckFix::SwitchOff { file }
+            | CheckFix::KeepOnly { file, .. } => file,
+            CheckFix::Add { id } => id,
+            _ => return None,
+        };
+        let icon = self.place.mods().icon(named.clone());
+        Some(icon.titled(self.title.clone()))
+    }
+
     /// The name of the way to choose the version by hand, if there is a
     /// version to choose.
     fn by_hand(&self) -> Option<&'static str> {
@@ -456,8 +550,8 @@ impl Ways {
                     )
                 });
                 let choices = vec![(s::IGNORE.into(), Look::Main, act)];
-                let text = vec![text, s::IGNORE_UNDO.into()];
-                ask(s::IGNORE_TITLE.into(), text, choices, window, cx);
+                let text = vec![Say::Text(text), Say::Text(s::IGNORE_UNDO.into())];
+                ask(About::text(s::IGNORE_TITLE), text, choices, window, cx);
             }
         }
     }
@@ -523,9 +617,12 @@ impl Ways {
                 unstable,
             }
         });
+        let icon = self
+            .icon()
+            .unwrap_or_else(|| ModIcon::new(&self.title, None));
         window.open_dialog(cx, move |d, _, _| {
             crate::widgets::enter_for_focused(d)
-                .title(heading.clone())
+                .title(dialog_title(icon.clone(), heading.clone()))
                 .w(px(540.))
                 .child(view.clone())
         });
@@ -578,16 +675,15 @@ impl Ways {
                 }
                 Switched::Ask(plan) => {
                     me.stop(None, cx);
-                    let others: Vec<String> = plan.also.iter().map(|a| a.title.clone()).collect();
                     let mut text = Vec::new();
-                    if !others.is_empty() {
-                        text.push(match on {
-                            true => s::mod_needs_off(&me.title, &others),
-                            false => s::mod_needed_by(&me.title, &others),
-                        });
+                    if !plan.also.is_empty() {
+                        let others = affected(&me.place.mods(), &plan.also);
+                        let words = if on { s::NEEDS_OFF } else { s::NEEDED_BY };
+                        text.push(Say::Mods(words, others));
                     }
                     let missing = plan.missing.iter();
-                    text.extend(missing.map(|(id, title)| s::mod_missing_for(title, id)));
+                    let missing = missing.map(|(id, title)| s::mod_missing_for(title, id));
+                    text.extend(missing.map(Say::Text));
                     let choice = |files: Vec<String>| -> Act {
                         let me = me.clone();
                         Box::new(move |window, cx| me.switch(files, on, true, window, cx))
@@ -597,11 +693,16 @@ impl Ways {
                         Look::Plain,
                         choice(plan.files.clone()),
                     )];
-                    if !others.is_empty() {
+                    if !plan.also.is_empty() {
                         let all = choice(plan.all_files());
-                        choices.push((these(others.len(), on), Look::Main, all));
+                        choices.push((these(plan.also.len(), on), Look::Main, all));
                     }
-                    ask(switch_title(&me.title, on), text, choices, window, cx);
+                    let title = switch_title(&me.title, on);
+                    let about = match me.icon() {
+                        Some(icon) => About::new(icon, title),
+                        None => About::text(title),
+                    };
+                    ask(about, text, choices, window, cx);
                 }
             },
             window,
@@ -679,6 +780,7 @@ impl Ways {
                         me.stop(None, cx);
                         let subject = Subject {
                             source: project.source,
+                            icon: IconRequest::from_url(project.icon_url.as_deref()),
                             project_id: project.id,
                             title: project.title,
                             chosen: None,
@@ -901,7 +1003,8 @@ mod tests {
             let place = place(cx);
             let report = place.entry(cx).unwrap().report.as_ref().unwrap();
             let shown = report.at_least(Severity::Warning);
-            shown.map(problem_line).collect()
+            let line = |p| crate::views::play::problem_line(p);
+            shown.map(line).collect()
         })
     }
 

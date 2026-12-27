@@ -39,6 +39,7 @@ use super::play::report_lines;
 use super::problem::problem_panel;
 use super::version_cell::slowing;
 use crate::background;
+use crate::mod_icons::{Line, ModIcon, ModNames, ModsOf, dialog_title, lines_panel};
 use crate::models::checks::{Entry as CheckEntry, ModsChanged};
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
@@ -92,27 +93,31 @@ const LEAVING: f32 = 50.;
 const SEEN: Duration = Duration::from_millis(1500);
 const MOVE: Duration = Duration::from_millis(250);
 
-/// The lines of a plan, as the dialog and the updates panel show them.
-pub fn plan_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
+/// The lines of a plan, as the dialog and the updates panel show them. The
+/// plan is for the mods `of`.
+pub fn plan_lines(plan: &InstallPlan, of: &ModsOf) -> Vec<Line> {
     let mods = plan.mods.iter().map(mod_line);
-    let switched = plan.switch_on.iter().map(switch_line);
-    let mut lines: Vec<(bool, String)> = mods.chain(switched).collect();
+    let switched = plan.switch_on.iter().map(|m| switch_line(m, of));
+    let mut lines: Vec<Line> = mods.chain(switched).collect();
     for m in &plan.unchanged {
-        lines.push((false, s::already_installed(&m.title, &m.version_number)));
+        let text = s::already_installed(&m.title, &m.version_number);
+        lines.push(Line::new(ModIcon::installed(m), text));
     }
-    lines.extend(remark_lines(plan));
+    lines.extend(remark_lines(plan, of));
     lines
 }
 
 /// The lines about what a plan does besides what was asked for.
-pub fn besides_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
+pub fn besides_lines(plan: &InstallPlan, of: &ModsOf) -> Vec<Line> {
     let mods = plan.mods.iter().filter(|m| m.required_by.is_some());
     let switched = plan.switch_on.iter().filter(|m| m.required_by.is_some());
-    let mods = mods.map(mod_line).chain(switched.map(switch_line));
-    mods.chain(remark_lines(plan)).collect()
+    let mods = mods
+        .map(mod_line)
+        .chain(switched.map(|m| switch_line(m, of)));
+    mods.chain(remark_lines(plan, of)).collect()
 }
 
-fn mod_line(m: &PlannedMod) -> (bool, String) {
+fn mod_line(m: &PlannedMod) -> Line {
     let title = &m.project.title;
     let to = &m.version.version_number;
     let mut text = match mods::action(m) {
@@ -129,57 +134,43 @@ fn mod_line(m: &PlannedMod) -> (bool, String) {
     if m.by_hand_only() {
         text = format!("{text} ({})", s::MANUAL_DOWNLOAD_ONLY);
     }
-    (m.unfit, text)
+    let icon = ModIcon::from_url(title, m.project.icon_url.as_deref());
+    Line::new(icon, text).warning(m.unfit)
 }
 
-fn switch_line(m: &SwitchedOn) -> (bool, String) {
+fn switch_line(m: &SwitchedOn, of: &ModsOf) -> Line {
     let mut text = s::plan_switch_on(&m.title);
     if let Some(by) = &m.required_by {
         text = format!("{text} ({})", s::required_by(by));
     }
-    (false, text)
+    Line::new(of.icon(&m.file).titled(&m.title), text)
 }
 
-fn remark_lines(plan: &InstallPlan) -> Vec<(bool, String)> {
-    let mut lines = Vec::new();
-    for note in &plan.notes {
-        lines.push((false, note.clone()));
-    }
+fn remark_lines(plan: &InstallPlan, of: &ModsOf) -> Vec<Line> {
+    // They can be about one that is not there yet.
+    let icon = |title: &String| {
+        let planned = plan.mods.iter().find(|m| m.project.title == *title);
+        let url = planned.and_then(|m| m.project.icon_url.as_deref());
+        ModIcon::from_url(title, url).or_of(of)
+    };
+    let mut lines: Vec<Line> = plan.notes.iter().map(Line::text).collect();
     for (source, id, by) in &plan.optional {
-        lines.push((false, s::optional_dependency(by, source.name(), id)));
+        let text = s::optional_dependency(by, source.name(), id);
+        lines.push(Line::new(icon(by), text));
     }
     for missing in &plan.missing {
-        lines.push((true, missing.to_string()));
+        let line = match missing.needed_by.as_slice() {
+            [one] => Line::new(icon(one), missing.to_string()),
+            _ => Line::text(missing.to_string()),
+        };
+        lines.push(line.warning(true));
     }
     lines
 }
 
-/// Plan lines as a panel; warnings in the warning colour.
-pub fn plan_panel(plan: &InstallPlan, cx: &App) -> impl IntoElement {
-    lines_panel(plan_lines(plan), cx)
-}
-
-pub fn lines_panel(lines: Vec<(bool, String)>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    v_flex()
-        .gap_1()
-        .children(lines.into_iter().map(|(warning, line)| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .text_sm()
-                .when(warning, |d| d.text_color(theme.warning))
-                .child(
-                    Icon::new(if warning {
-                        IconName::TriangleAlert
-                    } else {
-                        IconName::Dot
-                    })
-                    .small()
-                    .mt_0p5(),
-                )
-                .child(div().flex_1().min_w_0().child(line))
-        }))
+/// Plan lines as a panel.
+pub fn plan_panel(plan: &InstallPlan, of: &ModsOf, cx: &App) -> impl IntoElement + use<> {
+    lines_panel(plan_lines(plan, of), cx)
 }
 
 /// How high the line of an update is, and how many show before they scroll.
@@ -622,7 +613,7 @@ impl ModsTab {
                 // Room for the scrollbar, which lies on top.
                 .pr_3()
                 .text_sm()
-                .child(Icon::new(IconName::Dot).small().flex_none())
+                .child(ModIcon::installed(old))
                 .child(div().min_w_0().truncate().child(old.title.clone()))
                 .child(
                     div()
@@ -678,17 +669,21 @@ impl ModsTab {
         let (open, preparing) = (entry.open, entry.preparing.clone());
         let failed: Vec<Problem> = found.failed.iter().filter(|_| failed).cloned().collect();
         let n = found.mods.len();
-        let packs = found.packs.iter().map(|p| p.name.clone());
-        let mods = found.mods.iter().map(|u| u.installed.title.clone());
-        let titles: Vec<String> = packs.chain(mods).collect();
-        let packs: Vec<String> = found
+        let of = ModsOf {
+            profile: self.id.clone(),
+            server: false,
+        };
+        let packs: Vec<(ModIcon, String)> = found
             .packs
             .iter()
             .map(|p| {
                 let from = p.from.clone().unwrap_or_default();
-                s::from_to(&p.name, &from, &p.latest.version_number)
+                let text = s::from_to(&p.name, &from, &p.latest.version_number);
+                (of.icon(&p.name), text)
             })
             .collect();
+        let mods = found.mods.iter().map(|u| ModIcon::installed(&u.installed));
+        let all: Vec<ModIcon> = packs.iter().map(|(i, _)| i.clone()).chain(mods).collect();
         let some = found.mods.iter().any(mods::is_downloadable);
         let wait = self.busy(cx) || preparing.is_some();
         let build = cx.processor(|this, range: Range<usize>, _, cx| this.update_lines(range, cx));
@@ -697,20 +692,22 @@ impl ModsTab {
             .overflow_y_scrollbar()
             .id("updates")
             .child(rows(n, px(UPDATE_LINE), build));
-        let pack_lines = packs.into_iter().map(|text| {
+        let pack_lines = packs.into_iter().map(|(icon, text)| {
             h_flex()
                 .h(px(UPDATE_LINE))
                 .gap_2()
                 .pr_3()
                 .text_sm()
-                .child(Icon::new(IconName::Package).small().flex_none())
+                .child(icon)
                 .child(div().flex_1().min_w_0().truncate().child(text))
         });
-        let heading = match (open, titles.len()) {
-            (_, 0) => s::ALL_UP_TO_DATE.to_owned(),
-            (true, n) => s::updates_found(n),
-            (false, _) => s::newer_versions(&titles),
+        let heading = match all.len() {
+            0 => s::ALL_UP_TO_DATE.to_owned(),
+            n => s::updates_found(n),
         };
+        // The list says which ones while it is open.
+        let found_any = !all.is_empty();
+        let which = (!open && found_any).then(|| ModNames::new(all).in_one_line());
         let toggle = Button::new("toggle-updates")
             .small()
             .ghost()
@@ -745,16 +742,9 @@ impl ModsTab {
                     .flex_none()
                     .text_color(theme.success),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .font_medium()
-                    .child(heading),
-            )
-            .when(!titles.is_empty(), |d| d.child(toggle))
+            .child(div().flex_none().text_sm().font_medium().child(heading))
+            .child(div().flex_1().min_w_0().overflow_hidden().children(which))
+            .when(found_any, |d| d.child(toggle))
             .when(some && (n > 1 || !open), |d| d.child(all))
             .child(dismiss);
         let panel = v_flex()
@@ -1108,8 +1098,13 @@ pub fn open_remove(
         error: None,
         tab,
     });
+    let m = view.read(cx).row.installed.clone();
+    let icon = ModIcon::installed(&m).or_of(&ModsOf::new(profile, PackRuns::Client));
+    let title = s::remove_mod_question(&m.title);
     window.open_dialog(cx, move |d, _, _| {
-        d.title(s::REMOVE_MOD).w(px(460.)).child(view.clone())
+        d.title(dialog_title(icon.clone(), title.clone()))
+            .w(px(460.))
+            .child(view.clone())
     });
 }
 
@@ -1167,27 +1162,33 @@ impl RemoveView {
 impl Render for RemoveView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let title = &self.row.installed.title;
+        let of = ModsOf::new(&self.profile, PackRuns::Client);
+        let n = self.row.required_by.len();
         v_flex()
             .gap_3()
-            .child(div().text_sm().child(s::remove_mod_question(title)))
-            .when(!self.row.required_by.is_empty(), |d| {
+            .when(n > 0, |d| {
+                let warning = Line::text(s::remove_mod_required(n)).warning(true);
                 d.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.warning)
-                        .child(s::remove_mod_required(title, &self.row.required_by)),
+                    v_flex()
+                        .gap_1p5()
+                        .child(lines_panel([warning], cx))
+                        .child(of.names(&self.row.required_by).pl(px(26.))),
                 )
             })
             .when(!self.left_unused.is_empty(), |d| {
                 d.child(
-                    Checkbox::new("remove-unused")
-                        .label(s::remove_left_unused(title, &self.left_unused))
-                        .checked(self.unused)
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            this.unused = *checked;
-                            cx.notify();
-                        })),
+                    v_flex()
+                        .gap_1p5()
+                        .child(
+                            Checkbox::new("remove-unused")
+                                .label(s::remove_left_unused(self.left_unused.len()))
+                                .checked(self.unused)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.unused = *checked;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(of.names(&self.left_unused).pl(px(26.))),
                 )
             })
             .when_some(self.error.clone(), |d, e| {

@@ -26,6 +26,7 @@ use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
 use crate::background;
 use crate::icons::IconRequest;
+use crate::mod_icons::{Line, ModIcon, ModsOf, lines_panel};
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
@@ -85,8 +86,7 @@ pub fn start_pack_apply(
 }
 
 /// The lines of a pack plan.
-pub fn pack_plan_panel(plan: &PackPlan, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
+pub fn pack_plan_panel(plan: &PackPlan, cx: &App) -> impl IntoElement + use<> {
     let mut lines = Vec::new();
     for p in &plan.packs {
         let (title, to) = (&p.project.title, &p.version.version_number);
@@ -100,19 +100,15 @@ pub fn pack_plan_panel(plan: &PackPlan, cx: &App) -> impl IntoElement {
         if p.version.file.url.is_none() {
             text = format!("{text} ({})", s::MANUAL_DOWNLOAD_ONLY);
         }
-        lines.push(text);
+        let icon = ModIcon::from_url(title, p.project.icon_url.as_deref());
+        lines.push(Line::new(icon, text));
     }
     for p in &plan.unchanged {
-        lines.push(s::already_installed(&p.title, &p.version_number));
+        let icon = ModIcon::from_url(&p.title, p.icon_url.as_deref());
+        let text = s::already_installed(&p.title, &p.version_number);
+        lines.push(Line::new(icon, text));
     }
-    v_flex().gap_1().children(lines.into_iter().map(|line| {
-        h_flex()
-            .gap_2()
-            .text_sm()
-            .child(Icon::new(IconName::Dot).small())
-            .child(div().flex_1().min_w_0().child(line))
-            .text_color(theme.foreground)
-    }))
+    lines_panel(lines, cx)
 }
 
 pub struct PacksTab {
@@ -578,6 +574,10 @@ impl PacksTab {
                 )
             }
             Some(plan) => {
+                let of = ModsOf {
+                    profile: self.id.clone(),
+                    server: false,
+                };
                 body = body
                     .child(
                         div()
@@ -585,7 +585,7 @@ impl PacksTab {
                             .font_medium()
                             .child(s::shader_mod_plan(plan.shader_mod.name())),
                     )
-                    .child(plan_panel(&plan.plan, cx))
+                    .child(plan_panel(&plan.plan, &of, cx))
                     .child(
                         h_flex()
                             .gap_2()

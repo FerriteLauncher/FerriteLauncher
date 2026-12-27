@@ -4,7 +4,7 @@
 
 use ferrite_app::Problem;
 use ferrite_app::flows::undo;
-use ferrite_launcher::{LauncherError, ModUndo, Profile, UndoPlan, UpdateRun};
+use ferrite_launcher::{LauncherError, ModUndo, PackRuns, Profile, UndoPlan, UndoStep, UpdateRun};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -19,6 +19,7 @@ use gpui_kit_assets::IconName;
 
 use super::problem::problem_panel;
 use crate::background;
+use crate::mod_icons::{Line, ModIcon, ModsOf, lines_panel};
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -169,46 +170,57 @@ struct UndoView {
     job: Option<Entity<Job>>,
 }
 
-/// What changes and what the player should know: whether a line is a
-/// warning, and its text. The changes come first.
-fn lines(undo: &ModUndo) -> Vec<(bool, String)> {
+/// What changes and what the player should know. The changes come first.
+fn lines(undo: &ModUndo, of: &ModsOf, cx: &App) -> Vec<Line> {
     let plan = &undo.plan;
-    let mut out: Vec<(bool, String)> = Vec::new();
+    let icon = |step: &UndoStep| ModIcon::from_url(&step.title, step.icon_url()).or_of(of);
+    let mut out: Vec<Line> = Vec::new();
     for step in &plan.steps {
         let text = match (&step.from, &step.to) {
             (Some(from), Some(to)) => s::undo_changes(&step.title, from, to),
             (None, Some(to)) => s::undo_comes_back(&step.title, to),
             (from, None) => s::undo_goes(&step.title, from.as_deref().unwrap_or_default()),
         };
-        out.push((false, text));
+        out.push(Line::new(icon(step), text));
     }
+    let warn = |line: Line| line.warning(true);
     for step in plan.steps.iter().filter(|s| s.changed_by_hand) {
         let file = step.takes_out.as_deref().unwrap_or(&step.title);
-        out.push((true, s::undo_changed_by_hand(file)));
+        let text = s::undo_changed_by_hand(file);
+        out.push(warn(Line::new(icon(step), text)));
     }
     for title in &plan.not_kept {
-        out.push((true, s::undo_not_kept(title)));
+        out.push(warn(Line::new(of.icon(title), s::undo_not_kept(title))));
     }
     if let Some(target) = &plan.other_target {
-        out.push((true, s::undo_other_target(&target.to_string())));
+        let text = s::undo_other_target(&target.to_string());
+        out.push(warn(Line::text(text)));
     }
     for p in &undo.problems {
-        let who = p.mod_id.as_deref().unwrap_or(&p.file);
-        out.push((true, s::undo_problem(who, &p.message())));
+        let id = p.mod_id.as_deref().unwrap_or(&p.file);
+        let (icon, who) = (of.icon(&p.file).or_named(id.to_owned()), of.title(id, cx));
+        let text = s::undo_problem(&who, &s::finding(p, |id| of.title(id, cx)));
+        out.push(warn(Line::new(icon.titled(who), text)));
     }
     if !undo.worlds.is_empty() {
-        out.push((true, s::undo_worlds(&undo.worlds)));
+        out.push(warn(Line::text(s::undo_worlds(&undo.worlds))));
     }
     for (title, by) in &plan.still_needed {
-        out.push((false, s::undo_still_needed(title, by)));
-    }
-    if !plan.added_since.is_empty() {
-        out.push((false, s::undo_added_since(&plan.added_since)));
-    }
-    if !plan.removed_since.is_empty() {
-        out.push((false, s::undo_removed_since(&plan.removed_since)));
+        let text = s::undo_still_needed(title, by);
+        out.push(Line::new(of.icon(title), text));
     }
     out
+}
+
+/// The mods that an undo leaves as they are, after a few words.
+fn stays(words: &'static str, titles: &[String], of: &ModsOf, cx: &App) -> Option<gpui::Div> {
+    let muted = cx.theme().muted_foreground;
+    (!titles.is_empty()).then(|| {
+        v_flex()
+            .gap_1()
+            .child(div().text_sm().text_color(muted).child(words))
+            .child(of.names(titles))
+    })
 }
 
 impl UndoView {
@@ -265,7 +277,7 @@ impl UndoView {
 
 impl Render for UndoView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
+        let of = ModsOf::new(&self.profile, PackRuns::Client);
         let again = self.undo.as_ref().is_some_and(|u| u.plan.again);
         let busy = AppState::get(cx)
             .jobs
@@ -285,26 +297,12 @@ impl Render for UndoView {
                 d.child(div().text_sm().child(text)).child(
                     v_flex()
                         .id("undo-lines")
-                        .gap_1()
+                        .gap_3()
                         .max_h(px(320.))
                         .overflow_y_scroll()
-                        .children(lines(undo).into_iter().map(|(warning, line)| {
-                            h_flex()
-                                .gap_2()
-                                .items_start()
-                                .text_sm()
-                                .child(
-                                    Icon::new(if warning {
-                                        IconName::TriangleAlert
-                                    } else {
-                                        IconName::Dot
-                                    })
-                                    .small()
-                                    .mt_0p5()
-                                    .when(warning, |i| i.text_color(theme.warning)),
-                                )
-                                .child(div().flex_1().min_w_0().child(line))
-                        })),
+                        .child(lines_panel(lines(undo, &of, cx), cx))
+                        .children(stays(s::ADDED_SINCE, &undo.plan.added_since, &of, cx))
+                        .children(stays(s::REMOVED_SINCE, &undo.plan.removed_since, &of, cx)),
                 )
             })
             .when_some(self.problem.as_ref(), |d, p| {

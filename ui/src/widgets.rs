@@ -187,7 +187,9 @@ pub fn picture_tile(
         .unwrap_or_default()
         .into();
     let theme = cx.theme();
-    let (radius, bg, fg) = (px(6.), theme.muted, theme.muted_foreground);
+    let (bg, fg) = (theme.muted, theme.muted_foreground);
+    let in_text = size < px(24.);
+    let radius = if in_text { px(4.) } else { px(6.) };
     let tile = move || {
         div()
             .size(size)
@@ -198,7 +200,7 @@ pub fn picture_tile(
             .rounded(radius)
             .bg(bg)
             .text_color(fg)
-            .text_sm()
+            .map(|d| if in_text { d.text_xs() } else { d.text_sm() })
             .font_medium()
             .child(letter.clone())
             .into_any_element()

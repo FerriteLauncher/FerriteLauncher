@@ -10,6 +10,7 @@ mod assets;
 mod background;
 mod icons;
 mod main_window;
+mod mod_icons;
 mod models;
 mod raise;
 mod rows;

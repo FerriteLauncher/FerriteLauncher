@@ -38,6 +38,7 @@ use super::project_details::{self, DetailsPanel, with_details};
 use super::version_cell::{BUTTON, Newer, VersionCell};
 use crate::background;
 use crate::icons::IconRequest;
+use crate::mod_icons::{ModIcon, ModNames, ModsOf};
 use crate::models::updates::Item;
 use crate::state::AppState;
 use crate::strings as s;
@@ -734,6 +735,7 @@ impl AddView {
             title: selected.project.title.clone(),
             chosen: selected.picked(true, cx).map(|v| v.id.clone()),
             installed: None,
+            icon: IconRequest::from_url(selected.project.icon_url.as_deref()),
         };
         let this = cx.entity().downgrade();
         let tell = move |version: ModVersion, _: &mut Window, cx: &mut App| {
@@ -1097,12 +1099,12 @@ impl AddView {
     /// Under the results: what is selected so far, and the way on.
     fn render_selection_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let titles: Vec<&str> = self
-            .selected
-            .iter()
-            .map(|s| s.project.title.as_str())
-            .collect();
-        let any = !titles.is_empty();
+        let icon = |s: &Selected| {
+            let p = &s.project;
+            ModIcon::from_url(&p.title, p.icon_url.as_deref())
+        };
+        let selected: Vec<ModIcon> = self.selected.iter().map(icon).collect();
+        let any = !selected.is_empty();
         h_flex()
             .gap_2()
             .pt_2()
@@ -1110,12 +1112,17 @@ impl AddView {
             .border_color(theme.border)
             .child(
                 div()
+                    .flex_none()
+                    .text_sm()
+                    .when(!any, |d| d.text_color(theme.muted_foreground))
+                    .child(s::n_selected(selected.len())),
+            )
+            .child(
+                div()
                     .flex_1()
                     .min_w_0()
-                    .text_sm()
-                    .truncate()
-                    .when(!any, |d| d.text_color(theme.muted_foreground))
-                    .child(s::n_selected(&titles)),
+                    .overflow_hidden()
+                    .child(ModNames::new(selected).in_one_line()),
             )
             .when(any, |d| {
                 d.child(
@@ -1138,7 +1145,7 @@ impl AddView {
                             .small()
                             .primary()
                             .icon(Icon::new(IconName::Plus))
-                            .label(s::add_n_to_template(titles.len()))
+                            .label(s::add_n_to_template(self.selected.len()))
                             .disabled(!any)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let projects: Vec<Project> =
@@ -1344,6 +1351,10 @@ impl AddView {
             _ => self.profile.id.clone(),
         };
         let busy = AppState::get(cx).jobs.read(cx).profile_busy(&key, cx);
+        let of = ModsOf {
+            profile: self.profile.id.clone(),
+            server: matches!(self.what, Adding::ServerMods),
+        };
         v_flex()
             .gap_3()
             .child(div().text_sm().font_medium().child(match self.what {
@@ -1356,7 +1367,7 @@ impl AddView {
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .map(|d| match plan {
-                        Plan::Mods(p) => d.child(plan_panel(p, cx)),
+                        Plan::Mods(p) => d.child(plan_panel(p, &of, cx)),
                         Plan::Packs(p) => d.child(pack_plan_panel(p, cx)),
                     }),
             )

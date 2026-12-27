@@ -2,7 +2,8 @@
 //! this module. Texts with values are functions.
 
 use ferrite_app::flows::history::{HistoryKind, HistoryPart, ItemChange, PartChange};
-use ferrite_launcher::{PackMemory, Part};
+use ferrite_launcher::{Found, ModIssue, ModProblem, PackMemory, Part};
+use ferrite_mods::scan::RelationKind;
 
 pub const APP_NAME: &str = "Ferrite";
 
@@ -808,6 +809,81 @@ pub fn only_unstable(title: &str, version: &str, channel: &str) -> String {
     format!("No release of {title} settles this, but {version} ({channel}) does.")
 }
 
+/// What the mods check found about a mod, to follow the mod's name. `name`
+/// is what the mod with an id is called.
+pub fn finding(problem: &ModProblem, name: impl Fn(&str) -> String) -> String {
+    let wanted = |id: &str, range: &str| match range {
+        "" | "*" => name(id),
+        range => format!("{} {range}", name(id)),
+    };
+    // The jar matters where it is another mod's.
+    let there = |found: &[Found]| {
+        let each = found.iter().map(|f| {
+            let version = f.version.as_deref().unwrap_or("an unknown version");
+            match f.file.as_ref().filter(|_| f.bundled) {
+                Some(file) => format!("{version} (in {file})"),
+                None => version.to_owned(),
+            }
+        });
+        each.collect::<Vec<_>>().join(", ")
+    };
+    match &problem.issue {
+        ModIssue::Missing { id, range, off, .. } if !off.is_empty() => {
+            format!("needs {}, which is switched off", wanted(id, range))
+        }
+        ModIssue::Missing {
+            id, range, unread, ..
+        } if unread.is_empty() => format!("needs {}, which is missing", wanted(id, range)),
+        ModIssue::Missing {
+            id, range, unread, ..
+        } => format!(
+            "needs {}, which is missing or in a file that cannot be read: {}",
+            wanted(id, range),
+            unread.join(", ")
+        ),
+        ModIssue::RecommendedMissing { id, range } => {
+            format!("recommends {}, which is missing", wanted(id, range))
+        }
+        ModIssue::WrongVersion {
+            relation,
+            id,
+            range,
+            found,
+        } if !found.is_empty() => {
+            let needs = match relation {
+                RelationKind::Recommended => "recommends",
+                RelationKind::Optional => "works with",
+                _ => "needs",
+            };
+            format!("{needs} {}, not {}", wanted(id, range), there(found))
+        }
+        ModIssue::Incompatible { id, range, found } => {
+            let which = format!("{} {}", name(id), there(found));
+            format!("does not work with {which}{}", in_range(range))
+        }
+        ModIssue::GameVersionUnknown { mods, .. } => {
+            let mods = match mods.len() {
+                1 => "1 mod was".to_owned(),
+                n => format!("{n} mods were"),
+            };
+            format!("version is not known, so {mods} not checked against it")
+        }
+        ModIssue::Discouraged { id, range, found } => {
+            let which = format!("{} {}", name(id), there(found));
+            format!("may have problems with {which}{}", in_range(range))
+        }
+        _ => problem.message(),
+    }
+}
+
+/// The versions that a mod named, after the one that is there.
+fn in_range(range: &str) -> String {
+    match range {
+        "" | "*" => String::new(),
+        range => format!(" (any {range})"),
+    }
+}
+
 pub fn more_findings(n: usize) -> String {
     match n {
         1 => "1 more shows once one of these is settled.".into(),
@@ -839,15 +915,6 @@ pub fn updates_found(n: usize) -> String {
         1 => "1 update found".into(),
         n => format!("{n} updates found"),
     }
-}
-
-/// Newer versions that were found without the user asking.
-pub fn newer_versions(titles: &[String]) -> String {
-    let n = match titles.len() {
-        1 => "A newer version of".to_owned(),
-        n => format!("{n} newer versions:"),
-    };
-    format!("{n} {}", some_of(titles))
 }
 
 /// `what` is `Fabric 1.21.4`.
@@ -899,12 +966,10 @@ pub fn update_mod_to(version: &str) -> String {
     format!("Update to {version}")
 }
 
-/// `others` are the titles of mods that can be updated with `title`.
-pub fn does_not_work_with(title: &str, others: &[String]) -> String {
-    format!(
-        "The new version of {title} does not work with the installed {}.",
-        some_of(others)
-    )
+/// The `n` mods that can be updated with `title` are listed below.
+pub fn does_not_work_with(title: &str, n: usize) -> String {
+    let these = if n == 1 { "this mod" } else { "these mods" };
+    format!("The new version of {title} does not work with {these} as installed:")
 }
 
 pub const ALONG_HELP: &str =
@@ -941,20 +1006,21 @@ pub fn remove_mod_question(title: &str) -> String {
     format!("Remove {title} from this profile?")
 }
 
-pub fn remove_mod_required(title: &str, by: &[String]) -> String {
-    format!(
-        "{title} is required by {}. They may stop working without it.",
-        by.join(", ")
-    )
+/// The mods that need it are listed below.
+pub fn remove_mod_required(n: usize) -> String {
+    match n {
+        1 => "This mod needs it, and may stop working:".into(),
+        _ => "These mods need it, and may stop working:".into(),
+    }
 }
 
-/// The opt-in to also remove what only the removed mod needed. Off by
-/// default: Sodium came in with Iris, yet players use it on its own.
-pub fn remove_left_unused(title: &str, unused: &[String]) -> String {
-    format!(
-        "Also remove {}, which no other mod needs without {title}",
-        unused.join(", ")
-    )
+/// The opt-in to also remove what only the removed mod needed, listed below.
+/// Off by default: Sodium came in with Iris, yet players use it on its own.
+pub fn remove_left_unused(n: usize) -> String {
+    match n {
+        1 => "Also remove this mod, which only this one needed".into(),
+        _ => "Also remove these mods, which only this one needed".into(),
+    }
 }
 
 // Switching mods and modpacks off and on
@@ -976,8 +1042,7 @@ pub const REMOVE_MODPACK: &str = "Remove modpack";
 pub const SHOW_PACK_MODS: &str = "Show its mods";
 pub const HIDE_PACK_MODS: &str = "Hide its mods";
 pub const NOTHING_MATCHES: &str = "Nothing in the list matches.";
-pub const PACK_SETTINGS_STAY: &str =
-    "The settings that came with the modpack stay: nothing says which of them you changed.";
+pub const PACK_SETTINGS_STAY: &str = "The settings that came with it stay.";
 
 pub fn filter_placeholder(what: &str) -> String {
     format!("Filter {what}")
@@ -1009,6 +1074,11 @@ pub fn mods_and_off(count: String, off: usize) -> String {
     }
 }
 
+/// After the first few of a list.
+pub fn and_more(n: usize) -> String {
+    format!("and {n} more")
+}
+
 /// "A, B and 4 more", for a dialog that has to stay small.
 pub fn some_of(names: &[String]) -> String {
     const MOST: usize = 5;
@@ -1027,18 +1097,9 @@ pub fn some_of(names: &[String]) -> String {
     }
 }
 
-fn needs(n: usize) -> &'static str {
-    if n == 1 { "needs" } else { "need" }
-}
-
-pub fn mod_needed_by(title: &str, by: &[String]) -> String {
-    format!("{} {} {title}.", some_of(by), needs(by.len()))
-}
-
-pub fn mod_needs_off(title: &str, off: &[String]) -> String {
-    let are = if off.len() == 1 { "is" } else { "are" };
-    format!("{title} needs {}, which {are} off.", some_of(off))
-}
+pub const NEEDED_BY: &str = "Needed by:";
+pub const NEEDS_OFF: &str = "Needs these, which are off:";
+pub const NEEDED_OUTSIDE: &str = "Other mods need these of it:";
 
 pub fn switch_these_off(n: usize) -> String {
     match n {
@@ -1055,16 +1116,7 @@ pub fn switch_these_on(n: usize) -> String {
 }
 
 pub fn mod_missing_for(title: &str, id: &str) -> String {
-    format!("{title} needs the mod {id}, which is not installed.")
-}
-
-pub fn pack_needed_outside(pack: &str, needed: &[String], by: &[String]) -> String {
-    format!(
-        "Mods that are not from {pack} need some of its mods: {} {} {}.",
-        some_of(by),
-        needs(by.len()),
-        some_of(needed)
-    )
+    format!("{title} needs {id}, which is not installed.")
 }
 
 pub fn remove_modpack_question(pack: &str, mods: usize, others: usize) -> String {
@@ -1079,19 +1131,11 @@ pub fn remove_modpack_question(pack: &str, mods: usize, others: usize) -> String
     }
 }
 
-pub fn stays_needed(titles: &[String]) -> String {
-    format!("Stays, because other mods need it: {}", some_of(titles))
-}
-
-pub fn stays_other_pack(titles: &[String]) -> String {
-    format!(
-        "Stays, because another modpack has it too: {}",
-        some_of(titles)
-    )
-}
+pub const STAYS_NEEDED: &str = "Stays, as other mods need it:";
+pub const STAYS_OTHER_PACK: &str = "Stays, as another modpack has it:";
 
 pub fn stays_changed(paths: &[String]) -> String {
-    format!("Stays, because it was changed: {}", some_of(paths))
+    format!("Stays, as it was changed: {}", some_of(paths))
 }
 
 pub fn modpack_removed(pack: &str) -> String {
@@ -1204,9 +1248,7 @@ pub fn take_pack_files(n: usize) -> String {
     }
 }
 
-pub fn pack_gone(titles: &str) -> String {
-    format!("Stays removed: {titles}")
-}
+pub const PACK_GONE: &str = "Stay removed:";
 
 pub fn pack_by_hand(n: usize) -> String {
     match n {
@@ -1245,9 +1287,7 @@ pub fn pack_updated_before_failure(name: &str, version: &str) -> String {
     format!("{name} was updated to {version} since the game last ran well.")
 }
 
-pub fn changed_since(what: &str) -> String {
-    format!("Changed since, and stays: {what}")
-}
+pub const CHANGED_SINCE: &str = "Changed since, and stay:";
 
 pub fn job_undo(profile: &str, again: bool) -> String {
     let what = if again { REDO_UPDATE } else { UNDO_UPDATE };
@@ -1301,13 +1341,8 @@ pub fn undo_still_needed(title: &str, by: &[String]) -> String {
     }
 }
 
-pub fn undo_added_since(titles: &[String]) -> String {
-    format!("Added since, and stays: {}", titles.join(", "))
-}
-
-pub fn undo_removed_since(titles: &[String]) -> String {
-    format!("Removed since, and stays removed: {}", titles.join(", "))
-}
+pub const ADDED_SINCE: &str = "Added since, and stay:";
+pub const REMOVED_SINCE: &str = "Removed since, and stay removed:";
 
 pub const FIND_CULPRIT: &str = "Find problem mod";
 pub const FIND_CULPRIT_HELP: &str = "If you do not know which mod it is, Ferrite can find out.";
@@ -1637,10 +1672,10 @@ pub fn no_fitting_version(title: &str) -> String {
 }
 
 /// "3 selected: Sodium, Lithium, Iris" under the search results.
-pub fn n_selected(titles: &[&str]) -> String {
-    match titles {
-        [] => "Select the ones to add; the selection stays when you search again.".into(),
-        titles => format!("{} selected: {}", titles.len(), titles.join(", ")),
+pub fn n_selected(n: usize) -> String {
+    match n {
+        0 => "Nothing selected".into(),
+        n => format!("{n} selected"),
     }
 }
 

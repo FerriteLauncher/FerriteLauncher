@@ -33,11 +33,12 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::mod_change::{body_height, is_busy, is_sound, problem_lines, start};
-use super::mods_tab::{besides_lines, lines_panel};
+use super::mods_tab::besides_lines;
 use super::problem::problem_panel;
 use super::profile::tab_label;
 use super::{add_dialog, add_profile};
 use crate::icons::{self, IconRequest};
+use crate::mod_icons::{ModsOf, lines_panel};
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::state::AppState;
 use crate::strings as s;
@@ -902,11 +903,12 @@ impl FilesView {
             news.any(|n| matches!(n, JarNews::OtherGame(q) if q.issue == p.issue))
         };
         let problems: Vec<&ModProblem> = update.problems.iter().filter(|p| !is_told(p)).collect();
-        let lines = besides_lines(&update.plan);
+        let of = ModsOf::new(&self.profile, PackRuns::Client);
+        let lines = besides_lines(&update.plan, &of);
         let panel = v_flex()
             .gap_3()
             .when(!lines.is_empty(), |d| d.child(lines_panel(lines, cx)))
-            .children(problem_lines(&problems, cx));
+            .children(problem_lines(&problems, &of, cx));
         Some(panel.into_any_element())
     }
 }
@@ -1250,8 +1252,11 @@ mod tests {
             let Some(Ok(update)) = &v.update else {
                 unreachable!()
             };
-            let besides = besides_lines(&update.plan);
-            assert_eq!(besides, [(false, "Add lib 1 (required by app)".into())]);
+            let of = ModsOf::new(&v.profile, PackRuns::Client);
+            let besides = besides_lines(&update.plan, &of);
+            assert_eq!(besides.len(), 1);
+            assert_eq!(besides[0].text, "Add lib 1 (required by app)");
+            assert!(!besides[0].warning && besides[0].icon.is_some());
         });
         // The one for another game goes in all the same.
         cx.update(|_, cx| view.update(cx, |v, cx| v.choose(0, JarWay::Add, cx)));

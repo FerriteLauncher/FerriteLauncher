@@ -27,10 +27,13 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::mod_fix::problem_line;
 use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
 use super::server_tab::{server_key, start_server_apply};
 use crate::background;
+use crate::icons::IconRequest;
+use crate::mod_icons::{ModIcon, ModsOf, dialog_title};
 use crate::models::jobs::Job;
 use crate::models::updates::{Entry, Item, Preparing};
 use crate::rows::rows;
@@ -390,10 +393,6 @@ impl Review {
             return None;
         }
         let muted = cx.theme().muted_foreground;
-        let titles: Vec<String> = along
-            .iter()
-            .map(|a| a.update.installed.title.clone())
-            .collect();
         let line = |(i, a): (usize, &Along)| {
             let Update { installed, latest } = &a.update;
             let (title, from) = (&installed.title, &installed.version_number);
@@ -424,6 +423,7 @@ impl Review {
                             })),
                     ),
                 )
+                .child(ModIcon::installed(installed))
                 .child(
                     div()
                         .flex_1()
@@ -439,7 +439,7 @@ impl Review {
                 .child(
                     div()
                         .text_sm()
-                        .child(s::does_not_work_with(&self.asked.title, &titles)),
+                        .child(s::does_not_work_with(&self.asked.title, along.len())),
                 )
                 .children(lines)
                 .child(help(s::ALONG_HELP, cx))
@@ -461,6 +461,7 @@ impl Render for Review {
             !along.any(|a| m.replaces.as_ref() == Some(&a.update.installed))
         });
         let problems: Vec<&ModProblem> = self.update.problems.iter().collect();
+        let of = ModsOf::new(&self.asked.profile, self.asked.runs);
         let along = self.render_along(cx);
         let problem = self.problem.as_ref();
         let problem = problem.map(|p| problem_panel("review", p, Some(&self.asked.profile), cx));
@@ -472,10 +473,10 @@ impl Render for Review {
             .when(!unfit.is_empty(), |d| {
                 d.child(warning(s::unfit_versions(&unfit, &self.here), cx))
             })
-            .child(plan_panel(&rest, cx))
+            .child(plan_panel(&rest, &of, cx))
             .children(along)
             .children(problem)
-            .children(problem_lines(&problems, cx))
+            .children(problem_lines(&problems, &of, cx))
     }
 }
 
@@ -496,11 +497,16 @@ fn warning(text: String, cx: &App) -> impl IntoElement {
 
 /// Why the game may not start once a plan is carried out, if there is
 /// anything.
-pub fn problem_lines(problems: &[&ModProblem], cx: &App) -> Option<impl IntoElement> {
-    let lines = problems.iter().map(|p| {
-        let who = p.mod_id.as_deref().unwrap_or(&p.file);
-        div().child(format!("{who}: {}", p.message()))
-    });
+pub fn problem_lines(
+    problems: &[&ModProblem],
+    of: &ModsOf,
+    cx: &App,
+) -> Option<impl IntoElement + use<>> {
+    let color = cx.theme().foreground;
+    let lines: Vec<_> = problems
+        .iter()
+        .map(|p| problem_line(p, of, color, cx))
+        .collect();
     let heading = (!problems.is_empty()).then(|| warning(s::MAY_NOT_START.into(), cx))?;
     let panel = v_flex().gap_1().text_sm().child(heading);
     Some(panel.children(lines))
@@ -520,6 +526,10 @@ pub fn body_height(window: &Window) -> gpui::Pixels {
 /// Ask before mods are updated, with what else that does.
 fn open_review(asked: Asked, update: ModUpdate, window: &mut Window, cx: &mut App) {
     let name = s::update_mod(&asked.title);
+    let icon = match asked.chosen.as_slice() {
+        [one] => Some(ModIcon::installed(&one.installed)),
+        _ => None,
+    };
     let here = target_text(&asked.profile, asked.runs, cx);
     let view = cx.new(|cx| {
         let review = cx.new(|_| Review::new(asked, here, update));
@@ -527,10 +537,13 @@ fn open_review(asked: Asked, update: ModUpdate, window: &mut Window, cx: &mut Ap
         ReviewDialog { review }
     });
     window.open_dialog(cx, move |d, _, _| {
-        crate::widgets::enter_for_focused(d)
-            .title(name.clone())
-            .w(px(520.))
-            .child(view.clone())
+        let d = crate::widgets::enter_for_focused(d);
+        match &icon {
+            Some(icon) => d.title(dialog_title(icon.clone(), name.clone())),
+            None => d.title(name.clone()),
+        }
+        .w(px(520.))
+        .child(view.clone())
     });
 }
 
@@ -601,6 +614,7 @@ pub struct Subject {
     /// The id of the version to begin with. The newest one otherwise.
     pub chosen: Option<String>,
     pub installed: Option<InstalledMod>,
+    pub icon: Option<IconRequest>,
 }
 
 impl Subject {
@@ -611,6 +625,7 @@ impl Subject {
             title: m.title.clone(),
             chosen: None,
             installed: Some(m.clone()),
+            icon: IconRequest::from_url(m.icon_url.as_deref()),
         }
     }
 }
@@ -628,10 +643,15 @@ pub fn open_versions(
         Then::Change => s::change_version_of(&subject.title),
         Then::Tell(_) => s::choose_version_of(&subject.title),
     };
+    let icon = match &subject.installed {
+        Some(m) => ModIcon::installed(m),
+        None => ModIcon::new(&subject.title, subject.icon.clone()),
+    };
+    let icon = icon.or_of(&ModsOf::new(profile, runs));
     let view = cx.new(|cx| VersionsView::new(profile.clone(), runs, subject, then, cx));
     window.open_dialog(cx, move |d, _, _| {
         crate::widgets::enter_for_focused(d)
-            .title(title.clone())
+            .title(dialog_title(icon.clone(), title.clone()))
             .w(px(600.))
             .child(view.clone())
     });

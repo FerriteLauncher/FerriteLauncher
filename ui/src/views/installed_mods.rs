@@ -14,7 +14,7 @@ use ferrite_app::flows::mods::{InstalledMods, InstalledRow, is_downloadable};
 use ferrite_launcher::modpacks::{
     self, LastUpdate, Member, Modpack, Outside, PackState, PackSwitch, RemovePlan,
 };
-use ferrite_launcher::{LauncherError, PackFormat, PackRuns, Profile, UndoPlan};
+use ferrite_launcher::{LauncherError, PackFormat, PackRuns, Profile, UndoPlan, switch};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, EventEmitter, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -36,6 +36,7 @@ use super::problem::problem_panel;
 use super::version_cell::{Newer, VersionCell};
 use crate::background;
 use crate::icons::IconRequest;
+use crate::mod_icons::{ModIcon, ModNames, ModsOf, dialog_title};
 use crate::models::updates::{Entry, Item};
 use crate::rows::rows;
 use crate::state::AppState;
@@ -128,6 +129,7 @@ pub struct ModList {
     window: AnyWindowHandle,
     profile: String,
     runs: PackRuns,
+    of: ModsOf,
     list: Option<InstalledMods>,
     dir: Option<PathBuf>,
     /// The keys of the modpacks that show their mods.
@@ -167,6 +169,10 @@ impl ModList {
         .detach();
         Self {
             window: window.window_handle(),
+            of: ModsOf {
+                profile: profile.clone(),
+                server: runs == PackRuns::Server,
+            },
             profile,
             runs,
             list: None,
@@ -185,6 +191,9 @@ impl ModList {
     pub fn show(&mut self, list: InstalledMods, dir: PathBuf, cx: &mut Context<Self>) {
         if let Some(profile) = self.profile(cx) {
             let runs = self.runs;
+            let icons = AppState::get(cx).icons.clone();
+            let of = self.of.clone();
+            icons.update(cx, |m, cx| m.know_mods(of, &list, &dir, cx));
             AppState::updates(cx).update(cx, |m, cx| m.read(&profile, runs, &list, cx));
             mod_change::go_on(&profile, runs, self.window, cx);
             let services = AppState::services(cx);
@@ -313,10 +322,11 @@ impl ModList {
                 }
                 this.switching.clear();
                 cx.notify();
-                let others: Vec<String> = plan.also.iter().map(|a| a.title.clone()).collect();
+                let others = affected(&this.of, &plan.also);
+                let n = plan.also.len();
                 let question = match on {
-                    true => s::mod_needs_off(&title, &others),
-                    false => s::mod_needed_by(&title, &others),
+                    true => s::NEEDS_OFF,
+                    false => s::NEEDED_BY,
                 };
                 let (only, all) = (plan.files.clone(), plan.all_files());
                 let me = cx.entity().downgrade();
@@ -328,11 +338,11 @@ impl ModList {
                     })
                 };
                 ask(
-                    switch_title(&title, on),
-                    vec![question],
+                    About::new(this.of.icon(&title), switch_title(&title, on)),
+                    vec![Say::Mods(question, others)],
                     vec![
                         (s::ONLY_THIS_ONE.into(), Look::Plain, choice(only)),
-                        (these(others.len(), on), Look::Main, choice(all)),
+                        (these(n, on), Look::Main, choice(all)),
                     ],
                     window,
                     cx,
@@ -383,13 +393,14 @@ impl ModList {
                 }
                 this.switching.clear();
                 cx.notify();
-                let titles = |list: &[ferrite_launcher::switch::Affected]| -> Vec<String> {
-                    list.iter().map(|a| a.title.clone()).collect()
-                };
-                let outside = titles(&plan.outside);
+                let n = plan.outside.len();
+                let outside = affected(&this.of, &plan.outside);
                 let question = match on {
-                    true => s::mod_needs_off(&name, &outside),
-                    false => s::pack_needed_outside(&name, &titles(&plan.needed), &outside),
+                    true => vec![Say::Mods(s::NEEDS_OFF, outside)],
+                    false => vec![
+                        Say::Mods(s::NEEDED_OUTSIDE, affected(&this.of, &plan.needed)),
+                        Say::Mods(s::NEEDED_BY, outside),
+                    ],
                 };
                 let (leave, both) = match on {
                     true => (s::ONLY_THE_PACK, Look::Main),
@@ -405,13 +416,14 @@ impl ModList {
                     })
                 };
                 let leave = (leave.into(), both.other(), choice(Outside::Leave));
-                let both = (these(outside.len(), on), both, choice(Outside::Switch));
+                let both = (these(n, on), both, choice(Outside::Switch));
                 let choices = if on {
                     vec![leave, both]
                 } else {
                     vec![both, leave]
                 };
-                ask(switch_title(&name, on), vec![question], choices, window, cx);
+                let title = About::new(this.of.icon(&name), switch_title(&name, on));
+                ask(title, question, choices, window, cx);
             },
             window,
             cx,
@@ -443,35 +455,34 @@ impl ModList {
         let name = pack.record.name.clone();
         self.with_mods(
             move |_, _, mods| Ok(modpacks::plan_remove(mods, &key)?),
-            move |_, plan, window, cx| {
+            move |this, plan, window, cx| {
                 let others = plan.packs.len() + plan.files.len();
-                let mut text = vec![s::remove_modpack_question(&name, plan.mods.len(), others)];
-                let needed: Vec<String> = plan.needed.iter().map(|a| a.title.clone()).collect();
-                let shared = plan.other_packs.iter().map(|m| m.title.clone());
-                let shared: Vec<String> = shared.collect();
-                let changed: Vec<String> = plan.changed.iter().map(|p| p.to_string()).collect();
-                type Say = fn(&[String]) -> String;
-                let stays: [(&[String], Say); 3] = [
-                    (&needed, s::stays_needed),
-                    (&shared, s::stays_other_pack),
-                    (&changed, s::stays_changed),
-                ];
-                text.extend(
-                    stays
-                        .iter()
-                        .filter(|(list, _)| !list.is_empty())
-                        .map(|(list, say)| say(list)),
-                );
-                if plan.settings_stay {
-                    text.push(s::PACK_SETTINGS_STAY.into());
+                let question = s::remove_modpack_question(&name, plan.mods.len(), others);
+                let mut text = vec![Say::Text(question)];
+                if !plan.needed.is_empty() {
+                    let needed = affected(&this.of, &plan.needed);
+                    text.push(Say::Mods(s::STAYS_NEEDED, needed));
                 }
+                if !plan.other_packs.is_empty() {
+                    let shared = plan.other_packs.iter();
+                    let shared = shared.map(|m| this.of.icon(m.file.clone()).titled(&m.title));
+                    text.push(Say::Mods(s::STAYS_OTHER_PACK, shared.collect()));
+                }
+                if !plan.changed.is_empty() {
+                    let changed: Vec<String> = plan.changed.iter().map(|p| p.to_string()).collect();
+                    text.push(Say::Text(s::stays_changed(&changed)));
+                }
+                if plan.settings_stay {
+                    text.push(Say::Text(s::PACK_SETTINGS_STAY.into()));
+                }
+                let title = About::new(this.of.icon(&name), s::REMOVE_MODPACK);
                 let me = cx.entity().downgrade();
                 let act: Act = Box::new(move |window, cx| {
                     me.update(cx, |this, cx| this.do_remove(plan, name, window, cx))
                         .ok();
                 });
                 let choices = vec![(s::REMOVE.into(), Look::Danger, act)];
-                ask(s::REMOVE_MODPACK.into(), text, choices, window, cx);
+                ask(title, text, choices, window, cx);
             },
             window,
             cx,
@@ -522,7 +533,7 @@ impl ModList {
                 let file = self.dir.as_ref().map(|d| d.join(jar.disk_name()));
                 let icon = IconRequest::new(None, file);
                 let icon = project_icon(icon.as_ref(), &jar.file, columns.icon(inside), cx);
-                let about = About {
+                let about = RowText {
                     file: &jar.file,
                     title: &jar.file,
                     off: jar.off,
@@ -530,7 +541,7 @@ impl ModList {
                     version: String::new(),
                     newer: None,
                     source: s::HAND_ADDED_SOURCE,
-                    required_by: String::new(),
+                    required_by: &[],
                 };
                 self.row(about, icon, inside, None, columns, cx)
             }
@@ -565,7 +576,7 @@ impl ModList {
         let entry = updates.read(cx).get(&self.profile, self.runs);
         let update = entry.and_then(|e| e.found.of_file(&m.file_name));
         let target = self.list.as_ref().map(|l| &l.target);
-        let about = About {
+        let about = RowText {
             file: &m.file_name,
             title: &m.title,
             off: m.off,
@@ -577,7 +588,7 @@ impl ModList {
                 downloadable: is_downloadable(u),
             }),
             source: m.source.name(),
-            required_by: row.required_by.join(", "),
+            required_by: &row.required_by,
         };
         self.row(about, icon, inside, Some(row), columns, cx)
     }
@@ -585,7 +596,7 @@ impl ModList {
     /// The row of a mod. One without `installed` cannot be removed.
     fn row(
         &self,
-        about: About<'_>,
+        about: RowText<'_>,
         icon: AnyElement,
         inside: bool,
         installed: Option<&InstalledRow>,
@@ -654,6 +665,7 @@ impl ModList {
                 .render(cx)
         });
         let version = version.unwrap_or_else(|| div().into_any_element());
+        let required_by = needed_by(about.required_by, &self.of, about.file);
         let name = h_flex()
             .gap_1p5()
             .child(
@@ -681,11 +693,7 @@ impl ModList {
                     .when(!on, |d| d.opacity(0.55))
                     .child(icon)
                     .child(div().flex_1().min_w_0().child(name))
-                    .children(columns.cells(
-                        version,
-                        [about.source.to_owned(), about.required_by],
-                        &theme,
-                    )),
+                    .children(columns.cells(version, about.source, required_by, &theme)),
             )
             .child(div().w(px(22.)).children(remove))
             .into_any_element()
@@ -789,7 +797,7 @@ impl ModList {
                     .when(!on, |d| d.opacity(0.55))
                     .child(icon)
                     .child(div().flex_1().min_w_0().child(name))
-                    .children(columns.cells(version, [source.to_owned(), String::new()], &theme)),
+                    .children(columns.cells(version, source, None, &theme)),
             )
             .child(
                 div().w(px(22.)).child(
@@ -808,8 +816,30 @@ impl ModList {
     }
 }
 
+/// The mods called `titles`, which need the one in the row of `file`: the
+/// name of the only one, or the pictures of several.
+fn needed_by(titles: &[String], of: &ModsOf, file: &str) -> Option<AnyElement> {
+    const MOST: usize = 5;
+    let small = px(16.);
+    let icon = |title: &String| of.icon(title).size(small);
+    if let [one] = titles {
+        return Some(icon(one).with_title().into_any_element());
+    }
+    let more = titles.len().saturating_sub(MOST);
+    let all = SharedString::from(titles.join(", "));
+    let icons = h_flex()
+        .id(SharedString::from(format!("needed-by-{file}")))
+        .gap_1()
+        .children(titles.iter().take(MOST).map(icon))
+        .when(more > 0, |d| d.child(format!("+{more}")))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(all.clone()).build(window, cx)
+        });
+    (!titles.is_empty()).then(|| icons.into_any_element())
+}
+
 /// What the row of a mod says.
-struct About<'a> {
+struct RowText<'a> {
     file: &'a str,
     title: &'a str,
     off: bool,
@@ -817,7 +847,7 @@ struct About<'a> {
     version: String,
     newer: Option<Newer>,
     source: &'static str,
-    required_by: String,
+    required_by: &'a [String],
 }
 
 /// The columns after the name, by the width of the window.
@@ -834,7 +864,8 @@ impl Columns {
     fn cells(
         &self,
         version: AnyElement,
-        texts: [String; 2],
+        source: &'static str,
+        required_by: Option<AnyElement>,
         theme: &gpui_component::Theme,
     ) -> Vec<gpui::Div> {
         let cell = |width: f32| {
@@ -846,10 +877,11 @@ impl Columns {
                 .text_color(theme.muted_foreground)
         };
         let (first, widths) = self.widths();
-        let texts = texts.into_iter().zip(widths);
-        let texts = texts.filter_map(|(text, width)| Some(cell(width?).child(text)));
         let version = cell(first).child(version);
-        [version].into_iter().chain(texts).collect()
+        let source = widths[0].map(|w| cell(w).child(source));
+        let required_by = widths[1].map(|w| cell(w).children(required_by));
+        let others = source.into_iter().chain(required_by);
+        [version].into_iter().chain(others).collect()
     }
 
     /// Of the version, and of the source and what requires the mod.
@@ -913,7 +945,8 @@ impl Render for ModList {
                     .child(div().flex_1().child(s::COL_NAME))
                     .children(columns.cells(
                         div().px_1().child(s::COL_VERSION).into_any_element(),
-                        [s::COL_SOURCE, s::COL_REQUIRED_BY].map(str::to_owned),
+                        s::COL_SOURCE,
+                        Some(s::COL_REQUIRED_BY.into_any_element()),
                         &theme,
                     )),
             )
@@ -1009,11 +1042,43 @@ pub(super) fn these(n: usize, on: bool) -> SharedString {
     }
 }
 
+/// The mods that a switch matters to, for a dialog.
+pub(super) fn affected(of: &ModsOf, mods: &[switch::Affected]) -> Vec<ModIcon> {
+    let icon = |a: &switch::Affected| of.icon(a.file.clone()).titled(a.title.clone());
+    mods.iter().map(icon).collect()
+}
+
+/// The title of a dialog, and the picture of the mod it is about.
+pub(super) struct About {
+    icon: Option<ModIcon>,
+    title: SharedString,
+}
+
+impl About {
+    pub fn new(icon: ModIcon, title: impl Into<SharedString>) -> Self {
+        let title = title.into();
+        let icon = Some(icon);
+        Self { icon, title }
+    }
+
+    pub fn text(title: impl Into<SharedString>) -> Self {
+        let title = title.into();
+        Self { icon: None, title }
+    }
+}
+
+/// What a dialog says.
+pub(super) enum Say {
+    Text(String),
+    /// These mods, after a few words.
+    Mods(&'static str, Vec<ModIcon>),
+}
+
 /// A dialog that says `text` and has a button for each of `choices`, besides
 /// the one to leave everything as it is.
 pub(super) fn ask(
-    title: String,
-    text: Vec<String>,
+    about: About,
+    text: Vec<Say>,
     choices: Vec<(SharedString, Look, Act)>,
     window: &mut Window,
     cx: &mut App,
@@ -1023,15 +1088,19 @@ pub(super) fn ask(
         choices: choices.into_iter().map(Some).collect(),
     });
     window.open_dialog(cx, move |d, _, _| {
-        crate::widgets::enter_for_focused(d)
-            .title(title.clone())
-            .w(px(520.))
-            .child(view.clone())
+        let d = crate::widgets::enter_for_focused(d);
+        let title = about.title.clone();
+        match about.icon.clone() {
+            Some(icon) => d.title(dialog_title(icon, title)),
+            None => d.title(title),
+        }
+        .w(px(520.))
+        .child(view.clone())
     });
 }
 
 struct Question {
-    text: Vec<String>,
+    text: Vec<Say>,
     choices: Vec<Option<(SharedString, Look, Act)>>,
 }
 
@@ -1060,11 +1129,14 @@ impl Render for Question {
         let muted = cx.theme().muted_foreground;
         v_flex()
             .gap_3()
-            .children(self.text.iter().enumerate().map(|(i, line)| {
-                div()
-                    .text_sm()
-                    .when(i > 0, |d| d.text_color(muted))
-                    .child(line.clone())
+            .children(self.text.iter().enumerate().map(|(i, say)| {
+                let d = v_flex().gap_1p5().text_sm();
+                match say {
+                    Say::Text(line) => d.when(i > 0, |d| d.text_color(muted)).child(line.clone()),
+                    Say::Mods(words, mods) => d
+                        .child(div().text_color(muted).child(*words))
+                        .child(ModNames::new(mods.clone())),
+                }
             }))
             .child(
                 h_flex()
