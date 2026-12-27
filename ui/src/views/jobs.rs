@@ -2,16 +2,19 @@
 //! warnings and problems.
 
 use gpui::{
-    Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::progress::Progress;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
+use super::menu;
 use super::problem::problem_panel;
 use super::profile_icon::profile_icon;
+use super::shell::Route;
 use crate::models::jobs::JobState;
 use crate::state::AppState;
 use crate::strings as s;
@@ -53,8 +56,25 @@ impl Render for JobsPanel {
             let id = job.profile.as_deref();
             let id = id.map(|id| id.strip_prefix("server:").unwrap_or(id));
             let profile = id.and_then(|id| profiles.get(id));
+            let can_cancel = job.is_running() && !job.game_running;
+            let for_menu = (job.cancel.clone(), profile.map(|p| p.id.clone()));
             list = list.child(
                 v_flex()
+                    .id(("job", job.id.0 as usize))
+                    .context_menu(move |menu, _, _| {
+                        let (cancel, profile) = for_menu.clone();
+                        menu.when_some(profile, |menu, id| {
+                            let open = move |_: &mut Window, cx: &mut App| {
+                                AppState::navigate(Route::Profile(id.clone()), cx)
+                            };
+                            menu.item(menu::entry(IconName::ArrowRight, s::OPEN_PROFILE, open))
+                        })
+                        .when(can_cancel, |menu| {
+                            menu.item(menu::entry(IconName::X, s::CANCEL, move |_, _| {
+                                cancel.cancel()
+                            }))
+                        })
+                    })
                     .gap_1p5()
                     .p_3()
                     .rounded(theme.radius)
@@ -74,7 +94,7 @@ impl Render for JobsPanel {
                                     .child(job.title.clone()),
                             )
                             .child(div().text_xs().text_color(color).child(state))
-                            .when(job.is_running() && !job.game_running, |d| {
+                            .when(can_cancel, |d| {
                                 d.child(
                                     Button::new(("cancel-job", job.id.0 as usize))
                                         .xsmall()
