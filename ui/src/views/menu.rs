@@ -32,6 +32,14 @@ pub fn plain_entry(
     PopupMenuItem::new(label).on_click(move |_, window, cx| act(window, cx))
 }
 
+/// How the entry that switches something on or off looks.
+pub fn switch_look(on: bool) -> (IconName, &'static str) {
+    match on {
+        true => (IconName::ToggleRight, s::SWITCH_MOD_ON),
+        false => (IconName::ToggleLeft, s::SWITCH_MOD_OFF),
+    }
+}
+
 /// The page of a project of `source` in the browser.
 pub fn open_page(source: ModSource, of: PageOf, id: &str, slug: Option<&str>) -> PopupMenuItem {
     let page = project_page(source, of, id, slug);

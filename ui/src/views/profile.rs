@@ -39,6 +39,7 @@ use super::play::{report_lines, start_install, start_play, stop_button, stop_or_
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
 use super::profile_icon::profile_icon;
+use super::reorder::EdgeScroll;
 use super::server_tab::ServerTab;
 use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
@@ -130,6 +131,9 @@ pub struct ProfileView {
     shaders: Option<Entity<PacksTab>>,
     worlds: Option<Entity<WorldsTab>>,
     multiplayer: Option<Entity<MultiplayerTab>>,
+    /// The lists with an order scroll while something is dragged in them.
+    packs_edges: EdgeScroll,
+    servers_edges: EdgeScroll,
     advanced: Option<Entity<AdvancedTab>>,
     history: Option<Entity<HistoryTab>>,
     server: Option<Entity<ServerTab>>,
@@ -177,6 +181,8 @@ impl ProfileView {
             shaders: None,
             worlds: None,
             multiplayer: None,
+            packs_edges: EdgeScroll::default(),
+            servers_edges: EdgeScroll::default(),
             advanced: None,
             history: None,
             server: None,
@@ -832,10 +838,8 @@ impl Render for ProfileView {
                 let tab = slot
                     .get_or_insert_with(|| cx.new(|cx| PacksTab::new(&profile, kind, window, cx)))
                     .clone();
-                div()
-                    .id("packs-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
+                self.packs_edges
+                    .on(div().id("packs-scroll").size_full().overflow_y_scroll())
                     .child(tab)
                     .into_any_element()
             }
@@ -870,10 +874,11 @@ impl Render for ProfileView {
                         tab
                     })
                     .clone();
-                div()
-                    .id("multiplayer-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
+                self.servers_edges
+                    .on(div()
+                        .id("multiplayer-scroll")
+                        .size_full()
+                        .overflow_y_scroll())
                     .child(tab)
                     .into_any_element()
             }

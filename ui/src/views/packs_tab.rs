@@ -6,13 +6,17 @@ use std::path::PathBuf;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::packs::{self, PackList, PackRow};
-use ferrite_launcher::{LauncherError, PackKind, PackPlan, PacksError, Profile, ShaderModPlan};
+use ferrite_launcher::{
+    LauncherError, PackKind, PackPlan, PacksError, PageOf, Profile, ShaderModPlan,
+};
 use ferrite_net::download::Progress;
 use gpui::{
-    App, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
-    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_component::notification::Notification;
 use gpui_component::switch::Switch;
 use gpui_component::{
@@ -22,6 +26,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding};
+use super::carry::{self, Carried, CopyOf};
+use super::menu;
 use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
 use crate::background;
@@ -279,8 +285,11 @@ impl PacksTab {
         .detach();
     }
 
-    fn toggle(&mut self, row: &PackRow, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (name, kind) = (row.name.clone(), self.kind);
+    fn switch(&mut self, name: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy(cx) {
+            return;
+        }
+        let (name, kind) = (name.to_owned(), self.kind);
         self.change(
             move |l, p| {
                 if on {
@@ -307,6 +316,35 @@ impl PacksTab {
             return;
         }
         order.swap(i, j as usize);
+        self.change(
+            move |l, p| {
+                packs::set_order(l, p, &order)?;
+                Ok(None)
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The names of the resource packs that are on and there, in their
+    /// order.
+    fn in_order(&self) -> Vec<String> {
+        let Some(list) = &self.list else {
+            return Vec::new();
+        };
+        let there = |n: &&String| list.rows.iter().any(|r| r.name == **n);
+        list.enabled.iter().filter(there).cloned().collect()
+    }
+
+    /// Put the resource pack `name` at the place `to` of those that are on.
+    /// One that is off is switched on there.
+    fn put(&mut self, name: &str, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy(cx) {
+            return;
+        }
+        let mut order = self.in_order();
+        order.retain(|n| n != name);
+        order.insert(to.min(order.len()), name.to_owned());
         self.change(
             move |l, p| {
                 packs::set_order(l, p, &order)?;
@@ -619,6 +657,8 @@ impl PacksTab {
         let file = (!row.file_missing)
             .then(|| self.dir.as_ref().map(|d| d.join(&row.name)))
             .flatten();
+        // A folder is no pack that another profile takes.
+        let copy = file.clone().filter(|_| !row.is_dir).map(CopyOf::File);
         let url = row.installed.as_ref().and_then(|p| p.icon_url.as_deref());
         let icon = IconRequest::new(url, file);
         let icon = project_icon(icon.as_ref(), row.title(), px(32.), cx);
@@ -661,13 +701,13 @@ impl PacksTab {
         let id = |what: &str| SharedString::from(format!("{what}-{key}"));
         let control = match self.kind {
             PackKind::ResourcePack => {
-                let r = row.clone();
+                let r = row.name.clone();
                 Switch::new(id("switch"))
                     .small()
                     .checked(row.on)
                     .disabled(busy)
                     .on_click(cx.listener(move |this, on: &bool, window, cx| {
-                        this.toggle(&r, *on, window, cx)
+                        this.switch(&r, *on, window, cx)
                     }))
                     .into_any_element()
             }
@@ -678,7 +718,7 @@ impl PacksTab {
                 .child(s::IN_USE_SHADER)
                 .into_any_element(),
             PackKind::Shader => {
-                let r = row.clone();
+                let r = row.name.clone();
                 Button::new(id("use"))
                     .xsmall()
                     .outline()
@@ -686,7 +726,7 @@ impl PacksTab {
                     .label(s::USE_SHADER)
                     .disabled(busy)
                     .on_click(
-                        cx.listener(move |this, _, window, cx| this.toggle(&r, true, window, cx)),
+                        cx.listener(move |this, _, window, cx| this.switch(&r, true, window, cx)),
                     )
                     .into_any_element()
             }
@@ -722,7 +762,19 @@ impl PacksTab {
         let r = row.clone();
         let tab = cx.entity().downgrade();
         let kind = self.kind;
-        h_flex()
+        let mut carried = Carried::new(row.title().to_owned()).copy(&self.id, copy);
+        // While only some are shown, a place among them would mean little.
+        let ordered = kind == PackKind::ResourcePack && self.filter.words(cx).is_empty();
+        if ordered && !busy {
+            let place = position.map(|(at, _)| at);
+            carried = carried.within(cx.entity_id(), row.name.clone(), place);
+        }
+        let (for_menu, name_of) = (tab.clone(), row.name.clone());
+        let line = h_flex()
+            .id(id("row"))
+            .debug_selector(|| format!("pack-{}", row.name));
+        carry::draggable(line, carried)
+            .context_menu(move |menu, window, cx| pack_menu(&for_menu, &name_of, menu, window, cx))
             .gap_3()
             .py_1p5()
             .px_2()
@@ -808,10 +860,21 @@ impl PacksTab {
                 let on: Vec<(usize, &PackRow)> = on.collect();
                 let off = list.rows.iter().filter(|r| !r.on && shown(r));
                 let off: Vec<&PackRow> = off.collect();
+                let (tab, view) = (cx.entity().downgrade(), cx.entity_id());
                 if !on.is_empty() {
                     let rows: Vec<_> = on
                         .iter()
-                        .map(|(i, r)| self.render_row(&format!("on{i}"), r, place(*i), cx))
+                        .map(|(i, r)| {
+                            let row = self.render_row(&format!("on{i}"), r, place(*i), cx);
+                            let tab = tab.clone();
+                            let put = move |name: &SharedString,
+                                            to,
+                                            window: &mut Window,
+                                            cx: &mut App| {
+                                tab.update(cx, |t, cx| t.put(name, to, window, cx)).ok();
+                            };
+                            carry::slot(*i, row, cx.entity_id(), put, cx)
+                        })
                         .collect();
                     body = body.child(
                         v_flex()
@@ -825,8 +888,22 @@ impl PacksTab {
                         .enumerate()
                         .map(|(i, r)| self.render_row(&format!("off{i}"), r, None, cx))
                         .collect();
+                    let (over, tab) = (theme.drop_target, tab.clone());
+                    // One that is on is switched off here.
+                    let is_on =
+                        move |what: &Carried| matches!(what.key_in(view), Some((_, Some(_))));
                     body = body.child(
                         v_flex()
+                            .drag_over::<Carried>(move |d, what, _, _| match is_on(what) {
+                                true => d.bg(over),
+                                false => d,
+                            })
+                            .on_drop(move |what: &Carried, window, cx| {
+                                if let Some((name, Some(_))) = what.key_in(view) {
+                                    tab.update(cx, |t, cx| t.switch(name, false, window, cx))
+                                        .ok();
+                                }
+                            })
                             .child(div().text_sm().font_medium().child(s::OFF))
                             .children(rows),
                     );
@@ -939,6 +1016,89 @@ impl Render for PacksTab {
 }
 
 /// Ask before deleting a pack's file.
+/// The menu of the pack `name`.
+fn pack_menu(
+    tab: &WeakEntity<PacksTab>,
+    name: &str,
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(view) = tab.upgrade() else {
+        return menu;
+    };
+    let view = view.read(cx);
+    let rows = view.list.iter().flat_map(|l| &l.rows);
+    let Some(row) = rows.into_iter().find(|r| r.name == name).cloned() else {
+        return menu;
+    };
+    let (kind, busy, profile) = (view.kind, view.busy(cx), view.id.clone());
+    let order = view.in_order();
+    let place = order.iter().position(|n| n == name);
+    // As the arrows: not while only some of them show.
+    let place = place.filter(|_| {
+        kind == PackKind::ResourcePack && order.len() > 1 && view.filter.words(cx).is_empty()
+    });
+    let file = view.dir.as_ref().filter(|_| !row.file_missing);
+    let file = file.map(|d| d.join(name));
+    let switch = {
+        let (tab, name, on) = (tab.clone(), name.to_owned(), !row.on);
+        let (icon, label) = match (kind, on) {
+            (PackKind::Shader, true) => (IconName::Check, s::USE_SHADER),
+            (PackKind::Shader, false) => (IconName::ToggleLeft, s::SHADERS_OFF),
+            (PackKind::ResourcePack, _) => menu::switch_look(on),
+        };
+        menu::entry(icon, label, move |window, cx| {
+            tab.update(cx, |t, cx| t.switch(&name, on, window, cx)).ok();
+        })
+    };
+    let mut menu = menu.item(switch.disabled(busy));
+    if let Some(at) = place {
+        let moves = [
+            (IconName::ArrowUpToLine, s::MOVE_TO_TOP, 0, at > 1),
+            (IconName::ArrowUp, s::MOVE_UP, at.saturating_sub(1), at > 0),
+            (
+                IconName::ArrowDown,
+                s::MOVE_DOWN,
+                at + 1,
+                at + 1 < order.len(),
+            ),
+        ];
+        for (icon, label, to, _) in moves.into_iter().filter(|m| m.3) {
+            let (tab, name) = (tab.clone(), name.to_owned());
+            let put = menu::entry(icon, label, move |window, cx| {
+                tab.update(cx, |t, cx| t.put(&name, to, window, cx)).ok();
+            });
+            menu = menu.item(put.disabled(busy));
+        }
+    }
+    menu = menu.separator();
+    if let Some(p) = &row.installed {
+        let of = match kind {
+            PackKind::ResourcePack => PageOf::ResourcePack,
+            PackKind::Shader => PageOf::Shader,
+        };
+        menu = menu.item(menu::open_page(
+            p.source,
+            of,
+            &p.project_id,
+            p.slug.as_deref(),
+        ));
+    }
+    if let Some(file) = &file {
+        menu = menu.item(menu::show_file(file.clone()));
+    }
+    let copy = file.filter(|_| !row.is_dir).map(CopyOf::File);
+    menu = carry::copy_to_menu(menu, &profile, copy, window, cx);
+    if row.is_dir {
+        return menu;
+    }
+    let tab = tab.clone();
+    let remove =
+        menu::remove(move |window, cx| open_remove(kind, row.clone(), tab.clone(), window, cx));
+    menu.separator().item(remove.disabled(busy))
+}
+
 fn open_remove(
     kind: PackKind,
     row: PackRow,
@@ -988,4 +1148,97 @@ fn open_remove(
                     ),
             )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io::Write as _;
+
+    use ferrite_launcher::ProfileTab;
+    use gpui::{TestAppContext, VisualTestContext, point};
+
+    use super::*;
+    use crate::state::testing::{
+        drag_onto, drag_to, in_menu_of, wait_for, wait_to_see, window_with,
+    };
+    use crate::views::shell::{Route, Shell};
+
+    #[gpui::test]
+    fn packs_by_mouse(cx: &mut TestAppContext) {
+        let (_dir, shell, mut cx) = window_with(&["P", "Q"], cx, |window, cx| {
+            let store = AppState::services(cx).profiles();
+            let game = store.game_dir_of(&store.get("p").unwrap()).unwrap();
+            for name in ["a.zip", "b.zip", "c.zip", "d.zip"] {
+                fs::create_dir_all(game.join("resourcepacks")).unwrap();
+                let file = fs::File::create(game.join("resourcepacks").join(name)).unwrap();
+                let mut zip = zip::ZipWriter::new(file);
+                zip.start_file::<_, ()>("pack.mcmeta", Default::default())
+                    .unwrap();
+                zip.write_all(b"{}").unwrap();
+                zip.start_file::<_, ()>("assets/a.txt", Default::default())
+                    .unwrap();
+                zip.write_all(name.as_bytes()).unwrap();
+                zip.finish().unwrap();
+            }
+            Shell::new(Route::Home, window, cx)
+        });
+        let cx = &mut cx;
+        let services = cx.read(AppState::services);
+        let store = services.profiles();
+        let p = store.get("p").unwrap();
+        let on = || {
+            let list = packs::list(&services.launcher(), &p, PackKind::ResourcePack).unwrap();
+            let names: Vec<&str> = list.enabled.iter().map(|n| &n[..1]).collect();
+            names.concat()
+        };
+        let order = ["a.zip", "b.zip", "c.zip"].map(str::to_owned);
+        packs::set_order(&services.launcher(), &p, &order).unwrap();
+        assert_eq!(on(), "abc");
+        cx.update(|window, cx| {
+            cx.global_mut::<AppState>().shell = Some(shell.downgrade());
+            AppState::show_tab("p", ProfileTab::ResourcePacks, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        wait_to_see("pack-d.zip", cx);
+        // The new order also has to be read and shown.
+        let settled = |cx: &mut VisualTestContext, order: &str| {
+            wait_for(cx, |_| on() == order);
+            for _ in 0..50 {
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        let above = |what: &'static str, cx: &mut VisualTestContext| {
+            cx.debug_bounds(what).unwrap().origin + point(px(60.), px(4.))
+        };
+
+        // To the front, and one that is off to between two others.
+        let to = above("pack-a.zip", cx);
+        drag_to("pack-c.zip", to, cx);
+        settled(cx, "cab");
+        let to = above("pack-b.zip", cx);
+        drag_to("pack-d.zip", to, cx);
+        settled(cx, "cadb");
+        // None is off now, so there is nowhere to drop one to switch it off.
+        in_menu_of("pack-a.zip", "down enter", cx);
+        settled(cx, "cdb");
+        drag_onto("pack-c.zip", "pack-a.zip", cx);
+        settled(cx, "db");
+        // The one below, one up.
+        in_menu_of("pack-b.zip", "down down enter", cx);
+        settled(cx, "bd");
+
+        // Another profile gets a copy.
+        drag_onto("pack-d.zip", "profile-q", cx);
+        let game = store.game_dir_of(&store.get("q").unwrap()).unwrap();
+        wait_for(cx, |_| game.join("resourcepacks/d.zip").exists());
+        assert_eq!(on(), "bd");
+
+        // Removing asks.
+        in_menu_of("pack-d.zip", "up enter", cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        let files = p.game_dir_path(store.layout()).join("resourcepacks");
+        assert!(files.join("d.zip").exists());
+    }
 }

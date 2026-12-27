@@ -890,7 +890,7 @@ impl RowEntries {
             })
         };
         let (file, on) = (self.file.clone(), !self.on);
-        let (icon, label) = switch_entry(on);
+        let (icon, label) = menu::switch_look(on);
         let switch: RowAct =
             Box::new(move |this, window, cx| this.switch_mod(file.clone(), on, window, cx));
         let mut menu =
@@ -945,14 +945,6 @@ impl RowEntries {
 
 type RowAct = Box<dyn Fn(&mut ModList, &mut Window, &mut Context<ModList>)>;
 
-/// How the entry that switches something on or off looks.
-fn switch_entry(on: bool) -> (IconName, &'static str) {
-    match on {
-        true => (IconName::ToggleRight, s::SWITCH_MOD_ON),
-        false => (IconName::ToggleLeft, s::SWITCH_MOD_OFF),
-    }
-}
-
 /// The menu of the modpack `key`.
 fn pack_menu(key: &str, list: &WeakEntity<ModList>, menu: PopupMenu, cx: &App) -> PopupMenu {
     let Some(view) = list.upgrade() else {
@@ -977,7 +969,7 @@ fn pack_menu(key: &str, list: &WeakEntity<ModList>, menu: PopupMenu, cx: &App) -
         false => (IconName::ChevronRight, s::SHOW_PACK_MODS),
     };
     let on = pack.state() == PackState::Off;
-    let (switch_icon, switch_label) = switch_entry(on);
+    let (switch_icon, switch_label) = menu::switch_look(on);
     let switch = entry(
         switch_icon,
         switch_label.into(),
@@ -1363,7 +1355,6 @@ mod tests {
     use std::fs;
     use std::io::Write as _;
     use std::sync::Arc;
-    use std::time::Duration;
 
     use ferrite_app::flows::mods::UntrackedJar;
     use ferrite_launcher::{LoaderSetting, ModLoader, PackRecord, ProfileTab, Target};
@@ -1372,7 +1363,9 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
-    use crate::state::testing::{MODRINTH, drag_onto, in_menu_of, wait_for, window_with_net};
+    use crate::state::testing::{
+        MODRINTH, drag_onto, in_menu_of, wait_for, wait_to_see, window_with_net,
+    };
     use crate::views::shell::{Route, Shell};
 
     fn row(file: &str) -> InstalledRow {
@@ -1506,13 +1499,7 @@ mod tests {
             dir.join("mods").join(file).exists()
         };
         let quiet = |cx: &App| AppState::get(cx).jobs.read(cx).running(cx).next().is_none();
-        for _ in 0..1000 {
-            cx.run_until_parked();
-            if cx.debug_bounds("mod-own.jar").is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_to_see("mod-own.jar", cx);
 
         // Onto the profile that it is in: nothing.
         drag_onto("mod-own.jar", "profile-p", cx);

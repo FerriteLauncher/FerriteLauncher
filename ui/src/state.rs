@@ -312,6 +312,7 @@ pub mod testing {
     }
 
     /// Right-click `what` and press `keys` in the menu that opens.
+    #[track_caller]
     pub fn in_menu_of(what: &'static str, keys: &'static str, cx: &mut VisualTestContext) {
         cx.run_until_parked();
         let at = cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}"));
@@ -325,7 +326,21 @@ pub mod testing {
         cx.run_until_parked();
     }
 
+    /// Wait until `what` shows.
+    #[track_caller]
+    pub fn wait_to_see(what: &'static str, cx: &mut VisualTestContext) {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.debug_bounds(what).is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("no {what}");
+    }
+
     /// Drag `what` by its left end to `to` and let go there.
+    #[track_caller]
     pub fn drag_to(what: &'static str, to: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
         cx.run_until_parked();
         let from = cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}"));
@@ -341,6 +356,7 @@ pub mod testing {
     }
 
     /// Drag `what` onto the middle of `onto`.
+    #[track_caller]
     pub fn drag_onto(what: &'static str, onto: &'static str, cx: &mut VisualTestContext) {
         cx.run_until_parked();
         let to = cx.debug_bounds(onto).unwrap_or_else(|| panic!("no {onto}"));
@@ -348,6 +364,7 @@ pub mod testing {
     }
 
     /// Wait for work on other threads until `done`.
+    #[track_caller]
     pub fn wait_for(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
         for _ in 0..1000 {
             cx.run_until_parked();

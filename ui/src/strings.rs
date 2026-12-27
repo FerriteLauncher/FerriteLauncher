@@ -1750,6 +1750,7 @@ pub const OFF: &str = "Off";
 pub const ADDED_BY_HAND: &str = "Added by hand";
 pub const FOLDER: &str = "Folder";
 pub const ANY_VERSION_BADGE: &str = "Any version";
+pub const MOVE_TO_TOP: &str = "Move to the top";
 pub const MOVE_UP: &str = "Move up";
 pub const MOVE_DOWN: &str = "Move down";
 pub const IN_USE_SHADER: &str = "In use";

@@ -45,11 +45,20 @@ pub struct Carried {
     icon: Option<Option<IconRequest>>,
     /// The profile that has it, and what another one gets.
     copy: Option<(String, CopyOf)>,
-    /// The view that shows the list in which it can be moved, and its place
-    /// there. Without a place it can come into the list.
-    list: Option<(EntityId, Option<usize>)>,
+    /// The list in which it can be moved.
+    list: Option<InList>,
     /// Where the pointer was on what is dragged.
     grabbed: Point<Pixels>,
+}
+
+#[derive(Debug, Clone)]
+struct InList {
+    /// The view that shows the list.
+    view: EntityId,
+    /// What the view knows it by.
+    key: SharedString,
+    /// Its place. Without one it can come into the list.
+    at: Option<usize>,
 }
 
 impl Carried {
@@ -75,9 +84,15 @@ impl Carried {
         self
     }
 
-    /// It can be moved in the list of `view`.
-    pub fn within(mut self, view: EntityId, at: Option<usize>) -> Self {
-        self.list = Some((view, at));
+    /// It can be moved in the list of `view`, which knows it by `key`.
+    pub fn within(
+        mut self,
+        view: EntityId,
+        key: impl Into<SharedString>,
+        at: Option<usize>,
+    ) -> Self {
+        let key = key.into();
+        self.list = Some(InList { view, key, at });
         self
     }
 
@@ -89,11 +104,10 @@ impl Carried {
             .map(|(_, c)| c)
     }
 
-    /// The place in the list of `view` from which it is moved.
-    pub fn place_in(&self, view: EntityId) -> Option<Option<usize>> {
-        self.list
-            .filter(|(list, _)| *list == view)
-            .map(|(_, at)| at)
+    /// Its key and its place, when it is from the list of `view`.
+    pub fn key_in(&self, view: EntityId) -> Option<(&SharedString, Option<usize>)> {
+        let list = self.list.as_ref().filter(|l| l.view == view)?;
+        Some((&list.key, list.at))
     }
 }
 
@@ -213,13 +227,13 @@ pub fn copy_to_menu(
 }
 
 /// `row`, number `ix` in the list of `view`: what is dropped on its upper
-/// half goes before it, on the lower half after it. `moved` gets the place
-/// at which that is then.
+/// half goes before it, on the lower half after it. `moved` gets its key
+/// and the place at which it is then.
 pub fn slot(
     ix: usize,
     row: impl IntoElement,
     view: EntityId,
-    moved: impl Fn(&Carried, usize, &mut Window, &mut App) + Clone + 'static,
+    moved: impl Fn(&SharedString, usize, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Div {
     let color = cx.theme().drag_border;
@@ -232,8 +246,10 @@ pub fn slot(
             None => d,
         })
         .on_drop(move |what: &Carried, window, cx| {
-            if let Some(to) = new_place(what, view, before) {
-                moved(what, to, window, cx)
+            if let Some((key, _)) = what.key_in(view)
+                && let Some(to) = new_place(what, view, before)
+            {
+                moved(key, to, window, cx)
             }
         })
     };
@@ -246,7 +262,7 @@ pub fn slot(
 /// before the row `before`. None when it is there already or cannot go
 /// there.
 fn new_place(what: &Carried, view: EntityId, before: usize) -> Option<usize> {
-    match what.place_in(view)? {
+    match what.key_in(view)?.1 {
         Some(at) if before == at || before == at + 1 => None,
         Some(at) if at < before => Some(before - 1),
         _ => Some(before),
@@ -269,7 +285,7 @@ mod tests {
     #[test]
     fn places_after_a_drop() {
         let (view, other) = (EntityId::from(1), EntityId::from(2));
-        let at = |at| Carried::new("a").within(view, at);
+        let at = |at| Carried::new("a").within(view, "a", at);
         let places = |what: &Carried| -> Vec<Option<usize>> {
             (0..=3).map(|i| new_place(what, view, i)).collect()
         };
