@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_component::notification::Notification;
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::{
@@ -19,6 +20,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::menu;
 use super::problem::problem_panel;
 use super::shell::Route;
 use super::version_fields::label_row;
@@ -56,9 +58,11 @@ impl Render for TemplatesPage {
         }
         for t in &model.templates {
             let (open_id, new_id, delete) = (t.id.clone(), t.id.clone(), t.clone());
+            let for_menu = t.clone();
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("template-{}", t.id)))
+                    .debug_selector(|| format!("template-{}", t.id))
                     .gap_3()
                     .px_3()
                     .py_2()
@@ -70,6 +74,7 @@ impl Render for TemplatesPage {
                     .on_click(move |_, _, cx| {
                         AppState::navigate(Route::Template(open_id.clone()), cx)
                     })
+                    .context_menu(move |menu, _, _| template_menu(&for_menu, menu))
                     .child(Icon::new(IconName::LayoutTemplate).text_color(theme.muted_foreground))
                     .child(
                         v_flex()
@@ -166,6 +171,23 @@ impl Render for TemplatesPage {
                     .child(list),
             )
     }
+}
+
+fn template_menu(template: &Template, menu: PopupMenu) -> PopupMenu {
+    let entry = |icon, label, act: fn(&Template, &mut Window, &mut App)| {
+        let template = template.clone();
+        menu::entry(icon, label, move |window, cx| act(&template, window, cx))
+    };
+    let new = entry(IconName::Plus, s::NEW_PROFILE_MENU, |t, window, cx| {
+        super::add_profile::open_with_template(&t.id, window, cx)
+    });
+    let edit = entry(IconName::Pencil, s::EDIT_TEMPLATE_MENU, |t, _, cx| {
+        AppState::navigate(Route::Template(t.id.clone()), cx)
+    });
+    menu.item(new)
+        .item(edit)
+        .separator()
+        .item(entry(IconName::Trash, s::DELETE_MENU, confirm_delete).danger())
 }
 
 /// Ask, then delete `template`. Profiles made from it stay.
@@ -495,5 +517,44 @@ impl Render for NewTemplateView {
                         .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::state::testing::{drag_onto, in_menu_of, window_with};
+    use crate::views::shell::Shell;
+
+    #[gpui::test]
+    fn templates_by_mouse(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx) = window_with(&["P"], cx, |window, cx| {
+            Shell::new(Route::Templates, window, cx)
+        });
+        let cx = &mut cx;
+        // A profile that is dropped there becomes one, after its name.
+        drag_onto("profile-p", "nav-templates", cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        cx.update(|window, cx| window.close_all_dialogs(cx));
+
+        let store = cx.read(AppState::services);
+        let template = Template::new(String::new(), "T", None);
+        let made = store.templates().insert(template).unwrap();
+        assert_eq!(made.id, "t");
+        cx.update(|_, cx| {
+            let model = AppState::get(cx).templates.clone();
+            model.update(cx, |m, cx| m.put(made, cx));
+        });
+        for keys in ["down enter", "up enter"] {
+            in_menu_of("template-t", keys, cx);
+            assert!(
+                cx.update(|window, cx| window.has_active_dialog(cx)),
+                "{keys}"
+            );
+            cx.update(|window, cx| window.close_all_dialogs(cx));
+        }
+        assert_eq!(store.templates().list().unwrap().templates.len(), 1);
     }
 }

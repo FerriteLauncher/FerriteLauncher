@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use ferrite_launcher::{Profile, Spot, group_key};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, div,
-    point, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Hsla, InteractiveElement, IntoElement,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled as _, Subscription, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{
@@ -97,6 +97,23 @@ pub fn draggable(element: Stateful<Div>, p: &Profile) -> Stateful<Div> {
             ..dragged.clone()
         })
     })
+}
+
+/// Let `element` get profiles that are dropped on it, for `act`.
+pub fn takes_profiles<E: InteractiveElement>(
+    element: E,
+    act: impl Fn(&Profile, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> E {
+    let over = cx.theme().drop_target;
+    element
+        .drag_over::<DraggedProfile>(move |d, _, _, _| d.bg(over))
+        .on_drop(move |dragged: &DraggedProfile, window, cx| {
+            let profiles = AppState::get(cx).profiles.clone();
+            if let Some(p) = profiles.read(cx).get(&dragged.id).cloned() {
+                act(&p, window, cx)
+            }
+        })
 }
 
 /// Escape ends a drag, and nothing is moved, as long as the subscription

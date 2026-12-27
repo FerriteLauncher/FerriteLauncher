@@ -8,15 +8,17 @@ use std::rc::Rc;
 use ferrite_app::Problem;
 use ferrite_app::flows::templates as flow;
 use ferrite_launcher::{
-    ModCheck, ModLoader, Profile, Project, SandboxLevel, Template, TemplateItemKind,
+    ModCheck, ModLoader, ModSource, PageOf, Profile, Project, SandboxLevel, Template, TemplateItem,
+    TemplateItemKind,
 };
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_component::notification::Notification;
 use gpui_component::switch::Switch;
 use gpui_component::{
@@ -26,7 +28,9 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding, Collecting};
+use super::carry::{self, Carried};
 use super::memory_field::{MemoryChanged, MemoryField, MemoryOf};
+use super::menu;
 use super::problem::problem_panel;
 use super::version_fields::{LATEST_RELEASE, label_row, tall_label_row};
 use crate::background;
@@ -61,6 +65,63 @@ fn args_of(text: &str) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// The room between two rows.
+const GAP: f32 = 2.;
+
+/// Switch the pack `id` of `source` on or off in `t`. One shader pack at
+/// most is on.
+fn set_on(t: &mut Template, kind: TemplateItemKind, source: ModSource, id: &str, on: bool) {
+    if kind == TemplateItemKind::Shader {
+        return t.set_shader_on(on.then_some((source, id)));
+    }
+    let mut packs = t.resource_packs.iter_mut();
+    if let Some(i) = packs.find(|i| i.source == source && i.project_id == id) {
+        i.on = on;
+    }
+}
+
+/// The menu of `item`.
+fn item_menu(
+    kind: TemplateItemKind,
+    item: &TemplateItem,
+    view: &WeakEntity<TemplateView>,
+    menu: PopupMenu,
+) -> PopupMenu {
+    let entry = |icon, label, act: fn(&mut Template, TemplateItemKind, &TemplateItem)| {
+        let (view, item) = (view.clone(), item.clone());
+        menu::entry(icon, label, move |_, cx| {
+            view.update(cx, |this, cx| this.change(cx, |t| act(t, kind, &item)))
+                .ok();
+        })
+    };
+    let of = match kind {
+        TemplateItemKind::Modpack => PageOf::Modpack,
+        TemplateItemKind::Mod => PageOf::Mod,
+        TemplateItemKind::ResourcePack => PageOf::ResourcePack,
+        TemplateItemKind::Shader => PageOf::Shader,
+    };
+    let is_pack = matches!(
+        kind,
+        TemplateItemKind::ResourcePack | TemplateItemKind::Shader
+    );
+    let (icon, label) = menu::switch_look(!item.on);
+    menu.when(is_pack, |menu| {
+        menu.item(entry(icon, label, |t, kind, i| {
+            set_on(t, kind, i.source, &i.project_id, !i.on)
+        }))
+    })
+    .item(menu::open_page(
+        item.source,
+        of,
+        &item.project_id,
+        item.slug.as_deref(),
+    ))
+    .separator()
+    .item(entry(IconName::X, s::TAKE_OUT_MENU, |t, kind, i| {
+        t.remove(kind, i.source, &i.project_id);
+    }))
 }
 
 impl TemplateView {
@@ -281,7 +342,7 @@ impl TemplateView {
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let items = t.items(kind);
-        let mut rows = v_flex().gap_0p5();
+        let mut rows = v_flex().gap(px(GAP));
         if items.is_empty() {
             rows = rows.child(help(
                 match kind {
@@ -321,13 +382,7 @@ impl TemplateView {
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                 let on = *on;
                                 this.change(cx, |t| {
-                                    if let Some(i) = t
-                                        .resource_packs
-                                        .iter_mut()
-                                        .find(|i| i.source == source && i.project_id == id)
-                                    {
-                                        i.on = on;
-                                    }
+                                    set_on(t, TemplateItemKind::ResourcePack, source, &id, on)
                                 })
                             })),
                     )
@@ -342,53 +397,79 @@ impl TemplateView {
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                 let on = *on;
                                 this.change(cx, |t| {
-                                    t.set_shader_on(on.then_some((source, id.as_str())))
+                                    set_on(t, TemplateItemKind::Shader, source, &id, on)
                                 })
                             })),
                     )
                 }
             };
-            rows = rows.child(
-                h_flex()
-                    .gap_3()
-                    .px_2()
-                    .py_1()
-                    .rounded(theme.radius)
-                    .hover(|d| d.bg(theme.secondary))
-                    .child(icon)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_medium()
-                                    .truncate()
-                                    .child(item.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .truncate()
-                                    .child(meta.join(" · ")),
-                            ),
-                    )
-                    .children(on_switch)
-                    .child(
-                        Button::new(key("remove"))
-                            .small()
-                            .ghost()
-                            .icon(Icon::new(IconName::X))
-                            .tooltip(s::TAKE_OUT)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.change(cx, |t| {
-                                    t.remove(kind, source, &id);
-                                })
-                            })),
-                    ),
-            );
+            // The order of the others means nothing.
+            let ordered = kind == TemplateItemKind::ResourcePack && items.len() > 1;
+            let view = cx.entity_id();
+            let mut carried = Carried::new(item.title.clone());
+            if ordered {
+                carried = carried.within(view, i.to_string(), Some(i));
+            }
+            let (tab, for_menu) = (cx.entity().downgrade(), item.clone());
+            let row = h_flex()
+                .id(key("row"))
+                .debug_selector(|| format!("item-{}", item.project_id));
+            let row = carry::draggable(row, carried)
+                .hover(|d| d.bg(theme.secondary))
+                .context_menu(move |menu, _, _| item_menu(kind, &for_menu, &tab, menu))
+                .gap_3()
+                .px_2()
+                .py_1()
+                .rounded(theme.radius)
+                .child(icon)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .truncate()
+                                .child(item.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(meta.join(" · ")),
+                        ),
+                )
+                .children(on_switch)
+                .child(
+                    Button::new(key("remove"))
+                        .small()
+                        .ghost()
+                        .icon(Icon::new(IconName::X))
+                        .tooltip(s::TAKE_OUT)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.change(cx, |t| {
+                                t.remove(kind, source, &id);
+                            })
+                        })),
+                );
+            if !ordered {
+                rows = rows.child(row);
+                continue;
+            }
+            let tab = cx.entity().downgrade();
+            let put = move |from: &SharedString, to: usize, _: &mut Window, cx: &mut App| {
+                let Ok(from) = from.parse() else { return };
+                tab.update(cx, |this, cx| {
+                    this.change(cx, |t| {
+                        let packs = std::mem::take(&mut t.resource_packs);
+                        t.resource_packs = carry::moved(packs, from, to);
+                    })
+                })
+                .ok();
+            };
+            rows = rows.child(carry::slot(i, row, GAP, view, put, cx));
         }
         let heading = match kind {
             TemplateItemKind::Modpack => s::MODPACKS,
@@ -667,5 +748,48 @@ impl Render for TemplateView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, point};
+
+    use super::*;
+    use crate::state::testing::{drag_to, in_menu_of, window_with};
+
+    #[gpui::test]
+    fn packs_of_a_template_by_mouse(cx: &mut TestAppContext) {
+        let (_dir, view, mut cx) = window_with(&[], cx, |window, cx| {
+            let mut template = Template::new(String::new(), "T", None);
+            template.resource_packs = ["a", "b", "c"]
+                .map(|id| TemplateItem::new(ModSource::Modrinth, id, id))
+                .into();
+            let made = AppState::services(cx).templates().insert(template);
+            let made = made.unwrap();
+            let model = AppState::get(cx).templates.clone();
+            model.update(cx, |m, cx| m.put(made, cx));
+            TemplateView::new("t".into(), window, cx)
+        });
+        let cx = &mut cx;
+        cx.simulate_resize(gpui::size(px(900.), px(1400.)));
+        cx.run_until_parked();
+        let packs = |cx: &gpui::App| -> String {
+            let draft = view.read(cx).draft.as_ref().unwrap();
+            let packs = draft.resource_packs.iter();
+            let one = |i: &TemplateItem| format!("{}{}", i.title, if i.on { "+" } else { "" });
+            packs.map(one).collect()
+        };
+        assert_eq!(cx.read(packs), "abc");
+        let a = cx.debug_bounds("item-a").unwrap();
+        drag_to("item-c", a.origin + point(px(60.), px(4.)), cx);
+        assert_eq!(cx.read(packs), "cab");
+        in_menu_of("item-a", "down enter", cx);
+        assert_eq!(cx.read(packs), "ca+b");
+        in_menu_of("item-c", "up enter", cx);
+        assert_eq!(cx.read(packs), "a+b");
+        // Nothing is saved before the button for it.
+        let saved = cx.read(AppState::services).templates().list().unwrap();
+        assert_eq!(saved.templates[0].resource_packs.len(), 3);
     }
 }

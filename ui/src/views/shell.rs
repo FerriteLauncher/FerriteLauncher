@@ -30,7 +30,7 @@ use super::profile_icon::profile_icon;
 use super::reorder::{self, Along, EdgeScroll, Slots};
 use super::settings::SettingsView;
 use super::template_edit::TemplateView;
-use super::templates::TemplatesPage;
+use super::templates::{self, TemplatesPage};
 use crate::assets;
 use crate::main_window;
 use crate::models::downloads::FilesPlaced;
@@ -455,7 +455,7 @@ impl Shell {
                         )
                         .on_click(|_, window, cx| add_profile::open(Way::New, window, cx)),
                     )
-                    .child(
+                    .child(reorder::takes_profiles(
                         nav_item(
                             "templates",
                             IconName::LayoutTemplate,
@@ -464,10 +464,14 @@ impl Shell {
                             false,
                             cx,
                         )
+                        .debug_selector(|| "nav-templates".into())
                         .on_click(
                             cx.listener(|this, _, _, cx| this.navigate(Route::Templates, cx)),
                         ),
-                    ),
+                        // Asks for the name of the new template.
+                        |p, window, cx| templates::open_new(Some(p), window, cx),
+                        cx,
+                    )),
             )
             .child(div().h(px(1.)).bg(theme.sidebar_border))
             .child(
