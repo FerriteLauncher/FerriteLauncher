@@ -59,7 +59,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::jars::{Copies, LeavingJar, PlannedJar};
-use crate::scan::{ModIndex, Requirement, ScannedJar, builtin_ids};
+use crate::scan::{ModIndex, ScannedJar, builtin_ids};
 use crate::switch::{Place, disk_name, off_name, place};
 use ferrite_net::download::{CancelToken, DownloadError, DownloadTask, Downloader, Progress};
 use ferrite_paths::NOTES_DIR;
@@ -562,6 +562,38 @@ impl ModManager {
         }))
     }
 
+    /// The version of `m` that is installed, as its source has it.
+    pub fn installed_version(&self, m: &InstalledMod) -> Result<ModVersion> {
+        self.call(m.source, |p| p.version(&m.project_id, &m.version_id))
+    }
+
+    /// The project whose jar has the mod with the id `id`, which `wanted_by`
+    /// requires in the versions `range`, or where it was looked for in vain.
+    pub fn find_mod(
+        &self,
+        id: &str,
+        range: &str,
+        wanted_by: &str,
+    ) -> Result<Result<Project, MissingDependency>> {
+        let manifest = self.manifest()?;
+        let mut planner = Planner::new(self, &manifest);
+        let found = planner.look_up(id, ModSource::Modrinth, Channel::Alpha);
+        planner.drop_unused_downloads();
+        Ok(match found {
+            Lookup::Found(found) => Ok(found.0),
+            Lookup::NotFound {
+                searched,
+                not_searched,
+            } => Err(MissingDependency {
+                id: id.to_owned(),
+                range: range.to_owned(),
+                needed_by: vec![wanted_by.to_owned()],
+                searched,
+                not_searched,
+            }),
+        })
+    }
+
     /// The record of installed mods (empty when there is none yet), with
     /// which of them are switched off now.
     pub fn manifest(&self) -> Result<ModManifest> {
@@ -806,7 +838,8 @@ impl ModManager {
     }
 
     /// Plan putting the given versions in place of the installed ones, with
-    /// any new required dependencies.
+    /// any new required dependencies. An installed one can be a jar without a
+    /// record that [`Self::recognised`] knows.
     pub fn plan_update(&self, updates: &[Update]) -> Result<InstallPlan> {
         let manifest = self.manifest()?;
         let mut planner = Planner::new(self, &manifest);
@@ -823,7 +856,12 @@ impl ModManager {
                 icon_url: u.installed.icon_url.clone(),
                 server: None,
             };
+            let recorded = manifest.get(project.source, &project.id).is_some();
             let added = planner.add(project, u.latest.clone(), u.installed.explicit, None)?;
+            if let Some(i) = added.filter(|_| !recorded) {
+                planner.leave_jar(&u.installed);
+                planner.plan.mods[i].replaces = Some(u.installed.clone());
+            }
             // A mod that is off stays off, and needs nothing meanwhile.
             if let Some(i) = added.filter(|_| u.installed.off) {
                 planner.plan.mods[i].off = true;
@@ -1674,7 +1712,7 @@ impl<'a> Planner<'a> {
             if !self.looked_up.insert(r.id.clone()) {
                 continue;
             }
-            match self.look_up(r, source, channel) {
+            match self.look_up(&r.id, source, channel) {
                 Lookup::Found(found) => {
                     let (project, version) = *found;
                     if self.plan.mods.len() >= self.limit {
@@ -1698,9 +1736,9 @@ impl<'a> Planner<'a> {
         Ok(added)
     }
 
-    /// Find a project whose jar contains mod id `r.id`, on `first` and
+    /// Find a project whose jar contains the mod id `id`, on `first` and
     /// then on the other sources.
-    fn look_up(&mut self, r: &Requirement, first: ModSource, channel: Channel) -> Lookup {
+    fn look_up(&mut self, id: &str, first: ModSource, channel: Channel) -> Lookup {
         let mut sources = vec![first];
         for p in &self.manager.providers {
             if !sources.contains(&p.source()) {
@@ -1710,7 +1748,7 @@ impl<'a> Planner<'a> {
         let mut searched = Vec::new();
         let mut not_searched = Vec::new();
         for source in sources {
-            match self.look_up_in(source, &r.id, channel) {
+            match self.look_up_in(source, id, channel) {
                 Ok(Some(found)) => return Lookup::Found(Box::new(found)),
                 Ok(None) => searched.push(source),
                 Err(reason) => not_searched.push((source, reason)),

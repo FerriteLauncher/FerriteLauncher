@@ -51,11 +51,16 @@ impl ModUpdate {
     /// and nothing has to be told first.
     pub fn is_plain(&self) -> bool {
         let plan = &self.plan;
+        // A jar without a record leaves for another version of its mod.
+        let is_changed = |file: &str| {
+            let mut old = plan.mods.iter().filter_map(|m| m.replaces.as_ref());
+            old.any(|m| m.file_name == file)
+        };
         plan.mods
             .iter()
             .all(|m| m.required_by.is_none() && !m.unfit)
             && plan.switch_on.is_empty()
-            && plan.leaving.is_empty()
+            && plan.leaving.iter().all(|l| is_changed(&l.file))
             && plan.missing.is_empty()
             && self.along.is_empty()
             && self.problems.is_empty()
@@ -293,7 +298,7 @@ fn errors(report: &Report) -> impl Iterator<Item = &Problem> {
 
 /// The errors in `then` that are not in `now`. One that only names another
 /// version of the same mod is an old one.
-fn new_errors(now: &Report, then: &Report) -> Vec<Problem> {
+pub(crate) fn new_errors(now: &Report, then: &Report) -> Vec<Problem> {
     errors(then)
         .filter(|p| !errors(now).any(|n| same(n, p)))
         .cloned()

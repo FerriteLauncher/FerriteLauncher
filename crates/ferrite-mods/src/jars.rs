@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use ferrite_jar::Jar;
 use ferrite_net::download::{bytes_sha1, file_sha1};
 
-use crate::model::{ModSource, ModVersion, Project, ProviderError, is_safe_jar_name};
+use crate::model::{InstalledMod, ModSource, ModVersion, Project, ProviderError, is_safe_jar_name};
 use crate::scan::{ScannedJar, read_jar};
-use crate::switch::{disk_name, jar_of_off_name};
+use crate::switch::{Place, disk_name, jar_of_off_name, place};
 use crate::{InstallPlan, ModManager, ModManifest, ModsError, Planner, Result, io_err};
 
 /// What a file that is not a mod seems to be.
@@ -327,6 +327,28 @@ impl ModManager {
         Ok(())
     }
 
+    /// The jar `file` in the mods folder, which has no record, as a source
+    /// that published it knows it. `None` when none does.
+    pub fn recognised(&self, file: &str) -> Result<Option<InstalledMod>> {
+        let place = place(&self.mods_dir(), file);
+        let off = place == Place::Off;
+        let mut read = self.read_jars(&[self.mods_dir().join(disk_name(file, off))])?;
+        let Some(published) = read.files.pop().and_then(|f| f.published) else {
+            // Nobody can say so when a source did not answer.
+            return match read.failed.pop() {
+                Some((source, error)) => Err(ModsError::Provider {
+                    source_name: source.name(),
+                    error,
+                }),
+                None => Ok(None),
+            };
+        };
+        let (project, version) = *published;
+        let mut m = InstalledMod::new(&project, &version, &self.target, true);
+        (m.file_name, m.off) = (file.to_owned(), off);
+        Ok(Some(m))
+    }
+
     /// The version of the project of `file` to take in its place when it does
     /// not fit: the newest one that fits, a release if there is one.
     pub fn fitting_version(&self, file: &JarFile) -> Result<Option<ModVersion>> {
@@ -400,6 +422,21 @@ impl Names {
 }
 
 impl Planner<'_> {
+    /// Have the jar of `m`, which has no record, leave for a version of the
+    /// same project.
+    pub(crate) fn leave_jar(&mut self, m: &InstalledMod) {
+        let index = self.index();
+        index.remove(&m.file_name);
+        index.remove_off(&m.file_name);
+        self.plan.leaving.push(LeavingJar {
+            file: m.file_name.clone(),
+            title: m.title.clone(),
+            version: Some(m.version_number.clone()),
+            off: m.off,
+            for_mod: m.title.clone(),
+        });
+    }
+
     /// Have the jars with the same mod as `file` leave, but for the very same
     /// file.
     fn make_way(&mut self, file: &JarFile, names: &mut Names) {

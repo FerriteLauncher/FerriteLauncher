@@ -190,6 +190,9 @@ pub enum Issue {
         range: String,
         found: Vec<Found>,
         reason: String,
+        /// Jars that seem to have it and could not be read.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        unread: Vec<String>,
     },
     /// The mod requires MixinExtras, which NeoForge brings along but not
     /// under a mod id, so that it refuses to start.
@@ -340,6 +343,7 @@ impl Problem {
                 range,
                 found,
                 reason,
+                ..
             } => {
                 let what = match relation {
                     RelationKind::Required => "required",
@@ -856,6 +860,11 @@ impl Checker<'_> {
                 issue,
             })
         };
+        // Not found, but a file that could not be read seems to be it.
+        let unread = match fit {
+            None => self.index.unread_with(&r.id),
+            Some(_) => Vec::new(),
+        };
         let unchecked = |severity, reason: String| {
             problem(
                 severity,
@@ -865,6 +874,7 @@ impl Checker<'_> {
                     range: range.clone(),
                     found: found.clone(),
                     reason,
+                    unread: unread.clone(),
                 },
             )
         };
@@ -878,11 +888,6 @@ impl Checker<'_> {
                     found: found.clone(),
                 },
             )
-        };
-        // Not found, but a file that could not be read seems to be it.
-        let unread = match fit {
-            None => self.index.unread_with(&r.id),
-            Some(_) => Vec::new(),
         };
         let hidden = |severity| {
             unchecked(
@@ -1041,6 +1046,7 @@ impl Checker<'_> {
                     range,
                     found: found.into_iter().collect(),
                     reason,
+                    unread: Vec::new(),
                 },
             ),
         }

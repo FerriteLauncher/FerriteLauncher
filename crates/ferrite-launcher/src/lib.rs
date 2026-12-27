@@ -115,6 +115,7 @@ mod libraries;
 mod migrate;
 mod mirror;
 mod mod_check;
+mod mod_fix;
 mod mod_list;
 mod mod_undo;
 mod mod_update;
@@ -184,6 +185,7 @@ pub use migrate::{
     Recognised, lacks_play_time,
 };
 pub use mirror::Copied;
+pub use mod_fix::{CheckFix, CheckFixes, FixPlan, NoFix, fixes, loader_version_fits};
 pub use mod_list::{
     ExportLeftOut, ExportLeftOutReason, ExportListed, ExportReference, ModListApplied,
     ModListError, ModListExport, ModListFormat, ModListImport, ModListKept, ModListManual,

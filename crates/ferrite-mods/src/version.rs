@@ -20,6 +20,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use ferrite_profile::ModLoader;
+
 /// Compare two version numbers.
 ///
 /// Build metadata after `+` is ignored. The part before the first `-` is
@@ -134,6 +136,17 @@ pub enum VersionRange {
 }
 
 impl VersionRange {
+    /// The range that a mod for `loader` declared, from how it shows.
+    pub fn shown(loader: ModLoader, text: &str) -> Self {
+        match (loader, text) {
+            (_, "" | "*") => VersionRange::Any,
+            (ModLoader::Fabric, text) => {
+                VersionRange::Fabric(text.split(" || ").map(str::to_owned).collect())
+            }
+            (ModLoader::NeoForge, text) => VersionRange::Maven(text.to_owned()),
+        }
+    }
+
     /// Whether `version` is in the range: `None` when the version or the
     /// range cannot be understood.
     pub fn matches(&self, version: &str) -> Option<bool> {
