@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use ferrite_launcher::{ModSource, PageOf, project_page};
 use gpui::{App, SharedString, Window};
 use gpui_component::Icon;
 use gpui_component::menu::PopupMenuItem;
@@ -21,6 +22,35 @@ pub fn entry(
     PopupMenuItem::new(label)
         .icon(Icon::new(icon))
         .on_click(move |_, window, cx| act(window, cx))
+}
+
+/// An entry for one of many things of a kind, which needs no picture.
+pub fn plain_entry(
+    label: impl Into<SharedString>,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label).on_click(move |_, window, cx| act(window, cx))
+}
+
+/// The page of a project of `source` in the browser.
+pub fn open_page(source: ModSource, of: PageOf, id: &str, slug: Option<&str>) -> PopupMenuItem {
+    let page = project_page(source, of, id, slug);
+    let label = s::open_page_on(source.name());
+    entry(IconName::ExternalLink, label, move |_, cx| {
+        cx.open_url(&page)
+    })
+}
+
+/// `file` in its folder, in the file manager.
+pub fn show_file(file: PathBuf) -> PopupMenuItem {
+    entry(IconName::FolderOpen, s::SHOW_IN_FOLDER, move |_, cx| {
+        cx.reveal_path(&file)
+    })
+}
+
+/// Take something out, which asks first.
+pub fn remove(act: impl Fn(&mut Window, &mut App) + 'static) -> PopupMenuItem {
+    entry(IconName::Trash, s::REMOVE_MENU, act).danger()
 }
 
 /// The folder `dir` in the file manager.

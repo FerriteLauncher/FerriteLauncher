@@ -21,6 +21,7 @@ use super::accounts::AccountsView;
 use super::add_files;
 use super::add_profile::{self, Way};
 use super::appearance::AppearanceView;
+use super::carry;
 use super::groups;
 use super::jobs::JobsPanel;
 use super::overview::Overview;
@@ -550,7 +551,8 @@ impl Shell {
             .on_click(
                 cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),
             );
-        reorder::draggable(add_files::takes_files(row, p, cx), p)
+        let row = carry::takes_copies(add_files::takes_files(row, p, cx), p, cx);
+        reorder::draggable(row, p)
             .context_menu(move |menu, window, cx| groups::profile_menu(&for_menu, menu, window, cx))
             .into_any_element()
     }

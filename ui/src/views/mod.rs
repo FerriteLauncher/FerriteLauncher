@@ -7,6 +7,7 @@ pub mod add_modpack;
 pub mod add_profile;
 pub mod advanced_tab;
 pub mod appearance;
+pub mod carry;
 pub mod console;
 pub mod crash;
 pub mod culprit;

@@ -325,6 +325,28 @@ pub mod testing {
         cx.run_until_parked();
     }
 
+    /// Drag `what` by its left end to `to` and let go there.
+    pub fn drag_to(what: &'static str, to: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        let from = cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}"));
+        // Not on a switch or a button.
+        let near = gpui::point(gpui::px(3.), gpui::px(3.));
+        let from = from.origin + near;
+        let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_down(from, left, none);
+        cx.simulate_mouse_move(from + near + near, left, none);
+        cx.simulate_mouse_move(to, left, none);
+        cx.simulate_mouse_up(to, left, none);
+        cx.run_until_parked();
+    }
+
+    /// Drag `what` onto the middle of `onto`.
+    pub fn drag_onto(what: &'static str, onto: &'static str, cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        let to = cx.debug_bounds(onto).unwrap_or_else(|| panic!("no {onto}"));
+        drag_to(what, to.center(), cx);
+    }
+
     /// Wait for work on other threads until `done`.
     pub fn wait_for(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
         for _ in 0..1000 {

@@ -14,13 +14,17 @@ use ferrite_app::flows::mods::{InstalledMods, InstalledRow, is_downloadable};
 use ferrite_launcher::modpacks::{
     self, LastUpdate, Member, Modpack, Outside, PackState, PackSwitch, RemovePlan,
 };
-use ferrite_launcher::{LauncherError, PackFormat, PackRuns, Profile, UndoPlan, switch};
+use ferrite_launcher::{
+    LauncherError, ModSource, PackFormat, PackRuns, PageOf, Profile, UndoPlan, switch,
+};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, EventEmitter, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_component::notification::Notification;
 use gpui_component::switch::Switch;
 use gpui_component::{
@@ -29,6 +33,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::carry::{self, Carried, CopyOf};
+use super::menu;
 use super::mod_change::{self, Subject, Then};
 use super::mod_undo;
 use super::pack_update;
@@ -666,6 +672,28 @@ impl ModList {
         });
         let version = version.unwrap_or_else(|| div().into_any_element());
         let required_by = needed_by(about.required_by, &self.of, about.file);
+        // What a server has of its own is not for the game of another
+        // profile.
+        let path = self
+            .dir
+            .as_ref()
+            .filter(|_| !missing)
+            .map(|dir| dir.join(switch::disk_name(about.file, about.off)));
+        let url = installed.and_then(|r| r.installed.icon_url.as_deref());
+        let picture = IconRequest::new(url, path.clone());
+        let copy = path.clone().filter(|_| self.runs == PackRuns::Client);
+        let copy = copy.map(CopyOf::File);
+        let entries = RowEntries {
+            file: about.file.to_owned(),
+            on,
+            installed: installed.map(|r| Box::new(r.clone())),
+            path,
+            copy: copy.clone(),
+        };
+        let list = cx.entity().downgrade();
+        let carried = Carried::new(about.title.to_owned())
+            .icon(picture)
+            .copy(&self.profile, copy);
         let name = h_flex()
             .gap_1p5()
             .child(
@@ -682,7 +710,9 @@ impl ModList {
                     .into_iter()
                     .map(|(text, color)| badge(text, color)),
             );
-        line_frame(&theme)
+        let row = line_frame(&theme)
+            .id(id("mod"))
+            .debug_selector(|| format!("mod-{}", about.file))
             .when(inside, |d| d.pl(px(36.)))
             .child(switch)
             .child(
@@ -695,7 +725,9 @@ impl ModList {
                     .child(div().flex_1().min_w_0().child(name))
                     .children(columns.cells(version, about.source, required_by, &theme)),
             )
-            .child(div().w(px(22.)).children(remove))
+            .child(div().w(px(22.)).children(remove));
+        carry::draggable(row, carried)
+            .context_menu(move |menu, window, cx| entries.menu(&list, menu, window, cx))
             .into_any_element()
     }
 
@@ -761,7 +793,10 @@ impl ModList {
         } else {
             s::SHOW_PACK_MODS
         };
+        let (for_menu, list) = (key.clone(), cx.entity().downgrade());
         line_frame(&theme)
+            .id(id("pack"))
+            .debug_selector(|| format!("pack-{key}"))
             .bg(theme.secondary.opacity(0.5))
             .child(
                 Switch::new(id("switch-pack"))
@@ -789,10 +824,7 @@ impl ModList {
                         gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.open.remove(&to_open) {
-                            this.open.insert(to_open.clone());
-                        }
-                        cx.notify();
+                        this.toggle_pack(&to_open, cx);
                     }))
                     .when(!on, |d| d.opacity(0.55))
                     .child(icon)
@@ -812,8 +844,180 @@ impl ModList {
                         })),
                 ),
             )
+            .context_menu(move |menu, _, cx| pack_menu(&for_menu, &list, menu, cx))
             .into_any_element()
     }
+
+    fn toggle_pack(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.open.remove(key) {
+            self.open.insert(key.to_owned());
+        }
+        cx.notify();
+    }
+}
+
+/// What the menu of a mod is about.
+struct RowEntries {
+    file: String,
+    on: bool,
+    /// Its record, unless it was added by hand.
+    installed: Option<Box<InstalledRow>>,
+    /// Its jar, if it is there.
+    path: Option<PathBuf>,
+    copy: Option<CopyOf>,
+}
+
+impl RowEntries {
+    fn menu(
+        &self,
+        list: &WeakEntity<ModList>,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let Some(view) = list.upgrade() else {
+            return menu;
+        };
+        let (busy, runs, id) = {
+            let view = view.read(cx);
+            (view.busy(), view.runs, view.profile.clone())
+        };
+        // Does `act` with the list, unless it is gone.
+        let entry = |icon, label: SharedString, act: RowAct| {
+            let list = list.clone();
+            menu::entry(icon, label, move |window, cx| {
+                list.update(cx, |this, cx| act(this, window, cx)).ok();
+            })
+        };
+        let (file, on) = (self.file.clone(), !self.on);
+        let (icon, label) = switch_entry(on);
+        let switch: RowAct =
+            Box::new(move |this, window, cx| this.switch_mod(file.clone(), on, window, cx));
+        let mut menu =
+            menu.item(entry(icon, label.into(), switch).disabled(busy || self.path.is_none()));
+        if let Some(row) = &self.installed {
+            let m = &row.installed;
+            let updates = AppState::updates(cx).read(cx).get(&id, runs);
+            let ready = !busy || updates.is_some_and(Entry::has_to_wait);
+            let newer = updates.and_then(|e| e.found.of_file(&m.file_name));
+            if let Some(newer) = newer.filter(|u| is_downloadable(u)) {
+                let (item, label) = (Item::of(m), s::update_to(&newer.latest.version_number));
+                let update: RowAct = Box::new(move |this, window, cx| {
+                    if let Some(p) = this.profile(cx) {
+                        mod_change::update(&p, this.runs, item.clone(), window, cx);
+                    }
+                });
+                let update = entry(IconName::ArrowUp, label.into(), update);
+                menu = menu.item(update.disabled(!ready));
+            }
+            let subject = Subject::installed(m);
+            let choose: RowAct = Box::new(move |this, window, cx| {
+                if let Some(p) = this.profile(cx) {
+                    let subject = subject.clone();
+                    mod_change::open_versions(&p, this.runs, subject, Then::Change, window, cx);
+                }
+            });
+            menu = menu
+                .item(entry(IconName::Tags, s::CHANGE_VERSION_MENU.into(), choose))
+                .separator()
+                .item(menu::open_page(
+                    m.source,
+                    PageOf::Mod,
+                    &m.project_id,
+                    m.slug.as_deref(),
+                ));
+        }
+        if let Some(path) = &self.path {
+            menu = menu.item(menu::show_file(path.clone()));
+        }
+        menu = carry::copy_to_menu(menu, &id, self.copy.clone(), window, cx);
+        let Some(row) = self.installed.clone() else {
+            return menu;
+        };
+        let list = list.clone();
+        let remove = menu::remove(move |_, cx| {
+            let event = ModListEvent::Remove(row.clone());
+            list.update(cx, |_, cx| cx.emit(event)).ok();
+        });
+        menu.separator().item(remove.disabled(busy))
+    }
+}
+
+type RowAct = Box<dyn Fn(&mut ModList, &mut Window, &mut Context<ModList>)>;
+
+/// How the entry that switches something on or off looks.
+fn switch_entry(on: bool) -> (IconName, &'static str) {
+    match on {
+        true => (IconName::ToggleRight, s::SWITCH_MOD_ON),
+        false => (IconName::ToggleLeft, s::SWITCH_MOD_OFF),
+    }
+}
+
+/// The menu of the modpack `key`.
+fn pack_menu(key: &str, list: &WeakEntity<ModList>, menu: PopupMenu, cx: &App) -> PopupMenu {
+    let Some(view) = list.upgrade() else {
+        return menu;
+    };
+    let view = view.read(cx);
+    let packs = view.list.iter().flat_map(|l| &l.packs);
+    let Some(pack) = packs.into_iter().find(|p| p.key == key) else {
+        return menu;
+    };
+    let (busy, record) = (view.busy(), &pack.record);
+    let entry = |icon,
+                 label: SharedString,
+                 act: fn(&mut ModList, &str, &mut Window, &mut Context<ModList>)| {
+        let (list, key) = (list.clone(), key.to_owned());
+        menu::entry(icon, label, move |window, cx| {
+            list.update(cx, |this, cx| act(this, &key, window, cx)).ok();
+        })
+    };
+    let (icon, label) = match view.open.contains(key) {
+        true => (IconName::ChevronDown, s::HIDE_PACK_MODS),
+        false => (IconName::ChevronRight, s::SHOW_PACK_MODS),
+    };
+    let on = pack.state() == PackState::Off;
+    let (switch_icon, switch_label) = switch_entry(on);
+    let switch = entry(
+        switch_icon,
+        switch_label.into(),
+        match on {
+            true => |this, key, window, cx| this.switch_pack(key.to_owned(), true, window, cx),
+            false => |this, key, window, cx| this.switch_pack(key.to_owned(), false, window, cx),
+        },
+    );
+    let mut menu = menu
+        .item(entry(icon, label.into(), |this, key, _, cx| {
+            this.toggle_pack(key, cx)
+        }))
+        .item(switch.disabled(busy || pack.members.is_empty()));
+    let updates = AppState::updates(cx).read(cx).get(&view.profile, view.runs);
+    let newer = updates.and_then(|e| e.found.of_pack(key));
+    if let Some(newer) = newer.filter(|u| u.latest.file.url.is_some()) {
+        let ready = !busy && updates.is_none_or(|e| e.preparing.is_none());
+        let label = s::update_to(&newer.latest.version_number);
+        let update = entry(IconName::ArrowUp, label.into(), |this, key, window, cx| {
+            if let Some(p) = this.profile(cx) {
+                pack_update::open(&p, this.runs, key, window, cx);
+            }
+        });
+        menu = menu.item(update.disabled(!ready));
+    }
+    if let Some(id) = &record.project_id {
+        let source = match record.format {
+            PackFormat::Modrinth => ModSource::Modrinth,
+            PackFormat::CurseForge => ModSource::CurseForge,
+        };
+        menu = menu
+            .separator()
+            .item(menu::open_page(source, PageOf::Modpack, id, None));
+    }
+    let remove = entry(
+        IconName::Trash,
+        s::REMOVE_MENU.into(),
+        |this, key, window, cx| this.remove_pack(key.to_owned(), window, cx),
+    );
+    menu.separator().item(remove.danger().disabled(busy))
 }
 
 /// The mods called `titles`, which need the one in the row of `file`: the
@@ -1156,10 +1360,20 @@ impl Render for Question {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::io::Write as _;
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use ferrite_app::flows::mods::UntrackedJar;
-    use ferrite_launcher::{ModLoader, PackRecord, Target};
+    use ferrite_launcher::{LoaderSetting, ModLoader, PackRecord, ProfileTab, Target};
+    use ferrite_net::Client;
+    use ferrite_net::memory::MemoryTransport;
+    use gpui::TestAppContext;
 
     use super::*;
+    use crate::state::testing::{MODRINTH, drag_onto, in_menu_of, wait_for, window_with_net};
+    use crate::views::shell::{Route, Shell};
 
     fn row(file: &str) -> InstalledRow {
         let installed = serde_json::from_value(serde_json::json!({
@@ -1248,5 +1462,68 @@ mod tests {
         assert_eq!(shown(&[], &["fruit"]), [pack]);
         assert_eq!(shown(&open, &["fruit"]).len(), 4);
         assert!(shown(&open, &["nothing"]).is_empty());
+    }
+
+    /// Two profiles with Fabric, and the Mods tab of P, which has a jar.
+    #[gpui::test]
+    fn a_mod_by_mouse(cx: &mut TestAppContext) {
+        let net = MemoryTransport::new();
+        net.route(&format!("{MODRINTH}/version_files"), 200, "{}");
+        let client = Client::new(Arc::new(net));
+        let (_dir, shell, mut cx) = window_with_net(&["P", "Q"], client, cx, |window, cx| {
+            let store = AppState::services(cx).profiles();
+            for id in ["p", "q"] {
+                let mut p = store.get(id).unwrap();
+                p.loader = Some(LoaderSetting {
+                    kind: ModLoader::Fabric,
+                    version: None,
+                });
+                store.save(&p).unwrap();
+                let mods = store.game_dir_of(&p).unwrap().join("mods");
+                fs::create_dir_all(mods).unwrap();
+                let profiles = AppState::get(cx).profiles.clone();
+                profiles.update(cx, |m, cx| m.put(p, cx));
+            }
+            let p = store.get("p").unwrap();
+            let jar = store.game_dir_of(&p).unwrap().join("mods/own.jar");
+            let mut zip = zip::ZipWriter::new(fs::File::create(jar).unwrap());
+            zip.start_file::<_, ()>("fabric.mod.json", Default::default())
+                .unwrap();
+            zip.write_all(br#"{"schemaVersion": 1, "id": "own", "version": "1"}"#)
+                .unwrap();
+            zip.finish().unwrap();
+            Shell::new(Route::Home, window, cx)
+        });
+        let cx = &mut cx;
+        cx.update(|window, cx| {
+            cx.global_mut::<AppState>().shell = Some(shell.downgrade());
+            AppState::show_tab("p", ProfileTab::Mods, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        let store = cx.read(AppState::services).profiles();
+        let has = |id: &str, file: &str| {
+            let dir = store.game_dir_of(&store.get(id).unwrap()).unwrap();
+            dir.join("mods").join(file).exists()
+        };
+        let quiet = |cx: &App| AppState::get(cx).jobs.read(cx).running(cx).next().is_none();
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.debug_bounds("mod-own.jar").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Onto the profile that it is in: nothing.
+        drag_onto("mod-own.jar", "profile-p", cx);
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        drag_onto("mod-own.jar", "profile-q", cx);
+        wait_for(cx, |_| has("q", "own.jar"));
+        assert!(has("p", "own.jar"));
+        wait_for(cx, quiet);
+
+        // The first entry switches it off, the last one asks.
+        in_menu_of("mod-own.jar", "down enter", cx);
+        wait_for(cx, |_| has("p", "own.jar.disabled"));
     }
 }

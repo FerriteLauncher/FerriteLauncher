@@ -60,8 +60,28 @@ pub const OPEN_FOLDER_MENU: &str = "Open folder";
 pub const COPY_MENU: &str = "Copy…";
 pub const SAVE_AS_TEMPLATE_MENU: &str = "Save as template…";
 pub const DELETE_MENU: &str = "Delete…";
+pub const REMOVE_MENU: &str = "Remove…";
+pub const SHOW_IN_FOLDER: &str = "Show in folder";
+pub const CHANGE_VERSION_MENU: &str = "Change version…";
+pub const COPY_TO_PROFILE: &str = "Copy to profile";
 pub const NEW_PROFILE_MENU: &str = "New profile…";
 pub const SORT_AGAIN_MENU: &str = "Sort automatically…";
+
+pub fn open_page_on(source: &str) -> String {
+    format!("Open on {source}")
+}
+
+pub fn update_to(version: &str) -> String {
+    format!("Update to {version}")
+}
+
+pub fn server_copied(server: &str, profile: &str) -> String {
+    format!("{server} is in the server list of {profile} now.")
+}
+
+pub fn server_there_already(server: &str, profile: &str) -> String {
+    format!("{profile} has {server} in its server list already.")
+}
 
 // All profiles
 pub const ALL_PROFILES: &str = "All profiles";

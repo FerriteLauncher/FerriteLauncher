@@ -11,9 +11,10 @@ use std::time::Duration;
 
 use ferrite_launcher::{Profile, Spot, group_key};
 use gpui::{
-    App, AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{
@@ -21,6 +22,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::carry::Carried;
 use super::groups;
 use super::profile_icon::profile_icon;
 use crate::models::profiles::List;
@@ -49,27 +51,36 @@ impl DraggedProfile {
 
 impl Render for DraggedProfile {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .pl(self.grabbed.x + px(12.))
-            .pt(self.grabbed.y + px(12.))
-            .child(
-                h_flex()
-                    .max_w(px(220.))
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.popover)
-                    .text_color(theme.popover_foreground)
-                    .text_sm()
-                    .font_medium()
-                    .child(profile_icon(&self.profile, px(20.), cx))
-                    .child(div().min_w_0().truncate().child(self.profile.name.clone())),
-            )
+        let icon = profile_icon(&self.profile, px(20.), cx).into_any_element();
+        let name = self.profile.name.clone().into();
+        name_at_pointer(Some(icon), name, self.grabbed, cx)
     }
+}
+
+/// What is drawn while something is dragged: its icon and its name.
+pub(super) fn name_at_pointer(
+    icon: Option<AnyElement>,
+    name: SharedString,
+    grabbed: Point<Pixels>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    div().pl(grabbed.x + px(12.)).pt(grabbed.y + px(12.)).child(
+        h_flex()
+            .max_w(px(220.))
+            .gap_2()
+            .px_2()
+            .py_1p5()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .text_sm()
+            .font_medium()
+            .children(icon)
+            .child(div().min_w_0().truncate().child(name)),
+    )
 }
 
 /// Let the user drag `element`, which stands for the profile `p`.
@@ -121,27 +132,9 @@ impl Slots<'_> {
     pub fn around(&self, ix: usize, element: impl IntoElement, cx: &App) -> Div {
         let id = |ix: usize| self.profiles.get(ix).map(|p| p.id.clone());
         let this = self.profiles[ix].id.clone();
-        // Half of the space around it is its own, and half of the line.
-        let out = px(-(self.gap + LINE) / 2.);
         let half = |spot: Spot, neighbour: Option<String>| {
             let first = matches!(spot, Spot::Before(_));
-            let edge = match (self.along, first) {
-                (Along::Down, true) => Edge::Top,
-                (Along::Down, false) => Edge::Bottom,
-                (Along::Across, true) => Edge::Left,
-                (Along::Across, false) => Edge::Right,
-            };
-            let middle = gpui::relative(0.5);
-            let area = match self.along {
-                Along::Down => div().left_0().right_0(),
-                Along::Across => div().top(out).bottom(out),
-            };
-            let area = match edge {
-                Edge::Top => area.top(out).bottom(middle),
-                Edge::Bottom => area.top(middle).bottom(out),
-                Edge::Left => area.left(out).right(middle),
-                Edge::Right => area.left(middle).right(out),
-            };
+            let (area, edge) = half_of(self.along, first, self.gap);
             self.place_on_drop(area, edge, spot, neighbour, cx)
         };
         div()
@@ -195,14 +188,7 @@ impl Slots<'_> {
                 if !shows(dragged, &to) {
                     return d;
                 }
-                let line = px(LINE);
-                let d = d.border_color(color);
-                match edge {
-                    Edge::Top => d.border_t(line),
-                    Edge::Bottom => d.border_b(line),
-                    Edge::Left => d.border_l(line),
-                    Edge::Right => d.border_r(line),
-                }
+                edge.line(d, color)
             })
             .on_drop(move |dragged: &DraggedProfile, window, cx| {
                 if moves(dragged, &spot) {
@@ -213,11 +199,43 @@ impl Slots<'_> {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Edge {
+pub(super) enum Edge {
     Top,
     Bottom,
     Left,
     Right,
+}
+
+impl Edge {
+    /// The line that says where something will be.
+    pub(super) fn line(self, d: StyleRefinement, color: Hsla) -> StyleRefinement {
+        let line = px(LINE);
+        let d = d.border_color(color);
+        match self {
+            Edge::Top => d.border_t(line),
+            Edge::Bottom => d.border_b(line),
+            Edge::Left => d.border_l(line),
+            Edge::Right => d.border_r(line),
+        }
+    }
+}
+
+/// The first half of something in a list, or the other one, and its edge
+/// that is away from the middle.
+pub(super) fn half_of(along: Along, first: bool, gap: f32) -> (Div, Edge) {
+    // Half of the space around it is its own, and half of the line.
+    let out = px(-(gap + LINE) / 2.);
+    let middle = gpui::relative(0.5);
+    let area = match along {
+        Along::Down => div().absolute().left_0().right_0(),
+        Along::Across => div().absolute().top(out).bottom(out),
+    };
+    match (along, first) {
+        (Along::Down, true) => (area.top(out).bottom(middle), Edge::Top),
+        (Along::Down, false) => (area.top(middle).bottom(out), Edge::Bottom),
+        (Along::Across, true) => (area.left(out).right(middle), Edge::Left),
+        (Along::Across, false) => (area.left(middle).right(out), Edge::Right),
+    }
 }
 
 /// Put the profile `id` to `spot`. The lists show it at once.
@@ -329,18 +347,25 @@ const STEP: Duration = Duration::from_millis(16);
 impl EdgeScroll {
     /// Make `list` scroll. It has to be one that can.
     pub fn on(&self, list: Stateful<Div>) -> Stateful<Div> {
-        let this = self.clone();
+        let (of_profiles, of_others) = (self.clone(), self.clone());
         list.track_scroll(&self.handle)
             .on_drag_move::<DraggedProfile>(move |e, window, cx| {
-                let (at, area) = (e.event.position, e.bounds);
-                let beside = at.x < area.left() || at.x > area.right();
-                this.speed.set(if beside {
-                    0.
-                } else {
-                    speed(at.y.into(), area.top().into(), area.bottom().into())
-                });
-                this.run(window, cx);
+                of_profiles.follow(e.event.position, e.bounds, window, cx)
             })
+            .on_drag_move::<Carried>(move |e, window, cx| {
+                of_others.follow(e.event.position, e.bounds, window, cx)
+            })
+    }
+
+    /// The pointer is at `at`, and the list takes up `area`.
+    fn follow(&self, at: Point<Pixels>, area: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let beside = at.x < area.left() || at.x > area.right();
+        self.speed.set(if beside {
+            0.
+        } else {
+            speed(at.y.into(), area.top().into(), area.bottom().into())
+        });
+        self.run(window, cx);
     }
 
     fn run(&self, window: &mut Window, cx: &mut App) {
@@ -394,7 +419,7 @@ fn speed(y: f32, top: f32, bottom: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Bounds, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::state::testing::{wait_for, window_with};
