@@ -8,10 +8,10 @@ use ferrite_app::flows::session::{self, SessionError};
 use ferrite_app::jobs::CancelToken;
 use ferrite_app::progress::{NoteLevel, note};
 use ferrite_app::{Hint, LogStream, Problem};
-use ferrite_launcher::{ModCheck, ModCheckReport, Profile, QuickPlay, Severity};
-use gpui::{App, Entity, IntoElement, ParentElement as _, Styled as _, div, px};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{ActiveTheme as _, v_flex};
+use ferrite_launcher::{
+    ModCheck, ModCheckReport, ModProblem, PackRuns, Profile, QuickPlay, Severity,
+};
+use gpui::{App, Entity};
 use gpui_kit_assets::IconName;
 
 use super::multiplayer_tab::shown_name;
@@ -112,6 +112,13 @@ pub fn start_play(
                     Err(PlayFailure::Play(PlayError::ModCheckFailed(report))) => {
                         let problem = Problem::new(s::mod_check_stopped(&report.summary()))
                             .with_hint(Hint::FixMods);
+                        // The Mods tab shows it too, with ways to settle it.
+                        if let (Some(id), at) = (&job.profile, job.id) {
+                            AppState::checks(cx).update(cx, |m, cx| {
+                                let report = (*report).clone();
+                                m.found(id, PackRuns::Client, Some(at), report, cx)
+                            });
+                        }
                         job.mod_check = Some(report);
                         JobState::Failed(problem)
                     }
@@ -240,32 +247,13 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
 pub fn report_lines(report: &ModCheckReport) -> Vec<(Severity, String)> {
     report
         .at_least(Severity::Warning)
-        .map(|p| {
-            let who = p.mod_id.as_deref().unwrap_or(&p.file);
-            (p.severity, format!("{who}: {}", p.message()))
-        })
+        .map(|p| (p.severity, problem_line(p)))
         .collect()
 }
 
-/// What the mods check found, errors and warnings, in a list of its own that
-/// scrolls: a pack can have hundreds, and what stands below it has to stay
-/// in reach. In a column too low for all, it gives way down to a few lines.
-pub fn report_list(id: &'static str, report: &ModCheckReport, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    v_flex()
-        .gap_1()
-        .max_h(px(260.))
-        .min_h_0()
-        .overflow_y_scrollbar()
-        .id(id)
-        .children(report_lines(report).into_iter().map(|(severity, line)| {
-            let color = match severity {
-                Severity::Error => theme.danger,
-                _ => theme.warning,
-            };
-            // Room for the scrollbar, which lies on top.
-            div().pr_3().text_xs().text_color(color).child(line)
-        }))
+pub fn problem_line(p: &ModProblem) -> String {
+    let who = p.mod_id.as_deref().unwrap_or(&p.file);
+    format!("{who}: {}", p.message())
 }
 
 /// The button that ends the running `job`: its icon and label, and whether

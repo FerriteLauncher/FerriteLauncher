@@ -597,6 +597,15 @@ Functional limits:
   if NeoForge loaded them; many of them do not run there.
 - **The check before a launch reads the folder once.** Jars that the game
   or another program adds while it starts are not checked.
+- **A fix looks at the newest 24 versions.** The desktop app reads the jars
+  of a mod's versions, newest first, to find one that settles a finding, as
+  Modrinth and CurseForge do not tell which versions of other mods a file
+  wants. An older one has to be chosen by hand. A mod that cannot be
+  downloaded without its page is not read.
+- **A fix needs to know the mod.** A jar that was added by hand is changed
+  only when Modrinth or CurseForge knows the file, and a missing mod is
+  found when its id is that of a project or a file there says so. Another
+  Minecraft version is never offered, as all mods would have to follow.
 
 ## Stage 1g: dependency overrides
 

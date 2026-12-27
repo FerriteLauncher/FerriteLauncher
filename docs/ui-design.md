@@ -612,6 +612,18 @@ place that shows its progress in full.
   versions, then what the player should know (worlds opened since, jars
   changed by hand, mods that would miss something), then what stays. After
   it, the button offers "Redo update".
+- **Fixes in the mods check** (Mods, Log and Server tab, and the panel of
+  Find problem mod): below each finding stand the buttons that may settle
+  it, the likeliest first. When versions do not fit, there is one for
+  either mod ("Change Sodium", "Change Sodium Extra"). A click puts the
+  newest version in place that takes the finding away and breaks nothing
+  else; when more is to change, or a finding would be left, the dialog of
+  an update asks first. The arrow beside every button that changes or adds
+  a version opens the list to choose one by hand. What is less likely
+  wanted (switching the mod off, ignoring what it says) is under "…". When
+  no version settles it, a line below the finding says so. The folder is
+  checked again after any change, so a finding goes once it is settled.
+  The first 40 findings show.
 - **Find problem mod** (Mods tab, and the Log tab after a crash): what goes
   wrong (a crash at start, or something the player sees), the world to
   open, and under "More options" the mods that stay in and requirements
@@ -705,7 +717,7 @@ The CLI's confirmation-style flags map to explicit steps:
 | --- | --- |
 | `--dry-run` | a preview step in the dialog (plan or new profile shown first, then Confirm). Always shown for mod, pack and modpack plans. |
 | `--force` after a failed version check | the errors are listed, Save stays the main button only when the check passed; otherwise a secondary "Save anyway" |
-| Mods check `Strict` failing before launch | on the Log tab: "Open Mods" and "Start anyway" (once, like `--skip-mod-check`), and under them every error and warning in a list that scrolls, so that the buttons are in sight however long it is. The server's check has the same on the Server tab |
+| Mods check `Strict` failing before launch | on the Log tab: "Open Mods" and "Start anyway" (once, like `--skip-mod-check`), and under them every error and warning in a list that scrolls, so that the buttons are in sight however long it is, each with buttons that may settle it (section 6.3). Once nothing is left, "Play" takes the place of "Start anyway". The server's check has the same on the Server tab |
 | `mod remove` of a mod others require | a confirmation naming the mods that need it |
 | `mod remove --with-unused` | an unchecked "Also remove Sodium, which no other mod needs without Iris", naming the mods only this one still needed; shown only when there are any. Mods pulled in as dependencies carry no tag in the list and stay by default, since players use many of them (Sodium with Iris) on their own |
 | `profile delete` | a confirmation with an unchecked "Also delete the game folder (saves, mods, options)" when the profile has its own folder |

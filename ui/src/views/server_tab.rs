@@ -42,11 +42,12 @@ use super::console::Console;
 use super::history_tab::HistoryTab;
 use super::installed_mods::{ModList, ModListEvent};
 use super::memory_field::{MemoryField, MemoryOf};
-use super::play::report_list;
+use super::mod_fix::{Place, report_list};
 use super::problem::problem_panel;
 use super::version_fields::{label_row, tall_label_row};
 use crate::background;
 use crate::icons::IconRequest;
+use crate::models::checks::ModsChanged;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
 use crate::rows::rows;
 use crate::state::AppState;
@@ -126,6 +127,41 @@ pub fn start_server(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App
     });
     job.update(cx, |j, _| j.server = Some(for_job));
     job
+}
+
+/// Download and install the server of `profile`, as a job.
+pub fn install_server(profile: &Profile, cx: &mut App) -> Entity<Job> {
+    let profile = profile.clone();
+    let services = AppState::services(cx);
+    let spec = JobSpec {
+        kind: JobKind::Server,
+        title: s::job_server(&profile.name),
+        profile: Some(server_key(&profile.id)),
+        stop: None,
+    };
+    AppState::jobs(cx).update(cx, |jobs, cx| {
+        jobs.start(
+            spec,
+            move |r: &Reporter<ServerMsg>| {
+                let launcher = services.launcher_for(&profile);
+                launcher.install_server(&profile, &r.cancel, &|e| {
+                    r.emit(ServerMsg::Event(ServerRunEvent::Install(e)))
+                })
+            },
+            fold_server,
+            |job, result, _| match result {
+                Ok(record) => {
+                    job.log
+                        .push(LogStream::Launcher, s::server_installed(&record.label()));
+                    job.notes.push(s::server_installed(&record.label()));
+                    JobState::Succeeded
+                }
+                Err(LauncherError::Cancelled) => JobState::Cancelled,
+                Err(e) => JobState::Failed(Problem::from_error(&e)),
+            },
+            cx,
+        )
+    })
 }
 
 fn step_text(step: ServerStep) -> &'static str {
@@ -390,6 +426,12 @@ impl ServerTab {
         .detach();
         let runs = PackRuns::Server;
         let own = cx.new(|cx| ModList::new(profile.id.clone(), runs, window, cx));
+        cx.subscribe(&AppState::checks(cx), |this, _, e: &ModsChanged, cx| {
+            if e.profile == this.id {
+                this.reload(cx);
+            }
+        })
+        .detach();
         cx.subscribe_in(&own, window, |this, _, event, window, cx| match event {
             ModListEvent::Changed => this.reload(cx),
             ModListEvent::Remove(row) => this.remove_own(&row.installed, window, cx),
@@ -505,6 +547,8 @@ impl ServerTab {
                             let (own, dir) = (own.clone(), l.dir.join("mods"));
                             this.own.update(cx, |list, cx| list.show(own, dir, cx));
                         }
+                        let id = this.id.clone();
+                        AppState::checks(cx).update(cx, |m, cx| m.changed(&id, cx));
                         this.loaded = Some(l);
                         this.problem = None;
                         this.filled = false;
@@ -591,39 +635,9 @@ impl ServerTab {
     }
 
     fn install(&mut self, cx: &mut Context<Self>) {
-        let Some(profile) = self.profile(cx) else {
-            return;
-        };
-        let services = AppState::services(cx);
-        let spec = JobSpec {
-            kind: JobKind::Server,
-            title: s::job_server(&profile.name),
-            profile: Some(server_key(&profile.id)),
-            stop: None,
-        };
-        AppState::jobs(cx).update(cx, |jobs, cx| {
-            jobs.start(
-                spec,
-                move |r: &Reporter<ServerMsg>| {
-                    let launcher = services.launcher_for(&profile);
-                    launcher.install_server(&profile, &r.cancel, &|e| {
-                        r.emit(ServerMsg::Event(ServerRunEvent::Install(e)))
-                    })
-                },
-                fold_server,
-                |job, result, _| match result {
-                    Ok(record) => {
-                        job.log
-                            .push(LogStream::Launcher, s::server_installed(&record.label()));
-                        job.notes.push(s::server_installed(&record.label()));
-                        JobState::Succeeded
-                    }
-                    Err(LauncherError::Cancelled) => JobState::Cancelled,
-                    Err(e) => JobState::Failed(Problem::from_error(&e)),
-                },
-                cx,
-            )
-        });
+        if let Some(profile) = self.profile(cx) {
+            install_server(&profile, cx);
+        }
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1039,6 +1053,9 @@ impl ServerTab {
             }
             if let Some(report) = &j.mod_check {
                 let p = profile.clone();
+                let place = Place::new(profile, PackRuns::Server, Some(j.id));
+                let report = place.now(report, cx);
+                let settled = !report.has_errors();
                 body = body.child(
                     v_flex()
                         .flex_none()
@@ -1052,14 +1069,22 @@ impl ServerTab {
                             h_flex().flex_none().child(
                                 Button::new("server-start-anyway")
                                     .small()
-                                    .outline()
-                                    .label(s::START_ANYWAY)
+                                    .map(|b| if settled { b.primary() } else { b.outline() })
+                                    .label(if settled {
+                                        s::START_SERVER
+                                    } else {
+                                        s::START_ANYWAY
+                                    })
                                     .on_click(cx.listener(move |_, _, _, cx| {
-                                        start_server(&p, Some(ModCheck::Off), cx);
+                                        let check = (!settled).then_some(ModCheck::Off);
+                                        start_server(&p, check, cx);
                                     })),
                             ),
                         )
-                        .child(report_list("server-report", report, cx)),
+                        .when(settled, |d| {
+                            d.child(div().text_sm().child(s::MODS_CHECK_SETTLED))
+                        })
+                        .child(report_list("server-report", report, &place, cx)),
                 );
             }
         }

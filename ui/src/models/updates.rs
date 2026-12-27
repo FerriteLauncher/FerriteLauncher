@@ -131,6 +131,13 @@ impl Entry {
         row.map(|r| &r.installed)
     }
 
+    /// The installed mod in the jar `file`.
+    pub fn of_file(&self, file: &str) -> Option<&InstalledMod> {
+        let mut rows = self.list.iter().flat_map(|l| &l.rows);
+        let row = rows.find(|r| r.installed.file_name.eq_ignore_ascii_case(file));
+        row.map(|r| &r.installed)
+    }
+
     /// Whether `item` is on its way to another version.
     pub fn on_its_way(&self, item: &Item, cx: &App) -> Option<OnItsWay> {
         if let Some(work) = &self.work

@@ -8,9 +8,9 @@ use ferrite_launcher::{ProfileTab, ShownVersions};
 use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window};
 
 use crate::models::{
-    accounts::AccountsModel, catalog::CatalogModel, downloads::DownloadsModel, icons::IconsModel,
-    jobs::JobsModel, profiles::ProfilesModel, servers::ServersModel, templates::TemplatesModel,
-    updates::UpdatesModel,
+    accounts::AccountsModel, catalog::CatalogModel, checks::ChecksModel, downloads::DownloadsModel,
+    icons::IconsModel, jobs::JobsModel, profiles::ProfilesModel, servers::ServersModel,
+    templates::TemplatesModel, updates::UpdatesModel,
 };
 use crate::views::shell::{Route, Shell};
 
@@ -31,6 +31,8 @@ pub struct AppState {
     pub downloads: Entity<DownloadsModel>,
     /// Mods and modpacks with a newer version.
     pub updates: Entity<UpdatesModel>,
+    /// What the mods check found, for each mods folder.
+    pub checks: Entity<ChecksModel>,
     /// The main window's layout, for navigation from anywhere.
     pub shell: Option<WeakEntity<Shell>>,
 }
@@ -51,6 +53,7 @@ impl AppState {
         let icons = cx.new(|cx| IconsModel::new(client, icon_cache, cx));
         let downloads = cx.new(|cx| DownloadsModel::new(&profiles, cx));
         let updates = cx.new(|_| UpdatesModel::default());
+        let checks = cx.new(|cx| ChecksModel::new(&profiles, &jobs, cx));
         let launcher = services.launcher();
         drop(crate::background::run(move || {
             launcher.remove_half_copies()
@@ -69,6 +72,7 @@ impl AppState {
             servers,
             downloads,
             updates,
+            checks,
             shell: None,
         });
         profiles.update(cx, |m, cx| m.reload(cx));
@@ -174,6 +178,10 @@ impl AppState {
 
     pub fn updates(cx: &App) -> Entity<UpdatesModel> {
         AppState::get(cx).updates.clone()
+    }
+
+    pub fn checks(cx: &App) -> Entity<ChecksModel> {
+        AppState::get(cx).checks.clone()
     }
 
     /// Which versions of mods there are to choose from.

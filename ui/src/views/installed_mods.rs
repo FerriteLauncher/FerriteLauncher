@@ -977,10 +977,10 @@ impl Render for ModList {
     }
 }
 
-type Act = Box<dyn FnOnce(&mut Window, &mut App)>;
+pub(super) type Act = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Look {
+pub(super) enum Look {
     Plain,
     Main,
     Danger,
@@ -995,14 +995,14 @@ impl Look {
     }
 }
 
-fn switch_title(name: &str, on: bool) -> String {
+pub(super) fn switch_title(name: &str, on: bool) -> String {
     match on {
         true => format!("{} {name}", s::SWITCH_MOD_ON),
         false => format!("{} {name}", s::SWITCH_MOD_OFF),
     }
 }
 
-fn these(n: usize, on: bool) -> SharedString {
+pub(super) fn these(n: usize, on: bool) -> SharedString {
     match on {
         true => s::switch_these_on(n).into(),
         false => s::switch_these_off(n).into(),
@@ -1011,7 +1011,7 @@ fn these(n: usize, on: bool) -> SharedString {
 
 /// A dialog that says `text` and has a button for each of `choices`, besides
 /// the one to leave everything as it is.
-fn ask(
+pub(super) fn ask(
     title: String,
     text: Vec<String>,
     choices: Vec<(SharedString, Look, Act)>,

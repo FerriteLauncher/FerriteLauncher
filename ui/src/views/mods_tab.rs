@@ -34,10 +34,12 @@ use super::add_files;
 use super::culprit::{Begin, CulpritPanel, open_setup};
 use super::installed_mods::{ModList, ModListEvent};
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
-use super::play::{report_lines, report_list};
+use super::mod_fix::{Place, report_list};
+use super::play::report_lines;
 use super::problem::problem_panel;
 use super::version_cell::slowing;
 use crate::background;
+use crate::models::checks::{Entry as CheckEntry, ModsChanged};
 use crate::models::downloads::FilesPlaced;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
 use crate::models::updates::{Entry, Preparing};
@@ -206,8 +208,6 @@ pub struct ModsTab {
     problem: Option<Problem>,
     /// The last update, which can be undone or was.
     last_update: Option<UndoPlan>,
-    report: Option<ModCheckReport>,
-    checking_mods: bool,
     override_input: Entity<InputState>,
     override_error: Option<String>,
     saving_overrides: bool,
@@ -252,6 +252,14 @@ impl ModsTab {
             },
         )
         .detach();
+        let checks = AppState::checks(cx);
+        cx.observe(&checks, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&checks, |this, _, changed: &ModsChanged, cx| {
+            if changed.profile == this.id {
+                this.reload(cx);
+            }
+        })
+        .detach();
         let runs = PackRuns::Client;
         let rows = cx.new(|cx| ModList::new(profile.id.clone(), runs, window, cx));
         cx.subscribe_in(&rows, window, |this, _, event, window, cx| match event {
@@ -291,8 +299,6 @@ impl ModsTab {
             loading: false,
             problem: None,
             last_update: None,
-            report: None,
-            checking_mods: false,
             override_input,
             override_error: None,
             saving_overrides: false,
@@ -357,6 +363,7 @@ impl ModsTab {
                         this.mods_dir = Some(dir);
                         this.missing_pack_files = missing;
                         this.problem = None;
+                        AppState::checks(cx).update(cx, |m, cx| m.changed(&this.id, cx));
                     }
                     Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
                     Err(e) => this.problem = Some(Problem::new(e)),
@@ -390,29 +397,8 @@ impl ModsTab {
     }
 
     fn check_mods(&mut self, cx: &mut Context<Self>) {
-        let Some(profile) = self.profile(cx) else {
-            return;
-        };
-        let services = AppState::services(cx);
-        let work = background::run(move || services.launcher_for(&profile).check_mods(&profile));
-        self.checking_mods = true;
-        self.report = None;
         self.problem = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            this.update(cx, |this, cx| {
-                this.checking_mods = false;
-                match result {
-                    Ok(Ok(report)) => this.report = Some(report),
-                    Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
-                    Err(e) => this.problem = Some(Problem::new(e)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        AppState::checks(cx).update(cx, |m, cx| m.check(&self.id, PackRuns::Client, cx));
     }
 
     fn change_overrides(
@@ -549,15 +535,19 @@ impl ModsTab {
                     .disabled(busy || checking)
                     .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)))
             })
-            .child(
+            .child({
+                let checks = AppState::get(cx).checks.read(cx);
+                let entry = checks.get(&self.id, PackRuns::Client);
+                // What was found is checked again by itself.
+                let checking = entry.is_some_and(|e| e.checking && e.report.is_none());
                 Button::new("check-mods")
                     .outline()
                     .icon(Icon::new(IconName::ListChecks))
                     .label(s::CHECK_MODS)
-                    .loading(self.checking_mods)
-                    .disabled(self.checking_mods)
-                    .on_click(cx.listener(|this, _, _, cx| this.check_mods(cx))),
-            )
+                    .loading(checking)
+                    .disabled(checking)
+                    .on_click(cx.listener(|this, _, _, cx| this.check_mods(cx)))
+            })
             .child({
                 let id = self.id.clone();
                 Button::new("find-culprit")
@@ -789,7 +779,13 @@ impl ModsTab {
         AppState::updates(cx).update(cx, |m, cx| m.with(&id, PackRuns::Client, change, cx));
     }
 
-    fn render_report(&self, report: &ModCheckReport, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_report(
+        &self,
+        profile: &Profile,
+        report: &ModCheckReport,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let place = Place::new(profile, PackRuns::Client, None);
         let theme = cx.theme();
         let lines = report_lines(report);
         let color = if report.has_errors() {
@@ -827,12 +823,15 @@ impl ModsTab {
                             .ghost()
                             .icon(Icon::new(IconName::X))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.report = None;
-                                cx.notify();
+                                let id = this.id.clone();
+                                AppState::checks(cx).update(cx, |m, cx| {
+                                    let dismiss = |e: &mut CheckEntry| e.dismissed = true;
+                                    m.with(&id, PackRuns::Client, dismiss, cx)
+                                });
                             })),
                     ),
             )
-            .child(report_list("mods-report", report, cx))
+            .child(report_list("mods-report", report, &place, cx))
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1046,8 +1045,17 @@ impl Render for ModsTab {
             let busy = self.busy(cx);
             body = body.child(super::mod_undo::last_update(plan, &profile, busy, cx));
         }
-        if let Some(report) = &self.report {
-            body = body.child(self.render_report(report, cx));
+        let checks = AppState::checks(cx);
+        let entry = checks.read(cx).get(&self.id, PackRuns::Client);
+        let (report, problem) = match entry {
+            Some(e) => (e.report.clone().filter(|_| !e.dismissed), e.problem.clone()),
+            None => (None, None),
+        };
+        if let Some(problem) = problem {
+            body = body.child(problem_panel("mods-check", &problem, Some(&profile), cx));
+        }
+        if let Some(report) = report {
+            body = body.child(self.render_report(&profile, &report, cx));
         }
         match &self.list {
             Some(_) => {

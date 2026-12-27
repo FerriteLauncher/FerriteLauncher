@@ -20,6 +20,7 @@ pub mod jobs;
 pub mod memory_field;
 pub mod migrate;
 pub mod mod_change;
+pub mod mod_fix;
 pub mod mod_list;
 pub mod mod_undo;
 pub mod mods_tab;

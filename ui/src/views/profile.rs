@@ -5,7 +5,9 @@ use std::time::Instant;
 use ferrite_app::LogBuffer;
 use ferrite_app::flows::history::HistoryKind;
 use ferrite_app::jobs::JobId;
-use ferrite_launcher::{CrashBasis, CulpritProblem, ModCheck, PackKind, Profile, ProfileTab};
+use ferrite_launcher::{
+    CrashBasis, CulpritProblem, ModCheck, PackKind, PackRuns, Profile, ProfileTab,
+};
 use ferrite_process::crash::StartLog;
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
@@ -29,12 +31,11 @@ use super::crash::{OnClick, crash_panel};
 use super::culprit::{Begin, open_setup};
 use super::folder::FolderView;
 use super::history_tab::HistoryTab;
+use super::mod_fix::{Place, report_list};
 use super::mods_tab::ModsTab;
 use super::multiplayer_tab::{Join, MultiplayerTab};
 use super::packs_tab::PacksTab;
-use super::play::{
-    report_lines, report_list, start_install, start_play, stop_button, stop_or_cancel,
-};
+use super::play::{report_lines, start_install, start_play, stop_button, stop_or_cancel};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
 use super::server_tab::ServerTab;
@@ -594,13 +595,16 @@ impl ProfileView {
                 && let Some(report) = &job.mod_check
             {
                 let (p, destination) = (profile.clone(), job.destination.clone());
+                let place = Place::new(profile, PackRuns::Client, Some(job.id));
+                let report = place.now(report, cx);
+                let settled = !report.has_errors();
                 let offered = way_back.is_some();
                 // A long list gives way in a low window, but not to nothing.
                 let height = match offered {
                     true => 280.,
                     false => 200.,
                 };
-                let long = report_lines(report).len() > 5;
+                let long = report_lines(report).len() > 3;
                 body = body.child(
                     v_flex()
                         .when(long, |d| d.min_h(px(height)))
@@ -619,7 +623,7 @@ impl ProfileView {
                                 .child(
                                     Button::new("open-mods")
                                         .small()
-                                        .map(|b| match offered {
+                                        .map(|b| match offered || settled {
                                             true => b.outline(),
                                             false => b.primary(),
                                         })
@@ -632,19 +636,18 @@ impl ProfileView {
                                 .child(
                                     Button::new("start-anyway")
                                         .small()
-                                        .outline()
-                                        .label(s::START_ANYWAY)
+                                        .map(|b| if settled { b.primary() } else { b.outline() })
+                                        .label(if settled { s::PLAY } else { s::START_ANYWAY })
                                         .on_click(cx.listener(move |_, _, _, cx| {
-                                            start_play(
-                                                &p,
-                                                Some(ModCheck::Off),
-                                                destination.clone(),
-                                                cx,
-                                            );
+                                            let check = (!settled).then_some(ModCheck::Off);
+                                            start_play(&p, check, destination.clone(), cx);
                                         })),
                                 ),
                         )
-                        .child(report_list("play-report", report, cx)),
+                        .when(settled, |d| {
+                            d.child(div().text_sm().child(s::MODS_CHECK_SETTLED))
+                        })
+                        .child(report_list("play-report", report, &place, cx)),
                 );
             }
         }

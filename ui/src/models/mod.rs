@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod catalog;
+pub mod checks;
 pub mod culprit;
 pub mod downloads;
 pub mod icons;

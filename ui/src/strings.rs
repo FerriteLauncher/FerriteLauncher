@@ -750,6 +750,71 @@ pub fn n_mods(n: usize) -> String {
 pub const NOT_ASKED: &str = "Not everything could be looked up:";
 pub const DISMISS: &str = "Dismiss";
 pub const MODS_CHECK_CLEAN: &str = "The mods check found no problems.";
+pub const MODS_CHECK_SETTLED: &str = "What the mods check found is settled.";
+pub const DOWNLOAD: &str = "Download";
+pub const MORE_FIXES: &str = "More ways";
+pub const CHOOSE_IN_VERSIONS: &str = "Choose in Versions & Java";
+pub const CHOOSE_ONE_YOURSELF: &str = "The arrow beside the button lets you choose one yourself.";
+pub const FIX_VERSION_TIP: &str = "Puts the newest version in place that settles this";
+pub const FIX_ADD_TIP: &str = "Adds the newest version that settles this";
+pub const FIX_LOADER_TIP: &str = "Uses the newest version that settles this";
+pub const FIX_KEEP_ONLY_TIP: &str = "Switches the other copies off";
+pub const FIX_INSTALL_GAME: &str = "Install the game";
+pub const FIX_INSTALL_SERVER: &str = "Install the server";
+pub const FIX_IGNORE: &str = "Ignore this";
+pub const IGNORE: &str = "Ignore";
+pub const IGNORE_TITLE: &str = "Ignore what a mod says";
+pub const IGNORE_UNDO: &str =
+    "You can take this back under \"Dependency overrides\" in the Mods tab.";
+
+pub fn fix_version(title: &str) -> String {
+    format!("Change {title}")
+}
+
+pub fn fix_add(title: &str) -> String {
+    format!("Add {title}")
+}
+
+pub fn fix_download_again(title: &str) -> String {
+    format!("Download {title} again")
+}
+
+pub fn fix_keep_only(file: &str) -> String {
+    format!("Keep only {file}")
+}
+
+pub fn fix_loader(name: &str) -> String {
+    format!("Change {name} version")
+}
+
+pub fn fix_java(major: u32) -> String {
+    format!("Use Java {major}")
+}
+
+pub fn no_loader_fits(name: &str) -> String {
+    format!("No version of {name} settles this.")
+}
+
+/// `mods` say something about the mod `about`.
+pub fn ignore_question(mods: &[String], about: &str) -> String {
+    let say = if mods.len() == 1 { "says" } else { "say" };
+    format!(
+        "The mod loader then ignores what {} {say} about {about}. The game may crash.",
+        some_of(mods)
+    )
+}
+
+pub fn only_unstable(title: &str, version: &str, channel: &str) -> String {
+    format!("No release of {title} settles this, but {version} ({channel}) does.")
+}
+
+pub fn more_findings(n: usize) -> String {
+    match n {
+        1 => "1 more shows once one of these is settled.".into(),
+        n => format!("{n} more show once some of these are settled."),
+    }
+}
+
 pub const UNTRACKED_HELP: &str = "Mods that were added by hand or by another tool are not updated or removed by Ferrite. To replace one, drop a newer jar of it here.";
 pub const OVERRIDES_TITLE: &str = "Dependency overrides";
 pub const OVERRIDES_HELP: &str = "Make the loader ignore what a mod declares about another mod (a requirement, a version range, an incompatibility). The mod's jar is not changed.";

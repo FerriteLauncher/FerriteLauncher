@@ -14,8 +14,8 @@ use ferrite_app::flows::session::{self, SessionError};
 use ferrite_app::{Hint, LogStream, Problem};
 use ferrite_launcher::{
     CulpritAttempt, CulpritNext, CulpritOptions, CulpritOutcome, CulpritPart, CulpritProblem,
-    CulpritPurpose, CulpritRules, CulpritSearch, CulpritVerdict, LauncherError, ModCheck, Profile,
-    World,
+    CulpritPurpose, CulpritRules, CulpritSearch, CulpritVerdict, LauncherError, ModCheck, PackRuns,
+    Profile, World,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -34,8 +34,9 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::mod_fix::{Place, report_list};
 use super::mods_tab::{FileState, ModsTab, open_remove};
-use super::play::{PlayMsg, fold_play, report_list};
+use super::play::{PlayMsg, fold_play};
 use super::problem::problem_panel;
 use super::version_fields::label_row;
 use crate::background;
@@ -503,8 +504,10 @@ impl CulpritPanel {
         // What stopped the last try to go on.
         let job = self.job(cx);
         let job = job.as_ref().map(|j| j.read(cx));
-        let (stopped, report) = match job.map(|j| (&j.state, &j.mod_check)) {
-            Some((JobState::Failed(p), report)) => (Some(p.clone()), report.clone()),
+        let (stopped, report) = match job.map(|j| (&j.state, &j.mod_check, j.id)) {
+            Some((JobState::Failed(p), report, id)) => {
+                (Some(p.clone()), report.clone().map(|r| (r, id)))
+            }
             _ => (None, None),
         };
         match &state.next {
@@ -548,8 +551,11 @@ impl CulpritPanel {
                 let mut actions = h_flex().gap_2();
                 actions = match &report {
                     // Only a search that has not begun is checked.
-                    Some(report) => {
-                        body = body.child(report_list("culprit-report", report, cx));
+                    Some((report, id)) => {
+                        body = body.children(self.profile(cx).map(|p| {
+                            let place = Place::new(&p, PackRuns::Client, Some(*id));
+                            report_list("culprit-report", place.now(report, cx), &place, cx)
+                        }));
                         actions.child(
                             Button::new("culprit-anyway")
                                 .small()

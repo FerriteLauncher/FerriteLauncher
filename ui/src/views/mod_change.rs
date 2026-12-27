@@ -266,16 +266,16 @@ fn prepare(
 
 /// Other versions of some mods, as the user asked for them.
 #[derive(Clone)]
-struct Asked {
-    profile: Profile,
-    runs: PackRuns,
+pub(super) struct Asked {
+    pub profile: Profile,
+    pub runs: PackRuns,
     /// What to call the mods.
-    title: String,
-    chosen: Vec<Update>,
+    pub title: String,
+    pub chosen: Vec<Update>,
     /// What is there for the other mods, which may have to be updated along.
-    others: Vec<Update>,
+    pub others: Vec<Update>,
     /// Those that are to keep the version they have all the same.
-    keep: Vec<InstalledMod>,
+    pub keep: Vec<InstalledMod>,
 }
 
 impl Asked {
@@ -314,7 +314,7 @@ impl Asked {
 
 /// What a plan does besides what was asked for, and what it breaks. The
 /// updates of other mods can be left out, and it follows.
-struct Review {
+pub(super) struct Review {
     asked: Asked,
     /// The Minecraft version and loader the mods run in.
     here: String,
@@ -327,7 +327,7 @@ struct Review {
 }
 
 impl Review {
-    fn new(asked: Asked, here: String, update: ModUpdate) -> Self {
+    pub fn new(asked: Asked, here: String, update: ModUpdate) -> Self {
         Self {
             asked,
             here,
@@ -339,7 +339,7 @@ impl Review {
     }
 
     /// The plan, once it is what the switches say.
-    fn ready(&self) -> Option<&ModUpdate> {
+    pub fn ready(&self) -> Option<&ModUpdate> {
         self.planning.is_none().then_some(&self.update)
     }
 
@@ -568,7 +568,7 @@ impl Render for ReviewDialog {
     }
 }
 
-fn cancel_button() -> Button {
+pub(super) fn cancel_button() -> Button {
     Button::new("change-cancel")
         .ghost()
         .label(s::CANCEL)
@@ -576,7 +576,7 @@ fn cancel_button() -> Button {
 }
 
 /// The Minecraft version and loader of a folder, as `Fabric 1.21.1`.
-fn target_text(profile: &Profile, runs: PackRuns, cx: &App) -> String {
+pub(super) fn target_text(profile: &Profile, runs: PackRuns, cx: &App) -> String {
     let updates = AppState::updates(cx);
     let target = updates.read(cx).target(&profile.id, runs);
     target.map(|t| t.to_string()).unwrap_or_default()
