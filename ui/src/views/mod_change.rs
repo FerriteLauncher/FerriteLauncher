@@ -321,6 +321,8 @@ struct Review {
     update: ModUpdate,
     /// The plan is being made again.
     planning: Option<Task<()>>,
+    /// A switch was changed since that began.
+    again: bool,
     problem: Option<Problem>,
 }
 
@@ -331,6 +333,7 @@ impl Review {
             here,
             update,
             planning: None,
+            again: false,
             problem: None,
         }
     }
@@ -347,12 +350,24 @@ impl Review {
             self.asked.keep.push(other.clone());
         }
         self.problem = None;
+        self.again = self.planning.is_some();
+        if !self.again {
+            self.plan_again(cx);
+        }
+        cx.notify();
+    }
+
+    /// Two plans at once would get in each other's way in the folder that
+    /// they read new files from, so the next one waits for the last.
+    fn plan_again(&mut self, cx: &mut Context<Self>) {
         let work = self.asked.plan(None, cx);
-        // One that is still being made is dropped.
         self.planning = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.planning = None;
+                if std::mem::take(&mut this.again) {
+                    return this.plan_again(cx);
+                }
                 match result {
                     Ok(update) => this.update = update,
                     Err(problem) => {
@@ -366,7 +381,6 @@ impl Review {
             })
             .ok();
         }));
-        cx.notify();
     }
 
     /// The updates of other mods, each with a switch.
