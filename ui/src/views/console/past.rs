@@ -453,11 +453,13 @@ mod tests {
         let done = job.clone();
         wait_for(cx, move |cx| !done.read(cx).is_running());
         show(Some(&job), cx);
-        let expected = [s::LATEST_LOG, "2020-01-02 03:04", "2020-01-02"];
+        // The list from before has as many rows, until the new one is read.
         let c = console.clone();
         wait_for(cx, move |cx| {
-            c.read(cx).past.offered.len() == expected.len()
+            let offered = &c.read(cx).past.offered;
+            offered.first().is_some_and(|o| o.path.is_none())
         });
+        let expected = [s::LATEST_LOG, "2020-01-02 03:04", "2020-01-02"];
         assert_eq!(titles(cx), expected);
     }
 }
