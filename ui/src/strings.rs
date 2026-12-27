@@ -1316,7 +1316,7 @@ pub fn undo_problem(who: &str, problem: &str) -> String {
 
 pub fn undo_worlds(worlds: &[String]) -> String {
     format!(
-        "Opened since the update: {}. The older mods may lose things in them that only the newer ones know. Copy the worlds first if that matters.",
+        "Opened since the update: {}. The older mods may lose things in them. Copy the worlds first if that matters.",
         worlds.join(", ")
     )
 }
@@ -1762,9 +1762,9 @@ pub fn pack_copied(name: &str) -> String {
 }
 
 // Worlds tab
-pub const WORLDS_HELP: &str = "The worlds of this profile's game folder, the last played one first. Open starts the game and goes straight into the world.";
 pub const OPEN_WORLD_TOOLTIP: &str = "Start the game and go straight into this world";
-pub const NO_WORLDS: &str = "No worlds yet. Worlds you create in the game show up here. To add one, drop its zip or folder on this page.";
+pub const NO_WORLDS: &str =
+    "No worlds yet. Create one in the game, or drop its zip or folder here.";
 pub const WORLD_DAMAGED: &str =
     "Its level.dat cannot be read. The game may offer to repair it when it opens the world.";
 
@@ -1783,7 +1783,6 @@ pub fn cannot_open_worlds(version: &str) -> String {
 }
 
 // Multiplayer tab
-pub const MULTIPLAYER_HELP: &str = "The servers of the game's Multiplayer screen. Like there, each one is asked for its status when this tab opens.";
 pub const REFRESH_SERVERS: &str = "Refresh";
 pub const REFRESH_SERVERS_TOOLTIP: &str = "Ask the servers for their status again";
 pub const ASKING_SERVER: &str = "Asking the server…";
@@ -1799,14 +1798,13 @@ pub const EDIT_LISTED_SERVER: &str = "Edit name or address";
 pub const REMOVE_LISTED_SERVER: &str = "Remove from the list";
 pub const NO_LISTED_SERVERS: &str = "No servers yet. Add one to join it from here.";
 pub const LISTED_SERVERS_LOCKED: &str =
-    "The list can be changed once the game and the profile's other jobs have finished.";
-pub const STRICT_SANDBOX_NO_SERVER: &str = "This profile's strict sandbox blocks the network, so the game cannot join servers. The filesystem level (Advanced) allows it. Ferrite does not ask them for their status either.";
+    "The list can be changed once the game and other jobs have finished.";
+pub const STRICT_SANDBOX_NO_SERVER: &str = "The strict sandbox of this profile blocks the network, so the game cannot join servers. The filesystem level (Advanced) allows it.";
 pub const LISTED_SERVER_NAME: &str = "Name";
 pub const LISTED_SERVER_NAME_PLACEHOLDER: &str = "The address, if left empty";
 pub const LISTED_SERVER_ADDRESS: &str = "Address";
 pub const LISTED_SERVER_ADDRESS_PLACEHOLDER: &str = "play.example.org";
-pub const LISTED_SERVER_ADDRESS_HELP: &str =
-    "A host name or IP address, with :port at the end when it is not 25565.";
+pub const LISTED_SERVER_ADDRESS_HELP: &str = "With :port at the end when it is not 25565.";
 
 pub fn remove_listed_server_question(name: &str) -> String {
     format!("Take {name} out of the game's server list?")
@@ -2238,9 +2236,8 @@ pub fn libraries_of(version: &str, n: usize) -> String {
 
 // History tab
 pub const HISTORY_SWITCH: &str = "Keep a git history of the game folder";
-pub const HISTORY_HELP: &str = "Ferrite commits the game folder before each launch and after the game exits, so you can go back to an earlier state.";
-pub const HISTORY_OFF_KEPT: &str =
-    "The history is off. Turning it on again continues the same history.";
+pub const HISTORY_HELP: &str = "Ferrite commits it before each launch and after the game exits.";
+pub const HISTORY_OFF_KEPT: &str = "Turning it on again continues the same history.";
 pub const REMOTE_URL: &str = "Remote";
 pub const REMOTE_URL_PLACEHOLDER: &str = "URL of a git repository to push to";
 pub const SET_REMOTE: &str = "Set remote";
@@ -2252,12 +2249,11 @@ pub const NO_COMMITS: &str = "No commits yet.";
 pub const NO_CHANGES: &str = "No changes since the last commit.";
 pub const NO_REMOTE: &str = "No remote set.";
 pub const NOTHING_TO_COMMIT: &str = "Nothing changed since the last commit.";
-pub const HISTORY_HAS_SERVER: &str =
-    "The profile's server has a history of its own, in another repository; see the Server tab.";
+pub const HISTORY_HAS_SERVER: &str = "The server has a history of its own, in the Server tab.";
 // The server's history, in the Server tab
 pub const SERVER_HISTORY: &str = "Git history";
 pub const SERVER_HISTORY_SWITCH: &str = "Keep a git history of the server folder";
-pub const SERVER_HISTORY_HELP: &str = "Ferrite commits the server folder (world, settings, player lists, mods) before the server starts and after it stops, in a repository of its own with its own remote, apart from the game folder's history. The server jar and libraries are left out; the install brings them back.";
+pub const SERVER_HISTORY_HELP: &str = "Ferrite commits the world, settings, player lists and mods before the server starts and after it stops.";
 pub const SERVER_FOLDER: &str = "Server folder";
 
 pub fn commits_count(n: u64) -> String {
@@ -2268,11 +2264,10 @@ pub fn commits_count(n: u64) -> String {
 }
 
 // The commits, and going back to one
-pub const COMMITS_HELP: &str = "Click a commit to see what it changed.";
 pub const OLDER_COMMITS: &str = "Show older";
 pub const GO_BACK_TO: &str = "Go back…";
 pub const GO_BACK: &str = "Go back";
-pub const GO_BACK_HELP: &str = "What you tick goes back to how it was then. Ferrite commits everything as it is now first, so you can return to now from the list of commits.";
+pub const GO_BACK_HELP: &str = "What you tick goes back to how it was then. How things are now is committed first, so you can return.";
 pub const SERVER_MODS_STAY: &str =
     "The server's mods stay. Installing the server puts in the ones that the profile has.";
 pub const NOTHING_TO_GO_BACK: &str = "Everything is already as it was then.";
@@ -2417,7 +2412,7 @@ pub fn worlds_made_since(worlds: &[String]) -> String {
 
 pub fn worlds_at_risk(worlds: &[&str]) -> String {
     format!(
-        "Played since then: {}. With older mods or an older Minecraft they may lose things, or not open. Copy them first, or tick the ones above to take them back too.",
+        "Played since then: {}. They may lose things or not open with older mods or an older Minecraft. Copy them first, or tick them above.",
         worlds.join(", ")
     )
 }

@@ -244,7 +244,6 @@ impl Render for CommitList {
         let shown = self.commits.len();
         v_flex()
             .gap_2()
-            .child(help(s::COMMITS_HELP, cx))
             .child(
                 v_flex()
                     .rounded(theme.radius)

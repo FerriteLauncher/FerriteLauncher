@@ -530,12 +530,6 @@ impl Render for MultiplayerTab {
                             asking || !can_join || self.rows.as_ref().is_none_or(Vec::is_empty),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.ask(Ask::All, cx))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(help(s::MULTIPLAYER_HELP, cx)),
                 ),
         );
         if self.busy(cx) && !self.changing {

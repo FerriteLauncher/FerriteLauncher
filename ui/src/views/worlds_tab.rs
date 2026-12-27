@@ -20,7 +20,7 @@ use super::problem::problem_panel;
 use crate::models::jobs::JobKind;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::{Filter, has_words, help, nothing_matches, picture_tile};
+use crate::widgets::{Filter, has_words, nothing_matches, picture_tile};
 use crate::{background, icons};
 
 /// The player asked to start the game and go into this world.
@@ -216,7 +216,7 @@ impl Render for WorldsTab {
             return div().into_any_element();
         };
         let busy = AppState::get(cx).jobs.read(cx).profile_busy(&self.id, cx);
-        let mut body = v_flex().gap_4().child(help(s::WORLDS_HELP, cx));
+        let mut body = v_flex().gap_4();
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("worlds", problem, Some(&profile), cx));
         }
