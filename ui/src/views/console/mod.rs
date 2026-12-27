@@ -3,30 +3,35 @@
 //!
 //! It follows the newest line until the person scrolls up. From then on it
 //! stays where they read, and a button brings them back. Long lines are not
-//! wrapped, but scrolled sideways.
+//! wrapped, but scrolled sideways. Text is selected with the mouse.
 
 mod search;
+mod selection;
 mod viewport;
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use ferrite_app::log::Match;
+use ferrite_app::log::{Match, Spot};
 use ferrite_app::{LogBuffer, LogStream};
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Point, Render, ScrollEvent, ShapedLine, SharedString, Styled as _, TextAlign, WeakEntity,
-    Window, canvas, div, point, prelude::FluentBuilder as _, px, quad, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollEvent,
+    ShapedLine, SharedString, Styled as _, Task, TextAlign, WeakEntity, Window, canvas, div, fill,
+    point, prelude::FluentBuilder as _, px, quad, size,
 };
 use gpui_component::button::Button;
 use gpui_component::button::ButtonVariants as _;
+use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
 use self::search::Search;
+use self::selection::{Selection, Unit};
 use self::viewport::{ROW, Scroll};
 use crate::background;
 use crate::models::jobs::Job;
@@ -36,6 +41,11 @@ use crate::strings as s;
 const MARGIN: Pixels = px(12.);
 /// How far the arrow keys scroll a long line.
 const SIDE_STEP: Pixels = px(60.);
+/// How much of the space behind a line shows as selected when the selection
+/// goes on in the next one.
+const LINE_END: Pixels = px(5.);
+/// How often the console scrolls while the mouse selects beyond its edge.
+const SCROLL_ON: Duration = Duration::from_millis(30);
 /// The bytes of a log that Copy takes. More would only make the program it
 /// is pasted into hang.
 const MOST_COPIED: usize = 256 << 20;
@@ -53,15 +63,29 @@ pub struct Console {
     search: Option<Search>,
     /// A match to scroll to sideways, once its line is laid out.
     show_aside: Option<Match>,
+    selection: Option<Selection>,
+    /// The mouse button is down, and the selection goes to where it is.
+    dragging: Option<Drag>,
+    /// The lines that show, to find the letter at a place.
+    shown: Vec<Row>,
+}
+
+struct Drag {
+    mouse: Point<Pixels>,
+    /// Scrolls while the mouse is beyond the edge.
+    scrolling: Option<Task<()>>,
 }
 
 /// A row, ready to be painted.
+#[derive(Clone)]
 struct Row {
+    row: u64,
     line: ShapedLine,
     at: Point<Pixels>,
     /// Where the words are that are looked for, and whether it is the match
     /// that was gone to.
     marks: Vec<(Range<Pixels>, bool)>,
+    selected: Option<Range<Pixels>>,
 }
 
 impl Console {
@@ -74,6 +98,9 @@ impl Console {
             copying: false,
             search: None,
             show_aside: None,
+            selection: None,
+            dragging: None,
+            shown: Vec::new(),
         }
     }
 
@@ -85,6 +112,8 @@ impl Console {
             self.job = job;
             self.scroll = Scroll::default();
             self.show_aside = None;
+            self.selection = None;
+            self.dragging = None;
             self.search_from_start(cx);
         }
         self.folder = folder;
@@ -149,13 +178,138 @@ impl Console {
                     (part, current == Some(m.part_of))
                 })
                 .collect();
-            shown.push(Row { line, at, marks });
+            shown.push(Row {
+                row: visible.start + i as u64,
+                line,
+                at,
+                marks,
+                selected: None,
+            });
         }
         view.scroll_aside(px(0.));
         for row in &mut shown {
             row.at.x -= view.aside();
         }
-        shown
+        drop(view);
+        self.shown = shown;
+        // The lines under the mouse are others when it scrolled.
+        if let Some(mouse) = self.dragging.as_ref().map(|d| d.mouse) {
+            self.select_to(mouse);
+        }
+        if let Some(selection) = &self.selection {
+            for row in &mut self.shown {
+                row.selected = selection.in_row(row.row).map(|(part, goes_on)| {
+                    let end = row.line.x_for_index(part.end.min(row.line.len()));
+                    let more = if goes_on { LINE_END } else { px(0.) };
+                    row.line.x_for_index(part.start)..end + more
+                });
+            }
+        }
+        self.shown.clone()
+    }
+
+    /// The place in the log at `place` on the screen, or the closest one
+    /// that shows: between two letters, or for a larger unit, the letter
+    /// there. Comes with the text of its row.
+    fn spot_at(&self, place: Point<Pixels>, unit: Unit) -> Option<(Spot, SharedString)> {
+        let below = self.shown.iter().position(|r| place.y < r.at.y + ROW);
+        let Row { row, line, at, .. } = match below {
+            Some(i) => &self.shown[i],
+            None => self.shown.last()?,
+        };
+        let x = place.x - at.x;
+        let byte = match unit {
+            Unit::Letter => line.closest_index_for_x(x),
+            _ => line.index_for_x(x.max(px(0.))).unwrap_or(line.len()),
+        };
+        Some((Spot { row: *row, byte }, line.text.clone()))
+    }
+
+    fn select_to(&mut self, mouse: Point<Pixels>) {
+        let Some(unit) = self.selection.as_ref().map(Selection::unit) else {
+            return;
+        };
+        if let (Some((spot, text)), Some(selection)) =
+            (self.spot_at(mouse, unit), &mut self.selection)
+        {
+            selection.extend(spot, &text);
+        }
+    }
+
+    /// Whether some text is selected.
+    fn has_selection(&self) -> bool {
+        self.selection.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let unit = Unit::of_click(e.click_count);
+        let Some((spot, text)) = self.spot_at(e.position, unit) else {
+            return;
+        };
+        match &mut self.selection {
+            Some(selection) if e.modifiers.shift => selection.extend(spot, &text),
+            _ => self.selection = Some(Selection::new(spot, &text, unit)),
+        }
+        self.dragging = Some(Drag {
+            mouse: e.position,
+            scrolling: None,
+        });
+        self.keep_in_place();
+        cx.notify();
+    }
+
+    /// New lines do not carry away what is being selected.
+    fn keep_in_place(&self) {
+        if self.has_selection() {
+            self.scroll.0.borrow_mut().stay();
+        }
+    }
+
+    fn on_drag(&mut self, mouse: Point<Pixels>, cx: &mut Context<Self>) {
+        self.select_to(mouse);
+        self.keep_in_place();
+        let outside = !self.scroll.0.borrow().bounds.contains(&mouse);
+        let Some(drag) = &mut self.dragging else {
+            return;
+        };
+        drag.mouse = mouse;
+        if !outside {
+            drag.scrolling = None;
+        } else if drag.scrolling.is_none() {
+            drag.scrolling = Some(cx.spawn(async move |this, cx| {
+                while this.update(cx, Self::scroll_to_mouse).is_ok() {
+                    cx.background_executor().timer(SCROLL_ON).await;
+                }
+            }));
+        }
+        cx.notify();
+    }
+
+    /// The further the mouse is beyond the edge, the faster.
+    fn scroll_to_mouse(&mut self, cx: &mut Context<Self>) {
+        let Some(mouse) = self.dragging.as_ref().map(|d| d.mouse) else {
+            return;
+        };
+        let mut view = self.scroll.0.borrow_mut();
+        let bounds = view.bounds;
+        let beyond =
+            |at: Pixels, from: Pixels, to: Pixels| (at - to).max(px(0.)) + (at - from).min(px(0.));
+        let aside = beyond(mouse.x, bounds.left(), bounds.right());
+        let down = f64::from(beyond(mouse.y, bounds.top(), bounds.bottom()) / ROW);
+        let moved = view.scroll_aside(aside / 2.) | view.scroll_by(down);
+        drop(view);
+        if moved {
+            cx.notify();
+        }
+    }
+
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selection = match self.rows(cx) {
+            0 => None,
+            rows => Some(Selection::all(rows)),
+        };
+        cx.notify();
     }
 
     fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -178,8 +332,18 @@ impl Console {
         }
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.modifiers.modified() {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = event.keystroke.modifiers;
+        if keys.secondary(cx) && keys.number_of_modifiers() == 1 {
+            match event.keystroke.key.as_str() {
+                "a" => self.select_all(cx),
+                "c" if self.has_selection() => self.copy(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if keys.modified() {
             return;
         }
         let mut view = self.scroll.0.borrow_mut();
@@ -199,14 +363,19 @@ impl Console {
         cx.notify();
     }
 
-    /// Put the whole log on the clipboard, or the newest part of a huge
-    /// one.
+    /// Put what is selected on the clipboard, or else the whole log. Of a
+    /// huge one, it is the newest part.
     fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(log) = self.log(cx).cloned() else {
             return;
         };
         self.copying = true;
-        let text = background::run(move || log.text(MOST_COPIED));
+        let selected = self.selection.as_ref().filter(|s| !s.is_empty());
+        let part = selected.map(Selection::range);
+        let text = background::run(move || match part {
+            Some(part) => log.text_between(part.start, part.end, MOST_COPIED),
+            None => log.text(MOST_COPIED),
+        });
         cx.spawn_in(window, async move |this, cx| {
             let text = text.await;
             this.update_in(cx, |this, window, cx| {
@@ -281,7 +450,11 @@ impl Console {
                     .xsmall()
                     .ghost()
                     .icon(Icon::new(IconName::Copy))
-                    .label(s::COPY)
+                    .label(if self.has_selection() {
+                        s::COPY_SELECTION
+                    } else {
+                        s::COPY_ALL
+                    })
                     .loading(self.copying)
                     .on_click(cx.listener(|this, _, window, cx| this.copy(window, cx))),
             )
@@ -297,12 +470,22 @@ impl Render for Console {
             view.settle(bounds, 0..self.rows(cx));
             view.behind()
         };
+        let (menu, console) = (cx.weak_entity(), this.clone());
         let rows = canvas(
             move |bounds, window, cx| this.update(cx, |this, cx| this.lay_out(bounds, window, cx)),
-            |bounds, rows, window, cx| {
+            move |bounds, rows, window, cx| {
+                follow_mouse(&console, window, cx);
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let color = cx.theme().warning;
-                    for Row { line, at, marks } in rows {
+                    let (color, selection) = (cx.theme().warning, cx.theme().selection);
+                    for row in rows {
+                        let Row {
+                            line, at, marks, ..
+                        } = row;
+                        if let Some(part) = row.selected {
+                            let size = size(part.end - part.start, ROW);
+                            let place = Bounds::new(at + point(part.start, px(0.)), size);
+                            window.paint_quad(fill(place, selection));
+                        }
                         for (part, current) in marks {
                             let size = size(part.end - part.start, ROW);
                             let place = Bounds::new(at + point(part.start, px(0.)), size);
@@ -333,39 +516,87 @@ impl Render for Console {
                     .flex_1()
                     .min_h_0()
                     .py_1()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_xs()
                     .track_focus(&self.focus)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
-                    )
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_scroll(cx.listener(Self::on_wheel))
                     .on_key_down(cx.listener(Self::on_key))
-                    .child(rows.size_full())
+                    .child(
+                        div()
+                            .size_full()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .child(rows.size_full()),
+                    )
                     .child(div().absolute().inset_0().child(Scrollbar::new(&scroll)))
                     .when_some(behind, |d, new| {
                         d.child(
-                            div()
-                                .absolute()
-                                .bottom_5()
-                                .right_5()
-                                .font_family(cx.theme().font_family.clone())
-                                .child(
-                                    Button::new("console-newest")
-                                        .small()
-                                        .primary()
-                                        .icon(Icon::new(IconName::ArrowDown))
-                                        .label(s::newest_lines(new))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.scroll.0.borrow_mut().go_to_newest();
-                                            cx.notify();
-                                        })),
-                                ),
+                            div().absolute().bottom_5().right_5().occlude().child(
+                                Button::new("console-newest")
+                                    .small()
+                                    .primary()
+                                    .icon(Icon::new(IconName::ArrowDown))
+                                    .label(s::newest_lines(new))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scroll.0.borrow_mut().go_to_newest();
+                                        cx.notify();
+                                    })),
+                            ),
                         )
+                    })
+                    .context_menu(move |popup, _, cx| {
+                        let Some(console) = menu.upgrade() else {
+                            return popup;
+                        };
+                        let nothing = !console.read(cx).has_selection();
+                        let (copy, all) = (console.clone(), console);
+                        popup
+                            .item(
+                                PopupMenuItem::new(s::COPY)
+                                    .icon(Icon::new(IconName::Copy))
+                                    .disabled(nothing)
+                                    .on_click(move |_, window, cx| {
+                                        copy.update(cx, |c, cx| c.copy(window, cx))
+                                    }),
+                            )
+                            .item(
+                                PopupMenuItem::new(s::SELECT_ALL).on_click(move |_, _, cx| {
+                                    all.update(cx, |c, cx| c.select_all(cx))
+                                }),
+                            )
                     }),
             )
     }
+}
+
+/// While the button is down, the selection follows the mouse wherever it
+/// goes, also out of the console.
+fn follow_mouse(console: &Entity<Console>, window: &mut Window, cx: &App) {
+    if console.read(cx).dragging.is_none() {
+        return;
+    }
+    let on_move = console.downgrade();
+    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+        if phase.capture() {
+            let update = |c: &mut Console, cx: &mut Context<Console>| match e.dragging() {
+                true => c.on_drag(e.position, cx),
+                // The button went up where the window did not hear of it.
+                false => c.dragging = None,
+            };
+            on_move.update(cx, update).ok();
+        }
+    });
+    let on_up = console.downgrade();
+    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+        if phase.capture() && e.button == MouseButton::Left {
+            on_up
+                .update(cx, |c, cx| {
+                    c.dragging = None;
+                    cx.notify();
+                })
+                .ok();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -455,6 +686,93 @@ mod tests {
         add(&log, 2000..2001);
         assert_ne!(first_shown(&console, cx), newest);
     }
+
+    #[gpui::test]
+    fn selects_with_the_mouse(cx: &mut TestAppContext) {
+        let (_dir, console, log) = with_job(cx);
+        let mut cx = VisualTestContext::from_window(cx.windows()[0], cx);
+        let cx = &mut cx;
+        add(&log, 0..500);
+        first_shown(&console, cx);
+        // In the middle of the row `row` on the screen, `x` from its start.
+        let at = |row: usize, x: f32, cx: &mut VisualTestContext| {
+            console.read_with(cx, |c, _| c.shown[row].at + point(px(x), ROW / 2.))
+        };
+        let copied = |keys: &'static str, cx: &mut VisualTestContext| {
+            press(keys, cx);
+            let done = console.clone();
+            wait_for(cx, move |cx| !done.read(cx).copying);
+            cx.read_from_clipboard().unwrap().text().unwrap()
+        };
+        let click =
+            |count: usize, place: Point<Pixels>, shift: bool, cx: &mut VisualTestContext| {
+                let modifiers = gpui::Modifiers {
+                    shift,
+                    ..Default::default()
+                };
+                cx.simulate_event(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: place,
+                    modifiers,
+                    click_count: count,
+                    first_mouse: false,
+                });
+                first_shown(&console, cx);
+            };
+        let release = |place: Point<Pixels>, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_up(place, MouseButton::Left, Default::default());
+            first_shown(&console, cx);
+        };
+        let left = MouseButton::Left;
+        let (first, end) = (at(0, 0., cx), at(2, 500., cx));
+        let line = first_shown(&console, cx);
+        let number: u32 = line[5..].parse().unwrap();
+
+        // From the start of a line to the end of the next but one, with new
+        // lines coming meanwhile.
+        click(1, first, false, cx);
+        cx.simulate_mouse_move(end, Some(left), Default::default());
+        add(&log, 500..700);
+        first_shown(&console, cx);
+        cx.simulate_mouse_move(end, Some(left), Default::default());
+        release(end, cx);
+        let three = format!("{line}\nline {}\nline {}", number + 1, number + 2);
+        assert_eq!(copied("ctrl-c", cx), three);
+        assert_eq!(first_shown(&console, cx), line);
+
+        // A word, a line, and more with Shift.
+        click(2, first, false, cx);
+        release(first, cx);
+        assert_eq!(copied("ctrl-c", cx), "line");
+        click(3, first, false, cx);
+        release(first, cx);
+        assert_eq!(copied("ctrl-c", cx), line);
+        click(1, first, false, cx);
+        release(first, cx);
+        assert!(!console.read_with(cx, |c, _| c.has_selection()));
+        click(1, end, true, cx);
+        release(end, cx);
+        assert_eq!(copied("ctrl-c", cx), three);
+
+        // Beyond the upper edge it scrolls there, as long as the button is
+        // down.
+        click(1, end, false, cx);
+        let above = point(first.x, px(-2000.));
+        cx.simulate_mouse_move(above, Some(left), Default::default());
+        for _ in 0..20 {
+            cx.executor().advance_clock(SCROLL_ON);
+            cx.run_until_parked();
+            first_shown(&console, cx);
+        }
+        assert_eq!(first_shown(&console, cx), "line 0");
+        release(above, cx);
+        let text = copied("ctrl-c", cx);
+        assert!(text.starts_with("line 0\nline 1\n") && text.ends_with(&three));
+        assert!(console.read_with(cx, |c, _| c.dragging.is_none()));
+
+        assert_eq!(copied("ctrl-a ctrl-c", cx).lines().count(), 700);
+    }
+
     #[gpui::test]
     fn goes_from_match_to_match(cx: &mut TestAppContext) {
         let (_dir, console, log) = with_job(cx);

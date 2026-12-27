@@ -115,6 +115,11 @@ impl Viewport {
         self.behind = true;
     }
 
+    /// Follow the newest row no longer.
+    pub fn stay(&mut self) {
+        self.behind = true;
+    }
+
     /// Bring this part of a row into view, sideways.
     pub fn show_aside(&mut self, part: Range<Pixels>, margin: Pixels) {
         let width = self.bounds.size.width;
@@ -144,10 +149,9 @@ impl Viewport {
     }
 
     /// How many rows came since the person scrolled away from the newest
-    /// one; `None` while the console follows.
+    /// one; `None` while that one shows.
     pub fn behind(&self) -> Option<u64> {
-        self.behind
-            .then(|| self.rows.end.saturating_sub(self.left_at))
+        (self.top < self.lowest() - 0.01).then(|| self.rows.end.saturating_sub(self.left_at))
     }
 }
 
@@ -269,14 +273,14 @@ mod tests {
         v.settle(bounds(), 0..100);
         // Already in view, and it stays there.
         v.show(95);
-        assert_eq!((shown(&v), v.behind()), (90..100, Some(0)));
+        assert_eq!((shown(&v), v.behind()), (90..100, None));
         v.settle(bounds(), 0..200);
-        assert_eq!(shown(&v), 90..100);
+        assert_eq!((shown(&v), v.behind()), (90..100, Some(100)));
         // Far away: with the rows around it.
         for (row, rows) in [(150, 145..155), (199, 190..200), (1, 0..10)] {
             v.show(row);
             assert_eq!(shown(&v), rows);
-            assert!(v.behind().is_some());
+            assert_eq!(v.behind().is_none(), row == 199);
         }
 
         v.show_row(px(2000.));
