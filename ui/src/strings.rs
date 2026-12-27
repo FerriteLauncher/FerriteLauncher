@@ -328,6 +328,10 @@ pub fn lines_lost(n: u64) -> String {
 
 pub const LINE_LOST: &str = "(this line could not be kept)";
 
+pub fn log_not_read(why: &std::io::Error) -> String {
+    format!("The rest of this log could not be read: {why}")
+}
+
 pub fn log_not_written(why: &str) -> String {
     format!("Older lines cannot be moved to the disk: {why}. Ferrite tries again")
 }
@@ -344,6 +348,10 @@ pub fn log_lines(n: u64) -> String {
 }
 
 pub const SEARCH: &str = "Search";
+pub const LATEST_LOG: &str = "Latest";
+pub const CRASH_REPORT: &str = "Crash report";
+pub const JAVA_CRASH: &str = "Java crash";
+pub const LOG_END: &str = "End";
 pub const SEARCH_LOG: &str = "Search all lines";
 pub const SEARCHING: &str = "Searching…";
 pub const NO_MATCHES: &str = "No matches";

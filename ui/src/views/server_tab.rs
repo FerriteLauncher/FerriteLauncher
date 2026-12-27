@@ -451,7 +451,7 @@ impl ServerTab {
             motd: input("A Minecraft Server", window, cx),
             max_players: input("20", window, cx),
             command,
-            console: cx.new(Console::new),
+            console: cx.new(|cx| Console::new(window, cx)),
             job_running: false,
             server_up: false,
             settings_error: None,
@@ -468,7 +468,7 @@ impl ServerTab {
 
     /// The newest server job of this profile.
     pub fn search_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.job(cx).is_some() {
+        if !self.console.read(cx).is_empty(cx) {
             self.console.update(cx, |c, cx| c.open_search(window, cx));
         }
     }
@@ -980,10 +980,27 @@ impl ServerTab {
         &mut self,
         profile: &Profile,
         job: Option<Entity<Job>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme().clone();
         let mut body = v_flex().gap_3();
+        let layout = ferrite_paths::Layout::new(AppState::get(cx).root.clone());
+        let folder = layout.server_dir(&profile.id);
+        let empty = self.console.update(cx, |console, cx| {
+            console.show(job.as_ref(), &folder, window, cx);
+            console.is_empty(cx)
+        });
+        let console = v_flex()
+            .h(px(330.))
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.muted.opacity(0.4))
+            .child(div().flex_1().min_h_0().child(self.console.clone()));
+        if job.is_none() && !empty {
+            return body.child(console).into_any_element();
+        }
         let Some(job) = job else {
             return body
                 .child(
@@ -1110,37 +1127,28 @@ impl ServerTab {
             );
         }
         let game = j.game_running;
-        self.console
-            .update(cx, |console, cx| console.show(&job, None, cx));
         body.child(
-            v_flex()
-                .h(px(330.))
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted.opacity(0.4))
-                .child(div().flex_1().min_h_0().child(self.console.clone()))
-                .child(
-                    h_flex()
-                        .p_2()
-                        .gap_2()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&self.command).small().disabled(!game)),
-                        )
-                        .child(
-                            Button::new("server-send")
-                                .small()
-                                .outline()
-                                .icon(Icon::new(IconName::SendHorizontal))
-                                .label(s::SEND)
-                                .disabled(!game)
-                                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-                        ),
-                ),
+            console.child(
+                h_flex()
+                    .p_2()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.command).small().disabled(!game)),
+                    )
+                    .child(
+                        Button::new("server-send")
+                            .small()
+                            .outline()
+                            .icon(Icon::new(IconName::SendHorizontal))
+                            .label(s::SEND)
+                            .disabled(!game)
+                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+                    ),
+            ),
         )
         .into_any_element()
     }
@@ -1499,7 +1507,7 @@ impl Render for ServerTab {
         self.fill_inputs(&profile, window, cx);
         let job = self.job(cx);
         let status = self.render_status(job.as_ref(), cx);
-        let console = self.render_job(&profile, job, cx);
+        let console = self.render_job(&profile, job, window, cx);
         v_flex()
             .gap_4()
             .pb_4()

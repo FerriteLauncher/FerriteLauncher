@@ -146,7 +146,7 @@ pub struct ProfileView {
 }
 
 impl ProfileView {
-    pub fn new(id: String, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
         let (profiles, jobs) = (state.profiles.clone(), state.jobs.clone());
         let chosen = profiles.read(cx).get(&id).and_then(|p| p.open_tab);
@@ -182,7 +182,7 @@ impl ProfileView {
             server: None,
             folder: None,
             shown_folder,
-            console: cx.new(Console::new),
+            console: cx.new(|cx| Console::new(window, cx)),
             unseen_launch: None,
             went_back: None,
         }
@@ -257,6 +257,7 @@ impl ProfileView {
         // The game folder may have changed while the tab was
         // hidden (the game, another program, the file manager).
         match self.tab {
+            ProfileTab::Log => self.console.update(cx, |c, _| c.list_again()),
             ProfileTab::Mods => {
                 if let Some(t) = &self.mods {
                     t.update(cx, |t, cx| t.reload(cx));
@@ -302,7 +303,7 @@ impl ProfileView {
             return;
         }
         match (self.tab, &self.server) {
-            (ProfileTab::Log, _) if self.current_job(cx).is_some() => {
+            (ProfileTab::Log, _) if !self.console.read(cx).is_empty(cx) => {
                 self.console.update(cx, |c, cx| c.open_search(window, cx))
             }
             (ProfileTab::Server, Some(tab)) => {
@@ -532,19 +533,39 @@ impl ProfileView {
         &mut self,
         profile: &Profile,
         job: Option<Entity<Job>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme().clone();
+        let folder =
+            profile.game_dir_path(&ferrite_paths::Layout::new(AppState::get(cx).root.clone()));
+        let (empty, past) = self.console.update(cx, |console, cx| {
+            console.show(job.as_ref(), &folder, window, cx);
+            console.with_folder(folder);
+            (console.is_empty(cx), console.shows_past())
+        });
+        let console = div()
+            .flex_1()
+            .min_h(px(150.))
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.muted.opacity(0.4))
+            .child(self.console.clone());
         // It scrolls as a whole when the window is too low for its parts.
         let mut body = v_flex()
             .id("log-scroll")
             .size_full()
             .gap_3()
             .overflow_y_scroll();
-        let Some(job) = job else {
+        if empty {
             return body.child(empty_console(cx)).into_any_element();
+        }
+        // What is above the console is about the last game.
+        let Some(job) = job.filter(|_| !past) else {
+            return body.child(console).into_any_element();
         };
-        let (crashed, shown) = (job.clone(), job.clone());
+        let crashed = job.clone();
         // Not after the mods changed.
         let mods_changed = AppState::get(cx).jobs.read(cx).jobs.iter().any(|j| {
             let j = j.read(cx);
@@ -705,21 +726,7 @@ impl ProfileView {
                     })),
             );
         }
-        let folder =
-            profile.game_dir_path(&ferrite_paths::Layout::new(AppState::get(cx).root.clone()));
-        self.console
-            .update(cx, |console, cx| console.show(&shown, Some(folder), cx));
-        body.child(
-            div()
-                .flex_1()
-                .min_h(px(150.))
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted.opacity(0.4))
-                .child(self.console.clone()),
-        )
-        .into_any_element()
+        body.child(console).into_any_element()
     }
 }
 
@@ -783,7 +790,7 @@ impl Render for ProfileView {
                 .into_any_element();
         }
         let content = match self.tab {
-            ProfileTab::Log => self.render_log_tab(&profile, job, cx),
+            ProfileTab::Log => self.render_log_tab(&profile, job, window, cx),
             ProfileTab::Versions => {
                 let tab = self
                     .versions

@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use ferrite_app::jobs::{self, CancelToken, JobId};
 use ferrite_app::{JobProgress, LogBuffer, Problem};
@@ -64,6 +65,7 @@ pub struct Job {
     pub id: JobId,
     pub kind: JobKind,
     pub title: String,
+    pub began: SystemTime,
     /// The profile the job works on, if any.
     pub profile: Option<String>,
     pub state: JobState,
@@ -105,6 +107,7 @@ impl Job {
             id,
             kind: spec.kind,
             title: spec.title,
+            began: SystemTime::now(),
             profile: spec.profile,
             state,
             progress: JobProgress::default(),

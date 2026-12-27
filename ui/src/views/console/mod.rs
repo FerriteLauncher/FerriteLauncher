@@ -3,18 +3,20 @@
 //!
 //! It follows the newest line until the person scrolls up. From then on it
 //! stays where they read, and a button brings them back. Long lines are not
-//! wrapped, but scrolled sideways. Text is selected with the mouse.
+//! wrapped, but scrolled sideways. Text is selected with the mouse. The logs
+//! of earlier games can be opened in it.
 
+mod past;
 mod search;
 mod selection;
 mod viewport;
 
 use std::ops::Range;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use ferrite_app::log::{Match, Spot};
-use ferrite_app::{LogBuffer, LogStream};
+use ferrite_app::{JobId, LogBuffer, LogStream};
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -30,6 +32,7 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
+use self::past::Past;
 use self::search::Search;
 use self::selection::{Selection, Unit};
 use self::viewport::{ROW, Scroll};
@@ -54,6 +57,7 @@ pub struct Console {
     /// Not kept alive by this: a job that is cleared away takes its log
     /// along.
     job: Option<WeakEntity<Job>>,
+    past: Past,
     /// Shown by a button, if any.
     folder: Option<PathBuf>,
     scroll: Scroll,
@@ -68,6 +72,14 @@ pub struct Console {
     dragging: Option<Drag>,
     /// The lines that show, to find the letter at a place.
     shown: Vec<Row>,
+}
+
+/// The running or last game of a console.
+struct Live {
+    id: JobId,
+    running: bool,
+    began: SystemTime,
+    has_lines: bool,
 }
 
 struct Drag {
@@ -89,9 +101,10 @@ struct Row {
 }
 
 impl Console {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             job: None,
+            past: Past::new(window, cx),
             folder: None,
             scroll: Scroll::default(),
             focus: cx.focus_handle(),
@@ -105,21 +118,50 @@ impl Console {
     }
 
     /// Show the output of `job`, from its newest line on if it is another
-    /// job than before.
-    pub fn show(&mut self, job: &Entity<Job>, folder: Option<PathBuf>, cx: &mut Context<Self>) {
-        let job = Some(job.downgrade());
+    /// job than before, and offer the logs that earlier ones left in
+    /// `game_dir`.
+    pub fn show(
+        &mut self,
+        job: Option<&Entity<Job>>,
+        game_dir: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let job = job.map(Entity::downgrade);
         if self.job != job {
             self.job = job;
-            self.scroll = Scroll::default();
-            self.show_aside = None;
-            self.selection = None;
-            self.dragging = None;
-            self.search_from_start(cx);
+            self.close_past(cx);
+            self.start_over(cx);
         }
-        self.folder = folder;
+        let live = self.live(cx);
+        self.offer_past(game_dir, live.as_ref(), window, cx);
     }
 
-    fn log<'a>(&self, cx: &'a App) -> Option<&'a LogBuffer> {
+    /// Have a button that opens `folder`.
+    pub fn with_folder(&mut self, folder: PathBuf) {
+        self.folder = Some(folder);
+    }
+
+    /// Whether there is no log to show, nor one to choose.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.log(cx).is_none() && !self.has_past()
+    }
+
+    fn live(&self, cx: &App) -> Option<Live> {
+        let job = self.job.as_ref()?.upgrade()?;
+        let job = job.read(cx);
+        Some(Live {
+            id: job.id,
+            running: job.is_running(),
+            began: job.began,
+            has_lines: job.log.lines() > 0,
+        })
+    }
+
+    fn log<'a>(&'a self, cx: &'a App) -> Option<&'a LogBuffer> {
+        if let Some(log) = self.past.log() {
+            return Some(log);
+        }
         let job = self.job.as_ref()?.upgrade()?;
         Some(&job.read(cx).log)
     }
@@ -400,6 +442,7 @@ impl Console {
     }
 
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let past = self.render_past(cx);
         let theme = cx.theme();
         let (mut about, mut trouble) = (String::new(), false);
         if let Some(log) = self.log(cx) {
@@ -420,10 +463,11 @@ impl Console {
             .border_color(theme.border)
             .text_xs()
             .text_color(theme.muted_foreground)
+            .children(past)
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(80.))
                     .when(trouble, |d| d.text_color(theme.warning))
                     .child(about),
             )
@@ -433,7 +477,7 @@ impl Console {
                         .xsmall()
                         .ghost()
                         .icon(Icon::new(IconName::FolderOpen))
-                        .label(s::OPEN_GAME_FOLDER)
+                        .tooltip(s::OPEN_GAME_FOLDER)
                         .on_click(move |_, _, cx| cx.open_with_system(&folder)),
                 )
             })
@@ -468,7 +512,12 @@ impl Render for Console {
             let mut view = scroll.0.borrow_mut();
             let bounds = view.bounds;
             view.settle(bounds, 0..self.rows(cx));
-            view.behind()
+            // No lines come after those of an earlier game.
+            let finished = self.past.is_finished();
+            view.behind().map(|new| match finished {
+                true => s::LOG_END.to_owned(),
+                false => s::newest_lines(new),
+            })
         };
         let (menu, console) = (cx.weak_entity(), this.clone());
         let rows = canvas(
@@ -529,14 +578,14 @@ impl Render for Console {
                             .child(rows.size_full()),
                     )
                     .child(div().absolute().inset_0().child(Scrollbar::new(&scroll)))
-                    .when_some(behind, |d, new| {
+                    .when_some(behind, |d, way_back| {
                         d.child(
                             div().absolute().bottom_5().right_5().occlude().child(
                                 Button::new("console-newest")
                                     .small()
                                     .primary()
                                     .icon(Icon::new(IconName::ArrowDown))
-                                    .label(s::newest_lines(new))
+                                    .label(way_back)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.scroll.0.borrow_mut().go_to_newest();
                                         cx.notify();
@@ -600,7 +649,7 @@ fn follow_mouse(console: &Entity<Console>, window: &mut Window, cx: &App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use gpui::{TestAppContext, VisualTestContext};
 
     use super::*;
@@ -609,7 +658,7 @@ mod tests {
     use crate::state::testing::{press, wait_for, window_with};
 
     /// The first line that shows.
-    fn first_shown(console: &Entity<Console>, cx: &mut VisualTestContext) -> String {
+    pub fn first_shown(console: &Entity<Console>, cx: &mut VisualTestContext) -> String {
         cx.update(|window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -621,10 +670,9 @@ mod tests {
         })
     }
 
-    /// A console with the output of a job that logs nothing itself.
-    fn with_job(cx: &mut TestAppContext) -> (tempfile::TempDir, Entity<Console>, LogBuffer) {
-        let (dir, console, mut cx) = window_with(&[], cx, |_, cx| Console::new(cx));
-        let job = cx.update(|_, cx| {
+    /// A job that does nothing.
+    pub fn start_job(cx: &mut VisualTestContext) -> Entity<Job> {
+        cx.update(|_, cx| {
             AppState::jobs(cx).update(cx, |jobs, cx| {
                 let spec = JobSpec {
                     kind: JobKind::Play,
@@ -635,8 +683,17 @@ mod tests {
                 let work = |_: &Reporter<()>| ();
                 jobs.start(spec, work, |_, _| {}, |_, _, _| JobState::Succeeded, cx)
             })
+        })
+    }
+
+    /// A console with the output of a job that logs nothing itself.
+    fn with_job(cx: &mut TestAppContext) -> (tempfile::TempDir, Entity<Console>, LogBuffer) {
+        let (dir, console, mut cx) = window_with(&[], cx, Console::new);
+        let job = start_job(&mut cx);
+        let folder = dir.path().join("game");
+        cx.update(|window, cx| {
+            console.update(cx, |c, cx| c.show(Some(&job), &folder, window, cx));
         });
-        console.update(&mut cx, |c, cx| c.show(&job, None, cx));
         let log = job.read_with(&cx, |j, _| j.log.clone());
         (dir, console, log)
     }
