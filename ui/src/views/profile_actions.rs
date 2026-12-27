@@ -11,6 +11,7 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
+use super::profile_icon::profile_icon;
 use super::shell::Route;
 use crate::background;
 use crate::state::AppState;
@@ -280,9 +281,16 @@ impl Render for DeleteView {
         v_flex()
             .gap_3()
             .child(
-                div()
-                    .text_sm()
-                    .child(s::delete_question(&self.profile.name)),
+                h_flex()
+                    .gap_3()
+                    .child(profile_icon(&self.profile, px(36.), cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .child(s::delete_question(&self.profile.name)),
+                    ),
             )
             .when(!known, |d| {
                 d.child(

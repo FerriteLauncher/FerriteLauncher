@@ -38,6 +38,7 @@ use super::packs_tab::PacksTab;
 use super::play::{report_lines, start_install, start_play, stop_button, stop_or_cancel};
 use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
+use super::profile_icon::profile_icon;
 use super::server_tab::ServerTab;
 use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
@@ -426,6 +427,7 @@ impl ProfileView {
             .pt_5()
             .pb_3()
             .gap_3()
+            .child(profile_icon(profile, px(48.), cx))
             .child(
                 v_flex()
                     .flex_1()

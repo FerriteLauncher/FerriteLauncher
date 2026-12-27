@@ -20,6 +20,7 @@ use gpui_kit_assets::IconName;
 use super::add_files;
 use super::groups;
 use super::play::{stop_button, stop_or_cancel};
+use super::profile_icon::profile_icon;
 use super::reorder::{self, Along, EdgeScroll, Slots};
 use super::shell::{Route, SIDEBAR_WIDTH, profile_subtitle};
 use crate::background;
@@ -27,7 +28,6 @@ use crate::models::jobs::{Job, JobState};
 use crate::models::profiles::List;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::picture_tile;
 
 /// Space on the left and right of the page, and between two cards.
 const MARGIN: f32 = 24.;
@@ -142,22 +142,19 @@ impl Overview {
             .cursor_pointer()
             .hover(|d| d.bg(theme.secondary))
             .child(
-                h_flex()
-                    .gap_3()
-                    .child(picture_tile(None, &p.name, px(36.), cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_medium()
-                                    .truncate()
-                                    .child(p.name.clone()),
-                            )
-                            .child(div().text_xs().text_color(muted).truncate().child(subtitle)),
-                    ),
+                h_flex().gap_3().child(profile_icon(p, px(36.), cx)).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .truncate()
+                                .child(p.name.clone()),
+                        )
+                        .child(div().text_xs().text_color(muted).truncate().child(subtitle)),
+                ),
             )
             .child(
                 h_flex()

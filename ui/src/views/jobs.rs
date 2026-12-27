@@ -3,7 +3,7 @@
 
 use gpui::{
     Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::progress::Progress;
@@ -11,6 +11,7 @@ use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_fle
 use gpui_kit_assets::IconName;
 
 use super::problem::problem_panel;
+use super::profile_icon::profile_icon;
 use crate::models::jobs::JobState;
 use crate::state::AppState;
 use crate::strings as s;
@@ -29,6 +30,7 @@ impl Render for JobsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let jobs = AppState::get(cx).jobs.read(cx);
+        let profiles = AppState::get(cx).profiles.read(cx);
         let mut list = v_flex().gap_3();
         if jobs.jobs.is_empty() {
             list = list.child(
@@ -47,6 +49,10 @@ impl Render for JobsPanel {
                 JobState::Cancelled => (IconName::CircleX, s::CANCELLED, theme.muted_foreground),
             };
             let cancel = job.cancel.clone();
+            // A server's job has `server:` before the id.
+            let id = job.profile.as_deref();
+            let id = id.map(|id| id.strip_prefix("server:").unwrap_or(id));
+            let profile = id.and_then(|id| profiles.get(id));
             list = list.child(
                 v_flex()
                     .gap_1p5()
@@ -58,9 +64,11 @@ impl Render for JobsPanel {
                         h_flex()
                             .gap_2()
                             .child(Icon::new(icon).small().text_color(color))
+                            .children(profile.map(|p| profile_icon(p, px(20.), cx)))
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .text_sm()
                                     .font_medium()
                                     .child(job.title.clone()),

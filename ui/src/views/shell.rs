@@ -25,6 +25,7 @@ use super::groups;
 use super::jobs::JobsPanel;
 use super::overview::Overview;
 use super::profile::ProfileView;
+use super::profile_icon::profile_icon;
 use super::reorder::{self, Along, EdgeScroll, Slots};
 use super::settings::SettingsView;
 use super::template_edit::TemplateView;
@@ -497,19 +498,9 @@ impl Shell {
     ) -> gpui::AnyElement {
         let theme = cx.theme();
         let (id, for_menu) = (p.id.clone(), p.id.clone());
-        let row = v_flex()
-            .id(SharedString::from(format!("profile-{}", p.id)))
-            .debug_selector(|| format!("profile-{}", p.id))
-            .px_3()
-            .when(in_group, |d| d.pl_5())
-            .py_1p5()
-            .rounded(theme.radius)
-            .cursor_pointer()
-            .when(active, |d| {
-                d.bg(theme.sidebar_accent)
-                    .text_color(theme.sidebar_accent_foreground)
-            })
-            .hover(|d| d.bg(theme.sidebar_accent))
+        let names = v_flex()
+            .flex_1()
+            .min_w_0()
             .child(
                 div()
                     .text_sm()
@@ -531,7 +522,23 @@ impl Shell {
                     } else {
                         profile_subtitle(p)
                     }),
-            )
+            );
+        let row = h_flex()
+            .id(SharedString::from(format!("profile-{}", p.id)))
+            .debug_selector(|| format!("profile-{}", p.id))
+            .gap_2()
+            .px_2()
+            .when(in_group, |d| d.pl_4())
+            .py_1p5()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .when(active, |d| {
+                d.bg(theme.sidebar_accent)
+                    .text_color(theme.sidebar_accent_foreground)
+            })
+            .hover(|d| d.bg(theme.sidebar_accent))
+            .child(profile_icon(p, px(30.), cx))
+            .child(names)
             .on_click(
                 cx.listener(move |this, _, _, cx| this.navigate(Route::Profile(id.clone()), cx)),
             );

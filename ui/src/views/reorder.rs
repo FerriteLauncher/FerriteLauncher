@@ -12,14 +12,17 @@ use std::time::Duration;
 use ferrite_launcher::{Profile, Spot, group_key};
 use gpui::{
     App, AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, point, prelude::FluentBuilder as _, px,
+    Pixels, Point, Render, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _};
+use gpui_component::{
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
+};
 use gpui_kit_assets::IconName;
 
 use super::groups;
+use super::profile_icon::profile_icon;
 use crate::models::profiles::List;
 use crate::state::AppState;
 use crate::strings as s;
@@ -27,13 +30,13 @@ use crate::strings as s;
 /// How thick the line is.
 const LINE: f32 = 2.;
 
-/// A profile being dragged. It draws its name beside the pointer, where it
-/// covers no line.
+/// A profile being dragged. It draws its icon and name beside the pointer,
+/// where it covers no line.
 #[derive(Clone)]
 pub struct DraggedProfile {
     id: String,
-    name: SharedString,
     group: Option<String>,
+    profile: Rc<Profile>,
     /// Where the pointer was on what is dragged.
     grabbed: Point<Pixels>,
 }
@@ -51,9 +54,10 @@ impl Render for DraggedProfile {
             .pl(self.grabbed.x + px(12.))
             .pt(self.grabbed.y + px(12.))
             .child(
-                div()
+                h_flex()
                     .max_w(px(220.))
-                    .px_3()
+                    .gap_2()
+                    .px_2()
                     .py_1p5()
                     .rounded(theme.radius)
                     .border_1()
@@ -62,8 +66,8 @@ impl Render for DraggedProfile {
                     .text_color(theme.popover_foreground)
                     .text_sm()
                     .font_medium()
-                    .truncate()
-                    .child(self.name.clone()),
+                    .child(profile_icon(&self.profile, px(20.), cx))
+                    .child(div().min_w_0().truncate().child(self.profile.name.clone())),
             )
     }
 }
@@ -72,8 +76,8 @@ impl Render for DraggedProfile {
 pub fn draggable(element: Stateful<Div>, p: &Profile) -> Stateful<Div> {
     let dragged = DraggedProfile {
         id: p.id.clone(),
-        name: p.name.clone().into(),
         group: p.group.as_deref().map(group_key),
+        profile: Rc::new(p.clone()),
         grabbed: Point::default(),
     };
     element.on_drag(dragged, |dragged, grabbed, _, cx| {

@@ -200,7 +200,7 @@ pub fn picture_tile(
             .rounded(radius)
             .bg(bg)
             .text_color(fg)
-            .map(|d| if in_text { d.text_xs() } else { d.text_sm() })
+            .text_size((size * 0.42).max(px(11.)))
             .font_medium()
             .child(letter.clone())
             .into_any_element()
