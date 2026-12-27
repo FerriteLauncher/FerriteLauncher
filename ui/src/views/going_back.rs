@@ -17,6 +17,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::notification::Notification;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
@@ -25,6 +26,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::history_tab::busy_key;
+use super::menu;
 use super::problem::problem_panel;
 use crate::background;
 use crate::mod_icons::ModIcon;
@@ -157,8 +159,10 @@ impl CommitList {
         let open = self.open.as_ref() == Some(&c.commit.hash);
         let now = ferrite_accounts::auth::now_unix();
         let (p, kind, hash) = (profile.clone(), self.kind, c.commit.hash.clone());
+        let for_menu = (cx.entity().downgrade(), p.clone(), hash.clone());
         let head = h_flex()
             .id(("commit", index))
+            .debug_selector(|| format!("commit-{index}"))
             .gap_2()
             .px_2()
             .py_1p5()
@@ -202,7 +206,25 @@ impl CommitList {
                         cx.stop_propagation();
                         open_dialog(&p, kind, &hash, window, cx);
                     }),
-            );
+            )
+            .context_menu(move |menu, _, _| {
+                let (list, p, hash) = for_menu.clone();
+                let copy = menu::copy_text(s::COPY_COMMIT, hash.clone());
+                let back = menu::entry(IconName::Undo2, s::GO_BACK_TO, move |window, cx| {
+                    open_dialog(&p, kind, &hash, window, cx);
+                });
+                let (icon, label) = match open {
+                    true => (IconName::ChevronDown, s::HIDE_CHANGES),
+                    false => (IconName::ChevronRight, s::SHOW_CHANGES),
+                };
+                let show = menu::entry(icon, label, move |_, cx| {
+                    list.update(cx, |this, cx| this.toggle(index, cx)).ok();
+                });
+                menu.item(back.disabled(busy))
+                    .item(show)
+                    .separator()
+                    .item(copy)
+            });
         v_flex()
             .child(head)
             .when(open, |d| {
@@ -560,7 +582,7 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
-    use crate::state::testing::{wait_for, window_with};
+    use crate::state::testing::{in_menu_of, wait_for, window_with};
     use crate::views::history_tab::HistoryTab;
 
     #[gpui::test]
@@ -618,5 +640,11 @@ mod tests {
         assert_eq!(read("options.txt"), "2");
         // The tab shows it by itself.
         wait_for(cx, |cx| list.read(cx).commits.len() == 3);
+
+        in_menu_of("commit-1", "down enter", cx);
+        assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
+        cx.update(|window, cx| window.close_all_dialogs(cx));
+        in_menu_of("commit-1", "down down enter", cx);
+        assert!(cx.read(|cx| list.read(cx).open.is_some()));
     }
 }
