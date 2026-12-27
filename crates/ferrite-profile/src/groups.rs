@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Deserializer};
 
+use crate::order::Order;
 use crate::store::{ProfileStore, ProfilesError};
 use crate::{MAX_NAME_LEN, Profile, ProfileError};
 
@@ -26,7 +27,8 @@ pub struct Group<'a> {
 pub struct Grouped<'a> {
     /// Profiles that are in no group.
     pub ungrouped: Vec<&'a Profile>,
-    /// Sorted by name (ignoring case).
+    /// In the user's own order if they put one somewhere, otherwise sorted
+    /// by name (ignoring case).
     pub groups: Vec<Group<'a>>,
 }
 
@@ -37,8 +39,17 @@ impl Grouped<'_> {
     }
 }
 
-/// Sort `profiles` into their groups, keeping their order within each.
+/// Sort `profiles` into their groups, keeping their order within each. The
+/// groups are sorted by name.
 pub fn grouped<'a>(profiles: impl IntoIterator<Item = &'a Profile>) -> Grouped<'a> {
+    grouped_in(profiles, None)
+}
+
+/// As [`grouped`], with the groups in the user's own `order`.
+pub fn grouped_in<'a>(
+    profiles: impl IntoIterator<Item = &'a Profile>,
+    order: Option<&Order>,
+) -> Grouped<'a> {
     let mut out = Grouped::default();
     for p in profiles {
         let Some(name) = &p.group else {
@@ -61,7 +72,10 @@ pub fn grouped<'a>(profiles: impl IntoIterator<Item = &'a Profile>) -> Grouped<'
             }),
         }
     }
-    out.groups.sort_by_key(|g| group_key(&g.name));
+    out.groups.sort_by_cached_key(|g| {
+        let key = group_key(&g.name);
+        (order.map(|o| o.group_place(&key)), key)
+    });
     out
 }
 
@@ -130,7 +144,9 @@ impl ProfileStore {
                 return Err(ProfilesError::GroupTaken(other.name.clone()));
             }
         }
-        self.write_group(group, Some(new_name))
+        let renamed = self.write_group(group, Some(new_name.clone()))?;
+        self.order_renamed_group(name, &new_name)?;
+        Ok(renamed)
     }
 
     /// Dissolve the group `name`. Its profiles are kept, in no group.

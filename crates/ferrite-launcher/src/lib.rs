@@ -154,7 +154,7 @@ pub use ferrite_packs::{
     AddRequest as PackAddRequest, LocalAdd, LocalPack, PackManager, PackPlan, PackUpdate,
     PacksError, PlannedPack, RemovedPack, UpdateCheck as PackUpdateCheck, pick_pack_version,
 };
-pub use ferrite_profile::groups::{Group, Grouped, group_key, grouped};
+pub use ferrite_profile::groups::{Group, Grouped, group_key, grouped, grouped_in};
 pub use ferrite_profile::icon::SYMBOLS as ICON_SYMBOLS;
 pub use ferrite_profile::memory::{Fit, java_decides, most_that_fits};
 pub use ferrite_profile::order::{Order, Spot};

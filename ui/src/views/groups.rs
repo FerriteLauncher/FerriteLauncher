@@ -1,7 +1,7 @@
 //! Groups of the profile list: the menus of profiles and groups, and the
 //! name dialog.
 
-use ferrite_launcher::{Order, Profile, ProfilesError, group_key, grouped};
+use ferrite_launcher::{Order, Profile, ProfilesError, group_key, grouped, grouped_in};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div,
@@ -20,13 +20,14 @@ use gpui_kit_assets::IconName;
 use super::play::{stop_button, stop_or_cancel};
 use super::{add_profile, menu, profile_actions, reorder};
 use crate::background;
+use crate::models::profiles::List;
 use crate::state::AppState;
 use crate::strings as s;
 
-/// The names of all groups, sorted.
+/// The names of all groups, as the list has them.
 pub fn group_names(cx: &App) -> Vec<String> {
     let model = AppState::get(cx).profiles.read(cx);
-    grouped(&model.profiles)
+    grouped_in(&model.profiles, model.order.as_ref())
         .groups
         .into_iter()
         .map(|g| g.name)
@@ -437,9 +438,10 @@ pub fn group_header(
     let theme = cx.theme();
     let key = group_key(name);
     let row = SharedString::from(format!("group-{key}"));
+    let selector = row.to_string();
     let (toggled, for_button, for_row) = (name.to_owned(), name.to_owned(), name.to_owned());
-    h_flex()
-        .id(row.clone())
+    let line = h_flex().id(row.clone()).debug_selector(|| selector);
+    reorder::draggable_group(line, name, List::Sidebar)
         .group(row.clone())
         .h(px(28.))
         .pl_1()

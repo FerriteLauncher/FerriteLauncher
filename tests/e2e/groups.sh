@@ -127,9 +127,18 @@ order "Echo Zulu Bravo Charlie Aaron Zoo: Foxtrot Delta Alpha"
 run profile delete zulu
 order "Echo Bravo Charlie Aaron Zoo: Foxtrot Delta Alpha"
 
+echo "== groups beside others"
+run profile group add Animals bravo
+order "Echo Charlie Aaron Animals: Bravo Zoo: Foxtrot Delta Alpha"
+fails profile group move zoo --before nothing
+check 'nothing'
+run profile group move zoo --before animals
+check 'Group "zoo" is before "animals" now.'
+order "Echo Charlie Aaron Zoo: Foxtrot Delta Alpha Animals: Bravo"
+
 echo "== by name again"
 run profile order reset
-order "Aaron Bravo Charlie Echo Zoo: Alpha Delta Foxtrot"
+order "Aaron Charlie Echo Animals: Bravo Zoo: Alpha Delta Foxtrot"
 
 echo "== a profile has an icon, and its copy the same"
 run profile edit echo --icon swords:red

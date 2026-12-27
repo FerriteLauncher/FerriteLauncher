@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use ferrite_launcher::{Profile, ProfileTab, grouped};
+use ferrite_launcher::{Profile, ProfileTab, grouped_in};
 use gpui::{
     App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -345,7 +345,7 @@ impl Shell {
         }
         let on_profile = !on_overview && !on_settings && !on_accounts && !on_templates;
         let is_active = |p: &Profile| on_profile && current.as_deref() == Some(p.id.as_str());
-        let grouped = grouped(&model.profiles);
+        let grouped = grouped_in(&model.profiles, model.order.as_ref());
         let slots = |profiles| Slots {
             list: List::Sidebar,
             profiles,

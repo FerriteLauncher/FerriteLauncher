@@ -10,7 +10,7 @@ use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::{
     Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher, LauncherConfig,
     ModCheck, ModLoader, PlayTime, Profile, ProfileEdit, ProfileIcon, ProfileTab, ProfilesError,
-    QuickPlay, Resolution, SandboxLevel, VersionCheck, group_key, grouped, java_decides,
+    QuickPlay, Resolution, SandboxLevel, VersionCheck, group_key, grouped_in, java_decides,
     most_that_fits,
 };
 use ferrite_net::download::CancelToken;
@@ -484,7 +484,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                     p.id
                 );
             };
-            let grouped = grouped(&list.profiles);
+            let grouped = grouped_in(&list.profiles, list.order.as_ref());
             grouped.ungrouped.iter().for_each(|p| print(p));
             for g in &grouped.groups {
                 println!("{}:", g.name);

@@ -6,6 +6,7 @@
 //! drop would change nothing, nothing shows.
 
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -55,6 +56,73 @@ impl Render for DraggedProfile {
         let name = self.profile.name.clone().into();
         name_at_pointer(Some(icon), name, self.grabbed, cx)
     }
+}
+
+/// The title of a group being dragged.
+#[derive(Clone)]
+pub struct DraggedGroup {
+    name: SharedString,
+    /// The list it is dragged in.
+    list: List,
+    grabbed: Point<Pixels>,
+}
+
+impl DraggedGroup {
+    /// Where it goes when it is dropped on the title of `other`: to the
+    /// place of that one, which makes room.
+    fn spot(&self, other: &str, cx: &App) -> Option<Spot> {
+        let names = groups::group_names(cx);
+        let place = |name: &str| {
+            let key = group_key(name);
+            names.iter().position(|n| group_key(n) == key)
+        };
+        let (from, to) = (place(&self.name)?, place(other)?);
+        match from.cmp(&to) {
+            Ordering::Less => Some(Spot::After(other.to_owned())),
+            Ordering::Greater => Some(Spot::Before(other.to_owned())),
+            Ordering::Equal => None,
+        }
+    }
+}
+
+impl Render for DraggedGroup {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        name_at_pointer(None, self.name.clone(), self.grabbed, cx)
+    }
+}
+
+/// Let the user drag `title`, the one of the group `name` in `list`.
+pub fn draggable_group(title: Stateful<Div>, name: &str, list: List) -> Stateful<Div> {
+    let dragged = DraggedGroup {
+        name: name.to_owned().into(),
+        list,
+        grabbed: Point::default(),
+    };
+    title.on_drag(dragged, |dragged, grabbed, _, cx| {
+        cx.new(|_| DraggedGroup {
+            grabbed,
+            ..dragged.clone()
+        })
+    })
+}
+
+/// Put a group beside another one. The lists show it at once.
+fn place_group(dragged: &DraggedGroup, onto: &str, window: &mut Window, cx: &mut App) {
+    let Some(spot) = dragged.spot(onto, cx) else {
+        return;
+    };
+    let model = AppState::get(cx).profiles.clone();
+    let shown = model.read(cx).shown(dragged.list);
+    model.update(cx, |m, cx| m.place_group(&dragged.name, &spot, &shown, cx));
+    let name = dragged.name.clone();
+    groups::change(
+        move |store| {
+            store.place_group(&name, &spot, &shown)?;
+            Ok(vec![])
+        },
+        window,
+        cx,
+    );
 }
 
 /// What is drawn while something is dragged: its icon and its name.
@@ -270,13 +338,29 @@ fn place(id: &str, spot: Spot, list: List, window: &mut Window, cx: &mut App) {
 
 /// `title`, the one of `group` (`None`: of the profiles in no group) above
 /// its profiles `slots`. A profile that is dropped on it goes into that
-/// group, or to the front when it is in there already.
+/// group, or to the front when it is in there already. A group that is
+/// dropped on it takes its place.
 pub fn onto_group(title: Div, group: Option<String>, slots: &Slots, cx: &App) -> Div {
     let theme = cx.theme();
     let (over, color) = (theme.drop_target, theme.drag_border);
     let first = slots.profiles.first().map(|p| p.id.clone());
     let list = slots.list;
     let (into, front, goes_first) = (group.clone(), group.clone(), first.clone());
+    let title = match group.clone() {
+        Some(name) => {
+            let onto = name.clone();
+            title
+                .drag_over::<DraggedGroup>(move |d, dragged, _, cx| match dragged.spot(&onto, cx) {
+                    Some(Spot::Before(_)) => Edge::Top.line(d, color),
+                    Some(Spot::After(_)) => Edge::Bottom.line(d, color),
+                    None => d,
+                })
+                .on_drop(move |dragged: &DraggedGroup, window, cx| {
+                    place_group(dragged, &name, window, cx)
+                })
+        }
+        None => title,
+    };
     title
         .relative()
         .rounded(theme.radius)
@@ -364,8 +448,11 @@ const STEP: Duration = Duration::from_millis(16);
 impl EdgeScroll {
     /// Make `list` scroll. It has to be one that can.
     pub fn on(&self, list: Stateful<Div>) -> Stateful<Div> {
-        let (of_profiles, of_others) = (self.clone(), self.clone());
+        let (of_profiles, of_groups, of_others) = (self.clone(), self.clone(), self.clone());
         list.track_scroll(&self.handle)
+            .on_drag_move::<DraggedGroup>(move |e, window, cx| {
+                of_groups.follow(e.event.position, e.bounds, window, cx)
+            })
             .on_drag_move::<DraggedProfile>(move |e, window, cx| {
                 of_profiles.follow(e.event.position, e.bounds, window, cx)
             })
@@ -436,6 +523,7 @@ fn speed(y: f32, top: f32, bottom: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use ferrite_launcher::grouped_in;
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
     use super::*;
@@ -564,6 +652,43 @@ mod tests {
         // The title of those in no group is above the group's.
         drag("profile-c", a.origin + point(px(40.), px(-55.)), cx);
         wait_for(cx, |cx| group("c", cx).is_none() && on_disk(cx) == "ABDC");
+    }
+
+    #[gpui::test]
+    fn groups_dragged_onto_others(cx: &mut TestAppContext) {
+        let (_dir, shell, mut cx) = window_with(&["A", "B", "C"], cx, home);
+        let cx = &mut cx;
+        let store = cx.read(AppState::services).profiles();
+        for (id, group) in [("a", "1"), ("b", "2"), ("c", "3")] {
+            store.set_group(&[id], Some(group)).unwrap();
+        }
+        cx.update(|_, cx| AppState::reload_from_disk(cx));
+        let names = |cx: &App| groups::group_names(cx).concat();
+        wait_for(cx, |cx| names(cx) == "123");
+
+        // Down it goes below the other one, up above it.
+        let three = bounds("group-3", cx);
+        drag("group-1", three.center(), cx);
+        assert_eq!(cx.read(names), "231");
+        let saved = || {
+            let list = store.list().unwrap();
+            let groups = grouped_in(&list.profiles, list.order.as_ref()).groups;
+            groups.into_iter().map(|g| g.name).collect::<String>()
+        };
+        wait_for(cx, |_| saved() == "231");
+        shell.update(cx, |s, cx| s.navigate(Route::Overview, cx));
+        let two = bounds("section-2", cx);
+        drag("section-3", two.center(), cx);
+        assert_eq!(cx.read(names), "321");
+        wait_for(cx, |_| saved() == "321");
+        // Nothing about the profiles changed.
+        assert_eq!(cx.read(on_disk), "ABC");
+        assert_eq!(cx.read(|cx| group_of("a", cx)), Some("1".into()));
+    }
+
+    fn group_of(id: &str, cx: &App) -> Option<String> {
+        let model = AppState::get(cx).profiles.read(cx);
+        model.get(id).unwrap().group.clone()
     }
 
     #[test]

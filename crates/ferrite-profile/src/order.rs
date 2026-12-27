@@ -4,7 +4,8 @@
 //! whoever shows the list sorts it. From then on it is the list of profile
 //! ids in `<root>/profiles/_order.json`. It is one list for all profiles;
 //! within a group they stand in the order they have in it. What is not in
-//! it, like a new profile, comes last, the oldest first.
+//! it, like a new profile, comes last, the oldest first. The groups are
+//! sorted by name until one of them is put somewhere.
 //!
 //! The file is beside the profiles and not in them, so that moving one
 //! profile does not write the others.
@@ -17,7 +18,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::Profile;
-use crate::groups::group_key;
+use crate::groups::{group_key, grouped_in};
 use crate::store::{ProfileStore, ProfilesError, profile_ids, write_atomic};
 
 type Result<T, E = ProfilesError> = std::result::Result<T, E>;
@@ -43,6 +44,8 @@ impl Spot {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Order {
     ids: Vec<String>,
+    /// The keys of the groups, once one was put somewhere.
+    groups: Vec<String>,
 }
 
 impl Order {
@@ -50,6 +53,7 @@ impl Order {
     pub fn of<'a>(profiles: impl IntoIterator<Item = &'a Profile>) -> Self {
         Self {
             ids: profiles.into_iter().map(|p| p.id.clone()).collect(),
+            groups: Vec::new(),
         }
     }
 
@@ -92,6 +96,33 @@ impl Order {
         self.ids.insert(at, id.to_owned());
     }
 
+    /// The place of the group with the key `key`. Groups without one are
+    /// the last ones.
+    pub(crate) fn group_place(&self, key: &str) -> usize {
+        let known = self.groups.iter().position(|k| k == key);
+        known.unwrap_or(usize::MAX)
+    }
+
+    /// Put the group `name` of `profiles` to `spot`, which names another
+    /// group. Nothing happens when there is no such group or spot.
+    pub fn place_group(&mut self, name: &str, spot: &Spot, profiles: &[Profile]) {
+        let groups = grouped_in(profiles, Some(self)).groups;
+        let mut keys: Vec<String> = groups.iter().map(|g| group_key(&g.name)).collect();
+        let (key, beside) = (group_key(name), group_key(spot.beside()));
+        if key == beside || !keys.contains(&key) || !keys.contains(&beside) {
+            return;
+        }
+        keys.retain(|k| *k != key);
+        let at = keys.iter().position(|k| *k == beside);
+        let at = at.expect("looked for above");
+        let at = match spot {
+            Spot::Before(_) => at,
+            Spot::After(_) => at + 1,
+        };
+        keys.insert(at, key);
+        self.groups = keys;
+    }
+
     /// Put the profile `id` last, which makes it the last one of whatever
     /// group it is in.
     fn put_last(&mut self, id: &str) {
@@ -105,6 +136,8 @@ impl Order {
 struct OnDisk {
     #[serde(default)]
     order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<String>,
     /// Fields written by a newer launcher, kept as they are.
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
@@ -120,8 +153,39 @@ fn turn() -> MutexGuard<'static, ()> {
 impl ProfileStore {
     /// The user's own order of the profiles, if there is one.
     pub fn order(&self) -> Result<Option<Order>> {
-        let ids = self.read_order()?.order;
-        Ok((!ids.is_empty()).then_some(Order { ids }))
+        let file = self.read_order()?;
+        Ok((!file.order.is_empty()).then_some(Order {
+            ids: file.order,
+            groups: file.groups,
+        }))
+    }
+
+    /// Put the group `name` to `spot`, which names another group. Where
+    /// there was no order of the user's own, it begins as `shown`.
+    pub fn place_group(&self, name: &str, spot: &Spot, shown: &Order) -> Result<()> {
+        let profiles = self.read_all()?.profiles;
+        let groups = grouped_in(&profiles, None);
+        for name in [name, spot.beside()] {
+            if groups.get(name).is_none() {
+                return Err(ProfilesError::NoGroup(name.to_owned()));
+            }
+        }
+        if group_key(name) == group_key(spot.beside()) {
+            return Ok(());
+        }
+        self.change_order(Some(shown), |order| {
+            order.place_group(name, spot, &profiles)
+        })
+    }
+
+    /// The group `name` is called `new_name` now, and stays where it is.
+    pub(crate) fn order_renamed_group(&self, name: &str, new_name: &str) -> Result<()> {
+        self.change_order(None, |order| {
+            let key = group_key(name);
+            if let Some(k) = order.groups.iter_mut().find(|k| **k == key) {
+                *k = group_key(new_name);
+            }
+        })
     }
 
     /// Put the profile `key` (id or name) to `spot`, and into the group of
@@ -155,6 +219,7 @@ impl ProfileStore {
             return Ok(());
         }
         file.order.clear();
+        file.groups.clear();
         self.write_order(&file)
     }
 
@@ -180,11 +245,12 @@ impl ProfileStore {
     fn change_order(&self, first: Option<&Order>, change: impl FnOnce(&mut Order)) -> Result<()> {
         let _turn = turn();
         let mut file = self.read_order()?;
-        let before = std::mem::take(&mut file.order);
-        let mut order = match (before.is_empty(), first) {
-            (false, _) => Order {
-                ids: before.clone(),
-            },
+        let before = Order {
+            ids: std::mem::take(&mut file.order),
+            groups: std::mem::take(&mut file.groups),
+        };
+        let mut order = match (before.ids.is_empty(), first) {
+            (false, _) => before.clone(),
             (true, Some(first)) => first.clone(),
             (true, None) => return Ok(()),
         };
@@ -193,10 +259,11 @@ impl ProfileStore {
         order.ids.retain(|id| there.contains(id));
         order.fill(&self.read_all()?.profiles);
         change(&mut order);
-        if order.ids == before {
+        if order == before {
             return Ok(());
         }
         file.order = order.ids;
+        file.groups = order.groups;
         self.write_order(&file)
     }
 
@@ -358,6 +425,46 @@ mod tests {
         assert_eq!(listed(&store), "B C A D");
         store.dissolve_group("0").unwrap();
         assert_eq!(listed(&store), "B D C A");
+    }
+
+    #[test]
+    fn groups_are_put_beside_others() {
+        let (_dir, store) = store(&["A", "B", "C", "D"]);
+        for (id, group) in [("a", "One"), ("b", "Three"), ("c", "Two")] {
+            store.set_group(&[id], Some(group)).unwrap();
+        }
+        let groups = |store: &ProfileStore| {
+            let list = store.list().unwrap();
+            let grouped = grouped_in(&list.profiles, list.order.as_ref());
+            let names: Vec<_> = grouped.groups.into_iter().map(|g| g.name).collect();
+            names.join(" ")
+        };
+        let place = |name: &str, spot: Spot| {
+            let shown = Order::of(&store.list().unwrap().profiles);
+            store.place_group(name, &spot, &shown)
+        };
+        assert_eq!(groups(&store), "One Three Two");
+        assert!(matches!(
+            place("One", after("nope")),
+            Err(ProfilesError::NoGroup(_))
+        ));
+        place("One", after("one")).unwrap();
+        assert_eq!(store.order().unwrap(), None);
+        place("two", before("ONE")).unwrap();
+        assert_eq!(groups(&store), "Two One Three");
+        assert_eq!(listed(&store), "A B C D");
+        place("Two", after("One")).unwrap();
+        assert_eq!(groups(&store), "One Two Three");
+
+        // Another name does not move it, and a new group is the last one.
+        store.rename_group("One", "Zero").unwrap();
+        store.set_group(&["d"], Some("New")).unwrap();
+        assert_eq!(groups(&store), "Zero Two Three New");
+        // Moving a profile leaves them alone.
+        super::tests::place(&store, "a", before("c"));
+        assert_eq!(groups(&store), "Two Three New");
+        store.forget_order().unwrap();
+        assert_eq!(groups(&store), "New Three Two");
     }
 
     #[test]

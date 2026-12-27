@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use ferrite_app::flows::mods;
-use ferrite_launcher::{Profile, group_key, grouped};
+use ferrite_launcher::{Profile, group_key, grouped_in};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
@@ -324,8 +324,11 @@ fn section_title(group: Option<&str>, slots: &Slots, cx: &App) -> gpui::AnyEleme
     let Some(group) = group.map(str::to_owned) else {
         return title.into_any_element();
     };
-    title
-        .id(SharedString::from(format!("section-{}", group_key(&group))))
+    let key = group_key(&group);
+    let title = title
+        .id(SharedString::from(format!("section-{key}")))
+        .debug_selector(|| format!("section-{key}"));
+    reorder::draggable_group(title, &group, slots.list)
         .context_menu(move |menu, _, _| groups::manage_menu(&group, menu))
         .into_any_element()
 }
@@ -338,7 +341,7 @@ impl Render for Overview {
         shown.retain(|p| matches(p, &query));
         let columns = columns(f32::from(window.viewport_size().width) - SIDEBAR_WIDTH);
         let has_groups = model.profiles.iter().any(|p| p.group.is_some());
-        let sorted = grouped(shown.iter().copied());
+        let sorted = grouped_in(shown.iter().copied(), model.order.as_ref());
 
         let mut sections = v_flex().gap_5();
         if !sorted.ungrouped.is_empty() {

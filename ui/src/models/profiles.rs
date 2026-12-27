@@ -143,6 +143,16 @@ impl ProfilesModel {
         cx.notify();
     }
 
+    /// Show the group `name` at `spot`, as `ProfileStore::place_group` will
+    /// put it.
+    pub fn place_group(&mut self, name: &str, spot: &Spot, shown: &Order, cx: &mut Context<Self>) {
+        let order = self.order.get_or_insert_with(|| shown.clone());
+        order.fill(&self.profiles);
+        order.place_group(name, spot, &self.profiles);
+        self.sort();
+        cx.notify();
+    }
+
     fn sort(&mut self) {
         match &self.order {
             Some(order) => order.sort(&mut self.profiles),
