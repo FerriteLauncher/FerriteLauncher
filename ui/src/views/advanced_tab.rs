@@ -390,7 +390,6 @@ impl AdvancedTab {
                     .w(px(220.))
                     .child(Select::new(&self.open_tab_select).small()),
             ))
-            .child(label_row("", help(s::OPENS_ON_HELP, cx)))
             .child(label_row(
                 s::ON_PLAY,
                 Switch::new("log-on-play")
@@ -429,11 +428,10 @@ impl AdvancedTab {
                     .min_w_0()
                     .gap_0p5()
                     .child(help(
-                        format!(
-                            "{} {}",
-                            s::SANDBOX_HELP,
-                            capitalized(self.sandbox.description())
-                        ),
+                        match self.sandbox {
+                            SandboxLevel::Off => s::SANDBOX_OFF_HELP.to_owned(),
+                            level => capitalized(level.description()),
+                        },
                         cx,
                     ))
                     .when(self.sandbox != SandboxLevel::Off, |d| {
@@ -471,10 +469,7 @@ impl AdvancedTab {
                         }
                     })),
             ))
-            .child(label_row(
-                "",
-                help(capitalized(self.mod_check.description()), cx),
-            ))
+            .child(label_row("", help(s::MODS_CHECK_HELP, cx)))
             .child(label_row(
                 s::GAME_FOLDER,
                 ButtonGroup::new("game-folder")

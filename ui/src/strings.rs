@@ -45,7 +45,7 @@ pub fn dissolve_group_question(name: &str, profiles: usize) -> String {
 
 pub const SORT_AGAIN: &str = "Sort the profiles automatically";
 pub const SORT_AGAIN_TOOLTIP: &str = "In your own order. Click to sort automatically";
-pub const SORT_AGAIN_QUESTION: &str = "The sidebar will begin with the profiles played last, and All profiles will sort by name. Your own order is lost, the groups stay.";
+pub const SORT_AGAIN_QUESTION: &str = "The sidebar goes by what was played last again, and All profiles by name. Your own order is lost, the groups stay.";
 pub const SORT_AGAIN_OK: &str = "Sort automatically";
 
 // All profiles
@@ -456,18 +456,17 @@ pub const GAME_FOLDER: &str = "Game folder";
 pub const DIR_OWN: &str = "Own";
 pub const DIR_SHARED: &str = "Shared";
 pub const DIR_FOLDER: &str = "Folder";
-pub const DIR_OWN_HELP: &str = "Saves, mods and settings in a folder of this profile's own.";
-pub const DIR_SHARED_HELP: &str =
-    "Saves and settings shared with other profiles that use the shared folder.";
-pub const DIR_FOLDER_HELP: &str = "A folder you choose, for example an existing .minecraft. It is never deleted with the profile.";
+pub const DIR_OWN_HELP: &str = "Worlds, mods and settings of its own.";
+pub const DIR_SHARED_HELP: &str = "Shared with the other profiles that use it.";
+pub const DIR_FOLDER_HELP: &str =
+    "For example an existing .minecraft. It is never deleted with the profile.";
 pub const FOLDER_MUST_BE_ABSOLUTE: &str = "Enter the full path of the folder.";
 pub const CREATE: &str = "Create";
 pub const CREATE_ANYWAY: &str = "Create anyway";
 pub const SAVE_ANYWAY: &str = "Save anyway";
 pub const VERSIONS_CANNOT_WORK: &str = "These versions cannot be used as given.";
 pub const COPY_PROFILE: &str = "Copy profile";
-pub const COPY_NAME_HELP: &str =
-    "The copy gets the same settings and a game folder of its own; game files are not copied.";
+pub const COPY_NAME_HELP: &str = "Copies the settings, not the mods, worlds and other game files.";
 pub const RENAME_PROFILE: &str = "Rename profile";
 pub const RENAME_PROFILE_HELP: &str = "The game folder keeps its name.";
 pub const DELETE_PROFILE: &str = "Delete profile";
@@ -483,7 +482,7 @@ pub const JAVA_AUTO: &str = "Automatic";
 pub const JAVA_VERSION: &str = "Version";
 pub const JAVA_PATH: &str = "Program";
 pub const JAVA_AUTO_HELP: &str =
-    "The Java the Minecraft version asks for: an installed one, or downloaded.";
+    "The one this Minecraft version asks for, downloaded if it is missing.";
 pub const JAVA_DOWNLOADS: &str = "Download Java when needed";
 pub const BROWSE: &str = "Browse…";
 pub const MEMORY: &str = "Memory";
@@ -500,11 +499,10 @@ pub const MEMORY_BY_JAVA: &str = "Java decides how much.";
 pub const CHANGE_IN_SETTINGS: &str = "Change in Settings";
 pub const SET_IN_SETTINGS: &str = "Set one for all profiles";
 pub const NOT_AN_AMOUNT: &str = "Enter an amount such as 4096 or 6 GB, at least 128 MB.";
-pub const MEMORY_BY_ARGUMENTS: &str =
-    "The Java arguments of this profile, under Advanced, set the memory. They come first.";
+pub const MEMORY_BY_ARGUMENTS: &str = "The Java arguments under Advanced set the memory.";
 pub const SET_FIRST_HEAP: &str = "Set how much it starts with";
 pub const FIRST_HEAP: &str = "Starts with";
-pub const FIRST_HEAP_HELP: &str = "Rarely needed: Java begins with less and takes more by itself.";
+pub const FIRST_HEAP_HELP: &str = "Rarely needed: Java takes more by itself.";
 pub const MEMORY_FOR_ALL: &str = "Memory for all profiles";
 pub const MEMORY_FOR_ALL_HELP: &str = "4 GB is enough for Minecraft itself; large modpacks often need 6 to 8 GB. More than needed does not make the game faster.";
 
@@ -2182,14 +2180,13 @@ pub fn mismatched_file(path: &str, found: &str) -> String {
 // Advanced tab
 pub const OPENS_ON: &str = "Opens on";
 pub const OPENS_ON_LAST: &str = "The tab I left";
-pub const OPENS_ON_HELP: &str = "The tab shown each time you open this profile.";
 pub const ON_PLAY: &str = "On play";
 pub const LOG_ON_PLAY: &str = "Go to the Log tab";
-pub const LOG_ON_PLAY_OFF_HELP: &str =
-    "The page stays on its tab when the game starts. If that fails, a notification says why.";
+pub const LOG_ON_PLAY_OFF_HELP: &str = "If the start fails, a notification says why.";
 pub const SHOW_LOG_TAB: &str = "Show";
 pub const SANDBOX: &str = "Sandbox";
-pub const SANDBOX_HELP: &str = "Limits what the game and its mods can reach on this computer.";
+pub const SANDBOX_OFF_HELP: &str = "The game and its mods can reach your files and the network.";
+pub const MODS_CHECK_HELP: &str = "Runs before each launch.";
 pub const SANDBOX_OFF: &str = "Off";
 pub const SANDBOX_FILES: &str = "Files";
 pub const SANDBOX_STRICT: &str = "Files and network";
@@ -2202,9 +2199,10 @@ pub const MODS_CHECK_WARN: &str = "Only warn";
 pub const MODS_CHECK_OFF: &str = "Off";
 pub const JVM_ARGS: &str = "JVM arguments";
 pub const GAME_ARGS: &str = "Game arguments";
-pub const ARGS_HELP: &str = "One argument per line. Memory is set in Versions & Java.";
+pub const ARGS_HELP: &str = "One argument per line.";
 pub const LIBRARIES: &str = "Libraries";
-pub const LIBRARIES_HELP: &str = "Use another version of a library, a jar of your own, leave one out or add one. The changes apply at the next launch.";
+pub const LIBRARIES_HELP: &str =
+    "Replace, leave out or add libraries. This applies at the next launch.";
 pub const LIBRARIES_NOT_INSTALLED: &str = "Install the profile to see the libraries it uses.";
 pub const SHOW_LIBRARIES: &str = "Show libraries";
 pub const HIDE_LIBRARIES: &str = "Hide libraries";
