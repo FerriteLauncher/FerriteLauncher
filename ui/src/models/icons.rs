@@ -24,9 +24,12 @@ use crate::state::AppState;
 /// dozens of connections to the source.
 const WORKERS: usize = 4;
 
-enum IconState {
+/// How far a picture is.
+#[derive(Clone)]
+pub enum IconState {
     Loading,
     Ready(PathBuf),
+    /// There is none.
     Missing,
 }
 
@@ -94,15 +97,9 @@ impl IconsModel {
     /// is asked for unless it was already (the model notifies when it
     /// arrives).
     pub fn get(&mut self, request: &IconRequest) -> Option<PathBuf> {
-        match self.states.get(request) {
-            Some(IconState::Ready(path)) => Some(path.clone()),
-            Some(IconState::Loading | IconState::Missing) => None,
-            None => {
-                if self.queue.try_send(request.clone()).is_ok() {
-                    self.states.insert(request.clone(), IconState::Loading);
-                }
-                None
-            }
+        match self.state(request) {
+            IconState::Ready(path) => Some(path),
+            IconState::Loading | IconState::Missing => None,
         }
     }
 
@@ -188,5 +185,17 @@ impl IconsModel {
             .ok();
         })
         .detach();
+    }
+
+    /// The same, telling a picture that is on its way from none.
+    pub fn state(&mut self, request: &IconRequest) -> IconState {
+        if let Some(state) = self.states.get(request) {
+            return state.clone();
+        }
+        if self.queue.try_send(request.clone()).is_err() {
+            return IconState::Missing;
+        }
+        self.states.insert(request.clone(), IconState::Loading);
+        IconState::Loading
     }
 }

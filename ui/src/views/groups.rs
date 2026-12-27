@@ -107,11 +107,13 @@ fn take(profiles: Vec<Profile>, order: Option<Order>, cx: &mut App) {
     model.update(cx, |m, cx| m.take(profiles, order, cx));
 }
 
-/// The right-click menu of the profile `id`: its name, and its group.
+/// The right-click menu of the profile `id`: its name, its icon and
+/// its group.
 pub fn profile_menu(id: &str, menu: PopupMenu, cx: &App) -> PopupMenu {
     let Some(profile) = AppState::get(cx).profiles.read(cx).get(id).cloned() else {
         return menu;
     };
+    let for_icon = profile.clone();
     let menu = menu
         .item(
             PopupMenuItem::new(s::RENAME_MENU)
@@ -119,6 +121,11 @@ pub fn profile_menu(id: &str, menu: PopupMenu, cx: &App) -> PopupMenu {
                 .on_click(move |_, window, cx| {
                     super::profile_actions::open_rename(&profile, window, cx)
                 }),
+        )
+        .item(
+            PopupMenuItem::new(s::CHANGE_ICON_MENU)
+                .icon(Icon::new(IconName::Image))
+                .on_click(move |_, window, cx| super::icon_picker::open(&for_icon, window, cx)),
         )
         .separator();
     group_menu(id, menu, cx)

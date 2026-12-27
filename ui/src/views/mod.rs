@@ -14,6 +14,7 @@ pub mod folder;
 pub mod going_back;
 pub mod groups;
 pub mod history_tab;
+pub mod icon_picker;
 pub mod import_modpack;
 pub mod installed_mods;
 pub mod jobs;

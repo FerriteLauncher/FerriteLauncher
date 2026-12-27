@@ -49,6 +49,33 @@ use crate::models::jobs::{Destination, Job, JobKind, JobState, JobsModel};
 use crate::state::AppState;
 use crate::strings as s;
 
+/// The icon of the profile `p`, which opens the choice of another one.
+fn icon_button(p: &Profile, cx: &App) -> impl IntoElement {
+    let icon = profile_icon(p, px(48.), cx);
+    let p = p.clone();
+    div()
+        .id("profile-icon")
+        .debug_selector(|| "profile-icon".into())
+        .group("profile-icon")
+        .relative()
+        .flex_none()
+        .cursor_pointer()
+        .child(icon)
+        .child(
+            h_flex()
+                .absolute()
+                .inset_0()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(gpui::black().opacity(0.5))
+                .text_color(gpui::white())
+                .opacity(0.)
+                .group_hover("profile-icon", |d| d.opacity(1.))
+                .child(Icon::new(IconName::Pencil).small()),
+        )
+        .on_click(move |_, window, cx| super::icon_picker::open(&p, window, cx))
+}
+
 pub fn tab_label(tab: ProfileTab) -> &'static str {
     match tab {
         ProfileTab::Log => s::TAB_LOG,
@@ -427,7 +454,7 @@ impl ProfileView {
             .pt_5()
             .pb_3()
             .gap_3()
-            .child(profile_icon(profile, px(48.), cx))
+            .child(icon_button(profile, cx))
             .child(
                 v_flex()
                     .flex_1()

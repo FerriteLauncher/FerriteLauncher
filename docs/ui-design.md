@@ -225,6 +225,7 @@ ui/                   its own workspace (see section 2), not under crates/
       shell.rs        window layout: title bar, sidebar, content, status bar
       overview.rs     every profile as a card
       profile.rs      profile header and tabs
+      profile_icon.rs, icon_picker.rs  the icon of a profile, and choosing it
       play.rs, mods_tab.rs, packs_tab.rs (resource packs and shaders),
       versions_tab.rs, advanced_tab.rs (sandbox, arguments, libraries),
       history_tab.rs  the tabs
@@ -428,11 +429,11 @@ keeps the same assumption for anything that writes:
 ```
 
 - **Sidebar:** profiles (recently played first until the user puts them in
-  an order of their own, a loader badge each), those without a group first
+  an order of their own, with the icon, version and loader of each), those without a group first
   and then each group by name, under a row that folds it and shows how
   many profiles it has (highlighted when it is folded over the profile on
   show). A profile's context menu has "Rename…" (a dialog with the name;
-  Enter saves), then the groups, "No group" and "New group…"; a group's
+  Enter saves) and "Change icon…", then the groups, "No group" and "New group…"; a group's
   has Rename and Dissolve. Profiles are dragged (`views/reorder.rs`)
   between two others, where a line shows the place, or onto the name of a
   group or the "Profiles" title, which is highlighted; that puts them into
@@ -446,6 +447,13 @@ keeps the same assumption for anything that writes:
   in `settings.json`, groups themselves only in the profiles
   (`ferrite_profile::groups`). Below: "New profile", "Templates", the
   account switcher, Settings.
+- **Icons of profiles:** `views/profile_icon.rs` draws one at every size: in
+  the sidebar, on cards, beside the pointer while dragging, on the profile's
+  page, in the jobs panel and in the question before deleting. The dialog
+  (`views/icon_picker.rs`) saves with the click that chooses. It takes the
+  pictures of the lists (`models/icons.rs`) and leaves out what has none;
+  the one chosen is read again from where it is from, at 128 pixels, and
+  kept by `ferrite_profile::icon`.
 - **Main area:** the selected profile, also when Ferrite starts. With no
   profiles, the main area shows an empty state with "New profile" and,
   smaller, a link to its "From another launcher" tab.

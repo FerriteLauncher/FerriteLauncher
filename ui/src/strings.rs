@@ -25,6 +25,13 @@ pub const NEW_GROUP_MENU: &str = "New group…";
 pub const RENAME: &str = "Rename";
 pub const RENAME_GROUP: &str = "Rename group";
 pub const RENAME_MENU: &str = "Rename…";
+pub const CHANGE_ICON: &str = "Change icon";
+pub const CHANGE_ICON_MENU: &str = "Change icon…";
+pub const ICONS_OF_PROFILE: &str = "From this profile";
+pub const ICONS_WORD: &str = "icons";
+pub const ICON_SYMBOLS: &str = "Symbols";
+pub const ICON_FROM_FILE: &str = "Choose a picture…";
+pub const REMOVE_ICON: &str = "Remove icon";
 pub const DISSOLVE_GROUP: &str = "Dissolve group";
 pub const DISSOLVE_GROUP_MENU: &str = "Dissolve…";
 pub const DISSOLVE: &str = "Dissolve";
@@ -340,6 +347,20 @@ pub const NO_MATCHES: &str = "No matches";
 pub const PREVIOUS_MATCH: &str = "Previous match (Shift+Enter)";
 pub const NEXT_MATCH: &str = "Next match (Enter)";
 pub const CLOSE_SEARCH: &str = "Close the search (Esc)";
+
+/// What a symbol for a profile's icon is called: its name in Lucide in
+/// words.
+pub fn symbol_name(symbol: &str) -> String {
+    let words = symbol.trim_end_matches(|c: char| c == '-' || c.is_ascii_digit());
+    let mut words = words.replace('-', " ");
+    words[..1].make_ascii_uppercase();
+    words
+}
+
+/// Why a picture is not a profile's icon now.
+pub fn icon_failed(why: &str) -> String {
+    format!("Ferrite cannot use this picture: {why}")
+}
 
 /// Which match of how many a search is at. They are still counted unless
 /// that is `complete`.

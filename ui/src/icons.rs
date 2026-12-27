@@ -18,16 +18,24 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use ferrite_net::Client;
-use image::{DynamicImage, GenericImageView as _, ImageFormat, RgbaImage, imageops};
+use image::{
+    DynamicImage, GenericImageView as _, ImageDecoder as _, ImageFormat, RgbaImage, imageops,
+};
 
 /// Edge of a cached picture in pixels: lists draw icons at 32 to 40
 /// logical pixels, so this is sharp on screens with twice the density.
 pub const ICON_PIXELS: u32 = 64;
+/// Edge of a picture that a profile has as its icon, which its page shows
+/// larger than a list.
+const PROFILE_PIXELS: u32 = 128;
 /// Largest picture downloaded.
 const MAX_DOWNLOAD_BYTES: u64 = 4 << 20;
 /// Largest edge decoded, so a huge or hostile picture cannot take much
 /// memory.
 const MAX_DECODED_EDGE: u32 = 4096;
+/// The same for a file that the user chose, which may be a photo.
+const MAX_CHOSEN_BYTES: u64 = 64 << 20;
+const MAX_CHOSEN_EDGE: u32 = 16384;
 
 /// Where to get one project's picture, in the order tried.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -73,10 +81,18 @@ pub fn load(request: &IconRequest, client: &Client, cache_dir: &Path) -> Option<
 }
 
 fn from_url(url: &str, client: &Client, cache_dir: &Path) -> Result<PathBuf, String> {
-    let cached = cache_dir.join(format!("u-{:016x}.png", fnv1a(url.as_bytes())));
-    if cached.is_file() {
-        return Ok(cached);
+    let cached = cached_from_url(url, cache_dir);
+    if !cached.is_file() {
+        save(&shrink(&download(url, client)?)?, &cached)?;
     }
+    Ok(cached)
+}
+
+fn cached_from_url(url: &str, cache_dir: &Path) -> PathBuf {
+    cache_dir.join(format!("u-{:016x}.png", fnv1a(url.as_bytes())))
+}
+
+fn download(url: &str, client: &Client) -> Result<Vec<u8>, String> {
     let mut body = client.open(url).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     body.by_ref()
@@ -86,8 +102,62 @@ fn from_url(url: &str, client: &Client, cache_dir: &Path) -> Result<PathBuf, Str
     if bytes.len() as u64 > MAX_DOWNLOAD_BYTES {
         return Err(format!("larger than {MAX_DOWNLOAD_BYTES} bytes"));
     }
-    save(&shrink(&bytes)?, &cached)?;
-    Ok(cached)
+    Ok(bytes)
+}
+
+/// The picture for `request` as a PNG for a profile's icon: the one that
+/// [`load`] shows, but larger when its source can still be read.
+pub fn for_profile(
+    request: &IconRequest,
+    client: &Client,
+    cache_dir: &Path,
+) -> Result<Vec<u8>, String> {
+    let mut problem = "there is no picture".to_owned();
+    if let Some(url) = &request.url {
+        // A list shows the cached one without asking for it again.
+        let bytes = download(url, client)
+            .and_then(|bytes| profile_png(&bytes))
+            .or_else(|e| match fs::read(cached_from_url(url, cache_dir)) {
+                Ok(bytes) => profile_png(&bytes),
+                Err(_) => Err(e),
+            });
+        match bytes {
+            Ok(png) => return Ok(png),
+            Err(e) => problem = e,
+        }
+    }
+    if let Some(file) = &request.file {
+        match ferrite_mods::scan::read_icon(file) {
+            Ok(Some(bytes)) => return profile_png(&bytes),
+            Ok(None) => {}
+            Err(e) => problem = e.to_string(),
+        }
+    }
+    Err(problem)
+}
+
+/// The picture `bytes` as a PNG for a profile's icon.
+pub fn profile_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    png_of(&fit(decode(bytes, MAX_DECODED_EDGE)?, PROFILE_PIXELS))
+}
+
+/// The picture file `path`, which the user chose, as a PNG for a profile's
+/// icon.
+pub fn profile_png_of_file(path: &Path) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CHOSEN_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    png_of(&fit(decode(&bytes, MAX_CHOSEN_EDGE)?, PROFILE_PIXELS))
+}
+
+fn png_of(picture: &RgbaImage) -> Result<Vec<u8>, String> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
 }
 
 /// The picture inside `file`. The cache key includes the file's size and
@@ -163,33 +233,47 @@ pub fn from_server(address: &str, bytes: &[u8], cache_dir: &Path) -> Option<Path
 /// on transparency. Small pixel-art icons are enlarged by whole steps
 /// without smoothing, so they stay crisp; larger ones are scaled down.
 pub fn shrink(bytes: &[u8]) -> Result<RgbaImage, String> {
+    Ok(fit(decode(bytes, MAX_DECODED_EDGE)?, ICON_PIXELS))
+}
+
+/// Decode a picture that has something in it and is turned as its camera
+/// was held.
+fn decode(bytes: &[u8], max_edge: u32) -> Result<DynamicImage, String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_DECODED_EDGE);
-    limits.max_image_height = Some(MAX_DECODED_EDGE);
+    limits.max_image_width = Some(max_edge);
+    limits.max_image_height = Some(max_edge);
     reader.limits(limits);
-    let picture: DynamicImage = reader.decode().map_err(|e| e.to_string())?;
-    let (w, h) = picture.dimensions();
-    if w == 0 || h == 0 {
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let turned = decoder.orientation().map_err(|e| e.to_string())?;
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    picture.apply_orientation(turned);
+    if picture.width() == 0 || picture.height() == 0 {
         return Err("the picture is empty".into());
     }
+    Ok(picture)
+}
+
+/// Fit `picture` into an `edge` square, as [`shrink`] says.
+fn fit(picture: DynamicImage, edge: u32) -> RgbaImage {
+    let (w, h) = picture.dimensions();
     let longest = w.max(h);
-    let fitted = if longest <= ICON_PIXELS / 2 {
-        let step = ICON_PIXELS / longest;
+    let fitted = if longest <= edge / 2 {
+        let step = edge / longest;
         picture.resize(w * step, h * step, imageops::FilterType::Nearest)
-    } else if longest == ICON_PIXELS && w == h {
+    } else if longest == edge && w == h {
         picture
     } else {
-        picture.resize(ICON_PIXELS, ICON_PIXELS, imageops::FilterType::Lanczos3)
+        picture.resize(edge, edge, imageops::FilterType::Lanczos3)
     }
     .to_rgba8();
-    let mut square = RgbaImage::new(ICON_PIXELS, ICON_PIXELS);
-    let x = (ICON_PIXELS - fitted.width()) / 2;
-    let y = (ICON_PIXELS - fitted.height()) / 2;
+    let mut square = RgbaImage::new(edge, edge);
+    let x = (edge - fitted.width()) / 2;
+    let y = (edge - fitted.height()) / 2;
     imageops::overlay(&mut square, &fitted, x.into(), y.into());
-    Ok(square)
+    square
 }
 
 /// Write `picture` as PNG to `path` through a temporary file, so a
@@ -332,6 +416,18 @@ mod tests {
         let from_jar = load(&request, &client, &cache).unwrap();
         assert!(from_jar.starts_with(&cache));
         assert_ne!(from_jar, first);
+
+        // A profile gets the same ones, larger, also while the address
+        // does not answer.
+        let edge = |png: Vec<u8>| image::load_from_memory(&png).unwrap().dimensions();
+        let made = |r: &IconRequest| for_profile(r, &client, &cache);
+        assert_eq!(edge(made(&request).unwrap()), (128, 128));
+        let request = IconRequest::from_url(Some("https://cdn/a.png")).unwrap();
+        assert_eq!(edge(made(&request).unwrap()), (128, 128));
+        t.route("https://cdn/a.png", 500, Vec::new());
+        assert_eq!(edge(made(&request).unwrap()), (128, 128));
+        let gone = IconRequest::from_url(Some("https://cdn/gone.png")).unwrap();
+        assert!(made(&gone).is_err());
 
         // Nothing anywhere.
         let bare = dir.path().join("c.jar");
