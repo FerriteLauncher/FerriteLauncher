@@ -2815,7 +2815,7 @@ pub fn template_installed(mods: usize, packs: usize) -> String {
 pub const TAB_SERVER: &str = "Server";
 pub const HINT_EULA: &str = "Agree to the EULA";
 pub const SERVER_NONE_TITLE: &str = "No server yet";
-pub const SERVER_NONE_TEXT: &str = "A server of this profile runs its Minecraft version and mod loader in a folder of its own, with the profile's mods that work on a server. You can leave mods out of it and add mods for the server alone.";
+pub const SERVER_NONE_TEXT: &str = "Runs this profile's Minecraft version, loader and the mods that work on a server, in a folder of its own.";
 pub const CREATE_SERVER: &str = "Create server";
 pub const START_SERVER: &str = "Start server";
 pub const STOP_SERVER: &str = "Stop server";
@@ -2834,15 +2834,14 @@ pub const SERVER_SETTINGS: &str = "Settings";
 pub const SERVER_PORT: &str = "Port";
 pub const SERVER_MOTD: &str = "Message";
 pub const SERVER_MAX_PLAYERS: &str = "Most players";
-pub const SERVER_MEMORY_HELP: &str =
-    "The server runs beside the game and takes this on top of the game's memory.";
-pub const SERVER_SETTINGS_HELP: &str = "Port, message and most players are kept in the server's server.properties; they apply at the next start.";
+pub const SERVER_MEMORY_HELP: &str = "This comes on top of the game's memory.";
+pub const SERVER_SETTINGS_HELP: &str = "Changes apply at the next start.";
 pub const SAVE_SERVER_SETTINGS: &str = "Save";
 pub const SERVER_SAVED: &str = "Server settings saved";
 pub const SHARED_MODS: &str = "Mods from the profile";
-pub const SHARED_MODS_HELP: &str = "The server gets the profile's mods that work on a server. Switch one off to leave it out, or on to give the server a mod made for the client.";
+pub const SHARED_MODS_HELP: &str = "Switch one off to leave it out of the server.";
 pub const SERVER_OWN_MODS: &str = "Mods of the server alone";
-pub const SERVER_OWN_MODS_HELP: &str = "These are only on the server, not in the profile.";
+pub const SERVER_OWN_MODS_HELP: &str = "Not in the profile.";
 pub const SERVER_OWN_MODS_EMPTY: &str = "None yet. You can drop jar files here.";
 pub const ADD_SERVER_MODS: &str = "Add mods";
 pub const ADD_SERVER_MODS_TITLE: &str = "Add mods to the server";
@@ -2860,7 +2859,7 @@ pub const AGREE_EULA: &str = "I have read the EULA and agree";
 pub const DELETE_SERVER_TITLE: &str = "Delete the server?";
 pub const DELETE_SERVER_CONFIRM: &str = "Delete server and world";
 pub const LOOK_UP_FAILED: &str =
-    "Modrinth could not be asked which mods work on servers; the list goes by the mods' jars.";
+    "Modrinth could not be asked which mods work on servers, so the list goes by their jars.";
 
 pub fn job_server(profile: &str) -> String {
     format!("Server of {profile}")
@@ -2921,7 +2920,7 @@ pub fn needs_left_out(titles: &str) -> String {
 
 pub fn delete_server_text(path: &str) -> String {
     format!(
-        "This deletes the server's folder, with its world, settings and mods: {path}. The profile and its game folder stay, and so does the server's git history, if it has one."
+        "This deletes the server's folder with its world, settings and mods: {path}. The profile, its game folder and any git history of the server stay."
     )
 }
 
