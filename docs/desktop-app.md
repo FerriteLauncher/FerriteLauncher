@@ -150,8 +150,10 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   open list of updates, a click on the version chooses another one than the
   newest. A dialog asks first when more has to change (the new version needs a
   mod that is missing, or a newer version of another one) or when another mod
-  would not work with it. "Update all" makes all but those that must be
-  downloaded by hand.
+  would not work with it. A mod that would be updated along has a switch
+  there: switched off, it is not updated and stays on, with the version it
+  has. The dialog then warns of what would not work that way. "Update all"
+  makes all but those that must be downloaded by hand.
 - **Another version of an installed mod**, newer or older: click its version
   in the list. In "Add mods", mods that are installed have a button for it,
   "Installed" or "Update" with an arrow beside it; the versions show under

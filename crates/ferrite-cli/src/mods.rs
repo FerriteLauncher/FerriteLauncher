@@ -851,10 +851,11 @@ fn change(
 
 /// Say what `update` does and, unless this is only a `check`, do it.
 fn make_update(profile: &Profile, mods: &ModManager, update: ModUpdate, check: bool) -> Result<()> {
-    if !update.along.is_empty() {
+    let along = update.along_titles();
+    if !along.is_empty() {
         println!(
             "To fit the new versions, these are updated too: {}",
-            update.along.join(", ")
+            along.join(", ")
         );
     }
     for p in &update.problems {

@@ -190,7 +190,7 @@ pub use mod_list::{
     ModListOtherVersion,
 };
 pub use mod_undo::ModUndo;
-pub use mod_update::ModUpdate;
+pub use mod_update::{Along, ModUpdate};
 pub use modpack::{
     BlockedFile, LeftOut, LeftOutReason, MODPACK_RECORD_FILE, ModpackError, ModpackUpdate,
     OpenedPack, PackFile, PackFormat, PackInfo, PackLoader, PackMemory, PackPath, PackSide,

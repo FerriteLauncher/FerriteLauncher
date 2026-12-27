@@ -594,7 +594,12 @@ place that shows its progress in full.
   needs asks no service for versions. A click updates at once when only that mod
   changes. Otherwise a dialog lists the plan, says which mods are updated
   along and why, and warns of mods that would not fit any more, with
-  "Update anyway". When all of them cannot be made at once, such as with one
+  "Update anyway". Each update that goes along has a switch, on at first.
+  It is about the update and not about the mod, unlike the switches in the
+  list of mods, so a line below says that the mod stays on, and the line of
+  one that is switched off reads "Sodium stays at 0.6.0". The plan is made
+  again at each click, so what only that mod needed goes as well and the
+  warnings follow; the button waits for it. When all of them cannot be made at once, such as with one
   that has to be downloaded by hand, the panel says why and the others can
   still be made one by one. Eight updates show in the panel, more scroll.
 - **Undo update** (Mods tab, and the Log tab after a failed launch): the

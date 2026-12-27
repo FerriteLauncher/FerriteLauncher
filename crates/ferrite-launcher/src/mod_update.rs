@@ -6,7 +6,7 @@ use std::mem::discriminant;
 
 use ferrite_modpack::Runs;
 use ferrite_mods::check::{Environment, Found, Issue, Problem, Report, Severity, check_with};
-use ferrite_mods::model::ModVersion;
+use ferrite_mods::model::{InstalledMod, ModVersion};
 use ferrite_mods::scan::{ModIndex, ScanError, read_jar, scan_dir};
 use ferrite_mods::{InstallPlan, ModManager, Update};
 use ferrite_net::download::Progress;
@@ -19,15 +19,34 @@ use crate::{Launcher, LauncherError};
 pub struct ModUpdate {
     /// For [`ModManager::apply`].
     pub plan: InstallPlan,
-    /// Titles of the mods that were not chosen and are updated too, because
-    /// their old versions and the new ones of the others do not fit.
-    pub along: Vec<String>,
+    /// The updates that were not chosen and belong to it, because the old
+    /// versions of those mods and the new ones of the others do not fit.
+    pub along: Vec<Along>,
     /// Errors that the mods check would find then and does not find now, and
     /// that no other update takes away.
     pub problems: Vec<Problem>,
 }
 
+/// An update that others made necessary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Along {
+    pub update: Update,
+    /// The title of the updated mod that requires it. `None` when it is the
+    /// other way round, and it does not work with the new version of another
+    /// mod.
+    pub by: Option<String>,
+    /// The user wants the mod to keep the version it has, so the update is
+    /// not in the plan.
+    pub left_out: bool,
+}
+
 impl ModUpdate {
+    /// Titles of the mods that are updated though they were not chosen.
+    pub fn along_titles(&self) -> Vec<String> {
+        let made = self.along.iter().filter(|a| !a.left_out);
+        made.map(|a| a.update.installed.title.clone()).collect()
+    }
+
     /// Whether it does nothing but what was chosen, for one mod or several,
     /// and nothing has to be told first.
     pub fn is_plain(&self) -> bool {
@@ -54,7 +73,7 @@ impl Launcher {
         chosen: &[Update],
         other: &[Update],
     ) -> Result<ModUpdate, LauncherError> {
-        self.plan_mod_change(Runs::Client, profile, chosen, other)
+        self.plan_mod_change(Runs::Client, profile, chosen, other, &[])
     }
 
     /// Download the versions that `chosen` leads to, before
@@ -75,12 +94,17 @@ impl Launcher {
     }
 
     /// The same for the mods of `profile` or for those of its server alone.
+    ///
+    /// The mods in `keep` are not updated along. Where that would have
+    /// settled something, [`ModUpdate::along`] has the update as left out,
+    /// and what does not fit without it is among the problems.
     pub fn plan_mod_change(
         &self,
         runs: Runs,
         profile: &Profile,
         chosen: &[Update],
         other: &[Update],
+        keep: &[InstalledMod],
     ) -> Result<ModUpdate, LauncherError> {
         let (mods, env) = self.mods_with_environment(runs, profile)?;
         // What a server will run is known once it is installed.
@@ -91,7 +115,7 @@ impl Launcher {
                 problems: Vec::new(),
             });
         };
-        self.plan_checked(&mods, &env, profile, chosen, other)
+        self.plan_checked(&mods, &env, profile, chosen, other, keep)
     }
 
     /// The mods of `profile` or of its server, with the game they run in as
@@ -142,6 +166,7 @@ impl Launcher {
         profile: &Profile,
         chosen: &[Update],
         other: &[Update],
+        keep: &[InstalledMod],
     ) -> Result<ModUpdate, LauncherError> {
         let overrides = profile.overrides();
         let dir = mods.mods_dir();
@@ -156,7 +181,7 @@ impl Launcher {
             let mut plan = mods.plan_update(&chosen)?;
             let mut then = after(&index, &plan, mods);
             let new = new_errors(&now, &check(&then));
-            let before = along.len();
+            let before = chosen.len();
             for problem in &new {
                 // An update taken for one before may have settled it.
                 if !errors(&check(&then)).any(|p| same(p, problem)) {
@@ -180,41 +205,40 @@ impl Launcher {
                     if errors(&check(&tried)).any(|p| same(p, problem)) {
                         continue;
                     }
+                    let left_out = keep.contains(&update.installed);
+                    if !along.iter().any(|a| a.update == *update) {
+                        along.push(Along {
+                            update: update.clone(),
+                            by: title_of(&plan, &problem.file),
+                            left_out,
+                        });
+                    }
+                    if left_out {
+                        // Maybe the update of another mod settles it too.
+                        continue;
+                    }
                     then = tried;
                     chosen.push(update.clone());
-                    along.push(Along {
-                        title: update.installed.title.clone(),
-                        project: update.installed.project_id.clone(),
-                        by: title_of(&plan, &problem.file),
-                    });
                     break;
                 }
             }
-            if along.len() > before {
+            if chosen.len() > before {
                 continue;
             }
             for a in &along {
+                let project = &a.update.installed.project_id;
                 let planned = plan.mods.iter_mut();
-                for m in planned.filter(|m| m.project.id == a.project) {
+                for m in planned.filter(|m| m.project.id == *project) {
                     m.required_by = a.by.clone();
                 }
             }
             return Ok(ModUpdate {
                 problems: untold(new, &mut plan),
-                along: along.into_iter().map(|a| a.title).collect(),
+                along,
                 plan,
             });
         }
     }
-}
-
-/// An update that others made necessary.
-struct Along {
-    title: String,
-    project: String,
-    /// The updated mod that requires it. `None` when it is the other way
-    /// round, and it does not work with the new version of another mod.
-    by: Option<String>,
 }
 
 /// The title of the planned mod whose jar is `file`.
@@ -431,12 +455,20 @@ mod tests {
         }
 
         fn plan(&self, id: &str) -> ModUpdate {
+            self.plan_keeping(id, &[])
+        }
+
+        /// The mods `keep` are not to be updated along.
+        fn plan_keeping(&self, id: &str, keep: &[&str]) -> ModUpdate {
             let is = |u: &&Update| u.installed.project_id == id;
             let chosen: Vec<Update> = self.updates.iter().filter(is).cloned().collect();
             assert_eq!(chosen.len(), 1);
-            let plan = self
-                .launcher
-                .plan_mod_update(&self.profile, &chosen, &self.updates);
+            let mut keeps = self.installed.clone();
+            keeps.retain(|m| keep.contains(&m.project_id.as_str()));
+            let (profile, others) = (&self.profile, &self.updates);
+            let plan =
+                self.launcher
+                    .plan_mod_change(Runs::Client, profile, &chosen, others, &keeps);
             plan.unwrap()
         }
 
@@ -482,7 +514,7 @@ mod tests {
         e.add("other", json!({}), Some(json!({})));
         let update = e.plan("app");
         assert!(!update.is_plain());
-        assert_eq!(update.along, ["LIB", "BASE"]);
+        assert_eq!(update.along_titles(), ["LIB", "BASE"]);
         assert_eq!(
             planned(&update),
             [("APP", None), ("LIB", Some("APP")), ("BASE", Some("LIB"))]
@@ -503,12 +535,75 @@ mod tests {
         let mods = e.launcher.mods(&e.profile).unwrap();
         mods.switch(&["off-1.jar".to_owned()], false).unwrap();
         let update = e.plan("lib");
-        assert_eq!(update.along, ["APP", "FOE"]);
+        assert_eq!(update.along_titles(), ["APP", "FOE"]);
         assert_eq!(
             planned(&update),
             [("LIB", None), ("APP", None), ("FOE", None)]
         );
         assert!(update.problems.is_empty(), "{:?}", update.problems);
+    }
+
+    #[test]
+    fn one_that_is_kept_stays_and_the_problem_is_told() {
+        let mut e = Env::new();
+        e.add("app", json!({}), Some(json!({"depends": {"lib": ">=2"}})));
+        e.add("lib", json!({}), Some(json!({"depends": {"base": ">=2"}})));
+        e.add("base", json!({}), Some(json!({})));
+        // The new library would break this one, which has no update.
+        e.add("foe", json!({"breaks": {"lib": ">=2"}}), None);
+        let told = |u: &ModUpdate| -> Vec<String> {
+            let problems = u.problems.iter();
+            problems.map(|p| format!("{}: {p}", p.file)).collect()
+        };
+        let about = |u: &ModUpdate| -> Vec<(String, Option<String>, bool)> {
+            let along = u.along.iter();
+            along
+                .map(|a| (a.update.installed.title.clone(), a.by.clone(), a.left_out))
+                .collect()
+        };
+        let update = e.plan("app");
+        assert_eq!(update.along_titles(), ["LIB", "BASE"]);
+        assert_eq!(told(&update).len(), 1);
+        assert!(told(&update)[0].starts_with("foe-1.jar"), "{update:?}");
+
+        // Without the library its own library has no reason to change.
+        let update = e.plan_keeping("app", &["lib"]);
+        assert_eq!(planned(&update), [("APP", None)]);
+        assert_eq!(about(&update), [("LIB".into(), Some("APP".into()), true)]);
+        assert!(!update.is_plain() && update.along_titles().is_empty());
+        assert_eq!(told(&update).len(), 1);
+        assert!(told(&update)[0].starts_with("app-2.jar"), "{update:?}");
+        let mods = e.launcher.mods(&e.profile).unwrap();
+        mods.apply(&update.plan, &CancelToken::new(), &|_| {})
+            .unwrap();
+        let jars = ["app-2.jar", "base-1.jar", "foe-1.jar", "lib-1.jar"];
+        assert_eq!(e.jars(), jars, "all of them on");
+    }
+
+    #[test]
+    fn the_others_are_updated_along_when_one_is_kept() {
+        let mut e = Env::new();
+        e.add("lib", json!({}), Some(json!({})));
+        let old = json!({"depends": {"lib": "<2"}});
+        for id in ["app", "bee", "cat"] {
+            e.add(id, old.clone(), Some(json!({})));
+        }
+        let left_out = |u: &ModUpdate| -> Vec<bool> {
+            let along = u.along.iter();
+            along.map(|a| a.left_out).collect()
+        };
+        assert_eq!(e.plan("lib").along_titles(), ["APP", "BEE", "CAT"]);
+        let update = e.plan_keeping("lib", &["bee"]);
+        assert_eq!(update.along_titles(), ["APP", "CAT"]);
+        assert_eq!(left_out(&update), [false, true, false], "in their places");
+        assert_eq!(
+            planned(&update),
+            [("LIB", None), ("APP", None), ("CAT", None)]
+        );
+        assert_eq!(update.problems.len(), 1);
+        assert_eq!(update.problems[0].file, "bee-1.jar");
+        // One that nothing asks for is not brought up.
+        assert!(e.plan_keeping("bee", &["cat"]).is_plain());
     }
 
     #[test]

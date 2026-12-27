@@ -9,17 +9,18 @@ use std::rc::Rc;
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
 use ferrite_launcher::{
-    InstallPlan, InstalledMod, LauncherError, ModLoader, ModProblem, ModSource, ModUpdate,
+    Along, InstallPlan, InstalledMod, LauncherError, ModLoader, ModProblem, ModSource, ModUpdate,
     ModVersion, PackRuns, Profile, ShownVersions, Target, Update,
 };
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Task,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::switch::Switch;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
     v_flex,
@@ -208,7 +209,15 @@ fn prepare(
         return;
     }
     let (tell, told) = async_channel::unbounded();
-    let work = plan(profile, runs, chosen, found, Some(tell), cx);
+    let asked = Asked {
+        profile: profile.clone(),
+        runs,
+        title,
+        chosen,
+        others: found,
+        keep: Vec::new(),
+    };
+    let work = asked.plan(Some(tell), cx);
     let profile = profile.clone();
     cx.spawn({
         let (updates, id) = (updates.clone(), profile.id.clone());
@@ -247,63 +256,213 @@ fn prepare(
                 start(&profile, runs, update.plan, cx);
                 return;
             }
-            let open = |_, window: &mut Window, cx: &mut App| {
-                open_review(&profile, runs, title, update, window, cx)
-            };
+            let open =
+                |_, window: &mut Window, cx: &mut App| open_review(asked, update, window, cx);
             window.update(cx, open).ok();
         });
     })
     .detach();
 }
 
-/// Plan putting `chosen` in place, off the UI thread. `fetched` is told how
-/// much of it was downloaded.
-fn plan(
-    profile: &Profile,
+/// Other versions of some mods, as the user asked for them.
+#[derive(Clone)]
+struct Asked {
+    profile: Profile,
     runs: PackRuns,
+    /// What to call the mods.
+    title: String,
     chosen: Vec<Update>,
+    /// What is there for the other mods, which may have to be updated along.
     others: Vec<Update>,
-    fetched: Option<async_channel::Sender<f32>>,
-    cx: &App,
-) -> impl Future<Output = Result<ModUpdate, Problem>> + use<> {
-    let (services, profile) = (AppState::services(cx), profile.clone());
-    let work = background::run(move || -> Result<ModUpdate, LauncherError> {
-        let launcher = services.launcher_for(&profile);
-        if let Some(fetched) = &fetched {
-            launcher.fetch_mod_changes(runs, &profile, &chosen, &|p| {
-                let part = p.downloaded_bytes as f32 / p.total_bytes.max(1) as f32;
-                let _ = fetched.try_send(part.min(1.));
-            })?;
-        }
-        launcher.plan_mod_change(runs, &profile, &chosen, &others)
-    });
-    async move {
-        match work.await {
-            Ok(result) => result.map_err(|e| Problem::from_error(&e)),
-            Err(e) => Err(Problem::new(e)),
+    /// Those that are to keep the version they have all the same.
+    keep: Vec<InstalledMod>,
+}
+
+impl Asked {
+    /// Plan putting the chosen versions in place, off the UI thread.
+    /// `fetched` is told how much of them was downloaded.
+    fn plan(
+        &self,
+        fetched: Option<async_channel::Sender<f32>>,
+        cx: &App,
+    ) -> impl Future<Output = Result<ModUpdate, Problem>> + use<> {
+        let (services, asked) = (AppState::services(cx), self.clone());
+        let work = background::run(move || -> Result<ModUpdate, LauncherError> {
+            let Asked {
+                profile,
+                runs,
+                chosen,
+                ..
+            } = &asked;
+            let launcher = services.launcher_for(profile);
+            if let Some(fetched) = &fetched {
+                launcher.fetch_mod_changes(*runs, profile, chosen, &|p| {
+                    let part = p.downloaded_bytes as f32 / p.total_bytes.max(1) as f32;
+                    let _ = fetched.try_send(part.min(1.));
+                })?;
+            }
+            launcher.plan_mod_change(*runs, profile, chosen, &asked.others, &asked.keep)
+        });
+        async move {
+            match work.await {
+                Ok(result) => result.map_err(|e| Problem::from_error(&e)),
+                Err(e) => Err(Problem::new(e)),
+            }
         }
     }
 }
 
-/// What a plan does besides what was asked for, and what it breaks.
-fn review(title: &str, here: &str, update: &ModUpdate, cx: &App) -> impl IntoElement {
-    let planned = update.plan.mods.iter();
-    let unfit: Vec<String> = planned
-        .filter(|m| m.unfit)
-        .map(|m| format!("{} {}", m.project.title, m.version.version_number))
-        .collect();
-    let problems: Vec<&ModProblem> = update.problems.iter().collect();
-    v_flex()
-        .gap_3()
-        .when(!unfit.is_empty(), |d| {
-            d.child(warning(s::unfit_versions(&unfit, here), cx))
-        })
-        .when(!update.along.is_empty(), |d| {
-            let text = s::updated_along(title, &update.along);
-            d.child(div().text_sm().child(text))
-        })
-        .child(plan_panel(&update.plan, cx))
-        .children(problem_lines(&problems, cx))
+/// What a plan does besides what was asked for, and what it breaks. The
+/// updates of other mods can be left out, and it follows.
+struct Review {
+    asked: Asked,
+    /// The Minecraft version and loader the mods run in.
+    here: String,
+    update: ModUpdate,
+    /// The plan is being made again.
+    planning: Option<Task<()>>,
+    problem: Option<Problem>,
+}
+
+impl Review {
+    fn new(asked: Asked, here: String, update: ModUpdate) -> Self {
+        Self {
+            asked,
+            here,
+            update,
+            planning: None,
+            problem: None,
+        }
+    }
+
+    /// The plan, once it is what the switches say.
+    fn ready(&self) -> Option<&ModUpdate> {
+        self.planning.is_none().then_some(&self.update)
+    }
+
+    /// Update `other` along, or let it keep the version it has.
+    fn take_along(&mut self, other: &InstalledMod, take: bool, cx: &mut Context<Self>) {
+        self.asked.keep.retain(|m| m != other);
+        if !take {
+            self.asked.keep.push(other.clone());
+        }
+        self.problem = None;
+        let work = self.asked.plan(None, cx);
+        // One that is still being made is dropped.
+        self.planning = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.planning = None;
+                match result {
+                    Ok(update) => this.update = update,
+                    Err(problem) => {
+                        this.problem = Some(problem);
+                        // The switches go back to what the plan does.
+                        let left_out = this.update.along.iter().filter(|a| a.left_out);
+                        this.asked.keep = left_out.map(|a| a.update.installed.clone()).collect();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// The updates of other mods, each with a switch.
+    fn render_along(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let along = &self.update.along;
+        if along.is_empty() {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        let titles: Vec<String> = along
+            .iter()
+            .map(|a| a.update.installed.title.clone())
+            .collect();
+        let line = |(i, a): (usize, &Along)| {
+            let Update { installed, latest } = &a.update;
+            let (title, from) = (&installed.title, &installed.version_number);
+            let take = !self.asked.keep.contains(installed);
+            let mut text = match take {
+                true => s::plan_update(title, from, &latest.version_number),
+                false => s::keeps_version(title, from),
+            };
+            if let Some(by) = a.by.as_ref().filter(|_| take) {
+                text = format!("{text} ({})", s::required_by(by));
+            }
+            let other = installed.clone();
+            h_flex()
+                .gap_2()
+                .items_start()
+                .text_sm()
+                .child(
+                    div().flex_none().mt_0p5().child(
+                        Switch::new(("along", i))
+                            .small()
+                            .checked(take)
+                            .tooltip(match take {
+                                true => s::KEEP_VERSION,
+                                false => s::TAKE_ALONG,
+                            })
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                this.take_along(&other, *on, cx)
+                            })),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!take, |d| d.text_color(muted))
+                        .child(text),
+                )
+        };
+        let lines: Vec<_> = along.iter().enumerate().map(line).collect();
+        Some(
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .child(s::does_not_work_with(&self.asked.title, &titles)),
+                )
+                .children(lines)
+                .child(help(s::ALONG_HELP, cx))
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for Review {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut rest = self.update.plan.clone();
+        let unfit = rest.mods.iter().filter(|m| m.unfit);
+        let unfit: Vec<String> = unfit
+            .map(|m| format!("{} {}", m.project.title, m.version.version_number))
+            .collect();
+        // Those with a switch have their own lines.
+        rest.mods.retain(|m| {
+            let mut along = self.update.along.iter();
+            !along.any(|a| m.replaces.as_ref() == Some(&a.update.installed))
+        });
+        let problems: Vec<&ModProblem> = self.update.problems.iter().collect();
+        let along = self.render_along(cx);
+        let problem = self.problem.as_ref();
+        let problem = problem.map(|p| problem_panel("review", p, Some(&self.asked.profile), cx));
+        v_flex()
+            .id("review")
+            .gap_3()
+            .max_h(body_height(window))
+            .overflow_y_scroll()
+            .when(!unfit.is_empty(), |d| {
+                d.child(warning(s::unfit_versions(&unfit, &self.here), cx))
+            })
+            .child(plan_panel(&rest, cx))
+            .children(along)
+            .children(problem)
+            .children(problem_lines(&problems, cx))
+    }
 }
 
 fn warning(text: String, cx: &App) -> impl IntoElement {
@@ -344,21 +503,14 @@ pub fn body_height(window: &Window) -> gpui::Pixels {
     (window.viewport_size().height - px(300.)).clamp(px(140.), px(420.))
 }
 
-/// Ask before `title` is updated, with what else that does.
-fn open_review(
-    profile: &Profile,
-    runs: PackRuns,
-    title: String,
-    update: ModUpdate,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let name = s::update_mod(&title);
-    let view = cx.new(|_| Review {
-        profile: profile.clone(),
-        runs,
-        title,
-        update,
+/// Ask before mods are updated, with what else that does.
+fn open_review(asked: Asked, update: ModUpdate, window: &mut Window, cx: &mut App) {
+    let name = s::update_mod(&asked.title);
+    let here = target_text(&asked.profile, asked.runs, cx);
+    let view = cx.new(|cx| {
+        let review = cx.new(|_| Review::new(asked, here, update));
+        cx.observe(&review, |_, _, cx| cx.notify()).detach();
+        ReviewDialog { review }
     });
     window.open_dialog(cx, move |d, _, _| {
         crate::widgets::enter_for_focused(d)
@@ -368,37 +520,37 @@ fn open_review(
     });
 }
 
-struct Review {
-    profile: Profile,
-    runs: PackRuns,
-    title: String,
-    update: ModUpdate,
+struct ReviewDialog {
+    review: Entity<Review>,
 }
 
-impl Render for Review {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sound = is_sound(&self.update);
-        let here = target_text(&self.profile, self.runs, cx);
-        v_flex()
-            .gap_3()
-            .child(
-                div()
-                    .id("review-update")
-                    .max_h(body_height(window))
-                    .overflow_y_scroll()
-                    .child(review(&self.title, &here, &self.update, cx)),
-            )
-            .child(
-                h_flex().justify_end().gap_2().child(cancel_button()).child(
-                    Button::new("update-mod")
-                        .label(if sound { s::UPDATE } else { s::UPDATE_ANYWAY })
-                        .map(|b| if sound { b.primary() } else { b.outline() })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            window.close_dialog(cx);
-                            start(&this.profile, this.runs, this.update.plan.clone(), cx);
-                        })),
-                ),
-            )
+impl ReviewDialog {
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let review = self.review.read(cx);
+        let Some(update) = review.ready() else {
+            return;
+        };
+        let (plan, asked) = (update.plan.clone(), review.asked.clone());
+        window.close_dialog(cx);
+        start(&asked.profile, asked.runs, plan, cx);
+    }
+}
+
+impl Render for ReviewDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let review = self.review.read(cx);
+        let sound = is_sound(&review.update);
+        let planning = review.ready().is_none();
+        v_flex().gap_3().child(self.review.clone()).child(
+            h_flex().justify_end().gap_2().child(cancel_button()).child(
+                Button::new("update-mod")
+                    .label(if sound { s::UPDATE } else { s::UPDATE_ANYWAY })
+                    .map(|b| if sound { b.primary() } else { b.outline() })
+                    .loading(planning)
+                    .disabled(planning)
+                    .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+            ),
+        )
     }
 }
 
@@ -486,7 +638,7 @@ struct VersionsView {
     /// The id of the version that was clicked.
     selected: Option<String>,
     planning: bool,
-    review: Option<ModUpdate>,
+    review: Option<Entity<Review>>,
     problem: Option<Problem>,
 }
 
@@ -612,7 +764,15 @@ impl VersionsView {
             installed,
             latest: version,
         }];
-        let work = plan(&self.profile, self.runs, chosen, others, None, cx);
+        let asked = Asked {
+            profile: self.profile.clone(),
+            runs: self.runs,
+            title: self.subject.title.clone(),
+            chosen,
+            others,
+            keep: Vec::new(),
+        };
+        let work = asked.plan(None, cx);
         self.planning = true;
         self.problem = None;
         cx.notify();
@@ -622,7 +782,13 @@ impl VersionsView {
                 this.planning = false;
                 match result {
                     Ok(update) if update.is_plain() => this.go(update, window, cx),
-                    Ok(update) => this.review = Some(update),
+                    Ok(update) => {
+                        let here = this.target.as_ref().map(Target::to_string);
+                        let here = here.unwrap_or_default();
+                        let review = cx.new(|_| Review::new(asked, here, update));
+                        cx.observe(&review, |_, _, cx| cx.notify()).detach();
+                        this.review = Some(review);
+                    }
                     Err(problem) => this.problem = Some(problem),
                 }
                 cx.notify();
@@ -751,19 +917,13 @@ impl Render for VersionsView {
         let problem = self.problem.clone();
         let problem = problem
             .map(|p| problem_panel("versions", &p, Some(&self.profile), cx).into_any_element());
-        if let Some(update) = &self.review {
-            let sound = is_sound(update);
-            let here = self.target.as_ref().map(Target::to_string);
-            let here = here.unwrap_or_default();
+        if let Some(view) = &self.review {
+            let review = view.read(cx);
+            let sound = is_sound(&review.update);
+            let planning = review.ready().is_none();
             return v_flex()
                 .gap_3()
-                .child(
-                    div()
-                        .id("review-change")
-                        .max_h(body_height(window))
-                        .overflow_y_scroll()
-                        .child(review(&self.subject.title, &here, update, cx)),
-                )
+                .child(view.clone())
                 .children(problem)
                 .child(
                     h_flex()
@@ -784,9 +944,12 @@ impl Render for VersionsView {
                             Button::new("change-anyway")
                                 .label(if sound { s::CHANGE } else { s::CHANGE_ANYWAY })
                                 .map(|b| if sound { b.primary() } else { b.outline() })
-                                .disabled(busy)
+                                .loading(planning)
+                                .disabled(busy || planning)
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    if let Some(update) = this.review.clone() {
+                                    let review = this.review.as_ref();
+                                    let update = review.and_then(|r| r.read(cx).ready().cloned());
+                                    if let Some(update) = update {
                                         this.go(update, window, cx);
                                     }
                                 })),
@@ -1188,10 +1351,108 @@ pub mod tests {
         // One for another Minecraft version is told about first.
         cx.update(|window, cx| view.update(cx, |v, cx| v.accept(window, cx)));
         wait_for(cx, |cx| !view.read(cx).planning);
-        view.read_with(cx, |v, _| {
+        view.read_with(cx, |v, cx| {
             assert!(v.problem.is_none(), "{:?}", v.problem);
-            assert!(v.review.as_ref().unwrap().plan.mods[0].unfit);
+            assert!(v.review.as_ref().unwrap().read(cx).update.plan.mods[0].unfit);
         });
         assert_eq!(jars(&game), ["a-1.jar"]);
+    }
+
+    /// Version `n` of the mod `id`, whose jar says `relations` itself.
+    fn real_jar(id: &str, n: usize, relations: Value) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("fabric.mod.json", options).unwrap();
+        let mut meta = json!({"schemaVersion": 1, "id": id, "version": n.to_string()});
+        let all = meta.as_object_mut().unwrap();
+        all.extend(relations.as_object().unwrap().clone());
+        std::io::Write::write_all(&mut zip, meta.to_string().as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[gpui::test]
+    fn the_update_of_another_mod_can_be_left_out(cx: &mut TestAppContext) {
+        let net = MemoryTransport::new();
+        // `a` needs the new `b`, which does not go with `c`.
+        let new = [
+            ("a", json!({"depends": {"b": ">=2"}})),
+            ("b", json!({"breaks": {"c": "*"}})),
+        ];
+        for (id, relations) in new {
+            let jar = real_jar(id, 2, relations);
+            let mut newer = version(id, 2, &[]);
+            newer["files"][0]["size"] = json!(jar.len());
+            serve(&net, id, &[version(id, 1, &[]), newer]);
+            net.route(&format!("{MODRINTH}/{id}-2.jar"), 200, jar);
+        }
+        serve(&net, "c", &[version("c", 1, &[])]);
+        let (_dir, tab, mut cx) = tab(net, &["a", "b", "c"], cx);
+        let cx = &mut cx;
+        let game = cx.update(|_, cx| game(cx));
+        for id in ["a", "b", "c"] {
+            let jar = real_jar(id, 1, json!({}));
+            fs::write(game.join("mods").join(format!("{id}-1.jar")), jar).unwrap();
+        }
+        let (asked, update) = cx.update(|_, cx| {
+            let others = entry(cx, |e| e.unwrap().found.mods.clone());
+            let asked = Asked {
+                profile: profile(cx),
+                runs: PackRuns::Client,
+                title: "a".into(),
+                chosen: others[..1].to_vec(),
+                others,
+                keep: Vec::new(),
+            };
+            let launcher = AppState::services(cx).launcher_for(&asked.profile);
+            let (chosen, others) = (&asked.chosen, &asked.others);
+            let update = launcher.plan_mod_change(asked.runs, &asked.profile, chosen, others, &[]);
+            (asked, update.unwrap())
+        });
+        let view = cx.update(|_, cx| {
+            let review = cx.new(|_| Review::new(asked, String::new(), update));
+            cx.new(|_| ReviewDialog { review })
+        });
+        let review = view.read_with(cx, |v, _| v.review.clone());
+        // What is updated, and who has a problem then.
+        let now = |cx: &mut VisualTestContext| {
+            review.read_with(cx, |r, _| {
+                let mods = r.update.plan.mods.iter();
+                let mods: Vec<String> = mods.map(|m| m.project.title.clone()).collect();
+                let whose = r.update.problems.iter().map(|p| p.file.clone());
+                (mods.join(" "), whose.collect::<Vec<_>>().join(" "))
+            })
+        };
+        let switch = |on: bool, cx: &mut VisualTestContext| {
+            review.update(cx, |r, cx| {
+                let other = r.update.along[0].update.installed.clone();
+                r.take_along(&other, on, cx);
+                assert!(r.ready().is_none(), "the plan is an old one");
+            });
+        };
+        let ready = |cx: &App| review.read(cx).ready().is_some();
+        assert_eq!(now(cx), ("a b".into(), "b-2.jar".into()));
+
+        switch(false, cx);
+        // Nothing can be started before the plan follows.
+        cx.update(|window, cx| view.update(cx, |v, cx| v.accept(window, cx)));
+        wait_for(cx, ready);
+        assert_eq!(jars(&game), ["a-1.jar", "b-1.jar", "c-1.jar"]);
+        assert_eq!(now(cx), ("a".into(), "a-2.jar".into()));
+        review.read_with(cx, |r, _| {
+            assert!(r.update.along[0].left_out, "it can be switched on again");
+        });
+
+        // Only the last of several clicks counts.
+        switch(true, cx);
+        switch(false, cx);
+        switch(true, cx);
+        wait_for(cx, ready);
+        assert_eq!(now(cx), ("a b".into(), "b-2.jar".into()));
+
+        switch(false, cx);
+        wait_for(cx, ready);
+        cx.update(|window, cx| view.update(cx, |v, cx| v.accept(window, cx)));
+        wait_for(cx, |cx| settled(&tab, cx) && offered(cx) == ["b 2"]);
+        assert_eq!(jars(&game), ["a-2.jar", "b-1.jar", "c-1.jar"], "b stays on");
     }
 }

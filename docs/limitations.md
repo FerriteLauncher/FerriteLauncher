@@ -501,7 +501,8 @@ Functional limits:
   that the new version no longer needs (`remove` does).
 - **What has to be updated along with one mod** is known from what the jars
   declare. A mod that uses another one without saying which versions of it
-  work can still fail at game start. `update` without names, and "Update
+  work can still fail at game start. An update that goes along can be left out
+  in the window, but not with the command. `update` without names, and "Update
   all", do not look for it: `mod check` and the launch do.
 - **Mods that were added by hand have no choice of versions.** Nothing says
   which project they are from.

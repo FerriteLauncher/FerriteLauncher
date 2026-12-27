@@ -834,17 +834,21 @@ pub fn update_mod_to(version: &str) -> String {
     format!("Update to {version}")
 }
 
-/// `along` are the titles of mods that are updated with `title`.
-pub fn updated_along(title: &str, along: &[String]) -> String {
-    let too = if along.len() == 1 {
-        "that is"
-    } else {
-        "those are"
-    };
+/// `others` are the titles of mods that can be updated with `title`.
+pub fn does_not_work_with(title: &str, others: &[String]) -> String {
     format!(
-        "The new version of {title} does not work with the installed {}, so {too} updated too.",
-        some_of(along)
+        "The new version of {title} does not work with the installed {}.",
+        some_of(others)
     )
+}
+
+pub const ALONG_HELP: &str =
+    "Off only skips the update: the mod stays enabled, with the version it has.";
+pub const KEEP_VERSION: &str = "Do not update this mod";
+pub const TAKE_ALONG: &str = "Update this mod too";
+
+pub fn keeps_version(title: &str, version: &str) -> String {
+    format!("{title} stays at {version}")
 }
 
 pub fn mods_report(summary: &str) -> String {
