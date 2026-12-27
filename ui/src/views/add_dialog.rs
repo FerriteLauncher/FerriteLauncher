@@ -10,7 +10,7 @@ use ferrite_app::Problem;
 use ferrite_app::flows::mods::is_downloadable;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, LauncherError, ModSource, ModVersion, PackAddRequest,
-    PackKind, PackPlan, PackRuns, Profile, Project, SearchPage, Target,
+    PackKind, PackPlan, PackRuns, PageOf, Profile, Project, SearchPage, Target,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths,
@@ -20,6 +20,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::select::{Select, SelectState};
 use gpui_component::tab::{self, TabBar};
 use gpui_component::{
@@ -30,6 +31,7 @@ use gpui_kit_assets::IconName;
 
 use super::add_files;
 use super::add_modpack::AddPackView;
+use super::menu;
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
 use super::mods_tab::{plan_panel, start_apply};
 use super::packs_tab::{pack_plan_panel, start_pack_apply};
@@ -61,6 +63,14 @@ pub enum Adding {
 }
 
 impl Adding {
+    fn page(self) -> PageOf {
+        match self {
+            Adding::Mods | Adding::ServerMods => PageOf::Mod,
+            Adding::Packs(PackKind::ResourcePack) => PageOf::ResourcePack,
+            Adding::Packs(PackKind::Shader) => PageOf::Shader,
+        }
+    }
+
     /// Which mods folder it is about; `None` for packs.
     fn runs(self) -> Option<PackRuns> {
         match self {
@@ -347,6 +357,7 @@ impl Selected {
 /// on it shows its `details`.
 pub fn project_row(
     p: &Project,
+    of: PageOf,
     selected: bool,
     details: &Entity<DetailsPanel>,
     action: AnyElement,
@@ -361,6 +372,7 @@ pub fn project_row(
         meta.insert(0, s::by_author(a));
     }
     let (details, project) = (details.clone(), p.clone());
+    let for_menu = (details.clone(), p.clone());
     h_flex()
         .id(SharedString::from(format!("{}-{}", p.source.key(), p.id)))
         .debug_selector(|| format!("result-{}", p.id))
@@ -412,6 +424,14 @@ pub fn project_row(
                 ),
         )
         .child(action)
+        .context_menu(move |menu, _, _| {
+            let (details, p) = for_menu.clone();
+            let page = menu::open_page(p.source, of, &p.id, p.slug.as_deref());
+            let show = menu::entry(IconName::Info, s::SHOW_DETAILS, move |_, cx| {
+                details.update(cx, |d, cx| d.open(&p, cx))
+            });
+            menu.item(show).item(page)
+        })
         .into_any_element()
 }
 
@@ -1058,7 +1078,14 @@ impl AddView {
         for (i, p) in self.results.iter().enumerate() {
             let selected = self.is_selected(p.source, &p.id);
             let action = self.render_action(i, p, cx);
-            list = list.child(project_row(p, selected, &self.details, action, cx));
+            list = list.child(project_row(
+                p,
+                self.what.page(),
+                selected,
+                &self.details,
+                action,
+                cx,
+            ));
         }
         let more = self.total.is_some_and(|t| (self.results.len() as u64) < t)
             || (self.total.is_none()

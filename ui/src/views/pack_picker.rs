@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use ferrite_app::Problem;
 use ferrite_launcher::{
     ImportPlan, LauncherError, LeftOutReason, ModLoader, ModSource, ModVersion, ModpackQuery,
-    PackInfo, PackRuns, PackSource, Profile, Project, SearchPage, Target,
+    PackInfo, PackRuns, PackSource, PageOf, Profile, Project, SearchPage, Target,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
@@ -318,7 +318,14 @@ impl PackPicker {
         }
         for (i, p) in self.results.iter().enumerate() {
             let action = self.render_action(i, p, cx);
-            list = list.child(project_row(p, false, &self.details, action, cx));
+            list = list.child(project_row(
+                p,
+                PageOf::Modpack,
+                false,
+                &self.details,
+                action,
+                cx,
+            ));
         }
         let shown = self.results.len() as u64;
         if self.total.is_some_and(|t| shown < t) {
