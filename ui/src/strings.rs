@@ -1333,34 +1333,29 @@ pub const ADDED_SINCE: &str = "Added since, and stay:";
 pub const REMOVED_SINCE: &str = "Removed since, and stay removed:";
 
 pub const FIND_CULPRIT: &str = "Find problem mod";
-pub const FIND_CULPRIT_HELP: &str = "If you do not know which mod it is, Ferrite can find out.";
 pub const PAUSE_SEARCH: &str = "Pause search";
-pub const CULPRIT_HELP: &str = "Ferrite starts the game a few times with some of the mods left out, until it knows which one causes the problem. This happens in a copy: your mods, settings and worlds stay as they are.";
+pub const CULPRIT_HELP: &str = "Ferrite starts the game a few times with some mods left out, until it knows which one it is. It uses a copy: your mods, settings and worlds stay as they are.";
 pub const CULPRIT_PROBLEM: &str = "What goes wrong?";
 pub const CULPRIT_START_CRASH: &str = "The game crashes while it starts";
-pub const CULPRIT_START_CRASH_HELP: &str =
-    "Ferrite sees that by itself, so nobody has to watch it.";
+pub const CULPRIT_START_CRASH_HELP: &str = "Ferrite sees it by itself.";
 pub const CULPRIT_OTHER: &str = "Something else";
-pub const CULPRIT_OTHER_HELP: &str =
-    "You look for the problem in the game, and say after each start whether it is there.";
+pub const CULPRIT_OTHER_HELP: &str = "You look for it in the game, and answer after each start.";
 pub const CULPRIT_WORLD: &str = "World to open";
 pub const CULPRIT_NO_WORLD: &str = "None";
-pub const CULPRIT_WORLD_HELP: &str =
-    "The game opens a fresh copy of it each time. The other worlds are not in the copy.";
+pub const CULPRIT_WORLD_HELP: &str = "The game opens a fresh copy of it each time.";
 pub const CULPRIT_WORLD_TOO_OLD: &str = "A fresh copy of it is in the list of worlds each time. This Minecraft version cannot open it by itself.";
 pub const MORE_OPTIONS: &str = "More options";
 pub const CULPRIT_KEEP: &str = "Mods that always stay in";
-pub const CULPRIT_KEEP_HELP: &str =
-    "The ones you need to see the problem. What they require stays in too.";
+pub const CULPRIT_KEEP_HELP: &str = "The ones you need to see the problem.";
 pub const CULPRIT_NEEDS: &str = "Requirements the mods do not declare";
-pub const CULPRIT_NEEDS_HELP: &str = "If a mod does not start without another one and does not say so, say it here. The search would take that crash for the problem.";
+pub const CULPRIT_NEEDS_HELP: &str =
+    "For a mod that crashes without another one and does not say so.";
 pub const CULPRIT_NEEDS_PLACEHOLDER: &str = "mod=needed mod, e.g. mymod=cloth-config";
 pub const START_SEARCH: &str = "Start";
 pub const CULPRIT_RUNNING: &str = "Looking for the problem mod";
 pub const CULPRIT_PAUSED: &str = "The search is paused";
 pub const CULPRIT_NOT_STARTED: &str = "The search has not started";
-pub const CULPRIT_WATCHING: &str =
-    "The game is starting. It is closed as soon as it stands at its title screen.";
+pub const CULPRIT_WATCHING: &str = "The game closes as soon as it reaches its title screen.";
 pub const CULPRIT_CLOSING: &str = "Closing the game";
 pub const CULPRIT_ASK: &str = "Is the problem there?";
 pub const CULPRIT_ASK_RUNNING: &str = "Look for it in the game. Your answer closes the game.";
@@ -1378,15 +1373,15 @@ pub const DISCARD_SEARCH_TITLE: &str = "Discard the search?";
 pub const DISCARD_SEARCH: &str = "Its answers so far are lost. Nothing else changes.";
 pub const SEARCH_ANYWAY: &str = "Search anyway";
 pub const CULPRIT_NOT_REPRODUCED: &str = "The problem did not show up";
-pub const CULPRIT_NOT_REPRODUCED_HELP: &str = "It was not there with all mods in, so there was nothing to narrow down. The search has none of your worlds unless you choose one: if the problem is in a world, search again with it.";
+pub const CULPRIT_NOT_REPRODUCED_HELP: &str = "It was not there with all mods in. If it is in one of your worlds, search again with that world.";
 pub const CULPRIT_NOT_MODS: &str = "No mod causes the problem";
-pub const CULPRIT_NOT_MODS_HELP: &str = "It is there without any mods too. Look at the Minecraft and loader version, Java, the graphics driver, resource packs and settings.";
+pub const CULPRIT_NOT_MODS_HELP: &str = "It is there without mods too. Look at the Minecraft and loader version, Java, the graphics driver, resource packs and settings.";
 pub const CULPRIT_KEPT_ONLY: &str = "The problem is there with only the mods that stay in";
 pub const CULPRIT_KEPT_ONLY_HELP: &str = "It is one of these, or the game itself:";
 pub const CULPRIT_TOGETHER: &str = "The problem needs these together:";
 pub const CULPRIT_ONE_OF: &str = "One of these, which could not be told apart:";
 pub const CULPRIT_ANOTHER: &str = "Another one causes it too:";
-pub const CULPRIT_UNCHANGED: &str = "The search itself changed nothing in this profile. You can remove a mod here, or see whether a newer version fixes it with Check for updates.";
+pub const CULPRIT_UNCHANGED: &str = "Nothing in this profile was changed. Remove a mod here, or see whether a newer version fixes it.";
 pub const CULPRIT_REMOVED: &str = "Not in the mods folder any more";
 pub const CULPRIT_MODS_CHANGED: &str = "The search cannot go on";
 
@@ -1480,9 +1475,7 @@ pub fn culprit_gone_without(confirmed: bool) -> &'static str {
 }
 
 pub fn culprit_mods_changed(change: &str) -> String {
-    format!(
-        "The mods changed since it began ({change}). Put them back, or start over with the mods as they are now."
-    )
+    format!("The mods changed since it began ({change}). Put them back, or start over.")
 }
 
 pub fn culprit_check_stopped(summary: &str) -> String {

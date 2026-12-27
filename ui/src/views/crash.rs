@@ -122,9 +122,6 @@ pub fn crash_panel(
                     )
                 }),
         )
-        .when(searchable && !certain, |d| {
-            d.child(help(s::FIND_CULPRIT_HELP, cx))
-        })
 }
 
 fn cause(cause: &CrashCause, of: &ModsOf, cx: &App) -> impl IntoElement {
