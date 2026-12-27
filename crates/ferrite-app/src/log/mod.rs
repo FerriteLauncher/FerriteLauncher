@@ -13,6 +13,7 @@
 
 mod chunk;
 mod disk;
+pub mod files;
 mod search;
 
 use std::collections::VecDeque;

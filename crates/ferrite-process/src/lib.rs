@@ -7,7 +7,7 @@
 pub mod command;
 mod computer;
 pub mod crash;
-mod local_time;
+pub mod local_time;
 mod log4j;
 #[cfg(unix)]
 pub mod testing;
