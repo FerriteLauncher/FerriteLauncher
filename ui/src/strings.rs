@@ -116,10 +116,12 @@ pub const SETTINGS_TITLE: &str = "Settings";
 pub const DATA_FOLDER: &str = "Data folder";
 pub const OPEN: &str = "Open";
 pub const CLIENT_ID: &str = "Microsoft client ID";
-pub const CLIENT_ID_HELP: &str = "Leave empty to sign in with Ferrite's own. An Azure application ID of your own must be approved for the Minecraft API.";
+pub const CLIENT_ID_HELP: &str =
+    "An Azure application ID of your own must be approved for the Minecraft API.";
 pub const CLIENT_ID_PLACEHOLDER: &str = "Ferrite's own";
 pub const CURSEFORGE_KEY: &str = "CurseForge API key";
-pub const CURSEFORGE_KEY_HELP: &str = "Stored in the system keychain, not in the settings file. CurseForge answers only requests with a key.";
+pub const CURSEFORGE_KEY_HELP: &str =
+    "Stored in the system keychain. CurseForge answers only with a key.";
 pub const CURSEFORGE_KEY_FROM_ENV: &str =
     "FERRITE_CURSEFORGE_API_KEY is set, so that key is used instead.";
 pub const CONCURRENCY: &str = "Parallel downloads";
@@ -129,7 +131,8 @@ pub const THEME_LIGHT: &str = "Light";
 pub const THEME_DARK: &str = "Dark";
 pub const THEME_BLACK: &str = "Black";
 pub const MIRRORS: &str = "Mirrors";
-pub const MIRRORS_HELP: &str = "Replace the official services, for example with a mirror. Leave empty for the default. FERRITE_* environment variables win over these.";
+pub const MIRRORS_HELP: &str =
+    "Replace the official services, for example with a mirror. Empty uses the default.";
 pub const SAVE: &str = "Save";
 pub const SAVED: &str = "Settings saved";
 pub const INVALID_CONCURRENCY: &str = "Enter a number from 1 to 64.";
@@ -188,7 +191,8 @@ pub const FAILED: &str = "Failed";
 pub const CANCELLED: &str = "Cancelled";
 pub const RUNNING: &str = "Running";
 pub const QUIT_WHILE_RUNNING_TITLE: &str = "Work is still running";
-pub const QUIT_WHILE_RUNNING: &str = "Closing the window cancels downloads and installs, and stops servers. A game that is running keeps running.";
+pub const QUIT_WHILE_RUNNING: &str =
+    "Downloads and installs are cancelled, and servers stop. A game that is running keeps running.";
 pub const CLOSE_ANYWAY: &str = "Close anyway";
 
 // The icon in the system tray, and closing the window
@@ -217,8 +221,8 @@ pub const ON_CLOSE_STAY: &str = if cfg!(target_os = "macos") {
 } else {
     "Always stay in the tray"
 };
-pub const ON_CLOSE_HELP: &str = "A profile runs while its game or its server does. Afterwards Ferrite quits. As long as it stays, downloads and installs go on too.";
-pub const NO_TRAY: &str = "This desktop shows no tray icons, so closing the window quits Ferrite whatever is chosen here. On GNOME the extension \"AppIndicator and KStatusNotifierItem Support\" adds them.";
+pub const ON_CLOSE_HELP: &str = "A profile runs while its game or its server does. Downloads and installs go on while Ferrite stays.";
+pub const NO_TRAY: &str = "This desktop shows no tray icons, so closing the window quits Ferrite. On GNOME, the extension \"AppIndicator and KStatusNotifierItem Support\" adds them.";
 
 /// Said when the window is closed to the tray for the first time.
 /// `until_done`: only until nothing runs any more.
@@ -504,7 +508,8 @@ pub const SET_FIRST_HEAP: &str = "Set how much it starts with";
 pub const FIRST_HEAP: &str = "Starts with";
 pub const FIRST_HEAP_HELP: &str = "Rarely needed: Java takes more by itself.";
 pub const MEMORY_FOR_ALL: &str = "Memory for all profiles";
-pub const MEMORY_FOR_ALL_HELP: &str = "4 GB is enough for Minecraft itself; large modpacks often need 6 to 8 GB. More than needed does not make the game faster.";
+pub const MEMORY_FOR_ALL_HELP: &str =
+    "4 GB is enough for Minecraft itself. Large modpacks often need 6 to 8 GB.";
 
 /// An amount of memory as the slider has it: whole or half GB where it is
 /// that, and MB otherwise.
@@ -1837,12 +1842,13 @@ pub const WAY_LAUNCHER: &str = "From another launcher";
 
 // From another launcher
 pub const LOOKING_FOR_LAUNCHERS: &str = "Looking for other launchers…";
-pub const MOVE_HELP: &str = "Choose what Ferrite copies. The other launcher keeps everything as it is. Accounts are not copied: sign in to Ferrite once.";
+pub const MOVE_HELP: &str =
+    "The other launcher keeps everything. Accounts are not copied: sign in to Ferrite once.";
 pub const CHOOSE_ALL: &str = "All profiles";
 pub const NOT_IN_ALL: &str =
-    "Choosing all leaves out what was copied before and what Ferrite cannot copy as it is.";
+    "Leaves out what was copied before and what cannot be copied as it is.";
 pub const NO_LAUNCHERS: &str = "No other launcher was found in the usual places.";
-pub const NO_LAUNCHERS_HELP: &str = "Choose the folder of a launcher, of one of its profiles, or any game folder such as .minecraft.";
+pub const NO_LAUNCHERS_HELP: &str = "Choose the folder of a launcher or of one of its profiles, or a game folder such as .minecraft.";
 pub const CHOOSE_FOLDER_MENU: &str = "Choose folder…";
 pub const NOTHING_IN_LAUNCHER: &str = "It has no profiles.";
 pub const NEEDS_VERSION: &str = "Which Minecraft version it runs is not known; you will be asked.";
