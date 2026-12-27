@@ -407,7 +407,7 @@ pub const ADD: &str = "Add";
 pub const ADD_OFFLINE: &str = "Offline account";
 pub const OFFLINE_NAME_PLACEHOLDER: &str = "Player name";
 pub const OFFLINE_HELP: &str = "Offline accounts cannot join servers that check sign-ins.";
-pub const OFFLINE_NEEDS_OWNER: &str = "Offline play is for owners of Minecraft: Java Edition. Sign in once with a Microsoft account that owns it; after that it works without a network.";
+pub const OFFLINE_NEEDS_OWNER: &str = "Offline play is for owners of Minecraft: Java Edition. Sign in once with a Microsoft account that owns it.";
 pub const MICROSOFT_ACCOUNT: &str = "Microsoft account";
 pub const SIGN_IN_MICROSOFT: &str = "Sign in with Microsoft";
 pub const SIGN_IN_STARTING: &str = "Checking the keychain and asking Microsoft for a code…";
@@ -2562,7 +2562,7 @@ pub const ARMS: &str = "Arms";
 pub const ARMS_CLASSIC: &str = "Classic (4 px)";
 pub const ARMS_SLIM: &str = "Slim (3 px)";
 pub const SKIN_FILE_PLACEHOLDER: &str = "Skin file (PNG, 64 x 64 or 64 x 32)";
-pub const SKIN_FILE_HELP: &str = "Choose a skin file, type its path and press Enter, or drop it here. Nothing changes until you save.";
+pub const SKIN_FILE_HELP: &str = "Choose a file, type its path, or drop it here.";
 pub const USE_DEFAULT_SKIN: &str = "Use the default skin";
 pub const OWN_SKIN: &str = "Your own skin";
 pub const SAVE_CHANGES: &str = "Save changes";
@@ -2577,7 +2577,7 @@ pub const NO_PREVIEW: &str = "No picture to show";
 pub const NO_CAPES_OWNED: &str = "This account owns no capes.";
 pub const CAPE_PICTURE_MISSING: &str = "?";
 pub const OFFLINE_LOOK_TITLE: &str = "Offline accounts keep the default skin";
-pub const OFFLINE_LOOK_TEXT: &str = "Minecraft keeps skins and capes for Microsoft accounts, so an offline player always looks like one of the game's default characters and wears no cape. Servers that use their own skin plugins may show something else.";
+pub const OFFLINE_LOOK_TEXT: &str = "Skins and capes are for Microsoft accounts. An offline player looks like one of the game's default characters.";
 pub const OFFLINE_NO_TEXTURE: &str =
     "Install Minecraft 1.19.3 or newer to see this skin here; its picture comes from the game.";
 pub const SKIN_TEST_SERVICES: &str = "Minecraft services are replaced by another address (settings or FERRITE_SERVICES_URL), so changes go to that server.";
@@ -2611,8 +2611,9 @@ pub fn missing_pictures(list: &[String]) -> String {
 
 pub const EVERY_LAUNCH: &str = "Every launch";
 pub const KEEP_LOOK: &str = "Put this skin and cape back at every launch";
-pub const KEEP_LOOK_HELP: &str = "Before the game starts, Ferrite checks the skin and cape on Minecraft services and changes them back if another launcher, the Minecraft website or another device changed them. Only what differs is sent. Changes you save here become the ones kept.";
-pub const KEPT_LOOK_DIFFERS: &str = "Minecraft services show another skin or cape than the kept one now; Ferrite puts the kept one back at the next launch.";
+pub const KEEP_LOOK_HELP: &str = "If another launcher, the Minecraft website or another device changed them. What you save here becomes the one kept.";
+pub const KEPT_LOOK_DIFFERS: &str =
+    "Another skin or cape is set now. The kept one comes back at the next launch.";
 
 pub fn look_put_back(skin: bool, cape: bool) -> String {
     let what = match (skin, cape) {
@@ -2633,10 +2634,11 @@ pub fn look_not_put_back(problem: &str) -> String {
 
 // Skin library
 pub const SKIN_LIBRARY: &str = "Skin library";
-pub const SKIN_LIBRARY_HELP: &str = "Skins you add, and every own skin Ferrite saw on your accounts. Minecraft services keep no history of earlier skins, so a skin shows here once Ferrite has seen it. Choose one, then save.";
+pub const SKIN_LIBRARY_HELP: &str = "Skins you added, and those Ferrite saw on your accounts.";
 pub const SKIN_LIBRARY_KEEP_HELP: &str =
-    "The skin you choose here and save also becomes the one put back at every launch.";
-pub const SKIN_LIBRARY_EMPTY: &str = "Nothing here yet. Add skin files, or save a skin from a file; the skins this account uses come in by themselves.";
+    "The one you save here is also the one put back at every launch.";
+pub const SKIN_LIBRARY_EMPTY: &str =
+    "Nothing here yet. Add skin files; the skins this account uses come in by themselves.";
 pub const ADD_SKIN_FILES: &str = "Add skin files…";
 pub const ADD_TO_LIBRARY: &str = "Add to library";
 pub const REMOVE_FROM_LIBRARY: &str = "Remove from library";
