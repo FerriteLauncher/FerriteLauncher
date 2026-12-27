@@ -7,15 +7,18 @@ use std::path::PathBuf;
 use ferrite_app::Problem;
 use ferrite_launcher::{LauncherError, Profile, World};
 use gpui::{
-    App, Context, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::Button;
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit_assets::IconName;
 
+use super::carry::{self, Carried, CopyOf};
+use super::menu;
 use super::problem::problem_panel;
 use crate::models::jobs::JobKind;
 use crate::state::AppState;
@@ -34,6 +37,8 @@ struct Row {
 
 struct Loaded {
     rows: Vec<Row>,
+    /// The folder with the worlds.
+    saves: PathBuf,
     /// The profile's Minecraft version is known to be too old.
     too_old: bool,
 }
@@ -108,6 +113,7 @@ impl WorldsTab {
                 .collect();
             Ok(Loaded {
                 rows,
+                saves: launcher.game_dir().join("saves"),
                 too_old: launcher.opens_worlds(&profile.version) == Some(false),
             })
         });
@@ -143,6 +149,7 @@ impl WorldsTab {
         &self,
         index: usize,
         row: &Row,
+        folder: PathBuf,
         can_open: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -158,8 +165,27 @@ impl WorldsTab {
                 .last_played
                 .map(|t| s::world_played(&s::ago(t, ferrite_accounts::auth::now_unix()))),
         );
-        let to_open = world.clone();
-        h_flex()
+        let (to_open, for_menu) = (world.clone(), world.clone());
+        // While it is played, a copy would have half of it.
+        let copy = (!self.playing).then(|| CopyOf::File(folder.clone()));
+        let (tab, id) = (cx.entity().downgrade(), self.id.clone());
+        let carried = Carried::new(world.name.clone()).copy(&self.id, copy.clone());
+        let line = h_flex()
+            .id(("world", index))
+            .debug_selector(|| format!("world-{}", world.folder));
+        carry::draggable(line, carried)
+            .context_menu(move |menu, window, cx| {
+                let (tab, world) = (tab.clone(), for_menu.clone());
+                let open = menu::entry(IconName::Play, s::OPEN, move |_, cx| {
+                    tab.update(cx, |_, cx| cx.emit(OpenWorld(world.clone())))
+                        .ok();
+                });
+                let menu = menu
+                    .item(open.disabled(!can_open))
+                    .separator()
+                    .item(menu::open_folder(folder.clone()));
+                carry::copy_to_menu(menu, &id, copy.clone(), window, cx)
+            })
             .gap_3()
             .py_2()
             .px_2()
@@ -266,7 +292,10 @@ impl Render for WorldsTab {
                     .iter()
                     .enumerate()
                     .filter(|(_, r)| shown(r))
-                    .map(|(i, r)| self.render_row(i, r, can_open, cx))
+                    .map(|(i, r)| {
+                        let folder = l.saves.join(&r.world.folder);
+                        self.render_row(i, r, folder, can_open, cx)
+                    })
                     .collect();
                 let count = s::filtered_count(drawn.len(), l.rows.len(), "world", s::WORLDS_WORD);
                 body = body
@@ -287,5 +316,47 @@ impl Render for WorldsTab {
             None => {}
         }
         body.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use ferrite_launcher::ProfileTab;
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::state::testing::{drag_onto, in_menu_of, wait_for, wait_to_see, window_with};
+    use crate::views::shell::{Route, Shell};
+
+    #[gpui::test]
+    fn a_world_goes_to_other_profiles(cx: &mut TestAppContext) {
+        let (_dir, shell, mut cx) = window_with(&["P", "Q", "R"], cx, |window, cx| {
+            let store = AppState::services(cx).profiles();
+            let game = store.game_dir_of(&store.get("p").unwrap()).unwrap();
+            fs::create_dir_all(game.join("saves/Island")).unwrap();
+            fs::write(game.join("saves/Island/level.dat"), "x").unwrap();
+            Shell::new(Route::Home, window, cx)
+        });
+        let cx = &mut cx;
+        cx.update(|window, cx| {
+            cx.global_mut::<AppState>().shell = Some(shell.downgrade());
+            AppState::show_tab("p", ProfileTab::Worlds, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        wait_to_see("world-Island", cx);
+        let store = cx.read(AppState::services).profiles();
+        let has = |id: &str| {
+            let game = store.game_dir_of(&store.get(id).unwrap()).unwrap();
+            game.join("saves/Island/level.dat").exists()
+        };
+        drag_onto("world-Island", "profile-q", cx);
+        wait_for(cx, |_| has("q"));
+        // The last entry has the other profiles in it.
+        assert!(!has("r"));
+        in_menu_of("world-Island", "up right down enter", cx);
+        wait_for(cx, |_| has("r"));
+        assert!(has("p"));
     }
 }
