@@ -147,6 +147,14 @@ impl Row {
     }
 }
 
+/// A place in a log: before the byte `byte` of the row `row`. A byte behind
+/// the end of the row stands for that end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Spot {
+    pub row: u64,
+    pub byte: usize,
+}
+
 impl Default for LogBuffer {
     /// A log that stays in memory.
     fn default() -> Self {
@@ -323,30 +331,54 @@ impl LogBuffer {
     /// The text, one line after the other: all of it, or the newest part
     /// of about `most` bytes. Tells whether it is all of it.
     pub fn text(&self, most: usize) -> (String, bool) {
-        let (from, to, size) = {
+        let end = Spot {
+            row: u64::MAX,
+            byte: 0,
+        };
+        self.text_between(Spot::default(), end, most)
+    }
+
+    /// The same for the text from `from` to `to`.
+    pub fn text_between(&self, from: Spot, to: Spot, most: usize) -> (String, bool) {
+        let (first, start, last, size) = {
             let state = self.lock();
-            let mut size = state.open.size();
-            let mut from = state.full.len();
-            for kept in state.full.iter().rev() {
-                if size + kept.size > most {
-                    break;
-                }
-                size += kept.size;
-                from -= 1;
+            let index_of = |row| state.chunk_with(row).map(|(index, ..)| index);
+            let Some(first) = index_of(from.row).filter(|_| from < to) else {
+                return (String::new(), true);
+            };
+            let last = index_of(to.row).unwrap_or(state.full.len());
+            let size_of =
+                |index: usize| state.full.get(index).map_or(state.open.size(), |k| k.size);
+            let (mut start, mut size) = (last, size_of(last));
+            while start > first && size + size_of(start - 1) <= most {
+                start -= 1;
+                size += size_of(start);
             }
-            (from, state.full.len(), size)
+            (first, start, last, size)
         };
         let mut text = String::with_capacity(size);
-        for index in from..=to {
-            match self.chunk(index, false) {
-                Some(chunk) => text.push_str(chunk.text()),
-                None => {
-                    let rows = self.lock().full.get(index).map_or(0, |k| k.rows);
-                    text.push_str(&format!("[{rows} lines could not be kept]\n"));
-                }
-            }
+        for index in start..=last {
+            let (first_row, rows) = {
+                let state = self.lock();
+                let kept = state.full.get(index);
+                kept.map_or((state.rows, 0), |k| (k.first_row, k.rows))
+            };
+            let Some(chunk) = self.chunk(index, false) else {
+                text.push_str(&format!("[{rows} lines could not be kept]\n"));
+                continue;
+            };
+            let place = |spot: Spot| {
+                let index = spot.row.checked_sub(first_row)?;
+                let row = (index < chunk.len() as u64).then(|| chunk.row(index as usize))?;
+                Some(row.start.saturating_add(spot.byte).min(row.end))
+            };
+            let begin = if index == first { place(from) } else { None };
+            let end = if index == last { place(to) } else { None };
+            // Not in the middle of a letter.
+            let part = begin.unwrap_or(0)..end.unwrap_or(chunk.text().len());
+            text.push_str(chunk.text().get(part).unwrap_or_default());
         }
-        (text, from == 0)
+        (text, start == first)
     }
 }
 

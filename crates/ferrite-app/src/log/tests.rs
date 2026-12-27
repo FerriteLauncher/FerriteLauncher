@@ -157,3 +157,48 @@ fn leaves_room_on_the_disk() {
     wait(&log, |s| s.trouble.is_some());
     assert_eq!(log.trouble().unwrap(), "the disk is almost full");
 }
+
+#[test]
+fn a_part_of_the_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let limits = Limits {
+        memory: 100_000,
+        ..NONE
+    };
+    let log = LogBuffer::with_limits(Some(dir.path().into()), limits);
+    fill(&log, 0..10_000);
+    let spot = |row, byte| Spot { row, byte };
+    let all = usize::MAX;
+    let part = |from, to| log.text_between(from, to, all).0;
+
+    assert_eq!(part(spot(3, 0), spot(3, 6)), "line 3");
+    assert_eq!(
+        part(spot(3, 5), spot(4, 6)),
+        format!("{}\nline 4", &line(3)[5..])
+    );
+    assert_eq!(part(spot(4, 0), spot(4, 0)), "");
+    assert_eq!(part(spot(5, 0), spot(4, 0)), "");
+    assert_eq!(part(spot(20_000, 0), spot(20_001, 0)), "");
+    // To the end of a row, without its line feed.
+    assert_eq!(part(spot(7, 0), spot(7, all)), line(7));
+    // Across many chunks, the oldest of them in the file.
+    wait(&log, |s| s.in_memory <= limits.memory);
+    let long = part(spot(10, 5), spot(9_990, 4));
+    let expected: Vec<_> = (10..9_990).map(line).collect();
+    assert_eq!(long, format!("{}\nline", &expected.join("\n")[5..]));
+    // The newest part of what is too much.
+    let (cut, complete) = log.text_between(spot(10, 5), spot(9_990, 4), 200_000);
+    assert!(!complete && cut.len() < 200_000 && long.ends_with(&cut));
+    assert!(cut.starts_with("line "));
+
+    // A line that goes on in other rows is one line.
+    let log = LogBuffer::default();
+    let long = "長い行".repeat(2000);
+    log.push(LogStream::Stdout, &long);
+    log.push(LogStream::Stdout, "next");
+    assert_eq!(
+        log.text_between(spot(0, 0), spot(3, 4), all).0,
+        format!("{long}\nnext")
+    );
+    assert_eq!(log.text_between(spot(0, 1), spot(0, 3), all).0, "");
+}
