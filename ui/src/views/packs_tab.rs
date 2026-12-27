@@ -26,7 +26,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding};
-use super::carry::{self, Carried, CopyOf};
+use super::carry::{self, Carried, CopyOf, Picture};
 use super::menu;
 use super::mods_tab::{plan_panel, start_apply};
 use super::problem::problem_panel;
@@ -661,6 +661,7 @@ impl PacksTab {
         let copy = file.clone().filter(|_| !row.is_dir).map(CopyOf::File);
         let url = row.installed.as_ref().and_then(|p| p.icon_url.as_deref());
         let icon = IconRequest::new(url, file);
+        let picture = Picture::Icon(icon.clone());
         let icon = project_icon(icon.as_ref(), row.title(), px(32.), cx);
         let theme = cx.theme().clone();
         let busy = self.busy(cx);
@@ -762,7 +763,9 @@ impl PacksTab {
         let r = row.clone();
         let tab = cx.entity().downgrade();
         let kind = self.kind;
-        let mut carried = Carried::new(row.title().to_owned()).copy(&self.id, copy);
+        let mut carried = Carried::new(row.title().to_owned())
+            .picture(picture)
+            .copy(&self.id, copy);
         // While only some are shown, a place among them would mean little.
         let ordered = kind == PackKind::ResourcePack && self.filter.words(cx).is_empty();
         if ordered && !busy {

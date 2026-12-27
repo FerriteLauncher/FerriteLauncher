@@ -28,7 +28,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::carry::{self, Carried, CopyOf};
+use super::carry::{self, Carried, CopyOf, Picture};
 use super::menu;
 use super::problem::problem_panel;
 use crate::models::jobs::JobKind;
@@ -304,8 +304,9 @@ impl MultiplayerTab {
             }
             None => (Vec::new(), None),
         };
-        let mut carried =
-            Carried::new(name.clone()).copy(&self.id, Some(CopyOf::Server(row.server.clone())));
+        let mut carried = Carried::new(name.clone())
+            .picture(Picture::File(picture.clone()))
+            .copy(&self.id, Some(CopyOf::Server(row.server.clone())));
         if count.is_some() && !busy {
             carried = carried.within(cx.entity_id(), index.to_string(), Some(index));
         }

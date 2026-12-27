@@ -17,7 +17,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::carry::{self, Carried, CopyOf};
+use super::carry::{self, Carried, CopyOf, Picture};
 use super::menu;
 use super::problem::problem_panel;
 use crate::models::jobs::JobKind;
@@ -169,7 +169,9 @@ impl WorldsTab {
         // While it is played, a copy would have half of it.
         let copy = (!self.playing).then(|| CopyOf::File(folder.clone()));
         let (tab, id) = (cx.entity().downgrade(), self.id.clone());
-        let carried = Carried::new(world.name.clone()).copy(&self.id, copy.clone());
+        let carried = Carried::new(world.name.clone())
+            .picture(Picture::File(row.picture.clone()))
+            .copy(&self.id, copy.clone());
         let line = h_flex()
             .id(("world", index))
             .debug_selector(|| format!("world-{}", world.folder));

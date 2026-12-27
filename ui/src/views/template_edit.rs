@@ -28,7 +28,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::add_dialog::{self, Adding, Collecting};
-use super::carry::{self, Carried};
+use super::carry::{self, Carried, Picture};
 use super::memory_field::{MemoryChanged, MemoryField, MemoryOf};
 use super::menu;
 use super::problem::problem_panel;
@@ -357,6 +357,7 @@ impl TemplateView {
         }
         for (i, item) in items.iter().enumerate() {
             let icon = IconRequest::from_url(item.icon_url.as_deref());
+            let picture = Picture::Icon(icon.clone());
             let icon = project_icon(icon.as_ref(), &item.title, px(32.), cx);
             let mut meta = vec![item.source.name().to_owned()];
             if item.channel != ferrite_launcher::Channel::Release {
@@ -406,7 +407,7 @@ impl TemplateView {
             // The order of the others means nothing.
             let ordered = kind == TemplateItemKind::ResourcePack && items.len() > 1;
             let view = cx.entity_id();
-            let mut carried = Carried::new(item.title.clone());
+            let mut carried = Carried::new(item.title.clone()).picture(picture);
             if ordered {
                 carried = carried.within(view, i.to_string(), Some(i));
             }

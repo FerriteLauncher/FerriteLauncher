@@ -33,7 +33,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::carry::{self, Carried, CopyOf};
+use super::carry::{self, Carried, CopyOf, Picture};
 use super::menu;
 use super::mod_change::{self, Subject, Then};
 use super::mod_undo;
@@ -692,7 +692,7 @@ impl ModList {
         };
         let list = cx.entity().downgrade();
         let carried = Carried::new(about.title.to_owned())
-            .icon(picture)
+            .picture(Picture::Icon(picture))
             .copy(&self.profile, copy);
         let name = h_flex()
             .gap_1p5()

@@ -87,11 +87,11 @@ pub fn update_to(version: &str) -> String {
 }
 
 pub fn server_copied(server: &str, profile: &str) -> String {
-    format!("{server} is in the server list of {profile} now.")
+    format!("Added {server} to {profile}.")
 }
 
 pub fn server_there_already(server: &str, profile: &str) -> String {
-    format!("{profile} has {server} in its server list already.")
+    format!("{server} is in {profile} already.")
 }
 
 // All profiles

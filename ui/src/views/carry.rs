@@ -26,7 +26,7 @@ use crate::background;
 use crate::icons::IconRequest;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::project_icon;
+use crate::widgets::{picture_tile, project_icon};
 
 /// What another profile can get a copy of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,14 +41,22 @@ pub enum CopyOf {
 #[derive(Debug, Clone)]
 pub struct Carried {
     name: SharedString,
-    /// The icon beside its name: where its picture is, if it has one.
-    icon: Option<Option<IconRequest>>,
+    icon: Option<Picture>,
     /// The profile that has it, and what another one gets.
     copy: Option<(String, CopyOf)>,
     /// The list in which it can be moved.
     list: Option<InList>,
     /// Where the pointer was on what is dragged.
     grabbed: Point<Pixels>,
+}
+
+/// The picture beside a name. Without one that has the first letter.
+#[derive(Debug, Clone)]
+pub enum Picture {
+    /// The icon of a mod or a pack.
+    Icon(Option<IconRequest>),
+    /// A picture on the disk.
+    File(Option<PathBuf>),
 }
 
 #[derive(Debug, Clone)]
@@ -72,8 +80,8 @@ impl Carried {
         }
     }
 
-    /// Its name shows with an icon: `picture`, or else its first letter.
-    pub fn icon(mut self, picture: Option<IconRequest>) -> Self {
+    /// Its name shows with `picture`.
+    pub fn picture(mut self, picture: Picture) -> Self {
         self.icon = Some(picture);
         self
     }
@@ -114,7 +122,10 @@ impl Carried {
 impl Render for Carried {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let icon = self.icon.clone();
-        let icon = icon.map(|i| project_icon(i.as_ref(), &self.name, px(20.), cx));
+        let icon = icon.map(|i| match i {
+            Picture::Icon(request) => project_icon(request.as_ref(), &self.name, px(20.), cx),
+            Picture::File(file) => picture_tile(file, &self.name, px(20.), cx),
+        });
         name_at_pointer(icon, self.name.clone(), self.grabbed, cx)
     }
 }
