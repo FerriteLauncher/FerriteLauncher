@@ -251,12 +251,14 @@ Functional limits:
   fails at launch until it is edited (`--account default`).
 - Broken profile files are reported and skipped by `list`, never rewritten
   or deleted.
-- **Groups are one level deep**, sorted by name, and a profile is in one at
+- **Groups are one level deep**, and a profile is in one at
   most. An empty group cannot be kept, and `modpack import` has no option
   for a group: put the profile into one afterwards.
-- **The groups themselves cannot be put in another order**, only the
-  profiles. In the window that is done with the mouse; without one, with
-  `ferrite profile order`.
+- **An order is given with the mouse** in the window; without one, with
+  `ferrite profile order` and `ferrite profile group move`.
+- **Nothing can be dragged out of the window**, like a mod into a file
+  manager: that could move the file away without a question. A modpack
+  cannot be copied to another profile by dragging, as it is not one file.
 - **A group name that cannot be used** (edited by hand, or written by a
   newer launcher) counts as no group and is lost at the next change of the
   profile.

@@ -36,7 +36,8 @@ MOJANG OR MICROSOFT.**
 - **Worlds and servers:** start the game straight into one of your worlds or
   a server, and edit the game's server list.
 - **Drag and drop:** drop mods, packs, worlds and modpacks onto a profile, and
-  they go where they belong.
+  they go where they belong, or drag them from one profile to another. A right
+  click shows what can be done with nearly anything.
 - **History and servers:** keep a profile in git, and run a server for it.
 
 ## Status

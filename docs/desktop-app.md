@@ -54,8 +54,10 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   (or use the folder button on its page) to put it into a group, a new one
   or none, or drag it onto the group's name; dropping it on "Profiles" at
   the top takes it out. Profiles without a group come first, then the
-  groups by name. Click a group to fold it, which is remembered; its "…"
-  menu renames or dissolves it, and dissolving keeps the profiles. A group
+  groups by name, or in the order you give them: drop one on the name of
+  another to put it in its place. Click a group to fold it, which is
+  remembered; its "…" menu renames or dissolves it, and dissolving keeps
+  the profiles. A group
   is there as long as a profile is in it.
 - **Your own order:** drag a profile between two others, in the sidebar or
   in All profiles. A line shows where it will be, also in another group,
@@ -64,6 +66,22 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   and All profiles sorts by name. From then on both keep your order,
   whatever is played: new profiles come last and a copy after its
   original. The button beside "Profiles" sorts automatically again.
+- **Right-click** nearly anything for what can be done with it: profiles,
+  groups, mods, modpacks, packs, worlds, servers, accounts, templates and
+  what is in them, skins of the library, earlier states in the history,
+  search results and jobs. The menus have what the buttons do, and a few
+  things more, like opening the page of a mod on Modrinth or CurseForge,
+  showing its file, or copying it to another profile. What asks first as a
+  button asks first there too. A right click on the account in the sidebar
+  changes to another one.
+- **Drag** resource packs, multiplayer servers, accounts and the resource
+  packs of a template to put them in another order. A resource pack that is
+  dropped among those that are on is switched on, and one dropped on those
+  that are off is switched off. Drag a mod, a pack, a world or a server to
+  a profile to copy it there: like a file from outside, it replaces nothing
+  without asking, and a mod for another version is looked up for the one
+  the profile has. Drag a profile to "Templates" to save it as one. Nothing
+  is removed by dragging, and Escape gives up.
 - **New profile** starts from nothing (or a template), from a modpack or
   from another launcher; the tabs at the top of the dialog choose which.
   Looking at another tab keeps what was entered. A modpack file or a

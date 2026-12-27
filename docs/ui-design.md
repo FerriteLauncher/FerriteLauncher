@@ -429,12 +429,15 @@ keeps the same assumption for anything that writes:
 ```
 
 - **Sidebar:** profiles (recently played first until the user puts them in
-  an order of their own, with the icon, version and loader of each), those without a group first
-  and then each group by name, under a row that folds it and shows how
+  an order of their own, with the icon, version and loader of each),
+  those without a group first
+  and then each group, under a row that folds it and shows how
   many profiles it has (highlighted when it is folded over the profile on
-  show). A profile's context menu has "Rename…" (a dialog with the name;
-  Enter saves) and "Change icon…", then the groups, "No group" and "New group…"; a group's
-  has Rename and Dissolve. Profiles are dragged (`views/reorder.rs`)
+  show). A profile's context menu has what the buttons of its page do,
+  "Rename…" (a dialog with the name; Enter saves), "Change icon…", and a menu with the
+  groups, "No group" and "New group…"; a group's has Rename and Dissolve.
+  A group that is dropped on the title of another one takes its place.
+  Profiles are dragged (`views/reorder.rs`)
   between two others, where a line shows the place, or onto the name of a
   group or the "Profiles" title, which is highlighted; that puts them into
   the group or out of any. The two never show together, and nothing shows
@@ -471,6 +474,17 @@ keeps the same assumption for anything that writes:
   off, and then the page stays and a failure is told in a notification.
   The context menu and dragging are the sidebar's. A filter keeps the
   profiles in which every word is found (name, group, version, loader).
+- **Context menus and dragging:** each kind of element has a menu
+  (`views/menu.rs` has the entries that several share). It offers what the
+  buttons of the element do, under the same conditions and with the same
+  questions, never more than that to destroy something. Three dots say that
+  a dialog comes first. What can be ordered or copied is dragged as a
+  `Carried` (`views/carry.rs`), which knows its list and what another
+  profile gets of it. In its own list a line shows the place; a profile in
+  the sidebar or on All profiles is highlighted when it can take a copy,
+  which goes the way of a file dropped from outside (`views/add_files.rs`).
+  Nothing is dragged out of the window: a file manager may move what it
+  gets, and the profile would lose it without a question.
 - **Status bar:** running jobs and the newest progress; it opens the jobs
   panel (a sheet) with every job, its warnings and errors.
 

@@ -144,6 +144,7 @@ target/release/ferrite profile group add "Friends server" "Modded 1.21" pvp   # 
 target/release/ferrite profile edit pvp --no-group              # or --group NAME; `create` takes it too
 target/release/ferrite profile group rename "Friends server" Friends
 target/release/ferrite profile group dissolve Friends           # its profiles are kept
+target/release/ferrite profile group move Friends --before Modded # or --after; in the list
 target/release/ferrite profile list --group Friends
 target/release/ferrite profile order move pvp --before "Modded 1.21"   # or --after; into the group of that one
 target/release/ferrite profile order reset                      # by name again
@@ -223,8 +224,9 @@ sidebar by when a profile was last played) until a profile is put
 somewhere, with `ferrite profile order move` or by dragging it in the
 window. From then on the profiles stay in that order everywhere, also when
 one is played: a new one comes last, a copy after its original, and one
-that is put into a group last there. The groups themselves are always
-sorted by name. The order is kept in `profiles/_order.json`, and `ferrite
+that is put into a group last there. The groups are sorted by name until one
+of them is put somewhere, with `ferrite profile group move` or by dragging
+it; from then on new groups come last. The order is kept in `profiles/_order.json`, and `ferrite
 profile order reset` gives it up.
 
 Each profile is a file `profiles/<id>.json` under the data directory. The
