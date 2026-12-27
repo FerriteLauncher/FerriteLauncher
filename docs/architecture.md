@@ -77,6 +77,7 @@ have nothing else in common need it:
 | `ferrite_profile::order` | The user's own order of the profile list: put a profile beside another one, and where new ones and copies go | Disk |
 | `ferrite_profile::play_time` | How long each profile was played: measure a game while it runs, record it, add the games up, with the time from another launcher | Disk |
 | `ferrite_profile::store` | Store profiles as JSON files; selection, unique names, safe deletes | Disk |
+| `ferrite_profile::icon` | Icons of profiles: the symbols and colors, and the folder of pictures (`profile-icons`) that profiles have as their icon | Disk (its folder) |
 | `ferrite_profile::dep_override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |
 | `ferrite_profile::library_override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
 | `ferrite-templates` | Profile templates: a loader, mods and packs named by project (not file), settings for new profiles; validation and a JSON file store | Disk |

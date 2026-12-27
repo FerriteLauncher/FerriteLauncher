@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# End-to-end test of profile groups and of the order of the profile list:
-# `ferrite profile group`, `--group`, `profile order` and `profile list`. Needs no server (the versions are not looked up) and
+# End-to-end test of profile groups, the order of the profile list and the
+# icons of profiles: `ferrite profile group`, `--group`, `--icon`, `profile
+# order` and `profile list`. Needs no server (the versions are not looked up) and
 # starts no game.
 set -euo pipefail
 
@@ -129,5 +130,18 @@ order "Echo Bravo Charlie Aaron Zoo: Foxtrot Delta Alpha"
 echo "== by name again"
 run profile order reset
 order "Aaron Bravo Charlie Echo Zoo: Alpha Delta Foxtrot"
+
+echo "== a profile has an icon, and its copy the same"
+run profile edit echo --icon swords:red
+run profile copy echo Golf
+run profile show golf
+check "swords:red"
+fails profile edit echo --icon lightsaber
+check "pickaxe"
+fails profile edit echo --icon swords:plaid
+check "purple"
+run profile edit echo --icon none
+if grep -q icon "$profiles/echo.json"; then echo "FAILED: the icon is still there" >&2; exit 1; fi
+grep -q '"symbol": "swords"' "$profiles/golf.json"
 
 echo "OK"

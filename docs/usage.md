@@ -139,6 +139,7 @@ target/release/ferrite profile copy pvp "PvP test"   # settings only, not game f
 target/release/ferrite profile defaults --memory 6144    # for all profiles without an amount of their own
 target/release/ferrite profile edit pvp --open-tab multiplayer      # in the desktop app; `last` for the tab left last
 target/release/ferrite profile edit pvp --no-log-on-play            # stay on that tab when the game starts there
+target/release/ferrite profile edit pvp --icon swords:red       # `none` takes it away; pictures in the desktop app
 target/release/ferrite profile group add "Friends server" "Modded 1.21" pvp   # sort the list into groups
 target/release/ferrite profile edit pvp --no-group              # or --group NAME; `create` takes it too
 target/release/ferrite profile group rename "Friends server" Friends
@@ -208,6 +209,14 @@ first profile put into it and is gone when the last one leaves. Names that
 differ only in case are the same group. The group is kept in the profile's
 own file, and a copy of a profile starts in the same group. Renaming a
 group to the name of another one is refused.
+
+A profile can have an icon, which the window shows wherever it names the
+profile: a symbol on a coloured tile (`--icon swords:red`) or a picture.
+A picture is chosen in the window, from the profile's own modpacks, mods,
+packs and worlds or from a file, and is copied into `profile-icons` under
+the data directory, so that it stays when the mod is removed. Without an
+icon the first letter of the name shows. A copy of a profile starts with the
+same icon.
 
 The list is sorted by itself (`ferrite profile list` by name, the window's
 sidebar by when a profile was last played) until a profile is put

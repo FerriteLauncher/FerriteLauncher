@@ -9,8 +9,9 @@ use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::{
     Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher, LauncherConfig,
-    ModCheck, ModLoader, PlayTime, Profile, ProfileEdit, ProfileTab, ProfilesError, QuickPlay,
-    Resolution, SandboxLevel, VersionCheck, group_key, grouped, java_decides, most_that_fits,
+    ModCheck, ModLoader, PlayTime, Profile, ProfileEdit, ProfileIcon, ProfileTab, ProfilesError,
+    QuickPlay, Resolution, SandboxLevel, VersionCheck, group_key, grouped, java_decides,
+    most_that_fits,
 };
 use ferrite_net::download::CancelToken;
 use serde::Serialize;
@@ -154,6 +155,13 @@ pub struct SettingArgs {
     /// Take the profile out of its group.
     #[arg(long)]
     no_group: bool,
+    /// Icon in the desktop app: a symbol such as `pickaxe` (a wrong name
+    /// lists them all), with `:` and a color if you like (`pickaxe:green`;
+    /// `gray`, `brown`, `red`, `orange`, `yellow`, `green`, `teal`, `blue`,
+    /// `purple` or `pink`), or `none` for the first letter of the name.
+    /// Pictures, such as that of a mod, are chosen in the desktop app.
+    #[arg(long, value_parser = parse_icon)]
+    icon: Option<Reset<ProfileIcon>>,
     /// `fabric`, `neoforge` or `none`.
     #[arg(long, value_parser = parse_loader)]
     loader: Option<LoaderChoice>,
@@ -355,6 +363,13 @@ fn parse_resolution(s: &str) -> Result<Reset<Resolution>, String> {
     s.parse().map(Reset::Value)
 }
 
+fn parse_icon(s: &str) -> Result<Reset<ProfileIcon>, String> {
+    if s == "none" {
+        return Ok(Reset::Default);
+    }
+    s.parse().map(Reset::Value)
+}
+
 fn parse_open_tab(s: &str) -> Result<Reset<ProfileTab>, String> {
     if s.eq_ignore_ascii_case("last") {
         return Ok(Reset::Default);
@@ -375,6 +390,7 @@ impl SettingArgs {
             } else {
                 self.group.clone().map(Some)
             },
+            icon: self.icon.clone().map(Reset::into_option),
             loader: self.loader.map(|l| match l {
                 LoaderChoice::None => None,
                 LoaderChoice::Some(kind) => Some(kind),
@@ -920,6 +936,12 @@ fn show(launcher: &Launcher, p: &Profile) {
         (
             "Group",
             p.group.clone().unwrap_or_else(|| "none".to_owned()),
+        ),
+        (
+            "Icon",
+            p.icon
+                .as_ref()
+                .map_or_else(|| "none".to_owned(), ToString::to_string),
         ),
         ("Version", p.version.clone()),
         ("Loader", p.loader_label()),
