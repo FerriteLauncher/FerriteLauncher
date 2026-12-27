@@ -5,11 +5,13 @@ use ferrite_accounts::Account;
 use ferrite_app::Problem;
 use ferrite_app::flows::login::{self, LoginError};
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::spinner::Spinner;
 use gpui_component::{
@@ -18,6 +20,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
+use super::carry::{self, Carried};
+use super::menu;
 use super::problem::problem_panel;
 use super::shell::Route;
 use crate::models::jobs::{Job, JobKind, JobSpec, JobState, Reporter};
@@ -122,6 +126,88 @@ fn change(
     });
 }
 
+/// The room between two accounts in the list.
+const GAP: f32 = 4.;
+
+fn use_account(id: &str, cx: &mut App) {
+    let id = id.to_owned();
+    change(cx, move |_, accounts| {
+        accounts.selected = Some(id);
+        Ok(None)
+    })
+}
+
+fn remove(id: &str, cx: &mut App) {
+    let id = id.to_owned();
+    change(cx, move |launcher, accounts| {
+        let Some(removed) = accounts.remove(&id) else {
+            return Ok(None);
+        };
+        // A kept skin goes with the account.
+        let _ = ferrite_app::flows::kept_look::forget_account(launcher, &removed);
+        let tokens = launcher.forget_tokens(&removed).err();
+        Ok(tokens.map(|e| s::tokens_not_deleted(removed.name(), &e.to_string())))
+    })
+}
+
+/// Put the account `id` at the place `to` of the list.
+fn put(id: &SharedString, to: usize, _: &mut Window, cx: &mut App) {
+    let id = id.clone();
+    change(cx, move |_, accounts| {
+        let list = &mut accounts.accounts;
+        if let Some(from) = list.iter().position(|a| a.id() == *id) {
+            *list = carry::moved(std::mem::take(list), from, to);
+        }
+        Ok(None)
+    })
+}
+
+/// The menu of `account` in the list.
+fn account_menu(account: &Account, menu: PopupMenu, cx: &App) -> PopupMenu {
+    let model = AppState::get(cx).accounts.read(cx);
+    let id = account.id();
+    let in_use = model.accounts.selected.as_ref() == Some(&id);
+    let (select_id, remove_id) = (id.clone(), id.clone());
+    menu.when(!in_use, |menu| {
+        menu.item(menu::entry(IconName::Check, s::USE, move |_, cx| {
+            use_account(&select_id, cx)
+        }))
+    })
+    .item(skin_entry(id))
+    .item(menu::copy_text(s::COPY_NAME, account.name().to_owned()))
+    .separator()
+    .item(
+        menu::entry(IconName::Trash, s::REMOVE, move |_, cx| {
+            remove(&remove_id, cx)
+        })
+        .danger(),
+    )
+}
+
+fn skin_entry(id: String) -> PopupMenuItem {
+    menu::entry(IconName::Shirt, s::SKIN_AND_CAPE, move |_, cx| {
+        AppState::navigate(Route::Appearance(id.clone()), cx)
+    })
+}
+
+/// The menu of the account in use, in the sidebar: another one, or its
+/// skin.
+pub fn switch_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
+    let accounts = &AppState::get(cx).accounts.read(cx).accounts;
+    let selected = accounts.selected.as_ref();
+    let menu = accounts.accounts.iter().fold(menu, |menu, a| {
+        let id = a.id();
+        let in_use = selected == Some(&id);
+        let entry = menu::plain_entry(a.name().to_owned(), move |_, cx| use_account(&id, cx));
+        menu.item(entry.checked(in_use))
+    });
+    let there = selected.filter(|id| accounts.accounts.iter().any(|a| a.id() == **id));
+    match there {
+        Some(id) => menu.separator().item(skin_entry(id.clone())),
+        None => menu,
+    }
+}
+
 impl Render for AccountsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -130,7 +216,7 @@ impl Render for AccountsView {
         // What the accounts file says; starting and adding also look for
         // the sign-in in the keychain.
         let has_owner = model.accounts.accounts.iter().any(Account::owns_minecraft);
-        let mut list = v_flex().gap_1();
+        let mut list = v_flex().gap(px(GAP));
         if model.accounts.accounts.is_empty() {
             list = list.child(
                 div()
@@ -139,7 +225,7 @@ impl Render for AccountsView {
                     .child(s::NO_ACCOUNTS),
             );
         }
-        for a in &model.accounts.accounts {
+        for (ix, a) in model.accounts.accounts.iter().enumerate() {
             let id = a.id();
             let is_selected = selected.as_deref() == Some(id.as_str());
             let kind = match a {
@@ -148,81 +234,69 @@ impl Render for AccountsView {
                 Account::Microsoft { .. } => s::MICROSOFT,
             };
             let (select_id, remove_id, look_id) = (id.clone(), id.clone(), id.clone());
-            list = list.child(
-                h_flex()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(if is_selected {
-                        theme.primary
-                    } else {
-                        theme.border
-                    })
-                    .child(Icon::new(IconName::CircleUser))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .child(div().text_sm().font_medium().child(a.name().to_owned()))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(kind),
-                            ),
-                    )
-                    .when(is_selected, |d| {
-                        d.child(div().text_xs().text_color(theme.primary).child(s::IN_USE))
-                    })
-                    .when(!is_selected, |d| {
-                        d.child(
-                            Button::new(SharedString::from(format!("use-{id}")))
-                                .small()
-                                .outline()
-                                .label(s::USE)
-                                .on_click(move |_, _, cx| {
-                                    let id = select_id.clone();
-                                    change(cx, move |_, accounts| {
-                                        accounts.selected = Some(id);
-                                        Ok(None)
-                                    })
-                                }),
-                        )
-                    })
-                    .child(
-                        Button::new(SharedString::from(format!("look-{id}")))
+            let (for_menu, view) = (a.clone(), cx.entity_id());
+            let mut carried = Carried::new(a.name().to_owned());
+            if model.accounts.accounts.len() > 1 {
+                carried = carried.within(view, id.clone(), Some(ix));
+            }
+            let row = h_flex()
+                .id(SharedString::from(format!("account-{id}")))
+                .debug_selector(|| format!("account-{}", a.name()));
+            let row = carry::draggable(row, carried)
+                .context_menu(move |menu, _, cx| account_menu(&for_menu, menu, cx))
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(if is_selected {
+                    theme.primary
+                } else {
+                    theme.border
+                })
+                .child(Icon::new(IconName::CircleUser))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .child(div().text_sm().font_medium().child(a.name().to_owned()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(kind),
+                        ),
+                )
+                .when(is_selected, |d| {
+                    d.child(div().text_xs().text_color(theme.primary).child(s::IN_USE))
+                })
+                .when(!is_selected, |d| {
+                    d.child(
+                        Button::new(SharedString::from(format!("use-{id}")))
                             .small()
-                            .ghost()
-                            .icon(Icon::new(IconName::Shirt))
-                            .label(s::SKIN_AND_CAPE)
-                            .on_click(move |_, _, cx| {
-                                AppState::navigate(Route::Appearance(look_id.clone()), cx)
-                            }),
+                            .outline()
+                            .label(s::USE)
+                            .on_click(move |_, _, cx| use_account(&select_id, cx)),
                     )
-                    .child(
-                        Button::new(SharedString::from(format!("remove-{id}")))
-                            .small()
-                            .ghost()
-                            .icon(Icon::new(IconName::Trash))
-                            .tooltip(s::REMOVE)
-                            .on_click(move |_, _, cx| {
-                                let id = remove_id.clone();
-                                change(cx, move |launcher, accounts| {
-                                    let Some(removed) = accounts.remove(&id) else {
-                                        return Ok(None);
-                                    };
-                                    // A kept skin goes with the account.
-                                    let _ = ferrite_app::flows::kept_look::forget_account(
-                                        launcher, &removed,
-                                    );
-                                    Ok(launcher.forget_tokens(&removed).err().map(|e| {
-                                        s::tokens_not_deleted(removed.name(), &e.to_string())
-                                    }))
-                                })
-                            }),
-                    ),
-            );
+                })
+                .child(
+                    Button::new(SharedString::from(format!("look-{id}")))
+                        .small()
+                        .ghost()
+                        .icon(Icon::new(IconName::Shirt))
+                        .label(s::SKIN_AND_CAPE)
+                        .on_click(move |_, _, cx| {
+                            AppState::navigate(Route::Appearance(look_id.clone()), cx)
+                        }),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("remove-{id}")))
+                        .small()
+                        .ghost()
+                        .icon(Icon::new(IconName::Trash))
+                        .tooltip(s::REMOVE)
+                        .on_click(move |_, _, cx| remove(&remove_id, cx)),
+                );
+            list = list.child(carry::slot(ix, row, GAP, view, put, cx));
         }
 
         let client_id = AppState::get(cx).settings.client_id().to_owned();
@@ -414,5 +488,55 @@ impl Render for SignInView {
                     })),
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::state::testing::{drag_to, in_menu_of, wait_for, window_with};
+    use crate::views::shell::Shell;
+
+    #[gpui::test]
+    fn accounts_by_mouse(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx) = window_with(&[], cx, |window, cx| {
+            Shell::new(Route::Accounts, window, cx)
+        });
+        let cx = &mut cx;
+        let names = |cx: &App| -> String {
+            let accounts = &AppState::get(cx).accounts.read(cx).accounts;
+            accounts.accounts.iter().map(Account::name).collect()
+        };
+        let used = |cx: &App| {
+            let accounts = &AppState::get(cx).accounts.read(cx).accounts;
+            accounts.find(None).map(|a| a.name().to_owned())
+        };
+        cx.update(|_, cx| {
+            change(cx, |_, accounts| {
+                for name in ["Ann", "Bob", "Cat"] {
+                    let name = name.to_owned();
+                    accounts.upsert(Account::Offline { name });
+                }
+                Ok(None)
+            })
+        });
+        wait_for(cx, |cx| names(cx) == "AnnBobCat");
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        cx.run_until_parked();
+
+        let ann = cx.debug_bounds("account-Ann").unwrap();
+        let to = ann.origin + gpui::point(px(60.), px(4.));
+        drag_to("account-Cat", to, cx);
+        wait_for(cx, |cx| names(cx) == "CatAnnBob");
+        cx.run_until_parked();
+
+        in_menu_of("account-Bob", "down enter", cx);
+        wait_for(cx, |cx| used(cx).as_deref() == Some("Bob"));
+        // The one in the sidebar changes which one is in use.
+        in_menu_of("nav-account", "down down enter", cx);
+        wait_for(cx, |cx| used(cx).as_deref() == Some("Ann"));
+        assert_eq!(cx.read(names), "CatAnnBob");
     }
 }

@@ -17,7 +17,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::accounts::AccountsView;
+use super::accounts::{self, AccountsView};
 use super::add_files;
 use super::add_profile::{self, Way};
 use super::appearance::AppearanceView;
@@ -482,7 +482,9 @@ impl Shell {
                             false,
                             cx,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Accounts, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Accounts, cx)))
+                        .debug_selector(|| "nav-account".into())
+                        .context_menu(|menu, _, cx| accounts::switch_menu(menu, cx)),
                     )
                     .child(
                         nav_item(

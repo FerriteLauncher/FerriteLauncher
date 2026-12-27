@@ -418,7 +418,7 @@ impl MultiplayerTab {
                 tab.update(cx, |t, cx| t.put(from, to, window, cx)).ok();
             }
         };
-        carry::slot(index, line, cx.entity_id(), put, cx).into_any_element()
+        carry::slot(index, line, 0., cx.entity_id(), put, cx).into_any_element()
     }
 }
 

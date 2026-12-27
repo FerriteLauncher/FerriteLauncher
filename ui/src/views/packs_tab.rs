@@ -873,7 +873,7 @@ impl PacksTab {
                                             cx: &mut App| {
                                 tab.update(cx, |t, cx| t.put(name, to, window, cx)).ok();
                             };
-                            carry::slot(*i, row, cx.entity_id(), put, cx)
+                            carry::slot(*i, row, 0., cx.entity_id(), put, cx)
                         })
                         .collect();
                     body = body.child(

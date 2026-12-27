@@ -226,19 +226,20 @@ pub fn copy_to_menu(
     })
 }
 
-/// `row`, number `ix` in the list of `view`: what is dropped on its upper
+/// `row`, number `ix` in the list of `view` with `gap` between rows: what is dropped on its upper
 /// half goes before it, on the lower half after it. `moved` gets its key
 /// and the place at which it is then.
 pub fn slot(
     ix: usize,
     row: impl IntoElement,
+    gap: f32,
     view: EntityId,
     moved: impl Fn(&SharedString, usize, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Div {
     let color = cx.theme().drag_border;
     let half = |first: bool| {
-        let (area, edge) = half_of(Along::Down, first, 0.);
+        let (area, edge) = half_of(Along::Down, first, gap);
         let before = if first { ix } else { ix + 1 };
         let moved = moved.clone();
         area.drag_over::<Carried>(move |d, what, _, _| match new_place(what, view, before) {
