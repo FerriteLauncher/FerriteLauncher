@@ -267,7 +267,10 @@ impl ModsTab {
             ModListEvent::Remove(row) => {
                 let tab = cx.entity().downgrade();
                 if let Some(p) = this.profile(cx) {
-                    open_remove(&p, (**row).clone(), tab, window, cx);
+                    let row = (**row).clone();
+                    // The dialog reads this tab, which it cannot do before
+                    // this is over.
+                    window.defer(cx, move |window, cx| open_remove(&p, row, tab, window, cx));
                 }
             }
         })
@@ -1209,5 +1212,38 @@ impl Render for RemoveView {
                             .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::state::testing::window_with;
+
+    #[gpui::test]
+    fn the_bin_of_a_mod_asks_first(cx: &mut TestAppContext) {
+        let (_dir, tab, mut cx) = window_with(&["P"], cx, |window, cx| {
+            let p = AppState::services(cx).profiles().get("p").unwrap();
+            ModsTab::new(&p, window, cx)
+        });
+        let cx = &mut cx;
+        let row = InstalledRow {
+            installed: serde_json::from_value(serde_json::json!({
+                "source": "modrinth", "project_id": "lib", "slug": "lib", "title": "Lib",
+                "version_id": "v", "version_number": "1", "channel": "release",
+                "file_name": "lib-1.jar", "explicit": true,
+                "target": {"game_version": "1.21.1", "loader": "fabric"},
+            }))
+            .unwrap(),
+            required_by: vec!["App".into()],
+            other_target: false,
+            file_missing: false,
+        };
+        let rows = cx.read(|cx| tab.read(cx).rows.clone());
+        rows.update(cx, |_, cx| cx.emit(ModListEvent::Remove(Box::new(row))));
+        cx.run_until_parked();
+        assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
     }
 }
