@@ -265,6 +265,11 @@ Functional limits:
 
 ## Stage 1d: game sandbox
 
+New profiles start sandboxed (`filesystem`) on Linux only, where the
+computer can enforce it. On Windows and macOS they start with the sandbox
+off until 3D graphics and sound in it have been tried on real machines.
+Profiles made before keep the level they had, which for most is `off`.
+
 What was verified and what was not:
 
 - Verified on Linux x86_64 (kernel 6.18, Landlock ABI 7) with the fake

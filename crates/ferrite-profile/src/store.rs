@@ -31,7 +31,9 @@ use crate::folder::FolderProblem;
 use crate::folders::Folders;
 use crate::groups::group_key;
 use crate::order::Order;
-use crate::{GameDir, Profile, ProfileDefaults, ProfileEdit, ProfileError, play_time};
+use crate::{
+    GameDir, Profile, ProfileDefaults, ProfileEdit, ProfileError, SandboxLevel, play_time,
+};
 use ferrite_paths::Layout;
 use serde::{Deserialize, Serialize};
 
@@ -146,11 +148,25 @@ struct State {
 #[derive(Debug, Clone)]
 pub struct ProfileStore {
     layout: Layout,
+    /// The sandbox level that profiles created here start with.
+    new_sandbox: SandboxLevel,
 }
 
 impl ProfileStore {
     pub fn new(layout: Layout) -> Self {
-        Self { layout }
+        Self {
+            layout,
+            new_sandbox: SandboxLevel::Off,
+        }
+    }
+
+    /// The same store, whose new profiles start with the sandbox `level`
+    /// unless their settings say otherwise. Profiles that are there keep
+    /// their own level: one without a level in its file has none.
+    #[must_use]
+    pub fn with_new_sandbox(mut self, level: SandboxLevel) -> Self {
+        self.new_sandbox = level;
+        self
     }
 
     pub fn layout(&self) -> &Layout {
@@ -357,6 +373,7 @@ impl ProfileStore {
         let name = name.trim();
         crate::validate_name(name)?;
         let mut profile = Profile::new(self.free_id(name), name, version);
+        profile.sandbox = self.new_sandbox;
         settings.apply(&mut profile)?;
         self.adopt_group_spelling(&mut profile)?;
         self.insert(profile)
@@ -365,9 +382,10 @@ impl ProfileStore {
     /// Create `profile`, which has a folder of its own, with `files` as that
     /// folder: a folder in `instances` that nothing else uses. It gets a
     /// new name with that, and the profile an id. When this fails, `files`
-    /// is still there.
+    /// is still there. It starts with the sandbox level of new profiles.
     pub fn create_with_files(&self, mut profile: Profile, files: &Path) -> Result<Profile> {
         profile.game_dir = GameDir::Instance;
+        profile.sandbox = self.new_sandbox;
         profile.id = self.free_id(&profile.name);
         self.adopt_group_spelling(&mut profile)?;
         // So that a name that is taken is noticed before.
@@ -813,6 +831,44 @@ mod tests {
         assert!(matches!(taken, Err(ProfilesError::NameTaken(_))));
         assert!(files.exists());
         assert_eq!(s.list().unwrap().profiles.len(), 2);
+    }
+
+    #[test]
+    fn new_profiles_start_with_the_sandbox_of_the_store() {
+        let (_d, s) = store();
+        let plain = s
+            .create("Plain", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        assert_eq!(plain.sandbox, SandboxLevel::Off);
+        let s = s.with_new_sandbox(SandboxLevel::Filesystem);
+        let new = s.create("New", "1.21.1", &ProfileEdit::default()).unwrap();
+        assert_eq!(new.sandbox, SandboxLevel::Filesystem);
+        // It is written, so that the profile keeps it.
+        assert_eq!(s.get("new").unwrap().sandbox, SandboxLevel::Filesystem);
+        let strict = ProfileEdit {
+            sandbox: Some(SandboxLevel::Strict),
+            ..ProfileEdit::default()
+        };
+        let chosen = s.create("Chosen", "1.21.1", &strict).unwrap();
+        assert_eq!(chosen.sandbox, SandboxLevel::Strict);
+        let off = ProfileEdit {
+            sandbox: Some(SandboxLevel::Off),
+            ..ProfileEdit::default()
+        };
+        assert_eq!(
+            s.create("Off", "1.21.1", &off).unwrap().sandbox,
+            SandboxLevel::Off
+        );
+        // Those that are there keep theirs.
+        assert_eq!(s.get("plain").unwrap().sandbox, SandboxLevel::Off);
+        let copy = s.duplicate("plain", "Copy").unwrap();
+        assert_eq!(copy.sandbox, SandboxLevel::Off);
+        let files = s.layout().instances_dir().join(".importing-1/game");
+        fs::create_dir_all(&files).unwrap();
+        let moved = s
+            .create_with_files(Profile::new("new", "Moved", "1.21.1"), &files)
+            .unwrap();
+        assert_eq!(moved.sandbox, SandboxLevel::Filesystem);
     }
 
     #[test]

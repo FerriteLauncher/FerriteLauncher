@@ -196,7 +196,8 @@ absent fab/mods/server-tools-1.0.jar
 [ -e "$work/root/instances/fab/mods/fastmod-2.0.jar" ] || { echo "FAILED: the profile lost a mod" >&2; exit 1; }
 
 echo "== a NeoForge profile's server runs its installer"
-run profile create Neo 1.21.1 --loader neoforge --loader-version 21.1.77
+# Without the sandbox that new profiles have on Linux, to see what it changes.
+run profile create Neo 1.21.1 --loader neoforge --loader-version 21.1.77 --sandbox off
 run server create --profile neo
 run server eula --profile neo --agree
 feed 'stop\n' server start --profile neo

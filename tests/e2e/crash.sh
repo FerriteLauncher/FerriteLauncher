@@ -87,7 +87,8 @@ ends_as() {
     echo "$out"
 }
 
-run profile create Play e2e-1.0 --loader fabric --loader-version 0.1.0 --select
+# The fake game reads the samples of crashes, which a sandbox keeps from it.
+run profile create Play e2e-1.0 --loader fabric --loader-version 0.1.0 --select --sandbox off
 game="$work/root/instances/play"
 mkdir -p "$game/mods"
 echo "== nothing crashed yet"

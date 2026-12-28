@@ -97,7 +97,8 @@ play_crash() {
 # What going back must leave alone.
 others() { (cd "$game" && find saves config -type f -exec sha1sum {} + | sort); }
 
-run profile create Play e2e-1.0 --loader fabric --loader-version 0.1.0 --select
+# The fake game reads the samples of crashes, which a sandbox keeps from it.
+run profile create Play e2e-1.0 --loader fabric --loader-version 0.1.0 --select --sandbox off
 game="$work/root/instances/play"
 offer='1 mod was updated since the game last ran well. `ferrite mod undo`'
 

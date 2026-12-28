@@ -123,6 +123,13 @@ check "cwd=$work/root/instances/e2e-fabric"
 check "--width 800 --height 600"
 check "--e2eFlag on"
 check "prop.ferrite.e2e=profile"
+# New profiles start in the sandbox on Linux, and only there.
+if [ "$(uname -s)" = Linux ]; then
+    check "Sandbox: filesystem"
+elif grep -q "Sandbox: " <<<"$out"; then
+    echo "FAILED: a new profile is sandboxed on $(uname -s)" >&2
+    exit 1
+fi
 check "Game exited with exit status: 0"
 out="$("$ferrite" profile show e2e-fabric 2>&1)"
 if grep -q "Last played  never" <<<"$out"; then echo "FAILED: launch was not recorded" >&2; exit 1; fi

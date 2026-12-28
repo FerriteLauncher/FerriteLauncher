@@ -380,7 +380,18 @@ target/release/ferrite profile launch "Untrusted pack" --sandbox off   # overrid
 
 Levels:
 
-- `off` (default): the game runs like with any other launcher.
+- `off`: the game runs like with any other launcher.
+
+New profiles start with `filesystem` on Linux when the computer can enforce
+it (`ferrite sandbox` says so), and with `off` on Windows, macOS and Linux
+without Landlock: 3D graphics and sound in the sandbox of Windows and macOS
+have not been tried on real machines yet. This counts for every way a
+profile is made (`profile create`, a template without a sandbox setting of
+its own, a modpack, a profile copied from another launcher). Profiles that
+were there before keep their level; one whose file has no level has `off`.
+`--sandbox off` when creating, or `profile edit --sandbox off`, turns it
+off. Things that need a service of the desktop stop working in the sandbox,
+such as mods that show the game in Discord ([limits](limitations.md#stage-1d-game-sandbox)).
 - `filesystem`: the game can read and write only its game directory, read
   (but not change) the shared `versions`, `libraries` and `assets`
   directories and its Java runtime, and use the system files, devices and

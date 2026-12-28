@@ -566,6 +566,20 @@ pub fn java_mismatch(required: u32, chosen: u32) -> String {
     }
 }
 
+/// The sandbox level that profiles created from now on start with:
+/// [`SandboxLevel::Filesystem`] on Linux, when this computer can enforce it,
+/// and [`SandboxLevel::Off`] elsewhere. On Windows and macOS the sandbox stays
+/// something to turn on until 3D graphics and sound in it have been tried
+/// on real machines. Profiles that are there keep their own level.
+pub fn new_profile_sandbox() -> SandboxLevel {
+    let level = SandboxLevel::Filesystem;
+    if cfg!(target_os = "linux") && sandbox_support(level).available {
+        level
+    } else {
+        SandboxLevel::Off
+    }
+}
+
 /// The game process to start: what to run, and the sandbox around it.
 #[derive(Debug)]
 pub struct GameCommand {
@@ -1073,7 +1087,7 @@ impl Launcher {
 
     /// The profile store under this launcher's root.
     pub fn profiles(&self) -> ProfileStore {
-        ProfileStore::new(self.layout.clone())
+        ProfileStore::new(self.layout.clone()).with_new_sandbox(new_profile_sandbox())
     }
 
     /// The store of profile templates under this launcher's root.
@@ -1409,6 +1423,24 @@ mod tests {
     };
     #[cfg(unix)]
     use ferrite_process::testing::write_script;
+
+    #[test]
+    fn new_profiles_are_sandboxed_on_linux_only() {
+        let level = new_profile_sandbox();
+        if cfg!(target_os = "linux") {
+            let available = sandbox_support(SandboxLevel::Filesystem).available;
+            assert_eq!(level.is_enabled(), available);
+        } else {
+            assert_eq!(level, SandboxLevel::Off);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(dir.path()));
+        let made = launcher
+            .profiles()
+            .create("New", "1.21.1", &ProfileEdit::default())
+            .unwrap();
+        assert_eq!(made.sandbox, level);
+    }
 
     #[test]
     fn a_sandbox_without_network_cannot_join_a_server() {
