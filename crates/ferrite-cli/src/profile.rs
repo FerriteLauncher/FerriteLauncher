@@ -220,6 +220,19 @@ pub struct SettingArgs {
     /// Let a sandboxed game use no folder of yours besides its own.
     #[arg(long, conflicts_with_all = ["sandbox_folders", "sandbox_folders_rw"])]
     clear_sandbox_folders: bool,
+    /// A server that a game in the filesystem sandbox may connect to, by
+    /// name or address, with a port or without (repeatable; replaces the
+    /// stored list). Other servers are then out of reach; the game's own
+    /// services (sign-in on servers, skins) stay. Linux only for now.
+    #[arg(long = "sandbox-server", value_name = "HOST[:PORT]")]
+    sandbox_servers: Vec<String>,
+    /// Let a game in the filesystem sandbox reach no server but the game's
+    /// own services.
+    #[arg(long, conflicts_with_all = ["sandbox_servers", "any_sandbox_server"])]
+    no_sandbox_servers: bool,
+    /// Let a game in the filesystem sandbox reach any server (default).
+    #[arg(long, conflicts_with = "sandbox_servers")]
+    any_sandbox_server: bool,
     /// Check the mods before each launch: `strict` (default; do not start
     /// when there are errors), `warn` (only report) or `off`.
     #[arg(long)]
@@ -441,6 +454,13 @@ impl SettingArgs {
             account: self.account.clone().map(|a| (a != "default").then_some(a)),
             sandbox: self.sandbox,
             sandbox_folders: self.sandbox_folders(),
+            sandbox_servers: if self.any_sandbox_server {
+                Some(None)
+            } else if self.no_sandbox_servers || !self.sandbox_servers.is_empty() {
+                Some(Some(self.sandbox_servers.clone()))
+            } else {
+                None
+            },
             mod_check: self.mod_check,
             open_tab: self.open_tab.clone().map(Reset::into_option),
             log_on_play: if self.no_log_on_play {
@@ -1016,6 +1036,14 @@ fn show(launcher: &Launcher, p: &Profile) {
             format!("{} ({})", p.sandbox, p.sandbox.description()),
         ),
         ("Sandbox folders", sandbox_folders(&p.sandbox_folders)),
+        (
+            "Sandbox servers",
+            match &p.sandbox_servers {
+                None => "any".to_owned(),
+                Some(list) if list.is_empty() => "only the game's own services".to_owned(),
+                Some(list) => format!("{} and the game's own services", list.join(", ")),
+            },
+        ),
         (
             "Mod check",
             format!("{} ({})", p.mod_check, p.mod_check.description()),

@@ -303,6 +303,34 @@ check "is not there"
 out="$("$ferrite" profile show "Sandbox folders" 2>&1)"
 check "none besides its own"
 
+echo "== a sandboxed game reaches only the servers chosen for it"
+"$ferrite" profile create "Sandbox servers" e2e-1.0 --sandbox filesystem "${probe_args[@]}" \
+    --jvm-arg "-Dferrite.probe.lookup=localhost,nowhere.invalid" --sandbox-server 127.0.0.2 >/dev/null
+out="$("$ferrite" profile show "Sandbox servers" 2>&1)"
+check "127.0.0.2 and the game's own services"
+out="$("$ferrite" profile launch "Sandbox servers" --offline Steve 2>&1)"
+echo "$out"
+check "probe.tcp=denied"
+check "probe.udp=denied"
+check "Sandbox: refused a connection to 127.0.0.1:$port"
+check "probe.lookup.localhost=127.0.0.1"
+check "probe.lookup.nowhere.invalid=unknown"
+check "probe.secretRead=denied"
+"$ferrite" profile edit "Sandbox servers" --sandbox-server "127.0.0.1:$port" >/dev/null
+out="$("$ferrite" profile launch "Sandbox servers" --offline Steve 2>&1)"
+check "probe.tcp=ok"
+"$ferrite" profile edit "Sandbox servers" --sandbox-server "localhost:$((port + 1))" >/dev/null
+out="$("$ferrite" profile launch "Sandbox servers" --offline Steve 2>&1)"
+check "probe.tcp=denied"
+"$ferrite" profile edit "Sandbox servers" --any-sandbox-server >/dev/null
+out="$("$ferrite" profile launch "Sandbox servers" --offline Steve 2>&1)"
+check "probe.tcp=ok"
+check "probe.udp=ok"
+if out="$("$ferrite" profile edit "Sandbox servers" --sandbox-server "https://x" 2>&1)"; then
+    echo "FAILED: a web address was taken as a server" >&2
+    exit 1
+fi
+
 echo "== what a sandboxed game changes in its mods folder is said and put back"
 "$ferrite" profile create "Sandbox mods" e2e-1.0 --sandbox strict \
     --jvm-arg "-Dferrite.e2e.write=mods/a.jar,mods/planted.jar" >/dev/null

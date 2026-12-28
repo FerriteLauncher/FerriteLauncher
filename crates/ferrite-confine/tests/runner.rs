@@ -181,6 +181,7 @@ mod linux {
                 home: None,
                 abstract_sockets: self.abstract_sockets.clone(),
                 notes: vec![],
+                destinations: None,
             }
         }
 

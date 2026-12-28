@@ -138,6 +138,27 @@ public class Main {
             result = "denied";
         }
         System.out.println("probe.tcp=" + result);
+        try (java.net.DatagramSocket d = new java.net.DatagramSocket()) {
+            byte[] b = "x".getBytes();
+            d.send(new java.net.DatagramPacket(b, b.length,
+                new java.net.InetSocketAddress("127.0.0.1", Integer.parseInt(System.getProperty("ferrite.probe.port")))));
+            result = "ok";
+        } catch (Exception e) {
+            System.err.println(e);
+            result = "denied";
+        }
+        System.out.println("probe.udp=" + result);
+        String lookup = System.getProperty("ferrite.probe.lookup");
+        if (lookup != null) {
+            for (String name : lookup.split(",")) {
+                try {
+                    result = java.net.InetAddress.getByName(name).getHostAddress();
+                } catch (Exception e) {
+                    result = "unknown";
+                }
+                System.out.println("probe.lookup." + name + "=" + result);
+            }
+        }
         System.out.println("probe.keychain=" + tryKeychain());
     }
 

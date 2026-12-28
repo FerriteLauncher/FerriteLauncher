@@ -134,6 +134,22 @@ impl Arch {
     pub fn sys_pidfd_getfd(self) -> u32 {
         438
     }
+
+    /// `sendto` and `sendmmsg`, whose flags are the fourth argument.
+    pub fn sys_send_flags_fourth(self) -> [u32; 2] {
+        match self {
+            Arch::X86_64 => [44, 307],
+            Arch::Aarch64 | Arch::Riscv64 => [206, 269],
+        }
+    }
+
+    /// `sendmsg`, whose flags are the third argument.
+    pub fn sys_sendmsg(self) -> u32 {
+        match self {
+            Arch::X86_64 => 46,
+            Arch::Aarch64 | Arch::Riscv64 => 211,
+        }
+    }
 }
 
 // Classic BPF opcodes.
@@ -149,6 +165,8 @@ pub const DATA_NR: u32 = 0;
 pub const DATA_ARCH: u32 = 4;
 pub const DATA_ARG0: u32 = 16;
 pub const DATA_ARG1: u32 = 24;
+pub const DATA_ARG2: u32 = 32;
+pub const DATA_ARG3: u32 = 40;
 
 pub const RET_ALLOW: u32 = 0x7fff_0000;
 /// Hold the system call until the listener has answered it.
@@ -168,6 +186,9 @@ const SOCK_TYPE_MASK: u32 = 0xf;
 const SOCK_STREAM: u32 = 1;
 const SOCK_SEQPACKET: u32 = 5;
 const CLONE_NEWUSER: u32 = 0x1000_0000;
+/// Sends data and connects at once (TCP Fast Open), past `connect`.
+const MSG_FASTOPEN: u32 = 0x2000_0000;
+const IPPROTO_TCP: u32 = 6;
 /// Set in the system call number of x32 system calls on x86-64.
 pub const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
@@ -268,6 +289,11 @@ pub struct Filter {
     pub network: bool,
     /// Whether the sandbox runner answers every `connect`.
     pub supervise: bool,
+    /// Whether IP sockets must be TCP that connects with `connect` only, so
+    /// that the runner sees every address: no UDP, no other protocol, and
+    /// no sending with `MSG_FASTOPEN`, which connects by itself. For a
+    /// network that is limited to some addresses.
+    pub connect_only: bool,
 }
 
 /// The filter described at the top of this module, for `arch`.
@@ -286,6 +312,12 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
     if filter.supervise {
         steps.push(JumpIfEqual(arch.sys_connect(), Label("ask"), Next));
         steps.push(JumpIfEqual(arch.sys_socketpair(), Label("unix"), Next));
+    }
+    if filter.connect_only {
+        for call in arch.sys_send_flags_fourth() {
+            steps.push(JumpIfEqual(call, Label("flags4"), Next));
+        }
+        steps.push(JumpIfEqual(arch.sys_sendmsg(), Label("flags3"), Next));
     }
     steps.extend([
         JumpIfEqual(arch.sys_clone(), Label("namespace"), Next),
@@ -313,12 +345,32 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
         JumpIfEqual(AF_NETLINK, Label("allow"), Next),
     ]);
     if filter.network {
+        let ip = Label(if filter.connect_only { "ip" } else { "allow" });
         steps.extend([
-            JumpIfEqual(AF_INET, Label("allow"), Next),
-            JumpIfEqual(AF_INET6, Label("allow"), Next),
+            JumpIfEqual(AF_INET, ip, Next),
+            JumpIfEqual(AF_INET6, ip, Next),
         ]);
     }
     steps.push(Return(ret_errno(EAFNOSUPPORT)));
+    if filter.connect_only {
+        steps.extend([
+            Mark("ip"),
+            Load(DATA_ARG1),
+            And(SOCK_TYPE_MASK),
+            JumpIfEqual(SOCK_STREAM, Next, Label("refuse")),
+            Load(DATA_ARG2),
+            JumpIfEqual(0, Label("allow"), Next),
+            JumpIfEqual(IPPROTO_TCP, Label("allow"), Label("refuse")),
+            Mark("flags4"),
+            Load(DATA_ARG3),
+            JumpIfAnyBit(MSG_FASTOPEN, Label("refuse"), Label("allow")),
+            Mark("flags3"),
+            Load(DATA_ARG2),
+            JumpIfAnyBit(MSG_FASTOPEN, Label("refuse"), Label("allow")),
+            Mark("refuse"),
+            Return(ret_errno(EACCES)),
+        ]);
+    }
     if filter.supervise {
         steps.extend([
             // Not datagrams. `SOCK_RAW` is another name for them here.
@@ -423,11 +475,17 @@ mod tests {
 
     /// Runs `program` on one system call, like the kernel would.
     fn run(program: &Program, arch: u32, nr: u32, args: [u32; 2]) -> u32 {
+        run4(program, arch, nr, [args[0], args[1], 0, 0])
+    }
+
+    fn run4(program: &Program, arch: u32, nr: u32, args: [u32; 4]) -> u32 {
         let load = |offset: u32| match offset {
             DATA_NR => nr,
             DATA_ARCH => arch,
             DATA_ARG0 => args[0],
             DATA_ARG1 => args[1],
+            DATA_ARG2 => args[2],
+            DATA_ARG3 => args[3],
             other => panic!("unexpected load at {other}"),
         };
         let ins = program.instructions();
@@ -451,6 +509,7 @@ mod tests {
     const STRICT: Filter = Filter {
         network: false,
         supervise: false,
+        connect_only: false,
     };
     const ARCHES: [Arch; 3] = [Arch::X86_64, Arch::Aarch64, Arch::Riscv64];
 
@@ -496,7 +555,15 @@ mod tests {
         for arch in ARCHES {
             for supervise in [false, true] {
                 let network = true;
-                let p = program(arch, Filter { network, supervise });
+                let connect_only = false;
+                let p = program(
+                    arch,
+                    Filter {
+                        network,
+                        supervise,
+                        connect_only,
+                    },
+                );
                 let a = arch.audit_arch();
                 for family in [AF_INET, AF_INET6] {
                     for kind in [1, 2] {
@@ -523,6 +590,7 @@ mod tests {
                     Filter {
                         network,
                         supervise: true,
+                        connect_only: false,
                     },
                 );
                 let a = arch.audit_arch();
@@ -544,6 +612,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_limited_network_connects_only_through_connect() {
+        let filter = Filter {
+            network: true,
+            supervise: true,
+            connect_only: true,
+        };
+        for arch in ARCHES {
+            let p = program(arch, filter);
+            let a = arch.audit_arch();
+            let socket = |args| run4(&p, a, arch.sys_socket(), args);
+            for family in [AF_INET, AF_INET6] {
+                for protocol in [0, IPPROTO_TCP] {
+                    assert_eq!(socket([family, 1, protocol, 0]), RET_ALLOW);
+                    assert_eq!(socket([family, 1 | 0o2_004_000, protocol, 0]), RET_ALLOW);
+                }
+                // UDP, raw, SCTP, MPTCP.
+                for (kind, protocol) in [(2, 0), (2, 17), (3, 1), (5, 132), (1, 132), (1, 262)] {
+                    assert_eq!(socket([family, kind, protocol, 0]), ret_errno(EACCES));
+                }
+            }
+            assert_eq!(socket([AF_UNIX, 1, 0, 0]), RET_ALLOW);
+            assert_eq!(socket([AF_NETLINK, 3, 0, 0]), RET_ALLOW);
+            assert_eq!(run(&p, a, arch.sys_connect(), [5, 0]), RET_USER_NOTIF);
+            let [sendto, sendmmsg] = arch.sys_send_flags_fourth();
+            for call in [sendto, sendmmsg] {
+                assert_eq!(run4(&p, a, call, [5, 0, 9, 0x4000]), RET_ALLOW);
+                let fast = run4(&p, a, call, [5, 0, 9, MSG_FASTOPEN | 0x4000]);
+                assert_eq!(fast, ret_errno(EACCES));
+            }
+            let sendmsg = arch.sys_sendmsg();
+            assert_eq!(run4(&p, a, sendmsg, [5, 0, 0x4000, 0]), RET_ALLOW);
+            assert_eq!(
+                run4(&p, a, sendmsg, [5, 0, MSG_FASTOPEN, 0]),
+                ret_errno(EACCES)
+            );
+        }
+        // Without the limit, sending is not looked at.
+        let p = program(
+            Arch::X86_64,
+            Filter {
+                connect_only: false,
+                ..filter
+            },
+        );
+        let a = Arch::X86_64.audit_arch();
+        assert_eq!(run4(&p, a, 44, [5, 0, 9, MSG_FASTOPEN]), RET_ALLOW);
+        assert_eq!(run4(&p, a, 41, [AF_INET, 2, 0, 0]), RET_ALLOW);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn numbers_match_libc() {
@@ -562,6 +680,13 @@ mod tests {
         assert_eq!(arch.sys_clone() as libc::c_long, libc::SYS_clone);
         assert_eq!(arch.sys_clone3() as libc::c_long, libc::SYS_clone3);
         assert_eq!(arch.sys_unshare() as libc::c_long, libc::SYS_unshare);
+        assert_eq!(
+            arch.sys_send_flags_fourth().map(libc::c_long::from),
+            [libc::SYS_sendto, libc::SYS_sendmmsg]
+        );
+        assert_eq!(arch.sys_sendmsg() as libc::c_long, libc::SYS_sendmsg);
+        assert_eq!(MSG_FASTOPEN as i32, libc::MSG_FASTOPEN);
+        assert_eq!(IPPROTO_TCP as i32, libc::IPPROTO_TCP);
         assert_eq!(
             arch.sys_never_needed().map(libc::c_long::from),
             [

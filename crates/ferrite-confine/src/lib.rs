@@ -48,6 +48,10 @@ pub enum SandboxError {
     MissingTool(PathBuf),
     #[error("Ferrite runs in a sandbox itself, where macOS allows no other")]
     Nested,
+    #[error(
+        "the sandbox on {0} cannot limit the game's network to chosen servers yet; allow every server or use the strict level"
+    )]
+    LimitedNetwork(&'static str),
     #[error("sandbox directory {path} could not be created")]
     PrivateDir {
         path: PathBuf,
@@ -138,6 +142,11 @@ impl Sandbox {
     /// Protections this OS does not provide for this launch.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// Add a warning of the launcher's about this launch.
+    pub fn warn(&mut self, warning: String) {
+        self.warnings.push(warning);
     }
 
     /// JVM arguments to add after the version's own JVM arguments.
@@ -385,6 +394,9 @@ mod imp {
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
         check()?;
+        if policy.network && policy.destinations.is_some() {
+            return Err(SandboxError::LimitedNetwork("macOS"));
+        }
         let profile = macos::profile(&macos::resolve(policy), &macos::extras().0);
         Ok(Sandbox {
             level: policy.level,
@@ -487,6 +499,9 @@ mod imp {
     }
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
+        if policy.network && policy.destinations.is_some() {
+            return Err(SandboxError::LimitedNetwork("Windows"));
+        }
         let prepared = windows::prepare(policy)?;
         Ok(Sandbox {
             level: policy.level,

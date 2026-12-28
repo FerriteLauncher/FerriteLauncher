@@ -34,7 +34,7 @@ pub mod store;
 
 pub use dep_override::{DependencyOverride, OverrideError, Overrides};
 use ferrite_paths::Layout;
-pub use ferrite_sandbox::{SandboxLevel, SharedFolder};
+pub use ferrite_sandbox::{SandboxLevel, ServerName, SharedFolder};
 pub use folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
 pub use icon::{IconColor, ProfileIcon};
 pub use library_override::{
@@ -60,6 +60,8 @@ pub const JAVA_MAJOR_RANGE: (u32, u32) = (8, 99);
 pub const MAX_RESOLUTION: u32 = 16384;
 /// How many folders of the user's a sandboxed game may use.
 pub const MAX_SANDBOX_FOLDERS: usize = 32;
+/// How many servers the network of a sandboxed game may be limited to.
+pub const MAX_SANDBOX_SERVERS: usize = 64;
 /// Git remote a profile pushes to unless it names another one.
 pub const DEFAULT_GIT_REMOTE: &str = "origin";
 
@@ -93,6 +95,10 @@ pub enum ProfileError {
     DuplicateSandboxFolder(PathBuf),
     #[error("the sandbox takes at most {MAX_SANDBOX_FOLDERS} folders")]
     TooManySandboxFolders,
+    #[error("{0}")]
+    InvalidSandboxServer(String),
+    #[error("the sandbox takes at most {MAX_SANDBOX_SERVERS} servers")]
+    TooManySandboxServers,
     #[error("Java path must not be empty")]
     EmptyJavaPath,
     #[error("Java version must be between {min} and {max}, not {0}", min = JAVA_MAJOR_RANGE.0, max = JAVA_MAJOR_RANGE.1)]
@@ -629,6 +635,11 @@ pub struct Profile {
     /// own, such as one with schematics. Nothing without the sandbox.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sandbox_folders: Vec<SharedFolder>,
+    /// The only servers that a game in the `filesystem` sandbox may connect
+    /// to ([`ServerName`]), besides the game's own services; any when
+    /// `None`. Linux only for now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_servers: Option<Vec<String>>,
     /// Whether the mods are checked before a launch.
     #[serde(default, skip_serializing_if = "is_strict")]
     pub mod_check: ModCheck,
@@ -704,6 +715,7 @@ impl Profile {
             account: None,
             sandbox: SandboxLevel::Off,
             sandbox_folders: Vec::new(),
+            sandbox_servers: None,
             mod_check: ModCheck::Strict,
             open_tab: None,
             log_on_play: true,
@@ -775,6 +787,16 @@ impl Profile {
         }
         if self.sandbox_folders.len() > MAX_SANDBOX_FOLDERS {
             return Err(ProfileError::TooManySandboxFolders);
+        }
+        if let Some(servers) = &self.sandbox_servers {
+            if servers.len() > MAX_SANDBOX_SERVERS {
+                return Err(ProfileError::TooManySandboxServers);
+            }
+            for server in servers {
+                server
+                    .parse::<ServerName>()
+                    .map_err(ProfileError::InvalidSandboxServer)?;
+            }
         }
         for (i, folder) in self.sandbox_folders.iter().enumerate() {
             if !folder.path.is_absolute() {
@@ -1034,6 +1056,8 @@ pub struct ProfileEdit {
     pub account: Option<Option<String>>,
     pub sandbox: Option<SandboxLevel>,
     pub sandbox_folders: Option<Vec<SharedFolder>>,
+    /// `Some(None)` lets the game reach any server again.
+    pub sandbox_servers: Option<Option<Vec<String>>>,
     pub mod_check: Option<ModCheck>,
     /// `Some(None)` opens the tab that was left last.
     pub open_tab: Option<Option<ProfileTab>>,
@@ -1123,6 +1147,18 @@ impl ProfileEdit {
         }
         if let Some(folders) = &self.sandbox_folders {
             p.sandbox_folders = folders.clone();
+        }
+        if let Some(servers) = &self.sandbox_servers {
+            // As the player wrote them, each once.
+            p.sandbox_servers = servers.as_ref().map(|list| {
+                let mut kept: Vec<String> = Vec::new();
+                for s in list.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    if !kept.iter().any(|k| k.eq_ignore_ascii_case(s)) {
+                        kept.push(s.to_owned());
+                    }
+                }
+                kept
+            });
         }
         if let Some(m) = self.mod_check {
             p.mod_check = m;
@@ -1504,6 +1540,55 @@ mod tests {
         ));
         let plain = serde_json::to_string(&sample()).unwrap();
         assert!(!plain.contains("sandbox_folders"));
+    }
+
+    #[test]
+    fn sandbox_servers_setting() {
+        let mut p = sample();
+        ProfileEdit {
+            sandbox_servers: Some(Some(vec![
+                "mc.example.com".into(),
+                " MC.example.com ".into(),
+                "203.0.113.7:25566".into(),
+                "".into(),
+            ])),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        assert_eq!(
+            p.sandbox_servers,
+            Some(vec!["mc.example.com".into(), "203.0.113.7:25566".into()])
+        );
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""sandbox_servers":["mc.example.com","203.0.113.7:25566"]"#));
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.sandbox_servers, p.sandbox_servers);
+        let none_but_services = ProfileEdit {
+            sandbox_servers: Some(Some(vec![])),
+            ..Default::default()
+        };
+        none_but_services.apply(&mut p).unwrap();
+        assert_eq!(p.sandbox_servers, Some(vec![]));
+        let any = ProfileEdit {
+            sandbox_servers: Some(None),
+            ..Default::default()
+        };
+        any.apply(&mut p).unwrap();
+        assert_eq!(p.sandbox_servers, None);
+        let bad = ProfileEdit {
+            sandbox_servers: Some(Some(vec!["https://x".into()])),
+            ..Default::default()
+        };
+        assert!(matches!(
+            bad.apply(&mut p),
+            Err(ProfileError::InvalidSandboxServer(_))
+        ));
+        assert!(
+            !serde_json::to_string(&sample())
+                .unwrap()
+                .contains("sandbox_servers")
+        );
     }
 
     #[test]

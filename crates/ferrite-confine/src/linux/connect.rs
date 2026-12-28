@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ferrite_sandbox::{Access, Policy};
+use ferrite_sandbox::{Access, Destination, Policy};
 
 /// Connections that may wait for their answer at the same time. A `connect`
 /// on a blocking socket can take minutes.
@@ -34,6 +34,8 @@ pub struct Allowed {
     paths: Vec<PathBuf>,
     abstract_sockets: Vec<Vec<u8>>,
     network: bool,
+    /// The only IP addresses there are, when the network is limited.
+    destinations: Option<Vec<Destination>>,
 }
 
 impl Allowed {
@@ -56,7 +58,14 @@ impl Allowed {
                 .map(|s| s.clone().into_bytes())
                 .collect(),
             network: policy.network,
+            destinations: policy.destinations.clone(),
         }
+    }
+
+    /// Whether the game may connect to this IP address.
+    fn ip(&self, to: SocketAddr) -> bool {
+        self.network
+            && (self.destinations.as_ref()).is_none_or(|only| only.iter().any(|d| d.allows(to)))
     }
 
     fn path(&self, real: &Path) -> bool {
@@ -283,9 +292,16 @@ impl Supervisor {
         match parse(bytes).ok_or_else(|| errno(libc::EINVAL))? {
             // Without the network, only netlink sockets get here.
             Address::Other(family)
-                if self.allowed.network
-                    || matches!(i32::from(family), libc::AF_NETLINK | libc::AF_UNSPEC) =>
+                if matches!(i32::from(family), libc::AF_NETLINK | libc::AF_UNSPEC) =>
             {
+                connect(socket, bytes)
+            }
+            Address::Other(_) if ip_address(bytes).is_some_and(|to| self.allowed.ip(to)) => {
+                connect(socket, bytes)
+            }
+            // What is neither IP nor netlink was refused by the filter when
+            // the socket was made.
+            Address::Other(_) if self.allowed.network && self.allowed.destinations.is_none() => {
                 connect(socket, bytes)
             }
             Address::Other(_) => {
@@ -611,11 +627,33 @@ mod tests {
     }
 
     #[test]
+    fn a_limited_network_has_only_its_addresses() {
+        let mut allowed = Allowed {
+            paths: vec![],
+            abstract_sockets: vec![],
+            network: true,
+            destinations: None,
+        };
+        let to = |a: &str| a.parse::<SocketAddr>().unwrap();
+        assert!(allowed.ip(to("198.51.100.1:80")));
+        allowed.destinations = Some(vec![Destination {
+            ip: "203.0.113.7".parse().unwrap(),
+            port: Some(25565),
+        }]);
+        assert!(allowed.ip(to("203.0.113.7:25565")));
+        assert!(!allowed.ip(to("203.0.113.7:80")));
+        assert!(!allowed.ip(to("198.51.100.1:80")));
+        allowed.network = false;
+        assert!(!allowed.ip(to("203.0.113.7:25565")));
+    }
+
+    #[test]
     fn allowed_paths_are_whole_names() {
         let allowed = Allowed {
             paths: vec!["/run/user/1/pulse".into(), "/run/user/1/wayland-0".into()],
             abstract_sockets: vec![],
             network: true,
+            destinations: None,
         };
         assert!(allowed.path(Path::new("/run/user/1/pulse/native")));
         assert!(allowed.path(Path::new("/run/user/1/wayland-0")));

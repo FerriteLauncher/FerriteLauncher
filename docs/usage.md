@@ -419,6 +419,27 @@ holds Ferrite's data (with the accounts and the other profiles) or is in it
 are refused. A folder of the list that is not there stops the launch. The
 server of a profile does not get them.
 
+On Linux, the network of the `filesystem` level can be limited to servers
+that you choose, by name or address, with a port or without:
+
+```sh
+target/release/ferrite profile edit "Untrusted pack" --sandbox-server mc.example.com \
+    --sandbox-server 203.0.113.7:25566
+target/release/ferrite profile edit "Untrusted pack" --no-sandbox-servers   # only the game's services
+target/release/ferrite profile edit "Untrusted pack" --any-sandbox-server   # every server again
+```
+
+The game's own services stay reachable (`sessionserver.mojang.com`,
+`api.minecraftservices.com`, `api.mojang.com`, `textures.minecraft.net`), so
+joining servers and skins work. Ferrite looks the names up when the game
+starts and lets the game connect to those addresses only, over TCP; the game
+finds the names in a file of Ferrite's (`.ferrite/sandbox/hosts`) and cannot
+ask the system for others. Mods that talk to anything else (voice chat over
+UDP, update checks, Discord) stop working, and a server whose port is in a
+DNS SRV record needs its port written out. The Advanced tab has the same
+under "Only these servers". On Windows and macOS a profile with such a list
+does not start yet.
+
 What the sandbox refuses the game is said in the output and on the Log tab,
 in lines that start with `Sandbox: refused`, once for each thing: on Linux
 the connections that the sandbox's helper refuses (an address, a socket of

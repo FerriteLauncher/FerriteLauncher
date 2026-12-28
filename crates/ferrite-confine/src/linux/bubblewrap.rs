@@ -250,6 +250,7 @@ mod tests {
             home: None,
             abstract_sockets: vec![],
             notes: vec![],
+            destinations: None,
         }
     }
 

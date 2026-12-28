@@ -324,6 +324,15 @@ What was verified and what was not:
   use it; remove the entry in the folder's Security settings if that
   matters.
 
+- **A network limited to chosen servers** (Linux only) is checked by
+  address: the names are looked up once when the game starts, and any other
+  site on the same address (a shared host, a CDN such as the one in front
+  of Mojang's services) is reachable too. Only TCP is allowed: UDP, other
+  protocols and TCP Fast Open are refused, and the services that look up
+  names are out of reach. It needs the sandbox's helper; where `ferrite
+  sandbox` says that the helper cannot be used, such a profile does not
+  start. Tried on Linux with the fake game, with bubblewrap and without; not
+  with the real game on a real server.
 - **What the sandbox refused** is known only in part. The kernel tells
   nobody when Landlock, Seatbelt or an AppContainer refuses a file; the Log
   tab shows the files that the game's own Java messages name, so a mod that

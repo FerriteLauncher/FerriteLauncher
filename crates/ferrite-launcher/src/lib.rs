@@ -299,6 +299,9 @@ pub struct LauncherConfig {
     /// Folders of the user's that the sandboxed game may use besides its
     /// own.
     pub sandbox_folders: Vec<SharedFolder>,
+    /// The only servers a game in the `filesystem` sandbox may connect to,
+    /// besides its own services; any when `None`.
+    pub sandbox_servers: Option<Vec<String>>,
     /// What [`Launcher::check_before_launch`] does.
     pub mod_check: ModCheck,
     /// Mod relations the loader is told to ignore
@@ -338,6 +341,7 @@ impl LauncherConfig {
             shown_versions: ShownVersions::default(),
             sandbox: SandboxLevel::Off,
             sandbox_folders: Vec::new(),
+            sandbox_servers: None,
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
             library_overrides: LibraryOverrides::default(),
@@ -375,6 +379,7 @@ impl LauncherConfig {
         self.extra_game_args = profile.game_args.clone();
         self.sandbox = profile.sandbox;
         self.sandbox_folders = profile.sandbox_folders.clone();
+        self.sandbox_servers = profile.sandbox_servers.clone();
         self.mod_check = profile.mod_check;
         self.dependency_overrides = profile.overrides();
         self.library_overrides = profile.library_overrides();
@@ -594,6 +599,21 @@ pub fn new_profile_sandbox() -> SandboxLevel {
     } else {
         SandboxLevel::Off
     }
+}
+
+/// Write `bytes` to a new file at `path`, in place of what is there. A link
+/// there is replaced, not followed.
+fn write_fresh(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)
 }
 
 /// The game process to start: what to run, and the sandbox around it.
@@ -1094,9 +1114,86 @@ impl Launcher {
                 source,
             })?;
         }
-        let policy = ferrite_sandbox::policy(level, &files, &Host::current())
+        let mut policy = ferrite_sandbox::policy(level, &files, &Host::current())
             .expect("an enabled level has a policy");
-        Ok(Some(ferrite_confine::prepare(&policy)?))
+        let limited = match (&self.config.sandbox_servers, policy.network) {
+            (Some(servers), true) => Some(self.limit_network(&mut policy, servers)?),
+            _ => None,
+        };
+        let mut sandbox = ferrite_confine::prepare(&policy)?;
+        if let Some((hosts, text, warnings)) = limited {
+            write_fresh(&hosts, text.as_bytes()).map_err(|source| SandboxError::PrivateDir {
+                path: hosts.clone(),
+                source,
+            })?;
+            for w in warnings {
+                sandbox.warn(w);
+            }
+        }
+        Ok(Some(sandbox))
+    }
+
+    /// Limit the network of `policy` to `servers` and the game's own
+    /// services, as their names are now. Returns the hosts file for Java,
+    /// its text, and the names that could not be looked up.
+    fn limit_network(
+        &self,
+        policy: &mut ferrite_sandbox::Policy,
+        servers: &[String],
+    ) -> Result<(PathBuf, String, Vec<String>), LauncherError> {
+        use std::net::ToSocketAddrs as _;
+
+        let mut wanted = Vec::new();
+        for s in servers {
+            let name: ferrite_sandbox::ServerName = s.parse().map_err(|e: String| {
+                LauncherError::Profiles(ProfileError::InvalidSandboxServer(e).into())
+            })?;
+            wanted.push((name, true));
+        }
+        for service in ferrite_sandbox::GAME_SERVICES {
+            let name = ferrite_sandbox::ServerName {
+                host: (*service).to_owned(),
+                port: Some(443),
+            };
+            wanted.push((name, false));
+        }
+        let mut destinations = Vec::new();
+        let mut names = Vec::new();
+        let mut warnings = Vec::new();
+        for (name, chosen) in wanted {
+            if let Ok(ip) = name.host.parse::<std::net::IpAddr>() {
+                destinations.push(ferrite_sandbox::Destination {
+                    ip,
+                    port: name.port,
+                });
+                continue;
+            }
+            match (name.host.as_str(), name.port.unwrap_or(0)).to_socket_addrs() {
+                Ok(found) => {
+                    for a in found {
+                        let d = ferrite_sandbox::Destination {
+                            ip: a.ip(),
+                            port: name.port,
+                        };
+                        if !destinations.contains(&d) {
+                            destinations.push(d);
+                        }
+                        if !names.contains(&(name.host.clone(), a.ip())) {
+                            names.push((name.host.clone(), a.ip()));
+                        }
+                    }
+                }
+                Err(_) if chosen => warnings.push(format!(
+                    "{name} could not be looked up, so the game cannot reach it"
+                )),
+                Err(_) => {}
+            }
+        }
+        let hosts = ferrite_sandbox::PrivateDirs::new(&policy.game_dir)
+            .root
+            .join("hosts");
+        ferrite_sandbox::limit_network(policy, destinations, &hosts);
+        Ok((hosts, ferrite_sandbox::hosts_file_text(&names), warnings))
     }
 
     /// Start the game, after writing the dependency overrides and
