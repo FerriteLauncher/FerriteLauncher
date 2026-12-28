@@ -28,7 +28,7 @@ use ferrite_process::{LaunchSpec, Spawned, Spawner};
 use ferrite_sandbox::Policy;
 use serde::{Deserialize, Serialize};
 
-use super::connect::{Allowed, Supervisor, copy_fd};
+use super::connect::{Allowed, Supervisor, copy_fd, open_process};
 use super::{Confinement, Connections};
 
 /// The first argument of a runner.
@@ -156,7 +156,11 @@ impl Spawner for Runner {
                 let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
                 return Ok(Spawned {
                     stdin: child.stdin.take().map(|s| Box::new(s) as _),
-                    process: Box::new(Game { runner: child, pid }),
+                    process: Box::new(Game {
+                        runner: child,
+                        pid,
+                        handle: open_process(pid).ok(),
+                    }),
                     stdout: stdout.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
                     stderr: stderr.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
                 });
@@ -178,6 +182,8 @@ impl Spawner for Runner {
 struct Game {
     runner: std::process::Child,
     pid: u32,
+    /// Names the process of the game, also when its id is used again.
+    handle: Option<OwnedFd>,
 }
 
 impl ferrite_process::Process for Game {
@@ -196,6 +202,21 @@ impl ferrite_process::Process for Game {
     }
 
     fn kill(&mut self) -> io::Result<()> {
+        // The game would get this signal when its runner ends, but it can
+        // ask the kernel not to.
+        if let Some(game) = &self.handle {
+            let none = std::ptr::null::<libc::siginfo_t>();
+            // SAFETY: a plain system call on a valid file descriptor.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    game.as_raw_fd(),
+                    libc::SIGKILL,
+                    none,
+                    0,
+                )
+            };
+        }
         self.runner.kill()
     }
 }

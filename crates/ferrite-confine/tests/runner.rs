@@ -379,7 +379,8 @@ mod linux {
         let world = World::new(SandboxLevel::Filesystem);
         let runs = |pid: u32| Path::new(&format!("/proc/{pid}/status")).exists();
 
-        let (mut game, said) = world.begin(&["sleep"]);
+        // It asks the kernel not to end it with its helper.
+        let (mut game, said) = world.begin(&["sleep", "stubborn"]);
         // The id is the one of the game, not of its helper.
         let pid: u32 = wait_for(&said, "pid").parse().unwrap();
         assert_eq!(game.id(), pid);
@@ -447,6 +448,10 @@ mod linux {
             "exit" => std::process::exit(args[0].parse().unwrap()),
             "abort" => std::process::abort(),
             "sleep" => {
+                if !args.is_empty() {
+                    // SAFETY: a plain system call.
+                    unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, 0, 0, 0, 0) };
+                }
                 println!("parent={}", std::os::unix::process::parent_id());
                 println!("pid={}", std::process::id());
                 std::thread::sleep(Duration::from_secs(60));

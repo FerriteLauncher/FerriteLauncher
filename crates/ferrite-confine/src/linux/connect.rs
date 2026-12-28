@@ -323,11 +323,17 @@ fn process_of(thread: libc::pid_t) -> io::Result<libc::pid_t> {
         .ok_or_else(|| errno(libc::ESRCH))
 }
 
+/// A file descriptor that names the process `id`.
+pub fn open_process(id: u32) -> io::Result<OwnedFd> {
+    // SAFETY: a plain system call with numbers.
+    new_fd(unsafe { libc::syscall(libc::SYS_pidfd_open, id, 0) })
+}
+
 /// A copy of the file descriptor `fd` of `process`.
 pub fn copy_fd(process: libc::pid_t, fd: RawFd) -> io::Result<OwnedFd> {
-    // SAFETY: plain system calls with numbers.
+    let process = open_process(process.unsigned_abs())?;
+    // SAFETY: a plain system call with numbers.
     unsafe {
-        let process = new_fd(libc::syscall(libc::SYS_pidfd_open, process, 0))?;
         new_fd(libc::syscall(
             libc::SYS_pidfd_getfd,
             process.as_raw_fd(),
