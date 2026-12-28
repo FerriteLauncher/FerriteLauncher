@@ -356,6 +356,8 @@ fn start(launcher: &mut UnixStream, reporter: std::sync::Arc<Reporter>) -> io::R
     let watched = match copy_fd(pid, 0).map_err(|e| e.raw_os_error()) {
         // It has ended already, or closed its input.
         Ok(_) | Err(Some(libc::ESRCH | libc::EBADF)) => Ok(()),
+        // A process that is ending can no longer be looked into.
+        Err(Some(libc::EPERM)) if has_ended(pid) => Ok(()),
         // Without this the game could not even open its window.
         Err(code) => Err(io::Error::from_raw_os_error(code.unwrap_or(libc::EPERM))),
     };
@@ -369,6 +371,23 @@ fn start(launcher: &mut UnixStream, reporter: std::sync::Arc<Reporter>) -> io::R
     let supervisor = Supervisor::new(listener, allowed, inside.is_some(), reporter);
     std::thread::Builder::new().spawn(move || supervisor.serve())?;
     Ok(Running { pid, inside })
+}
+
+/// Whether the process `pid` has ended, without waiting for it and without
+/// collecting its status.
+fn has_ended(pid: libc::pid_t) -> bool {
+    let Ok(process) = open_process(pid.unsigned_abs()) else {
+        return true;
+    };
+    let mut poll = libc::pollfd {
+        fd: process.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // A short wait: it may be on its way out.
+    // SAFETY: one valid `pollfd`.
+    let n = unsafe { libc::poll(&mut poll, 1, 100) };
+    n > 0 && poll.revents & libc::POLLIN != 0
 }
 
 /// Keep the signals of [`PASSED_ON`] for [`pass_on`], in every thread that is
