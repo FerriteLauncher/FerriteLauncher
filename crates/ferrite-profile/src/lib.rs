@@ -640,6 +640,11 @@ pub struct Profile {
     /// `None`. Linux only for now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_servers: Option<Vec<String>>,
+    /// Whether a sandboxed game gets the account's Minecraft access token
+    /// itself. Otherwise it gets a stand-in, and the launcher keeps the
+    /// token.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub real_token: bool,
     /// Whether the mods are checked before a launch.
     #[serde(default, skip_serializing_if = "is_strict")]
     pub mod_check: ModCheck,
@@ -716,6 +721,7 @@ impl Profile {
             sandbox: SandboxLevel::Off,
             sandbox_folders: Vec::new(),
             sandbox_servers: None,
+            real_token: false,
             mod_check: ModCheck::Strict,
             open_tab: None,
             log_on_play: true,
@@ -1058,6 +1064,7 @@ pub struct ProfileEdit {
     pub sandbox_folders: Option<Vec<SharedFolder>>,
     /// `Some(None)` lets the game reach any server again.
     pub sandbox_servers: Option<Option<Vec<String>>>,
+    pub real_token: Option<bool>,
     pub mod_check: Option<ModCheck>,
     /// `Some(None)` opens the tab that was left last.
     pub open_tab: Option<Option<ProfileTab>>,
@@ -1159,6 +1166,9 @@ impl ProfileEdit {
                 }
                 kept
             });
+        }
+        if let Some(b) = self.real_token {
+            p.real_token = b;
         }
         if let Some(m) = self.mod_check {
             p.mod_check = m;
@@ -1635,6 +1645,20 @@ mod tests {
                 _
             )))
         ));
+    }
+
+    #[test]
+    fn real_token_setting() {
+        let mut p = Profile::new("a", "A", "1.21.1");
+        assert!(!serde_json::to_string(&p).unwrap().contains("real_token"));
+        let edit = ProfileEdit {
+            real_token: Some(true),
+            ..Default::default()
+        };
+        edit.apply(&mut p).unwrap();
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""real_token":true"#));
+        assert!(serde_json::from_str::<Profile>(&json).unwrap().real_token);
     }
 
     #[test]

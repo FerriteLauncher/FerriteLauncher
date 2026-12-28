@@ -126,6 +126,7 @@ mod modpack;
 mod overrides;
 mod packs;
 mod server;
+mod token;
 mod versions;
 pub use crash_cause::{
     Basis as CrashBasis, CauseKind, CrashCause, CrashExplanation, CrashMod, CrashRecord, Fix,
@@ -205,6 +206,7 @@ pub use modpack::{
 };
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};
+pub use token::TOKEN_CAN_STAY_HERE;
 pub use versions::VersionCheck;
 
 pub const LAUNCHER_NAME: &str = "ferrite";
@@ -302,6 +304,9 @@ pub struct LauncherConfig {
     /// The only servers a game in the `filesystem` sandbox may connect to,
     /// besides its own services; any when `None`.
     pub sandbox_servers: Option<Vec<String>>,
+    /// Whether a sandboxed game gets the account's token itself, and not a
+    /// stand-in ([`Launcher::launch`]).
+    pub real_token: bool,
     /// What [`Launcher::check_before_launch`] does.
     pub mod_check: ModCheck,
     /// Mod relations the loader is told to ignore
@@ -342,6 +347,7 @@ impl LauncherConfig {
             sandbox: SandboxLevel::Off,
             sandbox_folders: Vec::new(),
             sandbox_servers: None,
+            real_token: false,
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
             library_overrides: LibraryOverrides::default(),
@@ -380,6 +386,7 @@ impl LauncherConfig {
         self.sandbox = profile.sandbox;
         self.sandbox_folders = profile.sandbox_folders.clone();
         self.sandbox_servers = profile.sandbox_servers.clone();
+        self.real_token = profile.real_token;
         self.mod_check = profile.mod_check;
         self.dependency_overrides = profile.overrides();
         self.library_overrides = profile.library_overrides();
@@ -442,6 +449,8 @@ pub enum LauncherError {
     Args(#[from] ArgsError),
     #[error(transparent)]
     Process(#[from] ProcessError),
+    #[error("the part of Ferrite that keeps the account's token from the game could not start")]
+    Relay(#[source] std::io::Error),
     #[error(transparent)]
     Auth(#[from] AuthError),
     #[error(transparent)]
@@ -648,6 +657,9 @@ pub struct Prepared {
 pub struct Launcher {
     config: LauncherConfig,
     client: Client,
+    /// Sends what carries the account's token for the game, and follows no
+    /// redirects.
+    relay_client: Client,
     layout: Layout,
     env: Environment,
     /// The push started before the current game, if any.
@@ -658,9 +670,11 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(config: LauncherConfig) -> Self {
-        let client =
-            Client::default_with_user_agent(&format!("{LAUNCHER_NAME}/{LAUNCHER_VERSION}"));
-        Self::with_client(config, client)
+        let user_agent = format!("{LAUNCHER_NAME}/{LAUNCHER_VERSION}");
+        Self {
+            relay_client: Client::without_redirects(&user_agent),
+            ..Self::with_client(config, Client::default_with_user_agent(&user_agent))
+        }
     }
 
     /// Use a custom HTTP client (tests, proxies, mirrors).
@@ -668,6 +682,7 @@ impl Launcher {
         let layout = Layout::new(&config.root);
         Self {
             config,
+            relay_client: client.clone(),
             client,
             layout,
             env: Environment::current(),
@@ -969,6 +984,15 @@ impl Launcher {
         prepared: &Prepared,
         session: &Session,
     ) -> Result<GameCommand, LauncherError> {
+        self.command_with(prepared, session, &[])
+    }
+
+    fn command_with(
+        &self,
+        prepared: &Prepared,
+        session: &Session,
+        more_jvm_args: &[String],
+    ) -> Result<GameCommand, LauncherError> {
         // Every start and every printed command line comes through here.
         self.require_owner(session)?;
         self.check_quick_play()?;
@@ -978,6 +1002,7 @@ impl Launcher {
             extra_jvm.push(format!("-Xmx{mb}M"));
         }
         extra_jvm.extend(self.config.extra_jvm_args.iter().cloned());
+        extra_jvm.extend(more_jvm_args.iter().cloned());
 
         let ctx = LaunchContext {
             player: Player {
@@ -1198,6 +1223,8 @@ impl Launcher {
 
     /// Start the game, after writing the dependency overrides and
     /// committing the profile's game directory (when it has git history).
+    /// A sandboxed game gets a stand-in for the account's token where that
+    /// works (see [`token`]).
     /// Call [`Launcher::after_exit`] once the game has exited.
     pub fn launch(
         &self,
@@ -1206,19 +1233,20 @@ impl Launcher {
         on_event: &(dyn Fn(LaunchEvent) + Sync),
         on_line: Arc<LineHandler>,
     ) -> Result<GameProcess, LauncherError> {
-        let command = self.command(prepared, session)?;
+        let token = self.token_for_game(prepared, session, on_event, &on_line)?;
+        let command = self.command_with(prepared, &token.session, &token.jvm_args)?;
         self.apply_dependency_overrides(prepared, on_event)?;
         self.history_before_launch(on_event);
         let isolation = command.isolation(on_event);
         on_event(LaunchEvent::Launching(redact(
             &command.spec,
-            &session.access_token,
+            &token.session.access_token,
         )));
-        Ok(ferrite_process::spawn_isolated(
-            &command.spec,
-            on_line,
-            isolation,
-        )?)
+        let mut game = ferrite_process::spawn_isolated(&command.spec, on_line, isolation)?;
+        if let Some(relay) = token.relay {
+            game.keep(relay);
+        }
+        Ok(game)
     }
 
     // ---- profiles ----------------------------------------------------

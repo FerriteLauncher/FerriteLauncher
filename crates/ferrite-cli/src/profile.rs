@@ -233,6 +233,14 @@ pub struct SettingArgs {
     /// Let a game in the filesystem sandbox reach any server (default).
     #[arg(long, conflicts_with = "sandbox_servers")]
     any_sandbox_server: bool,
+    /// Give a sandboxed game the account's access token itself. Some mods
+    /// that change the skin from inside the game need it; any mod can take
+    /// it.
+    #[arg(long, conflicts_with = "no_real_token")]
+    real_token: bool,
+    /// Keep the account's access token out of a sandboxed game (default).
+    #[arg(long)]
+    no_real_token: bool,
     /// Check the mods before each launch: `strict` (default; do not start
     /// when there are errors), `warn` (only report) or `off`.
     #[arg(long)]
@@ -461,6 +469,7 @@ impl SettingArgs {
             } else {
                 None
             },
+            real_token: (self.real_token || self.no_real_token).then_some(self.real_token),
             mod_check: self.mod_check,
             open_tab: self.open_tab.clone().map(Reset::into_option),
             log_on_play: if self.no_log_on_play {
@@ -1043,6 +1052,17 @@ fn show(launcher: &Launcher, p: &Profile) {
                 Some(list) if list.is_empty() => "only the game's own services".to_owned(),
                 Some(list) => format!("{} and the game's own services", list.join(", ")),
             },
+        ),
+        (
+            "Token",
+            if !p.sandbox.is_enabled() {
+                "given to the game, which has no sandbox"
+            } else if p.real_token {
+                "given to the game"
+            } else {
+                "kept from the game where possible"
+            }
+            .to_owned(),
         ),
         (
             "Mod check",

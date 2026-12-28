@@ -198,8 +198,10 @@ impl Relay {
     }
 }
 
-/// A random text that is told apart from any token.
-fn stand_in() -> io::Result<String> {
+/// What a game gets in place of a token: a random text. Without a
+/// [`Relay`] it is good for nothing, which is enough for a game without a
+/// network.
+pub fn stand_in() -> io::Result<String> {
     let mut bytes = [0; 24];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();

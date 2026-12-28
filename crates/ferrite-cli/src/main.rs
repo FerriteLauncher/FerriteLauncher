@@ -322,6 +322,10 @@ struct LaunchArgs {
     /// files, network allowed) or `strict` (filesystem, and no network).
     #[arg(long, default_value_t = SandboxLevel::Off)]
     sandbox: SandboxLevel,
+    /// Give a sandboxed game the account's access token itself, instead of
+    /// keeping it here.
+    #[arg(long)]
+    real_token: bool,
     /// Do not check the mods before starting (a version with a mod loader
     /// is checked, and not started when the check finds errors).
     #[arg(long)]
@@ -618,6 +622,7 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) -> Result<()> {
     cfg.extra_jvm_args = a.jvm_args.clone();
     cfg.extra_game_args = a.game_args.clone();
     cfg.sandbox = a.sandbox;
+    cfg.real_token = a.real_token;
     if a.skip_mod_check {
         cfg.mod_check = ModCheck::Off;
     }

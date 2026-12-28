@@ -497,6 +497,7 @@ impl Launcher {
         }
         Launcher {
             client: self.client.clone(),
+            relay_client: self.relay_client.clone(),
             layout: self.layout.clone(),
             env: self.env.clone(),
             pending_push: Default::default(),

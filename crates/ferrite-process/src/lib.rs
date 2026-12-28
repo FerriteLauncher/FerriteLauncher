@@ -138,9 +138,16 @@ pub struct GameProcess {
     /// The process's input, for programs that read commands from it
     /// (see [`spawn_with_input`]).
     stdin: Option<Box<dyn Write + Send>>,
+    kept: Vec<Box<dyn std::any::Any + Send>>,
 }
 
 impl GameProcess {
+    /// Drop `thing` only with this, so after the process has exited if it
+    /// is waited for: something that the process uses while it runs.
+    pub fn keep(&mut self, thing: impl std::any::Any + Send) {
+        self.kept.push(Box::new(thing));
+    }
+
     /// Send one line to the process's input, as typed in its console.
     /// Fails for a process started without input.
     pub fn send_line(&mut self, line: &str) -> std::io::Result<()> {
@@ -258,6 +265,7 @@ fn start(
                 process: spawned.process,
                 readers,
                 stdin: spawned.stdin,
+                kept: Vec::new(),
             });
         }
     };
@@ -293,6 +301,7 @@ fn start(
         process: Box::new(child),
         readers,
         stdin,
+        kept: Vec::new(),
     })
 }
 
