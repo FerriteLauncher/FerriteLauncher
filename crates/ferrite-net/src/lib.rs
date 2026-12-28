@@ -115,12 +115,20 @@ impl Request {
 
 pub struct Response {
     pub status: u16,
+    /// Names are in lower case.
+    pub headers: Vec<(String, String)>,
     pub body: Box<dyn Read + Send>,
 }
 
 impl Response {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
+    }
+
+    /// The value of the header `name`, given in lower case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let (_, value) = self.headers.iter().find(|(n, _)| n == name)?;
+        Some(value)
     }
 }
 
@@ -156,6 +164,13 @@ impl Client {
     /// Client using the default `ureq` transport.
     pub fn default_with_user_agent(user_agent: &str) -> Self {
         Self::new(Arc::new(UreqTransport::new(user_agent)))
+    }
+
+    /// Like [`Client::default_with_user_agent`], but an answer that points
+    /// to another address is given back as it is, so that what a request
+    /// carries goes nowhere else.
+    pub fn without_redirects(user_agent: &str) -> Self {
+        Self::new(Arc::new(UreqTransport::with_redirects(user_agent, 0)))
     }
 
     pub fn send(&self, request: Request) -> Result<Response, NetError> {
@@ -233,12 +248,17 @@ pub struct UreqTransport {
 
 impl UreqTransport {
     pub fn new(user_agent: &str) -> Self {
+        Self::with_redirects(user_agent, 10)
+    }
+
+    fn with_redirects(user_agent: &str, max_redirects: u32) -> Self {
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .user_agent(user_agent)
+            .max_redirects(max_redirects)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .tls_config(tls)
@@ -291,10 +311,62 @@ impl Transport for UreqTransport {
         };
         let response = result.map_err(map_err)?;
         let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+            })
+            .collect();
         let reader = response.into_body().into_reader();
         Ok(Response {
             status,
+            headers,
             body: Box::new(reader),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    use super::*;
+
+    /// A server that answers every request with a redirect to itself and
+    /// says how many it got.
+    fn redirecting() -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (tell, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let first = lines.next().unwrap().unwrap();
+                while lines.next().is_some_and(|l| !l.unwrap().is_empty()) {}
+                let _ = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /next\r\nX-Test: Yes\r\n\
+                      Content-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                if tell.send(first).is_err() {
+                    return;
+                }
+            }
+        });
+        (base, asked)
+    }
+
+    #[test]
+    fn a_redirect_can_be_given_back_as_it_is() {
+        let (base, asked) = redirecting();
+        let client = Client::without_redirects("test");
+        let response = client.send(Request::get(format!("{base}/first"))).unwrap();
+        assert_eq!(response.status, 302);
+        assert_eq!(response.header("location"), Some("/next"));
+        assert_eq!(response.header("x-test"), Some("Yes"));
+        assert_eq!(asked.recv().unwrap(), "GET /first HTTP/1.1");
+        assert!(asked.try_recv().is_err());
     }
 }

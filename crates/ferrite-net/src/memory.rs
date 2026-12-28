@@ -59,6 +59,7 @@ impl Transport for MemoryTransport {
         let Some(queue) = routes.get_mut(&url) else {
             return Ok(Response {
                 status: 404,
+                headers: Vec::new(),
                 body: Box::new(Cursor::new(Vec::new())),
             });
         };
@@ -69,6 +70,7 @@ impl Transport for MemoryTransport {
         };
         Ok(Response {
             status,
+            headers: Vec::new(),
             body: Box::new(Cursor::new(body)),
         })
     }
