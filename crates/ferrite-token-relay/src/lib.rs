@@ -117,8 +117,6 @@ pub enum Event {
 }
 
 pub struct Options {
-    /// Must leave redirects alone ([`Client::without_redirects`]), or the
-    /// token could be sent to another server.
     pub client: Client,
     pub services: Services,
     pub addresses: Addresses,
@@ -226,17 +224,23 @@ const NOT_SENT_ON: [&str; 9] = [
     "content-type",
 ];
 
+/// Headers of a request in which the game sends the token: that of Minecraft
+/// services, and that of Realms. In any other the stand-in stays.
+const WITH_TOKEN: [&str; 2] = ["authorization", "cookie"];
+
+/// How many refused requests are told, so that a mod cannot fill the memory.
+const TOLD: usize = 100;
+
 /// Headers of an answer that the game reads.
 const GIVEN_BACK: [&str; 4] = ["content-type", "etag", "retry-after", "www-authenticate"];
 
 impl Account {
-    /// Whether `request` shows the stand-in where a token goes.
+    /// Whether `request` shows the stand-in in a header for tokens.
     fn is_named_by(&self, request: &Request) -> bool {
         request
             .headers
             .iter()
-            .any(|(_, v)| v.contains(&self.stand_in))
-            || self.joins(request).is_some()
+            .any(|(name, value)| takes_token(name) && value.contains(&self.stand_in))
     }
 
     /// The body to send for a request to join a server that carries the
@@ -255,7 +259,10 @@ impl Account {
 
     fn refuse(&self, request: &Request, path: &str) -> Answer {
         let what = format!("{} {path}", request.method);
-        if lock(&self.refused).insert(what.clone()) {
+        let mut refused = lock(&self.refused);
+        let is_told = refused.len() < TOLD && refused.insert(what.clone());
+        drop(refused);
+        if is_told {
             (self.on_event)(Event::Refused(what));
         }
         Answer::error(
@@ -267,6 +274,10 @@ impl Account {
     /// Send `request` on to `url` with the token in place of the stand-in.
     /// Without the stand-in in it, it goes on as it is.
     fn send(&self, request: &Request, url: String) -> Answer {
+        self.send_with(request, url, request.body.clone())
+    }
+
+    fn send_with(&self, request: &Request, url: String, body: Vec<u8>) -> Answer {
         let method = match request.method.as_str() {
             "GET" => Method::Get,
             "POST" => Method::Post,
@@ -278,7 +289,14 @@ impl Account {
             .headers
             .iter()
             .filter(|(name, _)| !NOT_SENT_ON.iter().any(|n| name.eq_ignore_ascii_case(n)))
-            .map(|(name, value)| (name.clone(), value.replace(&self.stand_in, &self.token)))
+            .map(|(name, value)| {
+                let value = if takes_token(name) {
+                    value.replace(&self.stand_in, &self.token)
+                } else {
+                    value.clone()
+                };
+                (name.clone(), value)
+            })
             .collect();
         let body = if matches!(method, Method::Post | Method::Put) {
             Body::Raw {
@@ -286,7 +304,7 @@ impl Account {
                     .header("content-type")
                     .unwrap_or("application/json; charset=utf-8")
                     .to_owned(),
-                bytes: self.joins(request).unwrap_or_else(|| request.body.clone()),
+                bytes: body,
             }
         } else {
             Body::Empty
@@ -296,6 +314,8 @@ impl Account {
             url,
             headers,
             body,
+            // The token goes to this server and no other.
+            follows_redirects: false,
         });
         let Ok(mut response) = sent else {
             return Answer::error(502, "the server cannot be reached");
@@ -303,6 +323,7 @@ impl Account {
         let headers = GIVEN_BACK
             .iter()
             .filter_map(|name| Some(((*name).to_owned(), response.header(name)?.to_owned())))
+            .filter(|(_, value)| !value.contains(&self.token))
             .collect();
         let mut body = Vec::new();
         let read = (&mut response.body)
@@ -321,6 +342,10 @@ impl Account {
             body,
         }
     }
+}
+
+fn takes_token(header: &str) -> bool {
+    WITH_TOKEN.iter().any(|h| header.eq_ignore_ascii_case(h))
 }
 
 fn contains(text: &[u8], part: &[u8]) -> bool {

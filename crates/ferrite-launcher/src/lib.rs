@@ -657,9 +657,6 @@ pub struct Prepared {
 pub struct Launcher {
     config: LauncherConfig,
     client: Client,
-    /// Sends what carries the account's token for the game, and follows no
-    /// redirects.
-    relay_client: Client,
     layout: Layout,
     env: Environment,
     /// The push started before the current game, if any.
@@ -670,11 +667,9 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(config: LauncherConfig) -> Self {
-        let user_agent = format!("{LAUNCHER_NAME}/{LAUNCHER_VERSION}");
-        Self {
-            relay_client: Client::without_redirects(&user_agent),
-            ..Self::with_client(config, Client::default_with_user_agent(&user_agent))
-        }
+        let client =
+            Client::default_with_user_agent(&format!("{LAUNCHER_NAME}/{LAUNCHER_VERSION}"));
+        Self::with_client(config, client)
     }
 
     /// Use a custom HTTP client (tests, proxies, mirrors).
@@ -682,7 +677,6 @@ impl Launcher {
         let layout = Layout::new(&config.root);
         Self {
             config,
-            relay_client: client.clone(),
             client,
             layout,
             env: Environment::current(),

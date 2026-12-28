@@ -68,6 +68,8 @@ pub struct Request {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Body,
+    /// Whether an answer that points to another address is followed there.
+    pub follows_redirects: bool,
 }
 
 impl Request {
@@ -77,6 +79,7 @@ impl Request {
             url: url.into(),
             headers: Vec::new(),
             body: Body::Empty,
+            follows_redirects: true,
         }
     }
 
@@ -86,6 +89,7 @@ impl Request {
             url: url.into(),
             headers: Vec::new(),
             body,
+            follows_redirects: true,
         }
     }
 
@@ -95,6 +99,7 @@ impl Request {
             url: url.into(),
             headers: Vec::new(),
             body,
+            follows_redirects: true,
         }
     }
 
@@ -104,11 +109,19 @@ impl Request {
             url: url.into(),
             headers: Vec::new(),
             body: Body::Empty,
+            follows_redirects: true,
         }
     }
 
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
+        self
+    }
+
+    /// Give an answer that points to another address back as it is, so that
+    /// what the request carries goes nowhere else.
+    pub fn without_redirects(mut self) -> Self {
+        self.follows_redirects = false;
         self
     }
 }
@@ -164,13 +177,6 @@ impl Client {
     /// Client using the default `ureq` transport.
     pub fn default_with_user_agent(user_agent: &str) -> Self {
         Self::new(Arc::new(UreqTransport::new(user_agent)))
-    }
-
-    /// Like [`Client::default_with_user_agent`], but an answer that points
-    /// to another address is given back as it is, so that what a request
-    /// carries goes nowhere else.
-    pub fn without_redirects(user_agent: &str) -> Self {
-        Self::new(Arc::new(UreqTransport::with_redirects(user_agent, 0)))
     }
 
     pub fn send(&self, request: Request) -> Result<Response, NetError> {
@@ -248,17 +254,12 @@ pub struct UreqTransport {
 
 impl UreqTransport {
     pub fn new(user_agent: &str) -> Self {
-        Self::with_redirects(user_agent, 10)
-    }
-
-    fn with_redirects(user_agent: &str, max_redirects: u32) -> Self {
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .user_agent(user_agent)
-            .max_redirects(max_redirects)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .tls_config(tls)
@@ -275,13 +276,17 @@ impl Transport for UreqTransport {
             url: url.clone(),
             message: e.to_string(),
         };
+        let redirects = if request.follows_redirects { 10 } else { 0 };
         let result = match request.method {
             Method::Get | Method::Delete => {
                 let mut b = if request.method == Method::Get {
                     self.agent.get(&request.url)
                 } else {
                     self.agent.delete(&request.url)
-                };
+                }
+                .config()
+                .max_redirects(redirects)
+                .build();
                 for (k, v) in &request.headers {
                     b = b.header(k, v);
                 }
@@ -292,7 +297,10 @@ impl Transport for UreqTransport {
                     self.agent.post(&request.url)
                 } else {
                     self.agent.put(&request.url)
-                };
+                }
+                .config()
+                .max_redirects(redirects)
+                .build();
                 for (k, v) in &request.headers {
                     b = b.header(k, v);
                 }
@@ -361,8 +369,9 @@ mod tests {
     #[test]
     fn a_redirect_can_be_given_back_as_it_is() {
         let (base, asked) = redirecting();
-        let client = Client::without_redirects("test");
-        let response = client.send(Request::get(format!("{base}/first"))).unwrap();
+        let client = Client::default_with_user_agent("test");
+        let request = Request::get(format!("{base}/first")).without_redirects();
+        let response = client.send(request).unwrap();
         assert_eq!(response.status, 302);
         assert_eq!(response.header("location"), Some("/next"));
         assert_eq!(response.header("x-test"), Some("Yes"));

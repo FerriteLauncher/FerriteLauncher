@@ -120,7 +120,7 @@ impl Launcher {
         };
         let on_line = on_line.clone();
         let relay = Relay::start(Options {
-            client: self.relay_client.clone(),
+            client: self.client.clone(),
             services: Services::at(&self.config.services_url),
             addresses,
             player: session.uuid.clone(),

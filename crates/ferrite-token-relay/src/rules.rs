@@ -23,19 +23,20 @@ const OF_THE_GAME: [(&str, &str); 11] = [
 ];
 const JOIN: &str = "/session/session/minecraft/join";
 
-/// The same from the list of addresses: the group and the name in it.
-const LISTED: [(&str, &str); 10] = [
-    ("session", "join"),
-    ("player", "getAttributes"),
-    ("player", "updateAttributes"),
-    ("player", "getCertificates"),
-    ("player", "getBlocklist"),
-    ("player", "getFriends"),
-    ("player", "updateFriends"),
-    ("player", "updatePresence"),
-    ("player", "sendReport"),
-    ("telemetry", "sendEvents"),
+/// The same from the list of addresses, by the group and the name in it.
+const LISTED: [(&str, &str, &str); 10] = [
+    ("POST", "session", "join"),
+    ("GET", "player", "getAttributes"),
+    ("POST", "player", "updateAttributes"),
+    ("POST", "player", "getCertificates"),
+    ("GET", "player", "getBlocklist"),
+    ("GET", "player", "getFriends"),
+    ("PUT", "player", "updateFriends"),
+    ("POST", "player", "updatePresence"),
+    ("POST", "player", "sendReport"),
+    ("POST", "telemetry", "sendEvents"),
 ];
+const LISTED_JOIN: &str = "/listed/session/join";
 
 /// Answer a request that the game sent to the relay on `port`.
 pub(crate) fn answer(account: &Account, port: u16, request: &Request) -> Answer {
@@ -49,12 +50,13 @@ pub(crate) fn answer(account: &Account, port: u16, request: &Request) -> Answer 
         let Some(url) = lock(&account.listed).get(path).cloned() else {
             return Answer::error(404, "not in the list");
         };
-        return sent(
-            account,
-            request,
-            url,
-            named && path == "/listed/session/join",
-        );
+        let is_of_the_game = LISTED.iter().any(|(method, group, name)| {
+            request.method == *method && path == format!("/listed/{group}/{name}")
+        });
+        if named && !is_of_the_game {
+            return account.refuse(request, path);
+        }
+        return sent(account, request, url, path == LISTED_JOIN);
     }
     let servers = [
         ("/session", &account.services.session),
@@ -71,14 +73,22 @@ pub(crate) fn answer(account: &Account, port: u16, request: &Request) -> Answer 
             return account.refuse(request, path.strip_prefix(name).unwrap_or(path));
         }
         let url = format!("{server}{rest}");
-        return sent(account, request, url, named && path == JOIN);
+        return sent(account, request, url, path == JOIN);
     }
     Answer::error(404, "no such server")
 }
 
-fn sent(account: &Account, request: &Request, url: String, joins: bool) -> Answer {
-    let answer = account.send(request, url);
-    if joins && (200..300).contains(&answer.status) {
+/// Send a request on. One to join a server is the only one with the token
+/// in its body.
+fn sent(account: &Account, request: &Request, url: String, is_join: bool) -> Answer {
+    let join = Some(request)
+        .filter(|r| is_join && r.method == "POST")
+        .and_then(|r| account.joins(r));
+    let Some(body) = join else {
+        return account.send(request, url);
+    };
+    let answer = account.send_with(request, url, body);
+    if (200..300).contains(&answer.status) {
         (account.on_event)(Event::Joined);
     }
     answer
@@ -90,7 +100,7 @@ fn list(account: &Account, port: u16, request: &Request) -> Answer {
     let Ok(mut list) = serde_json::from_slice::<Value>(&answer.body) else {
         return answer;
     };
-    for (group, name) in LISTED {
+    for (_, group, name) in LISTED {
         let place = format!("/discovery/{group}/endpoints/{name}/uri");
         let Some(uri) = list.pointer_mut(&place) else {
             continue;

@@ -144,6 +144,40 @@ fn only_what_the_game_does_gets_the_token() {
 }
 
 #[test]
+fn the_token_goes_only_where_the_game_puts_it() {
+    let game = game(Addresses::PerServer);
+    let stand_in = game.relay.stand_in().to_owned();
+    let bearer = format!("Bearer {stand_in}");
+    // A server may keep or show what is in another header or in a body.
+    let body = json!({"accessToken": stand_in, "selectedProfile": PLAYER}).to_string();
+    let headers = [("Authorization", bearer.as_str()), ("X-Note", &stand_in)];
+    game.ask("POST", "/services/player/report", &headers, &body);
+    let sent = game.mojang.requests().remove(0);
+    let with_token: Vec<_> = sent
+        .headers
+        .iter()
+        .filter(|(_, v)| v.contains(TOKEN))
+        .map(|(n, _)| n.to_lowercase())
+        .collect();
+    assert_eq!(with_token, ["authorization"]);
+    let Body::Raw { bytes, .. } = &sent.body else {
+        panic!("{:?}", sent.body)
+    };
+    assert_eq!(bytes, body.as_bytes());
+    assert!(!sent.follows_redirects);
+}
+
+#[test]
+fn a_mod_cannot_fill_the_memory_with_refused_requests() {
+    let game = game(Addresses::PerServer);
+    for i in 0..TOLD + 5 {
+        let path = format!("/services/minecraft/profile/name/N{i}");
+        assert_eq!(game.ask_signed_in("PUT", &path).0, 403);
+    }
+    assert_eq!(lock(&game.events).len(), TOLD);
+}
+
+#[test]
 fn a_request_without_the_stand_in_goes_on_as_it_is() {
     let game = game(Addresses::PerServer);
     let profile = "/session/minecraft/profile/abc?unsigned=true";
