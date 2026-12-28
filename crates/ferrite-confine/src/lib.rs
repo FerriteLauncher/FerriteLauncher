@@ -364,7 +364,7 @@ struct AppContainer(crate::windows::Prepared);
 
 #[cfg(windows)]
 impl ferrite_process::Spawner for AppContainer {
-    fn spawn(&self, spec: &LaunchSpec) -> io::Result<ferrite_process::Spawned> {
+    fn spawn(&self, spec: &LaunchSpec, input: bool) -> io::Result<ferrite_process::Spawned> {
         if !spec.clear_env {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -377,8 +377,10 @@ impl ferrite_process::Spawner for AppContainer {
             &spec.args,
             &spec.working_dir,
             &spec.env,
+            input,
         )?;
         Ok(ferrite_process::Spawned {
+            stdin: child.stdin.map(|s| Box::new(s) as _),
             process: Box::new(WindowsProcess(child.process)),
             stdout: Box::new(child.stdout),
             stderr: Box::new(child.stderr),

@@ -393,6 +393,9 @@ Levels:
   (IPv4, IPv6 and other non-local sockets). Singleplayer works; online
   servers, LAN worlds, skins and Realms do not.
 
+The server of a profile gets the same sandbox, except on Windows, and keeps
+the network with `strict` too.
+
 The sandbox is applied by the launcher when it starts the game, with no
 extra program to install: Landlock and seccomp on Linux, the system
 `sandbox-exec` on macOS, an AppContainer on Windows. If the level asked

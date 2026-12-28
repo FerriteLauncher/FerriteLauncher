@@ -11,8 +11,9 @@ use ferrite_mods::check::{Environment, Report};
 use ferrite_mods::scan::Side;
 use ferrite_mods::{ModManager, ModSource, ServerSupport};
 use ferrite_net::download::{CancelToken, Downloader, Progress};
-use ferrite_process::{LaunchSpec, Stream};
+use ferrite_process::Stream;
 use ferrite_profile::{ModLoader, Profile, ServerSetting};
+use ferrite_sandbox::{GameFiles, Host, SandboxLevel};
 use ferrite_server::mods::{SharedMod, SyncReport};
 use ferrite_server::properties::Properties;
 use ferrite_server::{
@@ -20,7 +21,7 @@ use ferrite_server::{
 };
 use ferrite_sources::modrinth::Modrinth;
 
-use crate::{JavaChoice, LaunchEvent, Launcher, LauncherError};
+use crate::{GameCommand, JavaChoice, LaunchEvent, Launcher, LauncherError, Sandbox};
 
 /// A step of a server install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,20 +267,71 @@ impl Launcher {
     }
 
     /// The command that starts the installed server of `profile` with
-    /// `java`.
+    /// `java`. A profile with a sandbox runs the same mods in its server, so
+    /// the server is confined too.
     pub fn server_command(
         &self,
         profile: &Profile,
         record: &ServerRecord,
         java: &JavaInstall,
-    ) -> Result<LaunchSpec, LauncherError> {
-        let setting = self.server_setting(profile)?;
-        Ok(ferrite_server::command(
-            &self.server_dir(profile),
-            record,
-            &java.executable,
-            &StartOptions::from(setting),
-        ))
+    ) -> Result<GameCommand, LauncherError> {
+        let dir = self.server_dir(profile);
+        let mut options = StartOptions::from(self.server_setting(profile)?);
+        let sandbox = self.server_sandbox(profile, &dir, record, java)?;
+        if let Some(sandbox) = &sandbox {
+            options.jvm_args.extend(sandbox.jvm_args().iter().cloned());
+        }
+        let mut spec = ferrite_server::command(&dir, record, &java.executable, &options);
+        if let Some(sandbox) = &sandbox {
+            sandbox.apply(&mut spec);
+        }
+        Ok(GameCommand { spec, sandbox })
+    }
+
+    /// What `profile` should know about the sandbox of its server before it
+    /// starts.
+    pub fn server_sandbox_note(&self, profile: &Profile) -> Option<&'static str> {
+        if !profile.sandbox.is_enabled() {
+            None
+        } else if cfg!(windows) {
+            Some(
+                "the server runs without a sandbox: Windows would not let the game on this computer join it",
+            )
+        } else if profile.sandbox.blocks_network() {
+            Some(
+                "the server has the network, because nobody could join it otherwise; its files are limited as with filesystem",
+            )
+        } else {
+            None
+        }
+    }
+
+    fn server_sandbox(
+        &self,
+        profile: &Profile,
+        dir: &ServerDir,
+        record: &ServerRecord,
+        java: &JavaInstall,
+    ) -> Result<Option<Sandbox>, LauncherError> {
+        // Programs in an AppContainer cannot be reached from this computer.
+        if !profile.sandbox.is_enabled() || cfg!(windows) {
+            return Ok(None);
+        }
+        let read_only = match &record.launch {
+            Launch::Classpath { classpath, .. } => classpath.clone(),
+            Launch::Jar { .. } | Launch::ArgsFile { .. } => Vec::new(),
+        };
+        let exe = &java.executable;
+        let files = GameFiles {
+            java_executable: std::fs::canonicalize(exe).unwrap_or_else(|_| exe.clone()),
+            game_dir: dir.path().to_owned(),
+            read_only,
+            writable: Vec::new(),
+        };
+        let host = Host::current().without_a_window();
+        let policy = ferrite_sandbox::policy(SandboxLevel::Filesystem, &files, &host)
+            .expect("an enabled level has a policy");
+        Ok(Some(ferrite_confine::prepare(&policy)?))
     }
 
     /// The profile's mods and whether its server gets each. Empty for a

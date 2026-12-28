@@ -52,6 +52,7 @@ mod linux {
             the_game_ends_as_it_would_alone,
         ),
         ("stopping_the_game", stopping_the_game),
+        ("lines_reach_its_input", lines_reach_its_input),
         ("a_game_that_does_not_start", a_game_that_does_not_start),
     ];
 
@@ -145,6 +146,7 @@ mod linux {
             &self,
             program: &Path,
             args: &[&str],
+            input: bool,
         ) -> Result<(GameProcess, Arc<Mutex<Said>>), ProcessError> {
             let sandbox = ferrite_confine::prepare(&self.policy()).unwrap();
             let mut spec = LaunchSpec {
@@ -161,15 +163,18 @@ mod linux {
                 Some((k, v)) => drop(sink.lock().unwrap().insert(k.into(), v.into())),
                 None => println!("the game says: {line}"),
             };
-            let game =
-                ferrite_process::spawn_isolated(&spec, Arc::new(on_line), sandbox.isolation())?;
+            let spawn = match input {
+                true => ferrite_process::spawn_isolated_with_input,
+                false => ferrite_process::spawn_isolated,
+            };
+            let game = spawn(&spec, Arc::new(on_line), sandbox.isolation())?;
             Ok((game, said))
         }
 
         fn begin(&self, args: &[&str]) -> (GameProcess, Arc<Mutex<Said>>) {
             let me = std::env::current_exe().unwrap();
             let args: Vec<&str> = std::iter::once(PLAY).chain(args.iter().copied()).collect();
-            self.start(&me, &args).unwrap()
+            self.start(&me, &args, false).unwrap()
         }
 
         fn run(&self, args: &[&str]) -> (ExitStatus, Said) {
@@ -397,10 +402,26 @@ mod linux {
         assert_eq!(game.wait().unwrap().signal(), Some(libc::SIGTERM));
     }
 
+    fn lines_reach_its_input() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let script = "while read l; do echo said=$l; [ $l = stop ] && exit 3; done; echo end=yes";
+        let sh = Path::new("/bin/sh");
+        let (mut server, said) = world.start(sh, &["-c", script], true).unwrap();
+        server.send_line("one").unwrap();
+        assert_eq!(wait_for(&said, "said"), "one");
+        server.send_line("stop").unwrap();
+        assert_eq!(server.wait().unwrap().code(), Some(3));
+        assert_eq!(said.lock().unwrap()["said"], "stop");
+        // Without one, reading ends at once.
+        let (game, said) = world.start(sh, &["-c", script], false).unwrap();
+        assert!(game.wait().unwrap().success());
+        assert_eq!(said.lock().unwrap()["end"], "yes");
+    }
+
     fn a_game_that_does_not_start() {
         let world = World::new(SandboxLevel::Filesystem);
         let missing = world.path("game/missing");
-        let Err(ProcessError::Spawn { program, source }) = world.start(&missing, &[]) else {
+        let Err(ProcessError::Spawn { program, source }) = world.start(&missing, &[], false) else {
             panic!("a missing program was started");
         };
         assert_eq!(program, missing);
@@ -408,7 +429,7 @@ mod linux {
         // One that the policy does not let the game execute.
         let mine = world.path("game/program");
         std::fs::copy(std::env::current_exe().unwrap(), &mine).unwrap();
-        let Err(ProcessError::Spawn { source, .. }) = world.start(&mine, &[]) else {
+        let Err(ProcessError::Spawn { source, .. }) = world.start(&mine, &[], false) else {
             panic!("a program in the game directory was started");
         };
         assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);

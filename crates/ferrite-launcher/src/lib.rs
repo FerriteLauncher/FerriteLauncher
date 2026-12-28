@@ -573,6 +573,21 @@ pub struct GameCommand {
     pub sandbox: Option<Sandbox>,
 }
 
+impl GameCommand {
+    /// How the process must be started, after telling what the sandbox does
+    /// and what it cannot do.
+    pub fn isolation(&self, on_event: &(dyn Fn(LaunchEvent) + Sync)) -> ferrite_process::Isolation {
+        let Some(sandbox) = &self.sandbox else {
+            return ferrite_process::Isolation::None;
+        };
+        on_event(LaunchEvent::Sandboxed(sandbox.summary()));
+        for w in sandbox.warnings() {
+            on_event(LaunchEvent::Warning(format!("sandbox: {w}")));
+        }
+        sandbox.isolation()
+    }
+}
+
 /// An installed version together with the Java that will run it.
 #[derive(Debug, Clone)]
 pub struct Prepared {
@@ -1042,16 +1057,7 @@ impl Launcher {
         let command = self.command(prepared, session)?;
         self.apply_dependency_overrides(prepared, on_event)?;
         self.history_before_launch(on_event);
-        let isolation = match &command.sandbox {
-            Some(sandbox) => {
-                on_event(LaunchEvent::Sandboxed(sandbox.summary()));
-                for w in sandbox.warnings() {
-                    on_event(LaunchEvent::Warning(format!("sandbox: {w}")));
-                }
-                sandbox.isolation()
-            }
-            None => ferrite_process::Isolation::None,
-        };
+        let isolation = command.isolation(on_event);
         on_event(LaunchEvent::Launching(redact(
             &command.spec,
             &session.access_token,

@@ -429,8 +429,14 @@ All systems:
 - The shared `versions`, `libraries` and `assets` directories are readable
   by every sandboxed game (they hold no secrets); skins are cached in
   `assets/skins`, which is writable.
+- **The server of a profile** (stage 1q) is started in a sandbox too when the
+  profile has one, because it runs the same mods. It gets no display, sound
+  or controllers. It always has the network, also with `strict`, since
+  nobody could join it otherwise. On Windows it is not sandboxed: the game
+  on the same computer could not reach a server in an AppContainer. The
+  start says both.
 - The launcher itself, installers and NeoForge's installer processors are
-  not sandboxed; only the started game is.
+  not sandboxed; only the started game and server are.
 
 ## Stage 1e: mods from Modrinth and CurseForge
 

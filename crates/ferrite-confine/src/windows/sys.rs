@@ -65,6 +65,8 @@ const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
 /// A sandboxed game that was started.
 pub struct Child {
     pub process: Process,
+    /// Its input, if one was asked for.
+    pub stdin: Option<File>,
     pub stdout: File,
     pub stderr: File,
 }
@@ -119,6 +121,7 @@ pub fn spawn(
     args: &[String],
     cwd: &Path,
     env: &[(String, String)],
+    input: bool,
 ) -> io::Result<Child> {
     let container = container_sid(&prepared.name)?;
     let everyone_app = Sid::from_string(ALL_APPLICATION_PACKAGES)?;
@@ -153,14 +156,20 @@ pub fn spawn(
 
     let (out_read, out_write) = pipe()?;
     let (err_read, err_write) = pipe()?;
-    let null_device: OwnedHandle = File::options().read(true).write(true).open("NUL")?.into();
-    for h in [&out_write, &err_write, &null_device] {
+    let (stdin, in_read) = if input {
+        let (read, write) = pipe()?;
+        (Some(File::from(write)), read)
+    } else {
+        let null = File::options().read(true).write(true).open("NUL")?;
+        (None, null.into())
+    };
+    for h in [&out_write, &err_write, &in_read] {
         // SAFETY: the handle is owned and valid.
         check(unsafe { SetHandleInformation(raw(h), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
     }
     // Only these three handles are inherited, whatever else the launcher
     // has open.
-    let inherited: [HANDLE; 3] = [raw(&null_device), raw(&out_write), raw(&err_write)];
+    let inherited: [HANDLE; 3] = [raw(&in_read), raw(&out_write), raw(&err_write)];
 
     let mut attributes = AttributeList::new(2)?;
     attributes.set(
@@ -241,8 +250,8 @@ pub fn spawn(
             return Err(e);
         }
     };
-    // Close our copies of the write ends so reads end when the game exits.
-    drop((out_write, err_write, null_device));
+    // Close our copies of the game's ends so reads end when it exits.
+    drop((out_write, err_write, in_read));
 
     Ok(Child {
         process: Process {
@@ -250,6 +259,7 @@ pub fn spawn(
             job,
             id: info.dwProcessId,
         },
+        stdin,
         stdout: File::from(out_read),
         stderr: File::from(err_read),
     })

@@ -295,7 +295,13 @@ pub fn run(
     if control.cancel.is_cancelled() {
         return Err(LauncherError::Cancelled.into());
     }
-    let spec = launcher.server_command(profile, &record, &java)?;
+    let command = launcher.server_command(profile, &record, &java)?;
+    let launch = |e| on_event(ServerRunEvent::Install(ServerEvent::Launch(e)));
+    let isolation = command.isolation(&launch);
+    if let Some(note) = launcher.server_sandbox_note(profile) {
+        launch(LaunchEvent::Warning(format!("sandbox: {note}")));
+    }
+    let spec = command.spec;
     on_event(ServerRunEvent::Install(ServerEvent::Launch(
         LaunchEvent::Launching(
             std::iter::once(spec.program.display().to_string())
@@ -305,7 +311,8 @@ pub fn run(
     )));
     let history = |e| on_event(ServerRunEvent::History(e));
     let pending = launcher.server_history_before_start(profile, &history);
-    let process = ferrite_process::spawn_with_input(&spec, on_line).map_err(LauncherError::from)?;
+    let process = ferrite_process::spawn_isolated_with_input(&spec, on_line, isolation)
+        .map_err(LauncherError::from)?;
     on_event(ServerRunEvent::Started {
         pid: process.id(),
         label: record.label(),

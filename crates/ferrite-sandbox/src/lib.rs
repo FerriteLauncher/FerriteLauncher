@@ -223,6 +223,8 @@ pub struct Host {
     pub controllers: Option<Vec<PathBuf>>,
     /// The X11 authority file the game needs to open a window, if any.
     pub xauthority: Option<PathBuf>,
+    /// See [`Host::without_a_window`].
+    pub headless: bool,
 }
 
 impl Host {
@@ -267,7 +269,18 @@ impl Host {
                 None
             },
             xauthority,
+            headless: false,
         }
+    }
+
+    /// This system for a program without a window, such as a server: it gets
+    /// no display, no sound and no devices of the user.
+    #[must_use]
+    pub fn without_a_window(mut self) -> Self {
+        self.headless = true;
+        self.xauthority = None;
+        self.env.retain(|(k, _)| !DESKTOP_ENV.contains(&k.as_str()));
+        self
     }
 
     fn var(&self, name: &str) -> Option<&str> {
@@ -377,6 +390,15 @@ const KEEP_ENV: &[&str] = &[
     "VK_DRIVER_FILES",
     "GDK_SCALE",
     "__CF_USER_TEXT_ENCODING",
+];
+
+/// The variables that lead to the display and the sound of the desktop.
+const DESKTOP_ENV: &[&str] = &[
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "PULSE_SERVER",
+    "PIPEWIRE_RUNTIME_DIR",
 ];
 
 /// Prefixes of environment variables passed through unchanged.
@@ -562,9 +584,10 @@ const LINUX_DEVICES: &[&str] = &[
     "/dev/full",
     "/dev/random",
     "/dev/urandom",
-    "/dev/dri",
-    "/dev/snd",
 ];
+
+/// Linux device nodes for graphics and sound.
+const LINUX_GAME_DEVICES: &[&str] = &["/dev/dri", "/dev/snd"];
 
 const INPUT_NOTE: &str = "you can open keyboards and mice directly (for example because you are in the group \"input\"), so the game gets only the controllers that are connected when it starts";
 
@@ -597,23 +620,8 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
             b.optional(LINUX_EXEC, Access::ReadExec);
             b.optional(LINUX_READ, Access::Read);
             b.optional(LINUX_DEVICES, Access::Device);
-            for name in &host.dev_entries {
-                if name.starts_with("nvidia") {
-                    b.add(Path::new("/dev").join(name), Access::Device, false);
-                }
-            }
-            match &host.controllers {
-                None => b.optional(&["/dev/input"], Access::Device),
-                // The user is allowed to open the keyboard itself. The game
-                // could read every key, also those typed elsewhere, and type
-                // keys of its own.
-                Some(controllers) => {
-                    b.optional(&["/dev/input"], Access::List);
-                    for device in controllers {
-                        b.add(device, Access::Device, false);
-                    }
-                    notes.push(INPUT_NOTE.to_owned());
-                }
+            if !host.headless {
+                linux_game_devices(&mut b, host, &mut notes);
             }
             b.add("/dev/shm", Access::ReadWrite, false);
             linux_sockets(&mut b, host, !level.blocks_network());
@@ -679,6 +687,29 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
         },
         notes,
     })
+}
+
+/// The devices of a game with a window: graphics, sound and controllers.
+fn linux_game_devices(b: &mut Builder, host: &Host, notes: &mut Vec<String>) {
+    b.optional(LINUX_GAME_DEVICES, Access::Device);
+    for name in &host.dev_entries {
+        if name.starts_with("nvidia") {
+            b.add(Path::new("/dev").join(name), Access::Device, false);
+        }
+    }
+    match &host.controllers {
+        None => b.optional(&["/dev/input"], Access::Device),
+        // The user is allowed to open the keyboard itself. The game
+        // could read every key, also those typed elsewhere, and type
+        // keys of its own.
+        Some(controllers) => {
+            b.optional(&["/dev/input"], Access::List);
+            for device in controllers {
+                b.add(device, Access::Device, false);
+            }
+            notes.push(INPUT_NOTE.to_owned());
+        }
+    }
 }
 
 /// The socket of the X11 server (or Xwayland) that `DISPLAY` names, if it is
@@ -763,6 +794,7 @@ mod tests {
             ],
             dev_entries: vec!["nvidia0".into(), "nvidiactl".into(), "sda".into()],
             controllers: None,
+            headless: false,
             xauthority: Some("/home/u/.Xauthority".into()),
         }
     }
@@ -889,6 +921,36 @@ mod tests {
         assert!(has(&p, "/dev/input", Access::List));
         assert!(has(&p, "/dev/input/event7", Access::Device));
         assert_eq!(p.notes.len(), 1);
+    }
+
+    #[test]
+    fn a_server_gets_nothing_of_the_desktop() {
+        let mut h = host(HostOs::Linux);
+        h.env.push(("DISPLAY".into(), ":0".into()));
+        h.controllers = Some(vec!["/dev/input/event7".into()]);
+        let p = policy(SandboxLevel::Filesystem, &files(), &h.without_a_window()).unwrap();
+        assert!(p.network && p.abstract_sockets.is_empty() && p.notes.is_empty());
+        for r in &p.rules {
+            for no in [
+                "/run/user",
+                "/tmp",
+                "/home",
+                "/dev/input",
+                "/dev/dri",
+                "/dev/nvidia0",
+            ] {
+                assert!(!r.path.starts_with(no), "{r:?}");
+            }
+        }
+        for name in [
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "XAUTHORITY",
+        ] {
+            assert!(!p.env.iter().any(|(k, _)| k == name), "{name}");
+        }
+        assert!(p.env.iter().any(|(k, _)| k == "PATH"));
     }
 
     #[test]

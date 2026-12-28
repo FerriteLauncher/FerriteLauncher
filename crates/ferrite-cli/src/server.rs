@@ -436,7 +436,7 @@ fn dry_run_command(launcher: &Launcher, p: &Profile) -> Result<()> {
         );
     }
     let java = launcher.server_java(p, &record, &cancel, &|e| printer.launch(&e))?;
-    let spec = launcher.server_command(p, &record, &java)?;
+    let spec = launcher.server_command(p, &record, &java)?.spec;
     println!("cd {}", spec.working_dir.display());
     println!("{} {}", spec.program.display(), spec.args.join(" "));
     Ok(())

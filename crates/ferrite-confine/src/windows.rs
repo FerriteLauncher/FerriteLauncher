@@ -309,6 +309,7 @@ mod tests {
             env: vec![],
             dev_entries: vec![],
             controllers: None,
+            headless: false,
             xauthority: None,
         };
         ferrite_sandbox::policy(level, &files, &host).unwrap()

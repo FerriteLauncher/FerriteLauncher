@@ -247,6 +247,22 @@ check "After the server of Vanilla stopped"
 run server git commit vanilla
 check "Nothing changed since the last commit"
 
+echo "== the server of a sandboxed profile is in a sandbox"
+echo "do not read" >"$work/secret.txt"
+feed "probe $work/secret.txt\\nstop\\n" server start --profile neo
+check "probe.secretRead=ok probe.listen=ok"
+for profile in vanilla fab neo; do
+    run profile edit "$profile" --sandbox filesystem
+    feed "probe $work/secret.txt\\nstop\\n" server start --profile "$profile"
+    check "Sandbox: filesystem"
+    check "probe.secretRead=denied probe.listen=ok"
+    check "The server stopped."
+done
+run profile edit fab --sandbox strict
+feed "probe $work/secret.txt\\nstop\\n" server start --profile fab
+check "the server has the network"
+check "probe.secretRead=denied probe.listen=ok"
+
 echo "== the profile's own history is another repository"
 run profile git enable vanilla
 check "Git history is on for \"Vanilla\""

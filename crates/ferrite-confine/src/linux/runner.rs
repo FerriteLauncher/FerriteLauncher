@@ -40,8 +40,9 @@ const THIS_PROGRAM: &str = "/proc/self/exe";
 /// Whether [`run_if_asked`] was called, so this program can be a runner.
 static CAN_RUN: AtomicBool = AtomicBool::new(false);
 
-/// What a runner starts. It arrives on the runner's stdin, so that the
-/// account token among the arguments is in one command line, not two.
+/// What a runner starts. It arrives over a socket, whose number is the
+/// runner's second argument, so that the account token among the arguments
+/// is in one command line, not two.
 #[derive(Debug, Serialize, Deserialize)]
 struct Order {
     program: PathBuf,
@@ -108,24 +109,33 @@ pub struct Runner {
 }
 
 impl Spawner for Runner {
-    fn spawn(&self, spec: &LaunchSpec) -> io::Result<Spawned> {
+    fn spawn(&self, spec: &LaunchSpec, input: bool) -> io::Result<Spawned> {
         let (mut ours, theirs) = UnixStream::pair()?;
+        let channel = theirs.as_raw_fd();
         let mut command = ferrite_process::command::command(THIS_PROGRAM);
         command
             .arg0("ferrite-sandbox")
             .arg(ARGUMENT)
+            .arg(channel.to_string())
             .current_dir(&spec.working_dir)
-            .stdin(OwnedFd::from(theirs))
+            .stdin(if input { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if spec.clear_env {
             command.env_clear();
         }
         command.envs(spec.env.iter().map(|(k, v)| (k, v)));
+        // SAFETY: a plain system call in the child, on a file descriptor that
+        // is open until the child has started.
+        unsafe {
+            command.pre_exec(move || match libc::fcntl(channel, libc::F_SETFD, 0) {
+                -1 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
         let mut child = command.spawn()?;
-        // Closes our copy of the runner's end, so that reading ends when the
-        // runner does.
-        drop(command);
+        // Reading ends when the runner does.
+        drop(theirs);
 
         let order = Order {
             program: spec.program.clone(),
@@ -145,6 +155,7 @@ impl Spawner for Runner {
             Ok(Answer::Started { pid }) => {
                 let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
                 return Ok(Spawned {
+                    stdin: child.stdin.take().map(|s| Box::new(s) as _),
                     process: Box::new(Game { runner: child, pid }),
                     stdout: stdout.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
                     stderr: stderr.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
@@ -200,7 +211,7 @@ const PASSED_ON: [libc::c_int; 6] = [
 ];
 
 fn run() -> ! {
-    let mut launcher = match take_stdin() {
+    let mut launcher = match take_channel() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("the sandbox helper of Ferrite was not started by Ferrite: {e}");
@@ -236,20 +247,33 @@ fn run() -> ! {
     end_like(wait_for(game))
 }
 
-/// The connection to the launcher, which is on stdin. Leaves `/dev/null` in
-/// its place.
-fn take_stdin() -> io::Result<UnixStream> {
-    let null = std::fs::File::open("/dev/null")?;
-    // SAFETY: plain system calls; the copy is a new file descriptor.
+/// The connection to the launcher.
+fn take_channel() -> io::Result<UnixStream> {
+    let fd: RawFd = std::env::args()
+        .nth(2)
+        .and_then(|a| a.parse().ok())
+        .filter(|fd| *fd > 2)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    // SAFETY: plain system calls. The launcher left this file descriptor
+    // open for this process, and nothing else here knows of it.
     unsafe {
-        let copy = libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 3);
-        if copy < 0 || libc::dup2(null.as_raw_fd(), 0) < 0 {
+        if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
             return Err(io::Error::last_os_error());
         }
-        let stream = UnixStream::from(OwnedFd::from_raw_fd(copy));
+        let stream = UnixStream::from(OwnedFd::from_raw_fd(fd));
         stream.peer_addr()?;
         Ok(stream)
     }
+}
+
+/// Leave the input of this process to the game.
+fn let_go_of_stdin() -> io::Result<()> {
+    let null = std::fs::File::open("/dev/null")?;
+    // SAFETY: a plain system call on valid file descriptors.
+    if unsafe { libc::dup2(null.as_raw_fd(), 0) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Start the game that the launcher orders, and answer its `connect` calls
@@ -270,7 +294,7 @@ fn start(launcher: &mut UnixStream) -> io::Result<libc::pid_t> {
     let (ours, theirs) = socket_pair()?;
     let channel = theirs.as_raw_fd();
     let mut command = ferrite_process::command::command(&order.program);
-    command.args(&order.args).stdin(Stdio::null());
+    command.args(&order.args);
     // SAFETY: `enter` only makes system calls. `theirs` is open until the
     // child has started.
     unsafe {
@@ -278,6 +302,7 @@ fn start(launcher: &mut UnixStream) -> io::Result<libc::pid_t> {
     }
     let child = command.spawn()?;
     drop(theirs);
+    let_go_of_stdin()?;
     let pid = child.id() as libc::pid_t;
     let listener = receive_fd(&ours).and_then(|listener| {
         // Without this the game could not even open its window.

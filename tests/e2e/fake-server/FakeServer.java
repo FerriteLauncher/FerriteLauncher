@@ -56,9 +56,28 @@ public class FakeServer {
                 System.exit(0);
             } else if (line.equals("list")) {
                 System.out.println("[Server thread/INFO]: There are 0 of a max of 20 players online:");
+            } else if (line.startsWith("probe ")) {
+                probe(Paths.get(line.substring("probe ".length())));
             } else {
                 System.out.println("[Server thread/INFO]: Unknown or incomplete command: " + line);
             }
         }
+    }
+
+    /** What a mod in the server could do: read a file outside, and listen. */
+    static void probe(Path secret) {
+        String read = "ok";
+        try {
+            Files.readAllBytes(secret);
+        } catch (Exception e) {
+            read = "denied";
+        }
+        String listen = "ok";
+        try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+            new java.net.Socket("127.0.0.1", s.getLocalPort()).close();
+        } catch (Exception e) {
+            listen = "denied";
+        }
+        System.out.println("probe.secretRead=" + read + " probe.listen=" + listen);
     }
 }

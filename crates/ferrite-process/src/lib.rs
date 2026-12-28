@@ -16,7 +16,7 @@ pub use computer::computer_memory_mb;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -69,20 +69,22 @@ pub trait Process: Send {
     fn kill(&mut self) -> std::io::Result<()>;
 }
 
-/// What a [`Spawner`] returns: the process and the read ends of its
-/// output pipes.
+/// What a [`Spawner`] returns: the process and our ends of its pipes.
 pub struct Spawned {
     pub process: Box<dyn Process>,
+    /// Its input, if one was asked for.
+    pub stdin: Option<Box<dyn Write + Send>>,
     pub stdout: Box<dyn Read + Send>,
     pub stderr: Box<dyn Read + Send>,
 }
 
 /// Starts the game in a way `std::process::Command` cannot, for example
 /// inside a Windows AppContainer. It must honour every field of the
-/// [`LaunchSpec`] (environment, working directory) and give the process
-/// no stdin.
+/// [`LaunchSpec`] (environment, working directory).
 pub trait Spawner: Send + Sync {
-    fn spawn(&self, spec: &LaunchSpec) -> std::io::Result<Spawned>;
+    /// Start the process, with a pipe to its input if `input` is set and
+    /// without any input otherwise.
+    fn spawn(&self, spec: &LaunchSpec, input: bool) -> std::io::Result<Spawned>;
 }
 
 /// How the game process is isolated.
@@ -129,7 +131,7 @@ pub struct GameProcess {
     readers: Vec<JoinHandle<()>>,
     /// The process's input, for programs that read commands from it
     /// (see [`spawn_with_input`]).
-    stdin: Option<ChildStdin>,
+    stdin: Option<Box<dyn Write + Send>>,
 }
 
 impl GameProcess {
@@ -201,6 +203,15 @@ pub fn spawn_with_input(
     start(spec, on_line, Isolation::None, true)
 }
 
+/// Like [`spawn_with_input`], with the process isolated as `isolation` says.
+pub fn spawn_isolated_with_input(
+    spec: &LaunchSpec,
+    on_line: Arc<LineHandler>,
+    isolation: Isolation,
+) -> Result<GameProcess, ProcessError> {
+    start(spec, on_line, isolation, true)
+}
+
 /// Like [`spawn`], with the process isolated as `isolation` says.
 pub fn spawn_isolated(
     spec: &LaunchSpec,
@@ -224,10 +235,12 @@ fn start(
         Isolation::None => None,
         Isolation::Confine(c) => Some(c),
         Isolation::Spawner(spawner) => {
-            let spawned = spawner.spawn(spec).map_err(|source| ProcessError::Spawn {
-                program: spec.program.clone(),
-                source,
-            })?;
+            let spawned = spawner
+                .spawn(spec, input)
+                .map_err(|source| ProcessError::Spawn {
+                    program: spec.program.clone(),
+                    source,
+                })?;
             let readers = vec![
                 forward(spawned.stdout, Stream::Stdout, on_line.clone()),
                 forward(spawned.stderr, Stream::Stderr, on_line),
@@ -235,7 +248,7 @@ fn start(
             return Ok(GameProcess {
                 process: spawned.process,
                 readers,
-                stdin: None,
+                stdin: spawned.stdin,
             });
         }
     };
@@ -266,7 +279,7 @@ fn start(
     if let Some(err) = child.stderr.take() {
         readers.push(forward(err, Stream::Stderr, on_line));
     }
-    let stdin = child.stdin.take();
+    let stdin = child.stdin.take().map(|s| Box::new(s) as _);
     Ok(GameProcess {
         process: Box::new(child),
         readers,
@@ -497,9 +510,11 @@ mod tests {
             }
         }
         impl Spawner for Fake {
-            fn spawn(&self, spec: &LaunchSpec) -> std::io::Result<Spawned> {
+            fn spawn(&self, spec: &LaunchSpec, input: bool) -> std::io::Result<Spawned> {
+                assert!(!input);
                 Ok(Spawned {
                     process: Box::new(Done),
+                    stdin: None,
                     stdout: Box::new(std::io::Cursor::new(format!("{}\n", spec.args[0]))),
                     stderr: Box::new(std::io::Cursor::new("e1\r\ne2")),
                 })
