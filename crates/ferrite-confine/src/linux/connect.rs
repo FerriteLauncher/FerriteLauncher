@@ -414,7 +414,9 @@ pub fn ip_address(bytes: &[u8]) -> Option<SocketAddr> {
         }
         libc::AF_INET6 => {
             let ip: [u8; 16] = bytes.get(8..24)?.try_into().ok()?;
-            Some(SocketAddr::new(Ipv6Addr::from(ip).into(), port))
+            // Java asks for IPv4 addresses in this form too, where the
+            // system has IPv6: `::ffff:a.b.c.d` is told as `a.b.c.d`.
+            Some(SocketAddr::new(Ipv6Addr::from(ip).to_canonical(), port))
         }
         _ => None,
     }
@@ -602,6 +604,9 @@ mod tests {
             Some("93.184.216.34:25565".parse().unwrap())
         );
         assert_eq!(ip_address(&v6), Some("[::1]:443".parse().unwrap()));
+        let mut mapped = v6.clone();
+        mapped[8..24].copy_from_slice(&Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets());
+        assert_eq!(ip_address(&mapped), Some("127.0.0.1:443".parse().unwrap()));
         assert_eq!(ip_address(&v4[..6]), None);
         assert_eq!(ip_address(&unix(b"/a")), None);
     }
