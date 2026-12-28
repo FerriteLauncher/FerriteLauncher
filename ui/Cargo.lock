@@ -1882,6 +1882,7 @@ dependencies = [
  "ferrite-server",
  "ferrite-sources",
  "ferrite-templates",
+ "ferrite-token-relay",
  "ferrite-tree",
  "ferrite-worlds",
  "serde",
@@ -2110,6 +2111,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ferrite-token-relay"
+version = "0.1.0"
+dependencies = [
+ "ferrite-jar",
+ "ferrite-net",
+ "getrandom 0.4.4",
+ "serde_json",
 ]
 
 [[package]]

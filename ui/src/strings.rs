@@ -240,8 +240,7 @@ pub const FAILED: &str = "Failed";
 pub const CANCELLED: &str = "Cancelled";
 pub const RUNNING: &str = "Running";
 pub const QUIT_WHILE_RUNNING_TITLE: &str = "Work is still running";
-pub const QUIT_WHILE_RUNNING: &str =
-    "Downloads and installs are cancelled, and servers stop. A game that is running keeps running.";
+pub const QUIT_WHILE_RUNNING: &str = "Downloads and installs are cancelled, and servers stop. A game that is running keeps running, but one in a sandbox cannot join another server.";
 pub const CLOSE_ANYWAY: &str = "Close anyway";
 
 // The icon in the system tray, and closing the window
@@ -2270,6 +2269,10 @@ pub const SANDBOX_FILES: &str = "Files";
 pub const SANDBOX_STRICT: &str = "Files and network";
 pub const SANDBOX_UNAVAILABLE: &str =
     "Not available on this computer; the game would not start with this level.";
+pub const ACCOUNT_TOKEN: &str = "Account";
+pub const KEEP_TOKEN: &str = "Keep the access token from the game";
+pub const TOKEN_KEPT_HELP: &str = "Mods cannot take the account along. While the game runs they can still join servers with it. Works from Minecraft 1.16 on.";
+pub const TOKEN_GIVEN_HELP: &str = "Every mod can read the token and use the account for about a day. Some mods that change your skin from inside the game need it.";
 pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
 pub const MODS_CHANGED_TITLE: &str = "The game changed its mods folder while it ran";
 pub const MODS_CHANGED_HELP: &str = "A mod may be trying to stay after it is removed, or to spread. Ferrite kept a copy of the mods from before the game started.";

@@ -1,4 +1,4 @@
-//! The Advanced tab: the tab the profile opens on, the log on play, sandbox level (with what this computer enforces),
+//! The Advanced tab: the tab the profile opens on, the log on play, sandbox level (with what this computer enforces), the account's token,
 //! mods check, game folder, JVM and game arguments, and library changes.
 
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use ferrite_app::flows::profile;
 use ferrite_launcher::{
     GameDir, LauncherError, LibraryKey, LibraryOverride, LibrarySource, ModCheck, Profile,
     ProfileEdit, ProfileLibraries, ProfileTab, SandboxLevel, SandboxSupport, SharedFolder,
-    sandbox_support,
+    TOKEN_CAN_STAY_HERE, sandbox_support,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
@@ -53,6 +53,7 @@ pub struct AdvancedTab {
     open_tab_select: Entity<SelectState<Vec<SharedString>>>,
     log_on_play: bool,
     sandbox: SandboxLevel,
+    real_token: bool,
     support: SandboxSupport,
     /// The folders of the user's that a sandboxed game may use.
     sandbox_folders: Vec<SharedFolder>,
@@ -140,6 +141,7 @@ impl AdvancedTab {
             open_tab_select,
             log_on_play: profile.log_on_play,
             sandbox: profile.sandbox,
+            real_token: profile.real_token,
             support: sandbox_support(profile.sandbox),
             sandbox_folders: profile.sandbox_folders.clone(),
             folder_error: None,
@@ -193,6 +195,9 @@ impl AdvancedTab {
             .then(|| args_of(&self.servers.read(cx).value()));
         if servers != p.sandbox_servers {
             edit.sandbox_servers = Some(servers);
+        }
+        if self.real_token != p.real_token {
+            edit.real_token = Some(self.real_token);
         }
         if self.mod_check != p.mod_check {
             edit.mod_check = Some(self.mod_check);
@@ -606,6 +611,33 @@ impl AdvancedTab {
             .when(
                 cfg!(target_os = "linux") && self.sandbox == SandboxLevel::Filesystem,
                 |d| d.child(label_row(s::SANDBOX_SERVERS, self.render_servers(cx))),
+            )
+            .when(
+                self.sandbox == SandboxLevel::Filesystem && TOKEN_CAN_STAY_HERE,
+                |d| {
+                    d.child(label_row(
+                        s::ACCOUNT_TOKEN,
+                        Switch::new("keep-token")
+                            .small()
+                            .checked(!self.real_token)
+                            .label(s::KEEP_TOKEN)
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.real_token = !*on;
+                                cx.notify();
+                            })),
+                    ))
+                    .child(label_row(
+                        "",
+                        help(
+                            if self.real_token {
+                                s::TOKEN_GIVEN_HELP
+                            } else {
+                                s::TOKEN_KEPT_HELP
+                            },
+                            cx,
+                        ),
+                    ))
+                },
             )
             .child(label_row(
                 s::MODS_CHECK,
