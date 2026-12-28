@@ -326,8 +326,12 @@ fn start(launcher: &mut UnixStream) -> io::Result<libc::pid_t> {
     let_go_of_stdin()?;
     let pid = child.id() as libc::pid_t;
     let listener = receive_fd(&ours).and_then(|listener| {
-        // Without this the game could not even open its window.
-        copy_fd(pid, 0).map(|_| listener)
+        match copy_fd(pid, 0).map_err(|e| e.raw_os_error()) {
+            // It has ended already, or closed its input.
+            Ok(_) | Err(Some(libc::ESRCH | libc::EBADF)) => Ok(listener),
+            // Without this the game could not even open its window.
+            Err(code) => Err(io::Error::from_raw_os_error(code.unwrap_or(libc::EPERM))),
+        }
     });
     let supervisor = match listener {
         Ok(listener) => Supervisor::new(listener, allowed),

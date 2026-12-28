@@ -53,6 +53,7 @@ mod linux {
         ),
         ("stopping_the_game", stopping_the_game),
         ("lines_reach_its_input", lines_reach_its_input),
+        ("a_game_that_ends_at_once", a_game_that_ends_at_once),
         ("a_game_that_does_not_start", a_game_that_does_not_start),
     ];
 
@@ -417,6 +418,18 @@ mod linux {
         let (game, said) = world.start(sh, &["-c", script], false).unwrap();
         assert!(game.wait().unwrap().success());
         assert_eq!(said.lock().unwrap()["end"], "yes");
+    }
+
+    /// Over before the runner has looked at it.
+    fn a_game_that_ends_at_once() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let sh = Path::new("/bin/sh");
+        for i in 0..200 {
+            let (game, _) = world
+                .start(sh, &["-c", "exec 0<&-; exit 5"], false)
+                .unwrap();
+            assert_eq!(game.wait().unwrap().code(), Some(5), "{i}");
+        }
     }
 
     fn a_game_that_does_not_start() {
