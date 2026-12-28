@@ -278,7 +278,14 @@ fn another_repository_in_the_folder_is_left_alone() {
     git(&["commit", "--quiet", "-m", "mine"]);
     write(&f.repo, "a", "2");
     assert_eq!(short(&f.repo.way_back(&first).unwrap().changes), ["~a"]);
-    let second = commit(&f.repo, "second");
+    // As a Ferrite before December 28, 2026 did it: the repository is in the
+    // commit as a link.
+    f.repo.run(["add", "--all"]).unwrap();
+    let as_someone = ["-c", "user.name=a", "-c", "user.email=b"];
+    let mut cmd = f.repo.git_command(as_someone);
+    cmd.args(["commit", "--quiet", "-m", "second"]);
+    run(cmd, &f.repo.git.program, "commit").unwrap();
+    let second = f.repo.head().unwrap().unwrap().hash;
     let way = f.repo.changes_to(&first).unwrap();
     assert_eq!(
         (short(&way.changes), way.blocked),

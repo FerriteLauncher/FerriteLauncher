@@ -11,15 +11,16 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
-use crate::{COMMIT_FORMAT, CommitInfo, DATE_FORMAT, GitError, Repo, Result, failed, output, run};
+use crate::{
+    COMMIT_FORMAT, CommitInfo, DATE_FORMAT, GitError, Repo, Result, output, run, run_with_input,
+};
 
 /// The mode of another repository inside the work tree, of which git
 /// records only the commit.
-const GITLINK: u32 = 0o160000;
+pub(crate) const GITLINK: u32 = 0o160000;
 
 /// A path in the work tree as git writes it: `/` between the names,
 /// and not always Unicode.
@@ -350,21 +351,8 @@ impl Repo {
         remove()?;
         let git = |args: &[&str], input: &[u8]| -> Result<Vec<u8>> {
             let mut cmd = self.git_command(args);
-            cmd.env("GIT_INDEX_FILE", &index)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            let mut child = cmd.spawn().map_err(GitError::Spawn)?;
-            // Git says itself what is wrong when it stops reading.
-            let mut stdin = child.stdin.take().expect("it is piped");
-            let _ = stdin.write_all(input);
-            drop(stdin);
-            let out = child.wait_with_output().map_err(GitError::Spawn)?;
-            if out.status.success() {
-                Ok(out.stdout)
-            } else {
-                Err(failed(args[0], &out))
-            }
+            cmd.env("GIT_INDEX_FILE", &index);
+            Ok(run_with_input(cmd, args[0], input)?.stdout)
         };
         let result = (|| {
             git(&["read-tree", "HEAD"], b"")?;

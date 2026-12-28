@@ -15,7 +15,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -288,14 +288,44 @@ impl Repo {
         fs::write(&path, text).map_err(error)
     }
 
+    /// Take other repositories inside the work tree out of the index, where
+    /// `git add` puts them as links without their files.
+    ///
+    /// For each one it finds there, git runs itself again *in* that
+    /// repository, to see whether it was changed. It then follows the
+    /// settings in it, which can name programs to start. A mod could put a
+    /// repository into the game directory and so start programs outside the
+    /// sandbox. The commands used here only read and write the index.
+    fn forget_repositories(&self) -> Result<()> {
+        self.require()?;
+        let listed = self.run(["ls-files", "--stage", "-z"])?;
+        let link = format!("{:o} ", past::GITLINK);
+        let mut links = Vec::new();
+        for entry in listed.stdout.split(|b| *b == 0) {
+            if entry.starts_with(link.as_bytes()) {
+                if let Some(tab) = entry.iter().position(|b| *b == b'\t') {
+                    links.extend(&entry[tab + 1..]);
+                    links.push(0);
+                }
+            }
+        }
+        if links.is_empty() {
+            return Ok(());
+        }
+        let args = ["update-index", "--force-remove", "-z", "--stdin"];
+        run_with_input(self.git_command(args), args[0], &links).map(drop)
+    }
+
     /// Paths that differ from the last commit, as `git status --short`
     /// prints them.
     pub fn changes(&self) -> Result<Vec<String>> {
         self.leave_out_own()?;
+        self.forget_repositories()?;
         let out = self.run(["status", "--porcelain=v1", "--untracked-files=all"])?;
         Ok(String::from_utf8_lossy(&out.stdout)
             .lines()
-            .filter(|l| !l.is_empty())
+            // The only directories that are named are other repositories.
+            .filter(|l| !l.is_empty() && !(l.ends_with('/') || l.ends_with("/\"")))
             .map(str::to_owned)
             .collect())
     }
@@ -305,7 +335,9 @@ impl Repo {
     /// nothing to commit.
     pub fn commit_all(&self, message: &str) -> Result<Option<CommitInfo>> {
         self.leave_out_own()?;
+        self.forget_repositories()?;
         self.run(["add", "--all"])?;
+        self.forget_repositories()?;
         let staged = self.run(["status", "--porcelain=v1", "--untracked-files=no"])?;
         if staged.stdout.iter().all(u8::is_ascii_whitespace) {
             return Ok(None);
@@ -525,6 +557,23 @@ fn run(cmd: Command, program: &OsStr, action: &str) -> Result<Output> {
     } else {
         Err(failed(action, &out))
     }
+}
+
+/// Run `cmd` with `input` as its stdin.
+fn run_with_input(mut cmd: Command, action: &str, input: &[u8]) -> Result<Output> {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(GitError::Spawn)?;
+    // Git says itself what is wrong when it stops reading.
+    let mut stdin = child.stdin.take().expect("it is piped");
+    let _ = stdin.write_all(input);
+    drop(stdin);
+    let out = child.wait_with_output().map_err(GitError::Spawn)?;
+    if !out.status.success() {
+        return Err(failed(action, &out));
+    }
+    Ok(out)
 }
 
 fn failed(action: &str, out: &Output) -> GitError {

@@ -1226,6 +1226,8 @@ The git directory is `repos/<id>.git` under the data directory, not
 (and does inside the sandbox), while git runs hooks and reads settings
 from its git directory outside any sandbox; keeping it out of reach means
 a mod cannot plant a hook or setting that runs when the launcher commits.
+For the same reason a git repository inside the game directory is left out
+of the history: git would follow the settings in it.
 Use `ferrite profile git run -- <git arguments>` to run any git command on
 the history (`diff`, `blame`, `gc`, ...).
 

@@ -284,3 +284,57 @@ fn files_are_recorded_with_the_line_ends_they_have() {
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
 }
+
+/// A mod can put a repository into the game directory whose settings name a
+/// program. Git would start it, outside any sandbox.
+#[cfg(unix)]
+#[test]
+fn settings_of_a_repository_in_the_folder_start_nothing() {
+    let Some(f) = fixture() else { return };
+    f.repo.init().unwrap();
+    let game = f.repo.work_tree().to_path_buf();
+    let planted = game.join("config/a \u{e4} b");
+    fs::create_dir_all(&planted).unwrap();
+    let started = f.root.join("started");
+    let there = |args: &[&str]| {
+        let mut cmd = f.repo.git.base();
+        cmd.current_dir(&planted)
+            .args(["-c", "user.name=a", "-c", "user.email=a@a"]);
+        let out = cmd.args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    there(&["init", "--quiet"]);
+    fs::write(planted.join("file"), "0").unwrap();
+    there(&["add", "file"]);
+    there(&["commit", "--quiet", "-m", "x"]);
+    // Every file goes through this program before git compares it.
+    let program = format!("touch '{}'; cat", started.display());
+    there(&["config", "filter.planted.clean", &program]);
+    fs::write(planted.join(".gitattributes"), "* filter=planted\n").unwrap();
+    // It does what it should do in the repository itself.
+    fs::write(planted.join("file"), "1").unwrap();
+    there(&["status"]);
+    if !started.exists() {
+        // Some systems wrap git in a script that guards against this.
+        eprintln!("git started nothing in the repository itself");
+    }
+
+    // An older Ferrite recorded the repository as a link.
+    f.repo.run(["add", "--all"]).unwrap();
+    let _ = fs::remove_file(&started);
+    for n in ["1", "2", "3"] {
+        fs::write(planted.join("file"), n).unwrap();
+        fs::write(game.join("options.txt"), n).unwrap();
+        let changes = f.repo.changes().unwrap();
+        assert!(!started.exists(), "{n}");
+        assert_eq!(changes.len(), if n == "1" { 2 } else { 1 }, "{changes:?}");
+        let commit = f.repo.commit_all(n).unwrap().expect("a commit");
+        f.repo.way_back(&commit.hash).unwrap();
+        f.repo.way_back("HEAD").unwrap();
+        assert!(f.repo.changes().unwrap().is_empty());
+        assert!(f.repo.commit_all("nothing").unwrap().is_none());
+        assert!(!started.exists(), "{n}");
+    }
+    let kept = f.repo.run(["ls-files"]).unwrap().stdout;
+    assert_eq!(String::from_utf8_lossy(&kept), ".gitignore\noptions.txt\n");
+}
