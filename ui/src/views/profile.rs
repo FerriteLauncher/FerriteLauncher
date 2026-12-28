@@ -417,6 +417,40 @@ impl ProfileView {
         .detach();
     }
 
+    /// Put the mods folder back as it was before the sandboxed game of `job`
+    /// started.
+    fn put_mods_back(&mut self, job: &Entity<Job>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = AppState::get(cx).profiles.read(cx).get(&self.id).cloned() else {
+            return;
+        };
+        let services = AppState::services(cx);
+        let work = background::run(move || {
+            let launcher = services.launcher();
+            launcher.put_mods_of_profile_back(&profile)
+        });
+        let job = job.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let result = work.await;
+            cx.update(|window, cx| {
+                let note = match result {
+                    Ok(Ok(done)) if done.missing.is_empty() => {
+                        job.update(cx, |j, cx| {
+                            j.mods_changed = None;
+                            cx.notify();
+                        });
+                        Notification::success(s::MODS_PUT_BACK)
+                    }
+                    Ok(Ok(done)) => Notification::error(s::mods_not_put_back(&done.missing)),
+                    Ok(Err(e)) => Notification::error(ferrite_app::Problem::from_error(&e).full_text()),
+                    Err(e) => Notification::error(e),
+                };
+                window.push_notification(note, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn render_header(
         &self,
         profile: &Profile,
@@ -710,6 +744,51 @@ impl ProfileView {
                         .child(report_list("play-report", report, &place, cx)),
                 );
             }
+        }
+        if let Some(changes) = job.mods_changed.as_ref().filter(|_| !job.is_running()) {
+            let entity = AppState::get(cx)
+                .jobs
+                .read(cx)
+                .jobs
+                .iter()
+                .find(|j| j.read(cx).id == job.id)
+                .cloned();
+            let lines = [
+                (s::MODS_CHANGED_CHANGED, &changes.changed),
+                (s::MODS_CHANGED_ADDED, &changes.added),
+                (s::MODS_CHANGED_REMOVED, &changes.removed),
+            ];
+            body = body.child(
+                v_flex()
+                    .flex_none()
+                    .gap_1()
+                    .p_3()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.warning)
+                    .child(div().text_sm().font_medium().child(s::MODS_CHANGED_TITLE))
+                    .child(div().text_xs().child(s::MODS_CHANGED_HELP))
+                    .children(lines.into_iter().filter(|(_, n)| !n.is_empty()).map(
+                        |(what, names)| {
+                            div()
+                                .text_xs()
+                                .child(format!("{what}: {}", names.join(", ")))
+                        },
+                    ))
+                    .when_some(entity, |d, entity| {
+                        d.child(
+                            h_flex().child(
+                                Button::new("put-mods-back")
+                                    .small()
+                                    .primary()
+                                    .label(s::PUT_MODS_BACK)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.put_mods_back(&entity, window, cx)
+                                    })),
+                            ),
+                        )
+                    }),
+            );
         }
         if !job.warnings.is_empty() {
             body = body.child(

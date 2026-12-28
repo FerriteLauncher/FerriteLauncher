@@ -91,6 +91,8 @@ pub struct Job {
     pub undo: Option<Box<ferrite_launcher::UndoPlan>>,
     /// The same for a modpack.
     pub undo_pack: Option<Box<ferrite_launcher::modpacks::LastUpdate>>,
+    /// Play jobs: the sandboxed game changed its mods folder while it ran.
+    pub mods_changed: Option<Box<ferrite_launcher::ModChanges>>,
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
@@ -122,6 +124,7 @@ impl Job {
             crash: None,
             undo: None,
             undo_pack: None,
+            mods_changed: None,
             mod_check: None,
             server: None,
             culprit: None,

@@ -118,6 +118,7 @@ mod migrate;
 mod mirror;
 mod mod_check;
 mod mod_fix;
+mod mod_guard;
 mod mod_list;
 mod mod_undo;
 mod mod_update;
@@ -189,6 +190,7 @@ pub use migrate::{
 };
 pub use mirror::Copied;
 pub use mod_fix::{CheckFix, CheckFixes, FixPlan, NoFix, fixes, loader_version_fits};
+pub use mod_guard::{ModChanges, ModGuardError, PutBack as ModsPutBack};
 pub use mod_list::{
     ExportLeftOut, ExportLeftOutReason, ExportListed, ExportReference, ModListApplied,
     ModListError, ModListExport, ModListFormat, ModListImport, ModListKept, ModListManual,
@@ -550,6 +552,9 @@ pub enum LauncherError {
         "the strict sandbox blocks the network, so the game cannot join a server; the filesystem level allows it"
     )]
     SandboxBlocksServer,
+    /// Noting the mods of a sandboxed game, or putting them back.
+    #[error(transparent)]
+    ModGuard(mod_guard::ModGuardError),
     #[error("the sandbox cannot let the game use {path}: {why}")]
     SandboxFolder { path: PathBuf, why: FolderRefused },
     #[error(

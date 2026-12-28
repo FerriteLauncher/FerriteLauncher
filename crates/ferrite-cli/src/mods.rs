@@ -8,8 +8,8 @@ use clap::{Args, Subcommand};
 use ferrite_launcher::modpacks;
 use ferrite_launcher::{
     Channel, InstallPlan, InstallRequest, JarNews, JarWay, Launcher, LauncherConfig, LauncherError,
-    ModListError, ModListFormat, ModManager, ModSource, ModUpdate, ModpackError, ModsError,
-    PackRuns, PacksError, Profile, ProviderError, ShownVersions, Update,
+    ModChanges, ModListError, ModListFormat, ModManager, ModSource, ModUpdate, ModpackError,
+    ModsError, PackRuns, PacksError, Profile, ProviderError, ShownVersions, Update,
 };
 use ferrite_net::download::CancelToken;
 
@@ -124,6 +124,17 @@ pub enum ModAction {
     Undo(crate::undo::UndoArgs),
     /// Make the update again that `undo` took back.
     Redo(crate::undo::UndoArgs),
+    /// Put the files in the mods folder back as they were when the last
+    /// sandboxed game of the profile started: what the game changed or
+    /// removed comes back from the copies kept outside the game folder, and
+    /// what it added is moved out of the mods folder.
+    Restore {
+        #[arg(long)]
+        profile: Option<String>,
+        /// Only show what would change.
+        #[arg(long)]
+        check: bool,
+    },
     /// Check that every mod in the profile's mods folder has what it
     /// requires (other mods, Minecraft, the loader, Java) in a fitting
     /// version, and that no incompatible mods are installed. Installs
@@ -366,6 +377,7 @@ pub fn run(mut cfg: LauncherConfig, action: ModAction) -> Result<()> {
         ModAction::On(args) => switch(&launcher, &args, true),
         ModAction::Undo(args) => crate::undo::run(&launcher, &args, false),
         ModAction::Redo(args) => crate::undo::run(&launcher, &args, true),
+        ModAction::Restore { profile, check } => restore(&launcher, profile.as_deref(), check),
         ModAction::Check {
             profile,
             verbose,
@@ -1044,6 +1056,70 @@ pub(crate) fn truncate(s: &str, max: usize) -> String {
         out.push('~');
         out
     }
+}
+
+/// Say what a sandboxed game changed in its mods folder, after it exited.
+pub fn tell_changed(changes: &ModChanges) {
+    crate::output::note!("warning: the game changed its mods folder while it ran:");
+    for (what, names) in [
+        ("changed", &changes.changed),
+        ("added", &changes.added),
+        ("removed", &changes.removed),
+    ] {
+        for name in names {
+            crate::output::note!("  {what}: {name}");
+        }
+    }
+    crate::output::note!(
+        "A mod may be trying to stay or to spread. `ferrite mod restore` puts the files back as they were before the game started."
+    );
+}
+
+fn restore(launcher: &Launcher, profile: Option<&str>, check: bool) -> Result<()> {
+    let profile = launcher
+        .profiles()
+        .resolve(profile)
+        .context("no profile given and none selected (use --profile)")?;
+    let Some(changes) = launcher.mods_of_profile_changed(&profile)? else {
+        bail!(
+            "nothing was noted of the mods of {} (that happens when its game starts in the sandbox)",
+            profile.name
+        );
+    };
+    if changes.is_empty() {
+        println!(
+            "The mods of {} are as they were when its game last started.",
+            profile.name
+        );
+        return Ok(());
+    }
+    for (what, names) in [
+        ("comes back as it was", &changes.changed),
+        ("is moved out", &changes.added),
+        ("comes back", &changes.removed),
+    ] {
+        for name in names {
+            println!("{name} {what}");
+        }
+    }
+    if check {
+        return Ok(());
+    }
+    let done = launcher.put_mods_of_profile_back(&profile)?;
+    if let Some(dir) = &done.taken_out {
+        println!("Moved {} file(s) to {}", done.moved.len(), dir.display());
+    }
+    if !done.missing.is_empty() {
+        bail!(
+            "the copies of {} are gone, so they could not be put back",
+            done.missing.join(", ")
+        );
+    }
+    println!(
+        "The mods of {} are as they were when its game last started.",
+        profile.name
+    );
+    Ok(())
 }
 
 #[cfg(test)]

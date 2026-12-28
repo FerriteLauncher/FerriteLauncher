@@ -5,8 +5,9 @@
 //! it, the launch is recorded once the process exists and the play time
 //! while it runs,
 //! a crash is explained, a way back is offered when mods were updated
-//! since the game last ran well, and the git history is committed after it exits,
-//! also after a stop.
+//! since the game last ran well, the mods of a sandboxed game are compared
+//! with what they were before it, and the git history is committed after it
+//! exits, also after a stop.
 
 use std::process::ExitStatus;
 use std::sync::Arc;
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 use ferrite_accounts::auth::Session;
 use ferrite_launcher::modpacks::LastUpdate;
 use ferrite_launcher::{
-    CrashExplanation, GameClock, LaunchEvent, Launcher, LauncherError, LoaderKind, ModCheck,
-    ModCheckReport, Prepared, Severity, UndoPlan, UpdateRun,
+    CrashExplanation, GameClock, LaunchEvent, Launcher, LauncherError, LoaderKind, ModChanges,
+    ModCheck, ModCheckReport, Prepared, Severity, UndoPlan, UpdateRun,
 };
 use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
@@ -66,6 +67,13 @@ pub enum PlayEvent {
     FailedAfterUpdate(Box<UndoPlan>),
     /// The same after a modpack was updated.
     FailedAfterPackUpdate(Box<LastUpdate>),
+    /// The files in `mods` changed while the sandboxed game ran;
+    /// [`Launcher::put_mods_back`] restores them. Sent after
+    /// [`PlayEvent::Exited`].
+    ModsChanged(Box<ModChanges>),
+    /// What was in `mods` could not be noted before the sandboxed game
+    /// started, so changes to it will not be found (not fatal).
+    ModsNotNoted(String),
 }
 
 /// A game that was started with [`start`].
@@ -209,6 +217,14 @@ pub fn start(
             crate::Problem::from_error(&e).full_text(),
         )),
     }
+    // What the game is not to change: it may write to its game directory.
+    if let Some(id) = profile_id.filter(|_| launcher.config().sandbox.is_enabled()) {
+        if let Err(e) = launcher.note_mods_before_game(id) {
+            on_event(PlayEvent::ModsNotNoted(
+                crate::Problem::from_error(&e).full_text(),
+            ));
+        }
+    }
     let watch = CrashWatch::new(&launcher.game_dir());
     let game = launcher.launch(
         prepared,
@@ -295,6 +311,17 @@ pub fn wait(
             undo::remember(launcher, profile_id, UpdateRun::Worked);
         }
         None => {}
+    }
+    if let Some(id) = profile_id.filter(|_| launcher.config().sandbox.is_enabled()) {
+        match launcher.mods_changed_by_game(id) {
+            Ok(Some(changes)) if !changes.is_empty() => {
+                on_event(PlayEvent::ModsChanged(Box::new(changes)))
+            }
+            Ok(_) => {}
+            Err(e) => on_event(PlayEvent::ModsNotNoted(
+                crate::Problem::from_error(&e).full_text(),
+            )),
+        }
     }
     launcher.after_exit(status.code(), &|e| on_event(PlayEvent::Launch(e)));
     Ok(exit)

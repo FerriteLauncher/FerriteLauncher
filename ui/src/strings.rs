@@ -2271,6 +2271,32 @@ pub const SANDBOX_STRICT: &str = "Files and network";
 pub const SANDBOX_UNAVAILABLE: &str =
     "Not available on this computer; the game would not start with this level.";
 pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
+pub const MODS_CHANGED_TITLE: &str = "The game changed its mods folder while it ran";
+pub const MODS_CHANGED_HELP: &str = "A mod may be trying to stay after it is removed, or to spread. Ferrite kept a copy of the mods from before the game started.";
+pub const MODS_CHANGED_CHANGED: &str = "Changed";
+pub const MODS_CHANGED_ADDED: &str = "Added";
+pub const MODS_CHANGED_REMOVED: &str = "Removed";
+pub const PUT_MODS_BACK: &str = "Put the mods back";
+pub const MODS_PUT_BACK: &str = "The mods are as they were before the game started.";
+
+pub fn mods_changed_line(changes: &ferrite_launcher::ModChanges) -> String {
+    let names: Vec<&str> = changes.names().collect();
+    format!(
+        "The game changed its mods folder while it ran: {}",
+        names.join(", ")
+    )
+}
+
+pub fn mods_not_watched(problem: &str) -> String {
+    format!("The mods folder of the sandboxed game is not watched: {problem}")
+}
+
+pub fn mods_not_put_back(missing: &[String]) -> String {
+    format!(
+        "The copies of {} are gone, so they were not put back.",
+        missing.join(", ")
+    )
+}
 pub const SANDBOX_FOLDERS: &str = "Your folders";
 pub const SANDBOX_FOLDERS_HELP: &str = "Folders of yours that the game may use besides its own, such as one with schematics.";
 pub const SANDBOX_FOLDER_ADD: &str = "Add folder";

@@ -419,6 +419,24 @@ holds Ferrite's data (with the accounts and the other profiles) or is in it
 are refused. A folder of the list that is not there stops the launch. The
 server of a profile does not get them.
 
+A sandboxed game may write to its game directory, and so to its `mods`
+folder: a mod could change the other mods there, or add one of its own to
+stay after it was removed. Before a sandboxed game of a profile starts,
+Ferrite notes what is in `mods` and keeps a copy of each file under
+`<data dir>/mod-guard/` (once for each content, for all profiles). After the
+game exits it looks again, and says what was changed, added or removed, in
+the output and on the Log tab. Then:
+
+```sh
+target/release/ferrite mod restore --profile "Untrusted pack" --check   # what would change
+target/release/ferrite mod restore --profile "Untrusted pack"           # put it back
+```
+
+Changed and removed files come back from the copies; added files are moved
+to `<data dir>/mod-guard/taken-out/<profile>/`. The Log tab has a button for
+the same. Files you change in `mods` yourself while the game runs are listed
+too; the next launch takes what is there as the new start.
+
 The server of a profile gets the same sandbox, except on Windows, and keeps
 the network with `strict` too.
 

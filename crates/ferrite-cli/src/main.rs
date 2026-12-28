@@ -728,6 +728,10 @@ fn start(
         PlayEvent::Crashed(crash) => crash::print(&crash, profile_id.is_some()),
         PlayEvent::FailedAfterUpdate(plan) => undo::offer(&plan),
         PlayEvent::FailedAfterPackUpdate(plan) => modpack_update::offer(&plan),
+        PlayEvent::ModsChanged(changes) => mods::tell_changed(&changes),
+        PlayEvent::ModsNotNoted(problem) => {
+            output::note!("warning: the mods of the sandboxed game are not watched: {problem}")
+        }
         PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) => {}
     };
     let game = play::start(

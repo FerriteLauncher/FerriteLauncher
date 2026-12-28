@@ -239,6 +239,15 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
             PlayEvent::Crashed(crash) => job.crash = Some(crash),
             PlayEvent::FailedAfterUpdate(plan) => job.undo = Some(plan),
             PlayEvent::FailedAfterPackUpdate(last) => job.undo_pack = Some(last),
+            PlayEvent::ModsChanged(changes) => {
+                job.log.push(LogStream::Launcher, s::mods_changed_line(&changes));
+                job.mods_changed = Some(changes);
+            }
+            PlayEvent::ModsNotNoted(problem) => {
+                let text = s::mods_not_watched(&problem);
+                job.log.push(LogStream::Launcher, text.clone());
+                job.warnings.push(text);
+            }
         },
     }
 }

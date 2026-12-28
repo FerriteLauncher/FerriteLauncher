@@ -498,7 +498,8 @@ impl ProfileStore {
     /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
     /// whatever game directory the profile uses. A search for the mods
     /// behind a problem (`culprit/<id>`) holds only copies and always goes,
-    /// and so do the jars kept to undo an update (`mod-updates/<id>`),
+    /// and so do the jars kept to undo an update (`mod-updates/<id>`), what
+    /// was noted of its mods (`mod-guard/profiles/<id>.json`, `mod-guard/taken-out/<id>`),
     /// the play time (`play-time/<id>`) and the picture of its icon when no
     /// other profile has it.
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
@@ -521,6 +522,8 @@ impl ProfileStore {
         // What cannot be deleted keeps its id from being used again.
         let _ = fs::remove_dir_all(self.layout.culprit_dir(&profile.id));
         let _ = fs::remove_dir_all(self.layout.mod_update_dir(&profile.id));
+        let _ = fs::remove_file(self.layout.mod_guard_record(&profile.id));
+        let _ = fs::remove_dir_all(self.layout.mod_guard_taken_out(&profile.id));
         let _ = fs::remove_dir_all(self.layout.play_time_dir(&profile.id));
         let mut removed = None;
         if let Some(dir) = own_dir.clone().filter(|_| delete_game_dir) {

@@ -324,6 +324,14 @@ What was verified and what was not:
   use it; remove the entry in the folder's Security settings if that
   matters.
 
+- **Mods changed during a sandboxed game** are found only directly in
+  `mods`, not in folders below it or in `config`. Each file is kept once
+  more under `mod-guard/copies`, so the mods of sandboxed profiles take
+  twice their room on the disk. On Windows every file is read again before
+  and after each game, which takes a moment for large packs; on Linux and
+  macOS only those whose change time moved. Tried on Linux with the fake
+  game only.
+
 Linux (Landlock + seccomp + a helper):
 
 - **A sandboxed game runs under a helper**, a second small process of

@@ -297,6 +297,32 @@ impl Layout {
         self.root.join("mod-updates").join(id)
     }
 
+    /// Copies of the mods of sandboxed games, one for each content, and
+    /// what was in each profile's `mods` when its game started. Kept outside
+    /// game directories, which a sandboxed game may write to.
+    pub fn mod_guard_dir(&self) -> PathBuf {
+        self.root.join("mod-guard")
+    }
+
+    /// The copies of [`Self::mod_guard_dir`], named by their SHA-256.
+    pub fn mod_guard_copies(&self) -> PathBuf {
+        self.mod_guard_dir().join("copies")
+    }
+
+    /// What was in the `mods` of profile `id` when its sandboxed game last
+    /// started.
+    pub fn mod_guard_record(&self, id: &str) -> PathBuf {
+        self.mod_guard_dir()
+            .join("profiles")
+            .join(format!("{id}.json"))
+    }
+
+    /// Where files that a sandboxed game of profile `id` added to its `mods`
+    /// go when the mods are put back.
+    pub fn mod_guard_taken_out(&self, id: &str) -> PathBuf {
+        self.mod_guard_dir().join("taken-out").join(id)
+    }
+
     /// Directory of the games of profile `id` and how long each took.
     pub fn play_time_dir(&self, id: &str) -> PathBuf {
         self.root.join("play-time").join(id)

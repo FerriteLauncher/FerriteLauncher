@@ -297,6 +297,32 @@ check "is not there"
 out="$("$ferrite" profile show "Sandbox folders" 2>&1)"
 check "none besides its own"
 
+echo "== what a sandboxed game changes in its mods folder is said and put back"
+"$ferrite" profile create "Sandbox mods" e2e-1.0 --sandbox strict \
+    --jvm-arg "-Dferrite.e2e.write=mods/a.jar,mods/planted.jar" >/dev/null
+smods="$work/root/instances/sandbox-mods/mods"
+mkdir -p "$smods"
+echo "mod a" >"$smods/a.jar"
+echo "mod b" >"$smods/b.jar.disabled"
+out="$("$ferrite" profile launch "Sandbox mods" --offline Steve 2>&1)"
+echo "$out"
+check "the game changed its mods folder while it ran"
+check "changed: a.jar"
+check "added: planted.jar"
+if grep -q "b.jar" <<<"$out"; then echo "FAILED: an unchanged mod was named" >&2; exit 1; fi
+out="$("$ferrite" mod restore --profile "Sandbox mods" --check 2>&1)"
+check "a.jar comes back as it was"
+check "planted.jar is moved out"
+[ -e "$smods/planted.jar" ] || { echo "FAILED: --check changed something" >&2; exit 1; }
+out="$("$ferrite" mod restore --profile "Sandbox mods" 2>&1)"
+check "are as they were when its game last started"
+[ "$(cat "$smods/a.jar")" = "mod a" ] || { echo "FAILED: a.jar was not put back" >&2; exit 1; }
+[ ! -e "$smods/planted.jar" ] || { echo "FAILED: planted.jar is still there" >&2; exit 1; }
+ls "$work/root/mod-guard/taken-out/sandbox-mods"/*/planted.jar >/dev/null
+# Without the sandbox, nothing is watched.
+out="$("$ferrite" profile launch "Sandbox mods" --offline Steve --sandbox off 2>&1)"
+if grep -q "changed its mods folder" <<<"$out"; then echo "FAILED: watched without the sandbox" >&2; exit 1; fi
+
 echo "== git history of a profile"
 git init -q --bare "$work/history.git"
 "$ferrite" profile create "E2E Git" e2e-1.0 --jvm-arg "-Dferrite.e2e.write=saves/World/level.dat,logs/latest.log" >/dev/null
