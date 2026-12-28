@@ -137,6 +137,7 @@ mod linux {
                 private_dirs: vec![],
                 home: None,
                 abstract_sockets: self.abstract_sockets.clone(),
+                notes: vec![],
             }
         }
 

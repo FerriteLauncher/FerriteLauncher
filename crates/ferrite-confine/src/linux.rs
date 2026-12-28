@@ -219,6 +219,7 @@ fn rights(access: Access, abi: ABI) -> BitFlags<AccessFs> {
     let read = AccessFs::ReadFile | AccessFs::ReadDir;
     match access {
         Access::Read => read,
+        Access::List => AccessFs::ReadDir.into(),
         Access::ReadExec => read | AccessFs::Execute,
         Access::ReadWrite => AccessFs::from_all(abi) & !(AccessFs::Execute | AccessFs::IoctlDev),
         Access::Device => read | AccessFs::WriteFile | AccessFs::IoctlDev,
@@ -354,6 +355,7 @@ mod tests {
             private_dirs: vec![],
             home: None,
             abstract_sockets: vec![],
+            notes: vec![],
         }
     }
 
@@ -433,8 +435,15 @@ mod tests {
         std::fs::create_dir_all(&shared).unwrap();
         std::fs::write(shared.join("lib.jar"), "jar").unwrap();
         std::fs::write(&secret, "token").unwrap();
+        let listed = dir.path().join("listed");
+        std::fs::create_dir_all(&listed).unwrap();
+        std::fs::write(listed.join("keyboard"), "keys").unwrap();
         let p = policy(
-            vec![rule(&game, Access::ReadWrite), rule(&shared, Access::Read)],
+            vec![
+                rule(&game, Access::ReadWrite),
+                rule(&shared, Access::Read),
+                rule(&listed, Access::List),
+            ],
             true,
         );
         let prepared = prepare(&p, Connections::Kernel).unwrap();
@@ -443,6 +452,8 @@ mod tests {
         let lib = cstr(&shared.join("lib.jar"));
         let planted = cstr(&shared.join("planted.jar"));
         let secret = cstr(&secret);
+        let in_listed = cstr(&listed.join("keyboard"));
+        let listed = cstr(&listed);
         let failed = in_child(&prepared.confinement, || unsafe {
             let mut failed = 0;
             let open = |p: &CString, flags| libc::open(p.as_ptr(), flags, 0o644);
@@ -461,6 +472,12 @@ mod tests {
             }
             if open(&secret, libc::O_RDONLY) >= 0 || errno() != libc::EACCES {
                 failed |= 16;
+            }
+            if open(&listed, libc::O_RDONLY | libc::O_DIRECTORY) < 0 {
+                failed |= 32;
+            }
+            if open(&in_listed, libc::O_RDONLY) >= 0 || errno() != libc::EACCES {
+                failed |= 64;
             }
             failed
         });

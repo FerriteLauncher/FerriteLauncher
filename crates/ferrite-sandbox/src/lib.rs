@@ -134,6 +134,8 @@ pub enum Access {
     ReadExec,
     /// Read, write, create, rename and delete. Never execute.
     ReadWrite,
+    /// See the names of what is in a directory, and no more.
+    List,
     /// Open device nodes for reading and writing and send them ioctls.
     Device,
     /// Connect to UNIX domain sockets.
@@ -178,6 +180,9 @@ pub struct Policy {
     /// first and gives up, instead of trying the socket file, when that
     /// connection is refused.
     pub abstract_sockets: Vec<String>,
+    /// What does not work, or is not protected, because of how this system
+    /// is set up.
+    pub notes: Vec<String>,
 }
 
 impl Policy {
@@ -212,6 +217,10 @@ pub struct Host {
     /// Names of the entries directly in `/dev` (Linux), used to find GPU
     /// device nodes whose names vary between drivers.
     pub dev_entries: Vec<String>,
+    /// The game controllers in `/dev/input` (Linux), if other devices there
+    /// can be opened too. `None` when the user can open nothing else, which
+    /// is the usual case.
+    pub controllers: Option<Vec<PathBuf>>,
     /// The X11 authority file the game needs to open a window, if any.
     pub xauthority: Option<PathBuf>,
 }
@@ -252,6 +261,11 @@ impl Host {
             home,
             env,
             dev_entries,
+            controllers: if os == HostOs::Linux {
+                controllers(&input_devices())
+            } else {
+                None
+            },
             xauthority,
         }
     }
@@ -262,6 +276,77 @@ impl Host {
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
     }
+}
+
+/// A device in `/dev/input` that the user can open.
+struct InputDevice {
+    path: PathBuf,
+    kind: InputKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputKind {
+    Controller,
+    /// A keyboard, a mouse, or something unknown.
+    Private,
+    /// Anything else, such as the touchpad of a gamepad.
+    Other,
+}
+
+/// The devices in `/dev/input` that this process can open.
+fn input_devices() -> Vec<InputDevice> {
+    let Ok(entries) = std::fs::read_dir("/dev/input") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|path| !path.is_dir() && std::fs::File::open(path).is_ok())
+        .map(|path| InputDevice {
+            kind: input_kind(&path),
+            path,
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn input_kind(path: &Path) -> InputKind {
+    use std::os::linux::fs::MetadataExt as _;
+
+    // What udev found out about the device with these numbers.
+    std::fs::metadata(path)
+        .and_then(|m| {
+            let number = m.st_rdev();
+            let major = (number >> 8) & 0xfff;
+            let minor = (number & 0xff) | ((number >> 12) & 0xfff00);
+            std::fs::read_to_string(format!("/run/udev/data/c{major}:{minor}"))
+        })
+        .map_or(InputKind::Private, |record| kind_in_record(&record))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn input_kind(_path: &Path) -> InputKind {
+    InputKind::Private
+}
+
+/// The kind of the device that a record of udev is about.
+fn kind_in_record(record: &str) -> InputKind {
+    let has = |property: &str| record.lines().any(|l| l == format!("E:{property}=1"));
+    if !has("ID_INPUT") || has("ID_INPUT_KEYBOARD") || has("ID_INPUT_MOUSE") {
+        InputKind::Private
+    } else if has("ID_INPUT_JOYSTICK") {
+        InputKind::Controller
+    } else {
+        InputKind::Other
+    }
+}
+
+/// [`Host::controllers`] for the devices that can be opened.
+fn controllers(devices: &[InputDevice]) -> Option<Vec<PathBuf>> {
+    if devices.iter().all(|d| d.kind != InputKind::Private) {
+        return None;
+    }
+    let controllers = devices.iter().filter(|d| d.kind == InputKind::Controller);
+    Some(controllers.map(|d| d.path.clone()).collect())
 }
 
 /// Environment variables passed through unchanged: locale, display,
@@ -479,8 +564,9 @@ const LINUX_DEVICES: &[&str] = &[
     "/dev/urandom",
     "/dev/dri",
     "/dev/snd",
-    "/dev/input",
 ];
+
+const INPUT_NOTE: &str = "you can open keyboards and mice directly (for example because you are in the group \"input\"), so the game gets only the controllers that are connected when it starts";
 
 /// Build the policy for `level`. `None` when the level is
 /// [`SandboxLevel::Off`].
@@ -490,6 +576,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
     }
     let private = PrivateDirs::new(&files.game_dir);
     let mut b = Builder { rules: Vec::new() };
+    let mut notes = Vec::new();
 
     // The game's own files.
     b.add(&files.game_dir, Access::ReadWrite, true);
@@ -513,6 +600,19 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
             for name in &host.dev_entries {
                 if name.starts_with("nvidia") {
                     b.add(Path::new("/dev").join(name), Access::Device, false);
+                }
+            }
+            match &host.controllers {
+                None => b.optional(&["/dev/input"], Access::Device),
+                // The user is allowed to open the keyboard itself. The game
+                // could read every key, also those typed elsewhere, and type
+                // keys of its own.
+                Some(controllers) => {
+                    b.optional(&["/dev/input"], Access::List);
+                    for device in controllers {
+                        b.add(device, Access::Device, false);
+                    }
+                    notes.push(INPUT_NOTE.to_owned());
                 }
             }
             b.add("/dev/shm", Access::ReadWrite, false);
@@ -577,6 +677,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
             HostOs::Linux => x11_socket(host).into_iter().collect(),
             _ => Vec::new(),
         },
+        notes,
     })
 }
 
@@ -661,6 +762,7 @@ mod tests {
                 ),
             ],
             dev_entries: vec!["nvidia0".into(), "nvidiactl".into(), "sda".into()],
+            controllers: None,
             xauthority: Some("/home/u/.Xauthority".into()),
         }
     }
@@ -744,6 +846,49 @@ mod tests {
             };
             assert!(!sockets().any(|r| bus.starts_with(&r.path)));
         }
+    }
+
+    #[test]
+    fn controllers_are_told_from_keyboards() {
+        use InputKind::{Controller, Other, Private};
+
+        let gamepad = "I:1\nE:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\nG:uaccess\n";
+        assert_eq!(kind_in_record(gamepad), Controller);
+        let keyboard = "E:ID_INPUT=1\nE:ID_INPUT_KEY=1\nE:ID_INPUT_KEYBOARD=1\n";
+        assert_eq!(kind_in_record(keyboard), Private);
+        let both = format!("{gamepad}{keyboard}");
+        assert_eq!(kind_in_record(&both), Private);
+        assert_eq!(kind_in_record(""), Private);
+        let touchpad = "E:ID_INPUT=1\nE:ID_INPUT_TOUCHPAD=1\n";
+        assert_eq!(kind_in_record(touchpad), Other);
+
+        let device = |path: &str, kind| InputDevice {
+            path: path.into(),
+            kind,
+        };
+        let (pad, keys) = ("/dev/input/event7", "/dev/input/event1");
+        let its_touchpad = device("/dev/input/event8", Other);
+        assert_eq!(controllers(&[]), None);
+        assert_eq!(controllers(&[device(pad, Controller), its_touchpad]), None);
+        assert_eq!(
+            controllers(&[device(pad, Controller), device(keys, Private)]),
+            Some(vec![pad.into()])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_keyboard_that_can_be_opened_stays_out_of_reach() {
+        let mut h = host(HostOs::Linux);
+        let p = policy(SandboxLevel::Filesystem, &files(), &h).unwrap();
+        assert!(has(&p, "/dev/input", Access::Device));
+        assert!(p.notes.is_empty());
+        h.controllers = Some(vec!["/dev/input/event7".into()]);
+        let p = policy(SandboxLevel::Filesystem, &files(), &h).unwrap();
+        assert!(!has(&p, "/dev/input", Access::Device));
+        assert!(has(&p, "/dev/input", Access::List));
+        assert!(has(&p, "/dev/input/event7", Access::Device));
+        assert_eq!(p.notes.len(), 1);
     }
 
     #[test]

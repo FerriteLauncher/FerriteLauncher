@@ -150,6 +150,7 @@ mod tests {
             home: Some("/Users/u".into()),
             env: vec![],
             dev_entries: vec![],
+            controllers: None,
             xauthority: None,
         };
         ferrite_sandbox::policy(level, &files, &host).unwrap()

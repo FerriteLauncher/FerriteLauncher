@@ -91,12 +91,12 @@ pub fn capabilities(network: bool) -> &'static [&'static str] {
 }
 
 /// The rights a policy entry needs, or `None` for entries that mean
-/// nothing on Windows (devices, UNIX sockets).
+/// nothing on Windows (Linux only).
 pub fn access_rights(access: Access) -> Option<u32> {
     match access {
         Access::Read | Access::ReadExec => Some(READ_RIGHTS),
         Access::ReadWrite => Some(WRITE_RIGHTS),
-        Access::Device | Access::UnixSocket => None,
+        Access::List | Access::Device | Access::UnixSocket => None,
     }
 }
 
@@ -308,6 +308,7 @@ mod tests {
             home: Some(abs("/users/u")),
             env: vec![],
             dev_entries: vec![],
+            controllers: None,
             xauthority: None,
         };
         ferrite_sandbox::policy(level, &files, &host).unwrap()

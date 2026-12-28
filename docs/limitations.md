@@ -323,9 +323,12 @@ Linux (Landlock + seccomp + a helper):
 - **`/proc` and `/sys` are readable**, so the game can see other
   processes' command lines and hardware details. It cannot read their
   environment or memory (Landlock blocks ptrace on ABI 6 and later).
-- **Input devices and `/dev/shm`**: `/dev/input` is readable (some
-  controller libraries need it), and `/dev/shm` is writable (audio and
-  graphics use it), so data can be left there.
+- **Keyboards**: most systems let you open only controllers in
+  `/dev/input`, and the game gets that directory. If you can open keyboards
+  or mice there (a member of the group `input`), the game gets only the
+  controllers that are connected when it starts, and the launch says so.
+- **`/dev/shm`** is writable (audio and graphics use it), so data can be
+  left there.
 - **Older kernels lose protections**: before ABI 6 the game can signal
   other processes; before ABI 5 device
   `ioctl` is not controlled; before ABI 4 there is no TCP rule (strict

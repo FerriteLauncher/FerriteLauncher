@@ -203,7 +203,9 @@ pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
             source,
         })?;
     }
-    imp::prepare(policy)
+    let mut sandbox = imp::prepare(policy)?;
+    sandbox.warnings.extend(policy.notes.iter().cloned());
+    Ok(sandbox)
 }
 
 /// Create `dir`, which is inside the game directory `game`, such that no
