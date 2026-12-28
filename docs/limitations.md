@@ -313,6 +313,12 @@ Linux (Landlock + seccomp + a helper):
   `deny_ptrace` is on, and on other processors than x86_64, aarch64 and
   riscv64. The launcher warns about it at every launch, and
   `ferrite sandbox` says so.
+- **The game cannot make symbolic links.** The launcher follows links in
+  the game directory, because users put them there, and it is not in the
+  sandbox; a planted one could lead it to other files of yours. Links that
+  you made keep working for the launcher (the game itself reaches only
+  targets that the sandbox allows). A mod with a whole browser in it may
+  need links and fail.
 - **Force quit.** A display server that ends the program behind a window
   ends the helper; the game ends with it.
 - **X11 is shared.** Under X11 the game can read other windows and send

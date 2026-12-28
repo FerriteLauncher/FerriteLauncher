@@ -221,7 +221,13 @@ fn rights(access: Access, abi: ABI) -> BitFlags<AccessFs> {
         Access::Read => read,
         Access::List => AccessFs::ReadDir.into(),
         Access::ReadExec => read | AccessFs::Execute,
-        Access::ReadWrite => AccessFs::from_all(abi) & !(AccessFs::Execute | AccessFs::IoctlDev),
+        // No new symbolic links: the launcher is not sandboxed, and one that
+        // copies, updates or deletes what is in the game directory would
+        // follow a planted link to other files of the user. Links that the
+        // user has put there work.
+        Access::ReadWrite => {
+            AccessFs::from_all(abi) & !(AccessFs::Execute | AccessFs::IoctlDev | AccessFs::MakeSym)
+        }
         Access::Device => read | AccessFs::WriteFile | AccessFs::IoctlDev,
         Access::UnixSocket => AccessFs::ResolveUnix.into(),
     }
@@ -452,6 +458,8 @@ mod tests {
         let lib = cstr(&shared.join("lib.jar"));
         let planted = cstr(&shared.join("planted.jar"));
         let secret = cstr(&secret);
+        let symlink = cstr(&game.join("symlink"));
+        let hard_link = cstr(&game.join("hard-link"));
         let in_listed = cstr(&listed.join("keyboard"));
         let listed = cstr(&listed);
         let failed = in_child(&prepared.confinement, || unsafe {
@@ -472,6 +480,14 @@ mod tests {
             }
             if open(&secret, libc::O_RDONLY) >= 0 || errno() != libc::EACCES {
                 failed |= 16;
+            }
+            for (link, make) in [
+                (&symlink, libc::symlink as unsafe extern "C" fn(_, _) -> _),
+                (&hard_link, libc::link),
+            ] {
+                if make(secret.as_ptr(), link.as_ptr()) == 0 {
+                    failed |= 128;
+                }
             }
             if open(&listed, libc::O_RDONLY | libc::O_DIRECTORY) < 0 {
                 failed |= 32;
