@@ -1,7 +1,11 @@
 //! Saving profiles with the version check, and what a version change
 //! means for the rest of the profile.
 
-use ferrite_launcher::{Launcher, ModLoader, Profile, ProfileEdit, ProfileError, VersionCheck};
+use std::path::PathBuf;
+
+use ferrite_launcher::{
+    FolderRefused, Launcher, ModLoader, Profile, ProfileEdit, ProfileError, VersionCheck,
+};
 use ferrite_profile::store::ProfilesError;
 
 #[derive(Debug, thiserror::Error)]
@@ -14,6 +18,34 @@ pub enum SaveError {
     Invalid(#[from] ProfileError),
     #[error(transparent)]
     Store(#[from] ProfilesError),
+    /// A folder that the sandbox would open too much with.
+    #[error("the sandbox cannot let the game use {path}: {why}")]
+    SandboxFolder { path: PathBuf, why: FolderRefused },
+}
+
+/// Refuse folders for the sandbox that would open too much, such as the
+/// home folder or Ferrite's own data. Only the folders that the edit adds
+/// are looked at, so that a profile can still be saved when a folder of its
+/// list moved.
+fn check_sandbox_folders(
+    launcher: &Launcher,
+    before: Option<&Profile>,
+    edit: &ProfileEdit,
+) -> Result<(), SaveError> {
+    let Some(folders) = &edit.sandbox_folders else {
+        return Ok(());
+    };
+    let had =
+        |path: &PathBuf| before.is_some_and(|b| b.sandbox_folders.iter().any(|f| &f.path == path));
+    for folder in folders.iter().filter(|f| !had(&f.path)) {
+        launcher
+            .check_sandbox_folder(&folder.path)
+            .map_err(|why| SaveError::SandboxFolder {
+                path: folder.path.clone(),
+                why,
+            })?;
+    }
+    Ok(())
 }
 
 /// Something the user should know after a profile's Minecraft or loader
@@ -68,6 +100,7 @@ pub fn create(
 ) -> Result<Saved, SaveError> {
     let mut candidate = Profile::new("new", name.trim(), version);
     edit.apply(&mut candidate)?;
+    check_sandbox_folders(launcher, None, edit)?;
     let check = check_versions(launcher, &candidate, force)?;
     let profile = launcher.profiles().create(name, version, edit)?;
     Ok(Saved {
@@ -89,6 +122,7 @@ pub fn update(
     let before = store.read(key)?;
     let mut after = before.clone();
     edit.apply(&mut after)?;
+    check_sandbox_folders(launcher, Some(&before), edit)?;
     let versions_changed = before.version != after.version || before.loader != after.loader;
     let check = if versions_changed || before.java != after.java {
         Some(check_versions(launcher, &after, force)?)

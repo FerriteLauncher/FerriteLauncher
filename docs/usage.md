@@ -404,6 +404,21 @@ such as mods that show the game in Discord ([limits](limitations.md#stage-1d-gam
   (IPv4, IPv6 and other non-local sockets). Singleplayer works; online
   servers, LAN worlds, skins and Realms do not.
 
+A sandboxed game can also use folders of yours that you choose, such as one
+with schematics or a folder for screenshots, read-only or to change:
+
+```sh
+target/release/ferrite profile edit "Untrusted pack" --sandbox-folder ~/Schematics \
+    --sandbox-folder-rw ~/Pictures/Minecraft
+target/release/ferrite profile edit "Untrusted pack" --clear-sandbox-folders
+```
+
+The flags replace the list; the Advanced tab of the window has the same.
+The home folder, a folder above it, the root of a drive and anything that
+holds Ferrite's data (with the accounts and the other profiles) or is in it
+are refused. A folder of the list that is not there stops the launch. The
+server of a profile does not get them.
+
 The server of a profile gets the same sandbox, except on Windows, and keeps
 the network with `strict` too.
 

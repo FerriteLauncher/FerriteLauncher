@@ -315,6 +315,15 @@ What was verified and what was not:
 - The Landlock rules for UNIX sockets (ABI 9, Linux 7.1) and the rules for
   older kernels (ABI 1 to 6) were not run; only ABI 7 was available.
 
+- **Folders of yours for the game** (December 2026) were tried on Linux with
+  the fake game, with bubblewrap and without: read in both levels, written
+  only when chosen so. On macOS and Windows they go through the same rules
+  as the game directory, but were not tried. **On Windows a folder keeps the
+  permission entry for the profile's container after it is taken off the
+  list**, like every folder the sandbox opens there, so the game can still
+  use it; remove the entry in the folder's Security settings if that
+  matters.
+
 Linux (Landlock + seccomp + a helper):
 
 - **A sandboxed game runs under a helper**, a second small process of

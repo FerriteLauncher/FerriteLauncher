@@ -262,6 +262,7 @@ mod tests {
             game_dir: "/Users/u/Library/Application Support/ferrite/instances/p".into(),
             read_only: vec!["/Users/u/Library/Application Support/ferrite/libraries".into()],
             writable: vec!["/Users/u/Library/Application Support/ferrite/assets/skins".into()],
+            chosen: Vec::new(),
         };
         let host = Host {
             os: HostOs::MacOs,

@@ -2271,6 +2271,15 @@ pub const SANDBOX_STRICT: &str = "Files and network";
 pub const SANDBOX_UNAVAILABLE: &str =
     "Not available on this computer; the game would not start with this level.";
 pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
+pub const SANDBOX_FOLDERS: &str = "Your folders";
+pub const SANDBOX_FOLDERS_HELP: &str = "Folders of yours that the game may use besides its own, such as one with schematics.";
+pub const SANDBOX_FOLDER_ADD: &str = "Add folder";
+pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
+pub const SANDBOX_FOLDER_WRITE: &str = "May change";
+
+pub fn sandbox_folder_refused(path: &std::path::Path, why: &str) -> String {
+    format!("{} cannot be given to the game: {why}.", path.display())
+}
 pub const MODS_CHECK: &str = "Mods check";
 pub const MODS_CHECK_STRICT: &str = "Stop on errors";
 pub const MODS_CHECK_WARN: &str = "Only warn";

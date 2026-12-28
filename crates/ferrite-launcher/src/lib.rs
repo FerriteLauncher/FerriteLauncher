@@ -161,7 +161,7 @@ pub use ferrite_profile::memory::{Fit, java_decides, most_that_fits};
 pub use ferrite_profile::order::{Order, Spot};
 pub use ferrite_profile::play_time::GameClock;
 pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStore, ProfilesError};
-pub use ferrite_sandbox::SandboxLevel;
+pub use ferrite_sandbox::{FolderRefused, SandboxLevel, SharedFolder};
 pub use ferrite_sources::ModpackQuery;
 pub use ferrite_sources::{PageOf, details, project_page};
 pub use ferrite_templates::{
@@ -294,6 +294,9 @@ pub struct LauncherConfig {
     pub shown_versions: ShownVersions,
     /// Isolation of the game process.
     pub sandbox: SandboxLevel,
+    /// Folders of the user's that the sandboxed game may use besides its
+    /// own.
+    pub sandbox_folders: Vec<SharedFolder>,
     /// What [`Launcher::check_before_launch`] does.
     pub mod_check: ModCheck,
     /// Mod relations the loader is told to ignore
@@ -332,6 +335,7 @@ impl LauncherConfig {
             concurrency: 16,
             shown_versions: ShownVersions::default(),
             sandbox: SandboxLevel::Off,
+            sandbox_folders: Vec::new(),
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
             library_overrides: LibraryOverrides::default(),
@@ -368,6 +372,7 @@ impl LauncherConfig {
             .collect();
         self.extra_game_args = profile.game_args.clone();
         self.sandbox = profile.sandbox;
+        self.sandbox_folders = profile.sandbox_folders.clone();
         self.mod_check = profile.mod_check;
         self.dependency_overrides = profile.overrides();
         self.library_overrides = profile.library_overrides();
@@ -545,6 +550,12 @@ pub enum LauncherError {
         "the strict sandbox blocks the network, so the game cannot join a server; the filesystem level allows it"
     )]
     SandboxBlocksServer,
+    #[error("the sandbox cannot let the game use {path}: {why}")]
+    SandboxFolder { path: PathBuf, why: FolderRefused },
+    #[error(
+        "the folder {0} that the sandbox lets the game use is not there; take it off the list or put it back"
+    )]
+    SandboxFolderMissing(PathBuf),
     /// The search for the mods behind a problem.
     #[error(transparent)]
     Culprit(#[from] CulpritError),
@@ -1031,7 +1042,21 @@ impl Launcher {
             game_dir: self.game_dir(),
             read_only,
             writable: vec![self.layout.assets_dir().join("skins")],
+            chosen: self.config.sandbox_folders.clone(),
         }
+    }
+
+    /// Whether `folder` may be given to a sandboxed game of this launcher
+    /// ([`ferrite_sandbox::check_folder`]), compared as it really is: links
+    /// on the way are followed where the folder exists.
+    pub fn check_sandbox_folder(&self, folder: &Path) -> Result<(), FolderRefused> {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+        let home = ferrite_sandbox::Host::current().home.map(|h| real(&h));
+        let folder = match folder.is_absolute() {
+            true => real(folder),
+            false => folder.to_owned(),
+        };
+        ferrite_sandbox::check_folder(&folder, home.as_deref(), &real(&self.config.root))
     }
 
     /// Prepare the sandbox of the configured level, if any.
@@ -1041,6 +1066,17 @@ impl Launcher {
             return Ok(None);
         }
         let files = self.game_files(prepared);
+        for folder in &files.chosen {
+            self.check_sandbox_folder(&folder.path).map_err(|why| {
+                LauncherError::SandboxFolder {
+                    path: folder.path.clone(),
+                    why,
+                }
+            })?;
+            if !folder.path.is_dir() {
+                return Err(LauncherError::SandboxFolderMissing(folder.path.clone()));
+            }
+        }
         // Directories the policy requires must exist; the game would
         // create them itself without a sandbox.
         for dir in files
@@ -1440,6 +1476,33 @@ mod tests {
             .create("New", "1.21.1", &ProfileEdit::default())
             .unwrap();
         assert_eq!(made.sandbox, level);
+    }
+
+    #[test]
+    fn folders_with_the_launchers_data_stay_out_of_the_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("instances/p")).unwrap();
+        std::fs::create_dir_all(dir.path().join("maps")).unwrap();
+        let launcher = Launcher::new(LauncherConfig::new(&root));
+        let check = |p: &Path| launcher.check_sandbox_folder(p);
+        assert_eq!(check(&dir.path().join("maps")), Ok(()));
+        assert_eq!(check(&dir.path().join("not-yet")), Ok(()));
+        for broad in [
+            dir.path().to_owned(),
+            root.clone(),
+            root.join("instances/p"),
+        ] {
+            assert_eq!(check(&broad), Err(FolderRefused::LauncherData), "{broad:?}");
+        }
+        #[cfg(unix)]
+        {
+            // A link to it is the same folder.
+            let link = dir.path().join("maps/link");
+            std::os::unix::fs::symlink(&root, &link).unwrap();
+            assert_eq!(check(&link), Err(FolderRefused::LauncherData));
+        }
+        assert_eq!(check(Path::new("maps")), Err(FolderRefused::NotAbsolute));
     }
 
     #[test]

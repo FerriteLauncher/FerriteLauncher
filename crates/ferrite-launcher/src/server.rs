@@ -327,6 +327,7 @@ impl Launcher {
             game_dir: dir.path().to_owned(),
             read_only,
             writable: Vec::new(),
+            chosen: Vec::new(),
         };
         let host = Host::current().without_a_window();
         let policy = ferrite_sandbox::policy(SandboxLevel::Filesystem, &files, &host)

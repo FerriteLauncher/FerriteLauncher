@@ -204,6 +204,90 @@ pub struct GameFiles {
     pub read_only: Vec<PathBuf>,
     /// Shared caches the game writes to (the skin cache).
     pub writable: Vec<PathBuf>,
+    /// Folders of the user's that the player chose to let the game use,
+    /// such as one with schematics. See [`check_folder`].
+    pub chosen: Vec<SharedFolder>,
+}
+
+/// A folder of the user's that a sandboxed game may use besides its own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SharedFolder {
+    pub path: PathBuf,
+    /// Whether the game may change what is in it, and not only read it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub write: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl SharedFolder {
+    pub fn read_only(path: impl Into<PathBuf>) -> Self {
+        SharedFolder {
+            path: path.into(),
+            write: false,
+        }
+    }
+
+    pub fn writable(path: impl Into<PathBuf>) -> Self {
+        SharedFolder {
+            path: path.into(),
+            write: true,
+        }
+    }
+}
+
+/// Why a folder cannot be given to a sandboxed game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderRefused {
+    /// Only a full path says which folder it is.
+    NotAbsolute,
+    /// It is the root of a drive or of the file system.
+    Root,
+    /// It is the home folder, or a folder above it: everything of the
+    /// user's would be open.
+    Home,
+    /// It holds the launcher's data (the accounts, the other profiles), or
+    /// is a folder in it.
+    LauncherData,
+}
+
+impl fmt::Display for FolderRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            FolderRefused::NotAbsolute => "it is not a full path",
+            FolderRefused::Root => "it is the root of a drive",
+            FolderRefused::Home => "it is your home folder or a folder above it",
+            FolderRefused::LauncherData => {
+                "it holds Ferrite's data, with your accounts and the other profiles, or is in it"
+            }
+        })
+    }
+}
+
+/// Whether `folder` may be given to a sandboxed game: not a root, not the
+/// home folder `home` or one above it, and nothing that holds the launcher's
+/// data `launcher` or is inside it. Paths are compared as they are written;
+/// the launcher calls this with both made canonical where they exist.
+pub fn check_folder(
+    folder: &Path,
+    home: Option<&Path>,
+    launcher: &Path,
+) -> Result<(), FolderRefused> {
+    if !folder.is_absolute() {
+        return Err(FolderRefused::NotAbsolute);
+    }
+    if folder.parent().is_none() {
+        return Err(FolderRefused::Root);
+    }
+    if home.is_some_and(|home| home.starts_with(folder)) {
+        return Err(FolderRefused::Home);
+    }
+    if launcher.starts_with(folder) || folder.starts_with(launcher) {
+        return Err(FolderRefused::LauncherData);
+    }
+    Ok(())
 }
 
 /// The parts of the running system a policy depends on.
@@ -611,6 +695,13 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
     for p in &files.read_only {
         b.add(p, Access::Read, true);
     }
+    for folder in &files.chosen {
+        let access = match folder.write {
+            true => Access::ReadWrite,
+            false => Access::Read,
+        };
+        b.add(&folder.path, access, true);
+    }
     if let Some(home) = java_home(&files.java_executable) {
         b.add(home, Access::ReadExec, true);
     } else {
@@ -814,6 +905,7 @@ mod tests {
             game_dir: "/data/instances/p".into(),
             read_only: vec!["/data/versions".into(), "/data/libraries".into()],
             writable: vec!["/data/assets/skins".into()],
+            chosen: Vec::new(),
         }
     }
 
@@ -887,6 +979,52 @@ mod tests {
             };
             assert!(!sockets().any(|r| bus.starts_with(&r.path)));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chosen_folders_are_open_as_chosen() {
+        let mut f = files();
+        f.chosen = vec![
+            SharedFolder::read_only("/home/u/schematics"),
+            SharedFolder::writable("/home/u/screenshots"),
+        ];
+        for os in [HostOs::Linux, HostOs::MacOs] {
+            let p = policy(SandboxLevel::Strict, &f, &host(os)).unwrap();
+            assert!(has(&p, "/home/u/schematics", Access::Read));
+            assert!(!has(&p, "/home/u/schematics", Access::ReadWrite));
+            assert!(has(&p, "/home/u/screenshots", Access::ReadWrite));
+            let chosen = |r: &&PathRule| r.path.starts_with("/home/u/s");
+            assert!(p.rules.iter().filter(chosen).all(|r| r.required));
+            assert!(!p.rules.iter().any(|r| r.path == Path::new("/home/u")));
+        }
+        let json = serde_json::to_string(&f.chosen).unwrap();
+        assert_eq!(
+            json,
+            r#"[{"path":"/home/u/schematics"},{"path":"/home/u/screenshots","write":true}]"#
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broad_folders_are_refused() {
+        let home = Some(Path::new("/home/u"));
+        let data = Path::new("/home/u/.local/share/ferrite");
+        let check = |p: &str| check_folder(Path::new(p), home, data);
+        assert_eq!(check("/home/u/schematics"), Ok(()));
+        assert_eq!(check("/home/u/.local/share/other"), Ok(()));
+        assert_eq!(check("/media/disk/maps"), Ok(()));
+        assert_eq!(check("schematics"), Err(FolderRefused::NotAbsolute));
+        assert_eq!(check("/"), Err(FolderRefused::Root));
+        assert_eq!(check("/home/u"), Err(FolderRefused::Home));
+        assert_eq!(check("/home"), Err(FolderRefused::Home));
+        assert_eq!(check("/home/u/.local"), Err(FolderRefused::LauncherData));
+        assert_eq!(
+            check("/home/u/.local/share/ferrite"),
+            Err(FolderRefused::LauncherData)
+        );
+        let other = "/home/u/.local/share/ferrite/instances/other";
+        assert_eq!(check(other), Err(FolderRefused::LauncherData));
     }
 
     #[test]

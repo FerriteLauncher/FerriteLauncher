@@ -7,11 +7,12 @@ use ferrite_app::Problem;
 use ferrite_app::flows::profile;
 use ferrite_launcher::{
     GameDir, LauncherError, LibraryKey, LibraryOverride, LibrarySource, ModCheck, Profile,
-    ProfileEdit, ProfileLibraries, ProfileTab, SandboxLevel, SandboxSupport, sandbox_support,
+    ProfileEdit, ProfileLibraries, ProfileTab, SandboxLevel, SandboxSupport, SharedFolder,
+    sandbox_support,
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
@@ -53,6 +54,9 @@ pub struct AdvancedTab {
     log_on_play: bool,
     sandbox: SandboxLevel,
     support: SandboxSupport,
+    /// The folders of the user's that a sandboxed game may use.
+    sandbox_folders: Vec<SharedFolder>,
+    folder_error: Option<String>,
     mod_check: ModCheck,
     dir: DirChoice,
     folder: Entity<InputState>,
@@ -133,6 +137,8 @@ impl AdvancedTab {
             log_on_play: profile.log_on_play,
             sandbox: profile.sandbox,
             support: sandbox_support(profile.sandbox),
+            sandbox_folders: profile.sandbox_folders.clone(),
+            folder_error: None,
             mod_check: profile.mod_check,
             dir,
             folder: input("/path/to/folder", folder, window, cx),
@@ -165,6 +171,9 @@ impl AdvancedTab {
         }
         if self.sandbox != p.sandbox {
             edit.sandbox = Some(self.sandbox);
+        }
+        if self.sandbox_folders != p.sandbox_folders {
+            edit.sandbox_folders = Some(self.sandbox_folders.clone());
         }
         if self.mod_check != p.mod_check {
             edit.mod_check = Some(self.mod_check);
@@ -349,6 +358,103 @@ impl AdvancedTab {
         );
     }
 
+    /// Ask for a folder that the sandboxed game may read.
+    fn add_folder(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some(s::SANDBOX_FOLDER_PICK.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = paths.await;
+            this.update(cx, |this, cx| {
+                match picked {
+                    Ok(Ok(Some(paths))) => {
+                        let services = AppState::services(cx);
+                        let launcher = services.launcher();
+                        for path in paths {
+                            if this.sandbox_folders.iter().any(|f| f.path == path) {
+                                continue;
+                            }
+                            match launcher.check_sandbox_folder(&path) {
+                                Ok(()) => {
+                                    this.folder_error = None;
+                                    this.sandbox_folders.push(SharedFolder::read_only(path));
+                                }
+                                Err(why) => {
+                                    this.folder_error =
+                                        Some(s::sandbox_folder_refused(&path, &why.to_string()));
+                                }
+                            }
+                        }
+                    }
+                    Ok(Err(e)) => this.folder_error = Some(s::file_picker_failed(&e.to_string())),
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn render_folders(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(help(s::SANDBOX_FOLDERS_HELP, cx))
+            .children(self.sandbox_folders.iter().enumerate().map(|(i, folder)| {
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .truncate()
+                            .child(folder.path.display().to_string()),
+                    )
+                    .child(
+                        Switch::new(SharedString::from(format!("folder-write-{i}")))
+                            .small()
+                            .checked(folder.write)
+                            .label(s::SANDBOX_FOLDER_WRITE)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                if let Some(f) = this.sandbox_folders.get_mut(i) {
+                                    f.write = *on;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("folder-remove-{i}")))
+                            .small()
+                            .ghost()
+                            .label(s::REMOVE)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if i < this.sandbox_folders.len() {
+                                    this.sandbox_folders.remove(i);
+                                }
+                                cx.notify();
+                            })),
+                    )
+            }))
+            .child(
+                h_flex().child(
+                    Button::new("folder-add")
+                        .small()
+                        .label(s::SANDBOX_FOLDER_ADD)
+                        .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                ),
+            )
+            .when_some(self.folder_error.clone(), |d, e| {
+                d.child(div().text_xs().text_color(theme.danger).child(e))
+            })
+    }
+
     fn set_lib_action(&mut self, action: LibAction, window: &mut Window, cx: &mut Context<Self>) {
         self.lib_action = action;
         let (key, value) = match action {
@@ -453,6 +559,9 @@ impl AdvancedTab {
                         )))
                     }),
             ))
+            .when(self.sandbox != SandboxLevel::Off, |d| {
+                d.child(label_row(s::SANDBOX_FOLDERS, self.render_folders(cx)))
+            })
             .child(label_row(
                 s::MODS_CHECK,
                 ButtonGroup::new("mods-check")

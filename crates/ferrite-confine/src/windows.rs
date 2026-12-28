@@ -302,6 +302,7 @@ mod tests {
             game_dir: abs("/data/instances/p"),
             read_only: vec![abs("/data/versions"), abs("/data/libraries")],
             writable: vec![abs("/data/assets/skins")],
+            chosen: Vec::new(),
         };
         let host = Host {
             os: HostOs::Windows,

@@ -257,6 +257,46 @@ for level in off filesystem strict; do
 done
 unset FERRITE_E2E_SECRET
 
+echo "== a sandboxed game uses the folders chosen for it, and only as chosen"
+mkdir -p "$work/schematics" "$work/screenshots"
+echo "a schematic" >"$work/schematics/house.txt"
+folder_args=(--jvm-arg "-Dferrite.probe.secret=$work/schematics/house.txt"
+    --jvm-arg "-Dferrite.probe.outside=$work/screenshots/shot.txt"
+    --jvm-arg "-Dferrite.probe.libs=$work/root/libraries" --jvm-arg "-Dferrite.probe.port=$port"
+    --jvm-arg "-Dferrite.probe.bus=$DBUS_SESSION_BUS_ADDRESS" --jvm-arg "-Dferrite.probe.secretName=$owner_uuid/access-token")
+"$ferrite" profile create "Sandbox folders" e2e-1.0 --sandbox strict "${folder_args[@]}" \
+    --sandbox-folder "$work/schematics" --sandbox-folder-rw "$work/screenshots" >/dev/null
+out="$("$ferrite" profile show "Sandbox folders" 2>&1)"
+check "$work/schematics (read), $work/screenshots (read and change)"
+out="$("$ferrite" profile launch "Sandbox folders" --offline Steve 2>&1)"
+echo "$out"
+check "probe.secretRead=ok"
+check "probe.outsideWrite=ok"
+check "probe.librariesWrite=denied"
+"$ferrite" profile edit "Sandbox folders" --sandbox-folder "$work/schematics" \
+    --sandbox-folder "$work/screenshots" >/dev/null
+rm "$work/screenshots/shot.txt"
+out="$("$ferrite" profile launch "Sandbox folders" --offline Steve 2>&1)"
+check "probe.secretRead=ok"
+check "probe.outsideWrite=denied"
+[ ! -e "$work/screenshots/shot.txt" ] || { echo "FAILED: a read-only folder was written" >&2; exit 1; }
+for broad in "$work/root" "$work/root/instances/e2e-fabric" "$work" /; do
+    if out="$("$ferrite" profile edit "Sandbox folders" --sandbox-folder "$broad" 2>&1)"; then
+        echo "FAILED: $broad was given to the sandbox" >&2
+        exit 1
+    fi
+    check "the sandbox cannot let the game use"
+done
+rm -r "$work/schematics"
+out="$("$ferrite" profile launch "Sandbox folders" --offline Steve 2>&1)" && {
+    echo "FAILED: the game started without a folder of its list" >&2
+    exit 1
+}
+check "is not there"
+"$ferrite" profile edit "Sandbox folders" --clear-sandbox-folders >/dev/null
+out="$("$ferrite" profile show "Sandbox folders" 2>&1)"
+check "none besides its own"
+
 echo "== git history of a profile"
 git init -q --bare "$work/history.git"
 "$ferrite" profile create "E2E Git" e2e-1.0 --jvm-arg "-Dferrite.e2e.write=saves/World/level.dat,logs/latest.log" >/dev/null

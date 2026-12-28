@@ -96,6 +96,7 @@ mod desktop {
                 game_dir: self.dir.join("game"),
                 read_only: vec![self.dir.join("libraries")],
                 writable: vec![],
+                chosen: Vec::new(),
             };
             let policy = ferrite_sandbox::policy(self.level, &files, &Host::current()).unwrap();
             let sandbox = ferrite_confine::prepare(&policy).unwrap();

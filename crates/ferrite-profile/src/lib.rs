@@ -34,7 +34,7 @@ pub mod store;
 
 pub use dep_override::{DependencyOverride, OverrideError, Overrides};
 use ferrite_paths::Layout;
-pub use ferrite_sandbox::SandboxLevel;
+pub use ferrite_sandbox::{SandboxLevel, SharedFolder};
 pub use folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
 pub use icon::{IconColor, ProfileIcon};
 pub use library_override::{
@@ -58,6 +58,8 @@ pub const MEMORY_RANGE_MB: (u32, u32) = (128, 1024 * 1024);
 pub const JAVA_MAJOR_RANGE: (u32, u32) = (8, 99);
 /// Largest accepted window width or height.
 pub const MAX_RESOLUTION: u32 = 16384;
+/// How many folders of the user's a sandboxed game may use.
+pub const MAX_SANDBOX_FOLDERS: usize = 32;
 /// Git remote a profile pushes to unless it names another one.
 pub const DEFAULT_GIT_REMOTE: &str = "origin";
 
@@ -85,6 +87,12 @@ pub enum ProfileError {
     InvalidResolution,
     #[error("custom game directory must be an absolute path: {0}")]
     RelativeGameDir(PathBuf),
+    #[error("a folder for the sandbox must be a full path: {0}")]
+    RelativeSandboxFolder(PathBuf),
+    #[error("the folder {0} is in the sandbox's list more than once")]
+    DuplicateSandboxFolder(PathBuf),
+    #[error("the sandbox takes at most {MAX_SANDBOX_FOLDERS} folders")]
+    TooManySandboxFolders,
     #[error("Java path must not be empty")]
     EmptyJavaPath,
     #[error("Java version must be between {min} and {max}, not {0}", min = JAVA_MAJOR_RANGE.0, max = JAVA_MAJOR_RANGE.1)]
@@ -617,6 +625,10 @@ pub struct Profile {
     /// How strongly the game is isolated from the rest of the system.
     #[serde(default, skip_serializing_if = "is_off")]
     pub sandbox: SandboxLevel,
+    /// Folders of the user's that a sandboxed game may use besides its
+    /// own, such as one with schematics. Nothing without the sandbox.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sandbox_folders: Vec<SharedFolder>,
     /// Whether the mods are checked before a launch.
     #[serde(default, skip_serializing_if = "is_strict")]
     pub mod_check: ModCheck,
@@ -691,6 +703,7 @@ impl Profile {
             game_args: Vec::new(),
             account: None,
             sandbox: SandboxLevel::Off,
+            sandbox_folders: Vec::new(),
             mod_check: ModCheck::Strict,
             open_tab: None,
             log_on_play: true,
@@ -758,6 +771,20 @@ impl Profile {
         if let GameDir::Custom { path } = &self.game_dir {
             if !path.is_absolute() {
                 return Err(ProfileError::RelativeGameDir(path.clone()));
+            }
+        }
+        if self.sandbox_folders.len() > MAX_SANDBOX_FOLDERS {
+            return Err(ProfileError::TooManySandboxFolders);
+        }
+        for (i, folder) in self.sandbox_folders.iter().enumerate() {
+            if !folder.path.is_absolute() {
+                return Err(ProfileError::RelativeSandboxFolder(folder.path.clone()));
+            }
+            if self.sandbox_folders[..i]
+                .iter()
+                .any(|f| f.path == folder.path)
+            {
+                return Err(ProfileError::DuplicateSandboxFolder(folder.path.clone()));
             }
         }
         match &self.java {
@@ -1006,6 +1033,7 @@ pub struct ProfileEdit {
     pub game_args: Option<Vec<String>>,
     pub account: Option<Option<String>>,
     pub sandbox: Option<SandboxLevel>,
+    pub sandbox_folders: Option<Vec<SharedFolder>>,
     pub mod_check: Option<ModCheck>,
     /// `Some(None)` opens the tab that was left last.
     pub open_tab: Option<Option<ProfileTab>>,
@@ -1092,6 +1120,9 @@ impl ProfileEdit {
         }
         if let Some(level) = self.sandbox {
             p.sandbox = level;
+        }
+        if let Some(folders) = &self.sandbox_folders {
+            p.sandbox_folders = folders.clone();
         }
         if let Some(m) = self.mod_check {
             p.mod_check = m;
@@ -1430,6 +1461,49 @@ mod tests {
         let back: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(back.sandbox, SandboxLevel::Strict);
         assert!(serde_json::from_str::<Profile>(&json.replace("strict", "maximum")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sandbox_folders_setting() {
+        let mut p = sample();
+        let folders = vec![
+            SharedFolder::read_only("/home/u/schematics"),
+            SharedFolder::writable("/home/u/screenshots"),
+        ];
+        ProfileEdit {
+            sandbox_folders: Some(folders.clone()),
+            ..Default::default()
+        }
+        .apply(&mut p)
+        .unwrap();
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.sandbox_folders, folders);
+        let mut twice = p.clone();
+        twice
+            .sandbox_folders
+            .push(SharedFolder::writable("/home/u/schematics"));
+        assert!(matches!(
+            twice.validate(),
+            Err(ProfileError::DuplicateSandboxFolder(_))
+        ));
+        let mut relative = p.clone();
+        relative.sandbox_folders = vec![SharedFolder::read_only("schematics")];
+        assert!(matches!(
+            relative.validate(),
+            Err(ProfileError::RelativeSandboxFolder(_))
+        ));
+        let mut many = p.clone();
+        many.sandbox_folders = (0..=MAX_SANDBOX_FOLDERS)
+            .map(|i| SharedFolder::read_only(format!("/f/{i}")))
+            .collect();
+        assert!(matches!(
+            many.validate(),
+            Err(ProfileError::TooManySandboxFolders)
+        ));
+        let plain = serde_json::to_string(&sample()).unwrap();
+        assert!(!plain.contains("sandbox_folders"));
     }
 
     #[test]

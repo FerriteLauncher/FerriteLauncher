@@ -10,8 +10,8 @@ use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::{
     Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher, LauncherConfig,
     ModCheck, ModLoader, PlayTime, Profile, ProfileEdit, ProfileIcon, ProfileTab, ProfilesError,
-    QuickPlay, Resolution, SandboxLevel, VersionCheck, group_key, grouped_in, java_decides,
-    most_that_fits,
+    QuickPlay, Resolution, SandboxLevel, SharedFolder, VersionCheck, group_key, grouped_in,
+    java_decides, most_that_fits,
 };
 use ferrite_net::download::CancelToken;
 use serde::Serialize;
@@ -209,6 +209,17 @@ pub struct SettingArgs {
     /// allowed) or `strict` (filesystem, and no network).
     #[arg(long)]
     sandbox: Option<SandboxLevel>,
+    /// A folder of yours that a sandboxed game may read, such as one with
+    /// schematics (repeatable, together with --sandbox-folder-rw; replaces
+    /// the stored list).
+    #[arg(long = "sandbox-folder", value_name = "PATH")]
+    sandbox_folders: Vec<PathBuf>,
+    /// A folder of yours that a sandboxed game may read and change.
+    #[arg(long = "sandbox-folder-rw", value_name = "PATH")]
+    sandbox_folders_rw: Vec<PathBuf>,
+    /// Let a sandboxed game use no folder of yours besides its own.
+    #[arg(long, conflicts_with_all = ["sandbox_folders", "sandbox_folders_rw"])]
+    clear_sandbox_folders: bool,
     /// Check the mods before each launch: `strict` (default; do not start
     /// when there are errors), `warn` (only report) or `off`.
     #[arg(long)]
@@ -380,6 +391,20 @@ fn parse_open_tab(s: &str) -> Result<Reset<ProfileTab>, String> {
 }
 
 impl SettingArgs {
+    /// The folders given, each a full path, read-only ones first.
+    fn sandbox_folders(&self) -> Option<Vec<SharedFolder>> {
+        let full = |p: &PathBuf| std::path::absolute(p).unwrap_or_else(|_| p.clone());
+        let folders: Vec<SharedFolder> = (self.sandbox_folders.iter())
+            .map(|p| SharedFolder::read_only(full(p)))
+            .chain(
+                self.sandbox_folders_rw
+                    .iter()
+                    .map(|p| SharedFolder::writable(full(p))),
+            )
+            .collect();
+        (self.clear_sandbox_folders || !folders.is_empty()).then_some(folders)
+    }
+
     fn edit(&self) -> ProfileEdit {
         let list = |values: &Vec<String>, clear: bool| {
             (clear || !values.is_empty()).then(|| values.clone())
@@ -415,6 +440,7 @@ impl SettingArgs {
             game_args: list(&self.game_args, self.clear_game_args),
             account: self.account.clone().map(|a| (a != "default").then_some(a)),
             sandbox: self.sandbox,
+            sandbox_folders: self.sandbox_folders(),
             mod_check: self.mod_check,
             open_tab: self.open_tab.clone().map(Reset::into_option),
             log_on_play: if self.no_log_on_play {
@@ -989,6 +1015,7 @@ fn show(launcher: &Launcher, p: &Profile) {
             "Sandbox",
             format!("{} ({})", p.sandbox, p.sandbox.description()),
         ),
+        ("Sandbox folders", sandbox_folders(&p.sandbox_folders)),
         (
             "Mod check",
             format!("{} ({})", p.mod_check, p.mod_check.description()),
@@ -1051,4 +1078,19 @@ fn show(launcher: &Launcher, p: &Profile) {
     for (key, value) in rows {
         println!("{key:<12} {value}");
     }
+}
+
+/// The folders a sandboxed game may use, for `profile show`.
+fn sandbox_folders(folders: &[SharedFolder]) -> String {
+    if folders.is_empty() {
+        return "none besides its own".to_owned();
+    }
+    let folders: Vec<String> = folders
+        .iter()
+        .map(|f| {
+            let how = if f.write { "read and change" } else { "read" };
+            format!("{} ({how})", f.path.display())
+        })
+        .collect();
+    folders.join(", ")
 }
