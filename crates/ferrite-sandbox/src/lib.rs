@@ -126,7 +126,7 @@ impl HostOs {
 }
 
 /// What the game may do with a path (and everything below it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Access {
     /// Read files and list directories.
     Read,
@@ -141,7 +141,7 @@ pub enum Access {
 }
 
 /// One entry of a policy.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathRule {
     pub path: PathBuf,
     pub access: Access,
@@ -152,7 +152,7 @@ pub struct PathRule {
 }
 
 /// Everything a sandboxed game may access.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
     pub level: SandboxLevel,
     /// The game directory; backends that keep per-game state (the
@@ -172,11 +172,12 @@ pub struct Policy {
     /// The user's home directory. Backends that start from "everything
     /// readable" (macOS) hide it, except for the rules above.
     pub home: Option<PathBuf>,
-    /// Whether the game may connect to abstract UNIX sockets outside the
-    /// sandbox (Linux). Needed for an X11 display: libxcb reaches the X
-    /// server through its abstract socket first and gives up, instead of
-    /// trying the socket file, when that connection is refused.
-    pub abstract_unix_sockets: bool,
+    /// Abstract UNIX sockets outside the sandbox that the game may connect
+    /// to (Linux), without the leading zero byte: the one of the X11
+    /// display. libxcb reaches the X server through its abstract socket
+    /// first and gives up, instead of trying the socket file, when that
+    /// connection is refused.
+    pub abstract_sockets: Vec<String>,
 }
 
 impl Policy {
@@ -515,7 +516,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
                 }
             }
             b.add("/dev/shm", Access::ReadWrite, false);
-            linux_sockets(&mut b, host);
+            linux_sockets(&mut b, host, !level.blocks_network());
         }
         HostOs::MacOs | HostOs::Windows | HostOs::Other => {}
     }
@@ -572,21 +573,45 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
         jvm_args,
         private_dirs,
         home: host.home.clone(),
-        abstract_unix_sockets: host.os == HostOs::Linux && uses_x11(host),
+        abstract_sockets: match host.os {
+            HostOs::Linux => x11_socket(host).into_iter().collect(),
+            _ => Vec::new(),
+        },
     })
 }
 
-/// Whether the game will talk to an X11 server (directly or through
-/// Xwayland): `DISPLAY` is set.
-fn uses_x11(host: &Host) -> bool {
-    host.var("DISPLAY").is_some_and(|d| !d.is_empty())
+/// The socket of the X11 server (or Xwayland) that `DISPLAY` names, if it is
+/// on this computer. The server listens on a file with this path and on an
+/// abstract socket with this name.
+fn x11_socket(host: &Host) -> Option<String> {
+    let (server, display) = host.var("DISPLAY")?.rsplit_once(':')?;
+    if !(server.is_empty() || server == "unix" || server.ends_with("/unix")) {
+        return None;
+    }
+    let number: u32 = display.split('.').next()?.parse().ok()?;
+    Some(format!("/tmp/.X11-unix/X{number}"))
 }
 
-/// UNIX sockets of the display server and the sound server. Only
-/// kernels that can restrict socket connections by path use these
-/// (Landlock ABI 9); elsewhere every socket path stays reachable.
-fn linux_sockets(b: &mut Builder, host: &Host) {
-    b.add("/tmp/.X11-unix", Access::UnixSocket, false);
+/// Services that look up names for programs that have the network. In
+/// `strict` a lookup would carry data out.
+const LINUX_RESOLVERS: &[&str] = &[
+    "/run/systemd/resolve/io.systemd.Resolve",
+    "/run/nscd/socket",
+    "/var/run/nscd/socket",
+    "/run/avahi-daemon/socket",
+];
+
+/// UNIX sockets of the display server, the sound server and, with the
+/// network, the services that look up names. Every other socket outside the
+/// sandbox is refused: through the D-Bus session bus alone the game could
+/// start programs outside the sandbox and read the keychain.
+fn linux_sockets(b: &mut Builder, host: &Host, network: bool) {
+    if let Some(x11) = x11_socket(host) {
+        b.add(x11, Access::UnixSocket, false);
+    }
+    if network {
+        b.optional(LINUX_RESOLVERS, Access::UnixSocket);
+    }
     let runtime = host
         .var("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -698,31 +723,45 @@ mod tests {
         assert!(!p.rules.iter().any(|r| r.path == Path::new("/data")));
         let required: Vec<_> = p.rules.iter().filter(|r| r.required).collect();
         assert_eq!(required.len(), 5);
-        // A Wayland session without DISPLAY needs no abstract sockets.
-        assert!(!p.abstract_unix_sockets);
+        // A Wayland session without DISPLAY has no X11 server to talk to.
+        assert_eq!(p.abstract_sockets, Vec::<String>::new());
+        assert!(!p.rules.iter().any(|r| r.path.starts_with("/tmp/.X11-unix")));
+        // Lookups go with the network.
+        let resolver = "/run/systemd/resolve/io.systemd.Resolve";
+        assert!(has(&p, resolver, Access::UnixSocket));
+        let strict = policy(SandboxLevel::Strict, &files(), &host(HostOs::Linux)).unwrap();
+        assert!(!has(&strict, resolver, Access::UnixSocket));
+        for p in [&p, &strict] {
+            let bus = Path::new("/run/user/1000/bus");
+            let sockets = || {
+                p.paths(Access::UnixSocket)
+                    .chain(p.paths(Access::ReadWrite))
+            };
+            assert!(!sockets().any(|r| bus.starts_with(&r.path)));
+        }
     }
 
     #[test]
-    fn x11_needs_abstract_sockets_on_linux() {
-        let mut h = host(HostOs::Linux);
-        h.env.push(("DISPLAY".into(), ":0".into()));
-        let p = policy(SandboxLevel::Strict, &files(), &h).unwrap();
-        assert!(p.abstract_unix_sockets);
-        assert!(p.env.iter().any(|(k, v)| k == "DISPLAY" && v == ":0"));
-        h.env.retain(|(k, _)| k != "DISPLAY");
-        h.env.push(("DISPLAY".into(), String::new()));
-        assert!(
-            !policy(SandboxLevel::Strict, &files(), &h)
-                .unwrap()
-                .abstract_unix_sockets
-        );
-        let mut mac = host(HostOs::MacOs);
-        mac.env.push(("DISPLAY".into(), ":0".into()));
-        assert!(
-            !policy(SandboxLevel::Strict, &files(), &mac)
-                .unwrap()
-                .abstract_unix_sockets
-        );
+    fn x11_is_the_display_of_this_computer() {
+        let x11 = |os, display: &str| {
+            let mut h = host(os);
+            h.env.push(("DISPLAY".into(), display.into()));
+            let p = policy(SandboxLevel::Strict, &files(), &h).unwrap();
+            assert!(p.env.iter().any(|(k, v)| k == "DISPLAY" && v == display));
+            for name in &p.abstract_sockets {
+                let file = |r: &PathRule| r.path == Path::new(name);
+                assert!(cfg!(windows) || p.paths(Access::UnixSocket).any(file));
+            }
+            p.abstract_sockets
+        };
+        for display in [":0", ":0.0", "unix:0", "me/unix:0"] {
+            assert_eq!(x11(HostOs::Linux, display), ["/tmp/.X11-unix/X0"]);
+        }
+        assert_eq!(x11(HostOs::Linux, ":12.1"), ["/tmp/.X11-unix/X12"]);
+        for display in ["", "server:0", "localhost:10.0", ":", ":x/../y"] {
+            assert!(x11(HostOs::Linux, display).is_empty(), "{display}");
+        }
+        assert!(x11(HostOs::MacOs, ":0").is_empty());
     }
 
     #[test]

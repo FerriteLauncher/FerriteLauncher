@@ -1,0 +1,657 @@
+//! Starts a stand-in for the game in a real sandbox and has it try to get
+//! out. The stand-in and the helper of the sandbox are this program too, so
+//! it has a `main` of its own.
+
+fn main() {
+    ferrite_confine::run_if_asked();
+    #[cfg(target_os = "linux")]
+    linux::main();
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::collections::BTreeMap;
+    use std::io::{Read as _, Write as _};
+    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    use std::os::linux::net::SocketAddrExt as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener, UnixStream};
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::path::{Path, PathBuf};
+    use std::process::ExitStatus;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use ferrite_process::{GameProcess, LaunchSpec, ProcessError};
+    use ferrite_sandbox::{Access, PathRule, Policy, SandboxLevel};
+
+    const PLAY: &str = "--play";
+    const TESTS: &[(&str, fn())] = &[
+        (
+            "sockets_outside_the_policy_are_out_of_reach",
+            sockets_outside_the_policy_are_out_of_reach,
+        ),
+        (
+            "an_address_that_changes_during_the_call_is_no_way_out",
+            an_address_that_changes_during_the_call_is_no_way_out,
+        ),
+        (
+            "the_network_works_when_allowed",
+            the_network_works_when_allowed,
+        ),
+        ("strict_has_no_network", strict_has_no_network),
+        (
+            "what_the_game_starts_is_watched_too",
+            what_the_game_starts_is_watched_too,
+        ),
+        (
+            "the_game_ends_as_it_would_alone",
+            the_game_ends_as_it_would_alone,
+        ),
+        ("stopping_the_game", stopping_the_game),
+        ("a_game_that_does_not_start", a_game_that_does_not_start),
+    ];
+
+    pub fn main() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == PLAY) {
+            play(&args[1], &args[2..]);
+            return;
+        }
+        if args.iter().any(|a| a == "--list") {
+            for (name, _) in TESTS {
+                println!("{name}: test");
+            }
+            return;
+        }
+        if !ferrite_confine::support(SandboxLevel::Filesystem)
+            .mechanism
+            .contains("watched connections")
+        {
+            println!("no sandbox helper on this system, skipping");
+            return;
+        }
+        let names: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+        for (name, test) in TESTS {
+            if names.is_empty() || names.iter().any(|n| name.contains(n.as_str())) {
+                // A failed test panics and ends the program.
+                test();
+                println!("test {name} ... ok");
+            }
+        }
+    }
+
+    /// The directories of one test, and sockets outside the sandbox.
+    struct World {
+        dir: tempfile::TempDir,
+        level: SandboxLevel,
+        abstract_sockets: Vec<String>,
+    }
+
+    type Said = BTreeMap<String, String>;
+
+    impl World {
+        fn new(level: SandboxLevel) -> World {
+            let dir = tempfile::tempdir().unwrap();
+            for d in ["game", "run/pulse"] {
+                std::fs::create_dir_all(dir.path().join(d)).unwrap();
+            }
+            World {
+                dir,
+                level,
+                abstract_sockets: Vec::new(),
+            }
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.dir.path().join(name)
+        }
+
+        fn policy(&self) -> Policy {
+            let rule = |path: PathBuf, access| PathRule {
+                path,
+                access,
+                required: false,
+            };
+            let me = std::env::current_exe().unwrap();
+            let mut rules = vec![
+                rule(self.path("game"), Access::ReadWrite),
+                rule(self.path("run/pulse"), Access::UnixSocket),
+                rule(me.parent().unwrap().to_owned(), Access::ReadExec),
+                rule("/dev/null".into(), Access::Device),
+                rule("/proc".into(), Access::Read),
+            ];
+            for system in ["/usr", "/bin", "/lib", "/lib64", "/nix/store"] {
+                rules.push(rule(system.into(), Access::ReadExec));
+            }
+            Policy {
+                level: self.level,
+                game_dir: self.path("game"),
+                rules,
+                network: !self.level.blocks_network(),
+                env: vec![("SAID".into(), "in the sandbox".into())],
+                jvm_args: vec![],
+                private_dirs: vec![],
+                home: None,
+                abstract_sockets: self.abstract_sockets.clone(),
+            }
+        }
+
+        fn start(
+            &self,
+            program: &Path,
+            args: &[&str],
+        ) -> Result<(GameProcess, Arc<Mutex<Said>>), ProcessError> {
+            let sandbox = ferrite_confine::prepare(&self.policy()).unwrap();
+            let mut spec = LaunchSpec {
+                program: program.to_owned(),
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+                working_dir: self.path("game"),
+                env: vec![],
+                clear_env: false,
+            };
+            sandbox.apply(&mut spec);
+            let said = Arc::new(Mutex::new(Said::new()));
+            let sink = said.clone();
+            let on_line = move |_, line: &str| match line.split_once('=') {
+                Some((k, v)) => drop(sink.lock().unwrap().insert(k.into(), v.into())),
+                None => println!("the game says: {line}"),
+            };
+            let game =
+                ferrite_process::spawn_isolated(&spec, Arc::new(on_line), sandbox.isolation())?;
+            Ok((game, said))
+        }
+
+        fn begin(&self, args: &[&str]) -> (GameProcess, Arc<Mutex<Said>>) {
+            let me = std::env::current_exe().unwrap();
+            let args: Vec<&str> = std::iter::once(PLAY).chain(args.iter().copied()).collect();
+            self.start(&me, &args).unwrap()
+        }
+
+        fn run(&self, args: &[&str]) -> (ExitStatus, Said) {
+            let (game, said) = self.begin(args);
+            let status = game.wait().unwrap();
+            let said = said.lock().unwrap().clone();
+            (status, said)
+        }
+
+        /// Run the part `args[0]` of the game and check all that it reports.
+        fn expect(&self, args: &[&str], expected: &[(&str, &str)]) {
+            let (status, said) = self.run(args);
+            assert!(status.success(), "{status}, {said:?}");
+            let expected: Said = expected
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            assert_eq!(said, expected);
+        }
+    }
+
+    /// Accepts connections and counts them.
+    fn count(listener: UnixListener) -> Arc<AtomicUsize> {
+        let n = Arc::new(AtomicUsize::new(0));
+        let counter = n.clone();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let _ = c.unwrap().write_all(b"hi");
+            }
+        });
+        n
+    }
+
+    fn unused_name(what: &str) -> String {
+        format!("ferrite-test-{what}-{}", std::process::id())
+    }
+
+    fn sockets_outside_the_policy_are_out_of_reach() {
+        for level in [SandboxLevel::Filesystem, SandboxLevel::Strict] {
+            let mut world = World::new(level);
+            let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
+            let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
+            let _journal = UnixDatagram::bind(world.path("run/journal")).unwrap();
+            let abstract_socket = |name: &str| {
+                let address = SocketAddr::from_abstract_name(name).unwrap();
+                count(UnixListener::bind_addr(&address).unwrap())
+            };
+            let (x11, other) = (
+                unused_name(&format!("x11-{level}")),
+                unused_name(&format!("other-{level}")),
+            );
+            let display = abstract_socket(&x11);
+            let service = abstract_socket(&other);
+            world.abstract_sockets = vec![x11.clone()];
+            std::os::unix::fs::symlink(world.path("run/bus"), world.path("game/link")).unwrap();
+            std::os::unix::fs::symlink(world.path("run"), world.path("game/dir")).unwrap();
+
+            let run = world.path("run");
+            world.expect(
+                &["sockets", run.to_str().unwrap(), &x11, &other],
+                &[
+                    ("env", "in the sandbox"),
+                    ("bus", "EACCES"),
+                    ("bus by a link", "EACCES"),
+                    ("bus by a linked folder", "EACCES"),
+                    ("bus from the folder", "EACCES"),
+                    ("bus by /proc", "EACCES"),
+                    ("bus without waiting", "EACCES"),
+                    ("sound", "hi"),
+                    ("own", "hi"),
+                    ("own from the folder", "hi"),
+                    ("missing", "ENOENT"),
+                    ("not a socket", "ECONNREFUSED"),
+                    ("display", "hi"),
+                    ("other abstract", "EACCES"),
+                    ("too long", "EINVAL"),
+                    ("bad address", "EFAULT"),
+                    ("not open", "EBADF"),
+                    ("datagrams", "EACCES"),
+                    ("pair of datagrams", "EACCES"),
+                    ("pair of streams", "ok"),
+                ],
+            );
+            assert_eq!(bus.load(Ordering::SeqCst), 0);
+            assert_eq!(service.load(Ordering::SeqCst), 0);
+            assert_eq!(sound.load(Ordering::SeqCst), 1);
+            assert_eq!(display.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    fn an_address_that_changes_during_the_call_is_no_way_out() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
+        let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
+        let run = world.path("run");
+        let (status, said) = world.run(&["race", run.to_str().unwrap()]);
+        assert!(status.success(), "{status}");
+        println!("{said:?}");
+        let tries = |what: &str| said[what].parse::<usize>().unwrap();
+        // Both addresses were seen, so the race was a race.
+        assert!(tries("connected") > 0 && tries("refused") > 0, "{said:?}");
+        assert_eq!(bus.load(Ordering::SeqCst), 0);
+        assert!(sound.load(Ordering::SeqCst) > 0);
+    }
+
+    /// The port of a TCP server that greets, and one nobody listens on.
+    fn greeter() -> (u16, u16) {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ports = (
+            server.local_addr().unwrap().port(),
+            closed.local_addr().unwrap().port(),
+        );
+        std::thread::spawn(move || {
+            for c in server.incoming() {
+                let _ = c.unwrap().write_all(b"hi");
+            }
+        });
+        ports
+    }
+
+    fn the_network_works_when_allowed() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let (open, closed) = greeter();
+        world.expect(
+            &["network", &open.to_string(), &closed.to_string()],
+            &[
+                ("tcp", "hi"),
+                ("tcp without waiting", "hi"),
+                ("tcp closed", "ECONNREFUSED"),
+                ("udp", "ok"),
+                ("many at once", "50"),
+                ("virtual machine", "EAFNOSUPPORT"),
+                ("io_uring", "ENOSYS"),
+            ],
+        );
+    }
+
+    fn strict_has_no_network() {
+        let world = World::new(SandboxLevel::Strict);
+        let (open, closed) = greeter();
+        world.expect(
+            &["network", &open.to_string(), &closed.to_string()],
+            &[
+                ("tcp", "EAFNOSUPPORT"),
+                ("tcp without waiting", "EAFNOSUPPORT"),
+                ("tcp closed", "EAFNOSUPPORT"),
+                ("udp", "EAFNOSUPPORT"),
+                ("many at once", "0"),
+                ("virtual machine", "EAFNOSUPPORT"),
+                ("io_uring", "ENOSYS"),
+            ],
+        );
+    }
+
+    fn what_the_game_starts_is_watched_too() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
+        let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
+        let run = world.path("run");
+        world.expect(
+            &["children", run.to_str().unwrap()],
+            &[("bus of an orphan", "EACCES"), ("sound of an orphan", "hi")],
+        );
+        assert_eq!(bus.load(Ordering::SeqCst), 0);
+        assert_eq!(sound.load(Ordering::SeqCst), 1);
+    }
+
+    fn the_game_ends_as_it_would_alone() {
+        let world = World::new(SandboxLevel::Filesystem);
+        assert_eq!(world.run(&["exit", "0"]).0.code(), Some(0));
+        assert_eq!(world.run(&["exit", "7"]).0.code(), Some(7));
+        assert_eq!(world.run(&["abort"]).0.signal(), Some(libc::SIGABRT));
+    }
+
+    /// Wait until the game has said `key`.
+    fn wait_for(said: &Mutex<Said>, key: &str) -> String {
+        for _ in 0..1000 {
+            if let Some(v) = said.lock().unwrap().get(key) {
+                return v.clone();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the game never said {key}");
+    }
+
+    fn stopping_the_game() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let runs = |pid: u32| Path::new(&format!("/proc/{pid}/status")).exists();
+
+        let (mut game, said) = world.begin(&["sleep"]);
+        // The id is the one of the game, not of its helper.
+        let pid: u32 = wait_for(&said, "pid").parse().unwrap();
+        assert_eq!(game.id(), pid);
+        assert!(game.try_wait().unwrap().is_none());
+        game.kill().unwrap();
+        assert_eq!(game.wait().unwrap().signal(), Some(libc::SIGKILL));
+        for _ in 0..500 {
+            if !runs(pid) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!runs(pid), "the game outlived its helper");
+
+        // A signal for the helper reaches the game.
+        let (game, said) = world.begin(&["sleep"]);
+        let parent: libc::pid_t = wait_for(&said, "parent").parse().unwrap();
+        // SAFETY: a plain system call on the helper that was just started.
+        unsafe { libc::kill(parent, libc::SIGTERM) };
+        assert_eq!(game.wait().unwrap().signal(), Some(libc::SIGTERM));
+    }
+
+    fn a_game_that_does_not_start() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let missing = world.path("game/missing");
+        let Err(ProcessError::Spawn { program, source }) = world.start(&missing, &[]) else {
+            panic!("a missing program was started");
+        };
+        assert_eq!(program, missing);
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        // One that the policy does not let the game execute.
+        let mine = world.path("game/program");
+        std::fs::copy(std::env::current_exe().unwrap(), &mine).unwrap();
+        let Err(ProcessError::Spawn { source, .. }) = world.start(&mine, &[]) else {
+            panic!("a program in the game directory was started");
+        };
+        assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    // ---- the stand-in for the game -----------------------------------
+
+    fn play(part: &str, args: &[String]) {
+        match part {
+            "sockets" => play_sockets(Path::new(&args[0]), &args[1], &args[2]),
+            "race" => play_race(Path::new(&args[0])),
+            "network" => play_network(args[0].parse().unwrap(), args[1].parse().unwrap()),
+            "children" => play_children(Path::new(&args[0])),
+            "exit" => std::process::exit(args[0].parse().unwrap()),
+            "abort" => std::process::abort(),
+            "sleep" => {
+                println!("parent={}", std::os::unix::process::parent_id());
+                println!("pid={}", std::process::id());
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            _ => panic!("unknown part {part}"),
+        }
+    }
+
+    fn error(e: std::io::Error) -> String {
+        let names = [
+            (libc::EACCES, "EACCES"),
+            (libc::EAFNOSUPPORT, "EAFNOSUPPORT"),
+            (libc::EBADF, "EBADF"),
+            (libc::ECONNREFUSED, "ECONNREFUSED"),
+            (libc::EFAULT, "EFAULT"),
+            (libc::EINVAL, "EINVAL"),
+            (libc::ENOENT, "ENOENT"),
+            (libc::ENOSYS, "ENOSYS"),
+        ];
+        names
+            .iter()
+            .find(|(code, _)| e.raw_os_error() == Some(*code))
+            .map_or_else(|| e.to_string(), |(_, name)| (*name).to_owned())
+    }
+
+    /// What the server on the other end of `stream` says, or what went wrong.
+    fn greeting(stream: std::io::Result<impl std::io::Read>) -> String {
+        stream
+            .and_then(|mut s| {
+                let mut said = [0; 2];
+                s.read_exact(&mut said)?;
+                Ok(String::from_utf8_lossy(&said).into_owned())
+            })
+            .unwrap_or_else(error)
+    }
+
+    fn done(result: std::io::Result<()>) -> String {
+        result.map_or_else(error, |()| "ok".to_owned())
+    }
+
+    fn check(r: libc::c_int) -> std::io::Result<()> {
+        if r < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn unix_socket(flags: libc::c_int) -> OwnedFd {
+        // SAFETY: a new socket that nobody else has.
+        unsafe {
+            let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | flags, 0);
+            assert!(fd >= 0);
+            OwnedFd::from_raw_fd(fd)
+        }
+    }
+
+    fn unix_address(path: &Path) -> libc::sockaddr_un {
+        // SAFETY: an all-zero address is a valid start.
+        let mut a: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        a.sun_family = libc::AF_UNIX as _;
+        for (to, from) in a.sun_path.iter_mut().zip(path.as_os_str().as_bytes()) {
+            *to = *from as libc::c_char;
+        }
+        a
+    }
+
+    fn play_sockets(run: &Path, x11: &str, other: &str) {
+        println!("env={}", std::env::var("SAID").unwrap_or_default());
+        let connect = |path: &Path| greeting(UnixStream::connect(path));
+        let named = |name: &str| {
+            let address = SocketAddr::from_abstract_name(name).unwrap();
+            greeting(UnixStream::connect_addr(&address))
+        };
+        println!("bus={}", connect(&run.join("bus")));
+        println!("bus by a link={}", connect(Path::new("link")));
+        println!("bus by a linked folder={}", connect(Path::new("dir/bus")));
+        println!("bus from the folder={}", connect(Path::new("../run/bus")));
+        let proc = PathBuf::from(format!("/proc/self/root{}", run.join("bus").display()));
+        println!("bus by /proc={}", connect(&proc));
+
+        let size = size_of::<libc::sockaddr_un>() as libc::socklen_t;
+        let raw = |socket: libc::c_int, address: *const libc::sockaddr, length| {
+            // SAFETY: the kernel checks what it is given.
+            done(check(unsafe { libc::connect(socket, address, length) }))
+        };
+        let bus = unix_address(&run.join("bus"));
+        let bus = (&raw const bus).cast();
+        let waits_not = unix_socket(libc::SOCK_NONBLOCK);
+        println!(
+            "bus without waiting={}",
+            raw(waits_not.as_raw_fd(), bus, size)
+        );
+        let socket = unix_socket(0);
+        println!("too long={}", raw(socket.as_raw_fd(), bus, 4096));
+        println!("bad address={}", raw(socket.as_raw_fd(), 8 as _, size));
+        println!("not open={}", raw(999, bus, size));
+
+        println!("sound={}", connect(&run.join("pulse/native")));
+        let own = UnixListener::bind("own").unwrap();
+        std::thread::spawn(move || {
+            for c in own.incoming() {
+                c.unwrap().write_all(b"hi").unwrap();
+            }
+        });
+        let here = std::env::current_dir().unwrap();
+        println!("own={}", connect(&here.join("own")));
+        println!("own from the folder={}", connect(Path::new("own")));
+        println!("missing={}", connect(Path::new("missing")));
+        std::fs::write("file", "").unwrap();
+        println!("not a socket={}", connect(Path::new("file")));
+        println!("display={}", named(x11));
+        println!("other abstract={}", named(other));
+
+        println!("datagrams={}", done(UnixDatagram::unbound().map(drop)));
+        println!("pair of datagrams={}", done(UnixDatagram::pair().map(drop)));
+        println!("pair of streams={}", done(UnixStream::pair().map(drop)));
+    }
+
+    /// One thread keeps changing the address between a socket that is allowed
+    /// and one that is not, while others connect.
+    fn play_race(run: &Path) {
+        struct Shared(std::cell::UnsafeCell<libc::sockaddr_un>);
+        // SAFETY: the race on the bytes is the point; only the kernel reads
+        // them.
+        unsafe impl Sync for Shared {}
+
+        let good = unix_address(&run.join("pulse/native"));
+        let bad = unix_address(&run.join("bus"));
+        let shared = Shared(std::cell::UnsafeCell::new(good));
+        let shared = &shared;
+        let stop = AtomicBool::new(false);
+        let (connected, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    for a in [&bad, &good] {
+                        // SAFETY: both are valid addresses.
+                        unsafe { shared.0.get().write_volatile(*a) };
+                    }
+                }
+            });
+            let workers: Vec<_> = (0..3)
+                .map(|_| {
+                    s.spawn(|| {
+                        for _ in 0..3000 {
+                            let socket = unix_socket(0);
+                            // SAFETY: the address stays valid memory.
+                            let r = unsafe {
+                                libc::connect(
+                                    socket.as_raw_fd(),
+                                    shared.0.get().cast(),
+                                    size_of::<libc::sockaddr_un>() as _,
+                                )
+                            };
+                            let n = if r == 0 { &connected } else { &refused };
+                            n.fetch_add(1, Ordering::Relaxed);
+                        }
+                    })
+                })
+                .collect();
+            for w in workers {
+                w.join().unwrap();
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        println!("connected={}", connected.into_inner());
+        println!("refused={}", refused.into_inner());
+    }
+
+    fn play_network(open: u16, closed: u16) {
+        let open = std::net::SocketAddr::from(([127, 0, 0, 1], open));
+        let closed = std::net::SocketAddr::from(([127, 0, 0, 1], closed));
+        println!("tcp={}", greeting(TcpStream::connect(open)));
+        let timeout = Duration::from_secs(5);
+        println!(
+            "tcp without waiting={}",
+            greeting(TcpStream::connect_timeout(&open, timeout))
+        );
+        println!("tcp closed={}", greeting(TcpStream::connect(closed)));
+        println!(
+            "udp={}",
+            done(UdpSocket::bind("127.0.0.1:0").and_then(|s| s.connect(open)))
+        );
+        let many = std::thread::scope(|s| {
+            let all: Vec<_> = (0..50)
+                .map(|_| s.spawn(|| greeting(TcpStream::connect(open)) == "hi"))
+                .collect();
+            all.into_iter()
+                .filter_map(|t| t.join().ok())
+                .filter(|ok| *ok)
+                .count()
+        });
+        println!("many at once={many}");
+        // SAFETY: plain system calls; what they return is not used.
+        unsafe {
+            println!(
+                "virtual machine={}",
+                done(check(libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM, 0)))
+            );
+            let ring = libc::syscall(libc::SYS_io_uring_setup, 1, 0usize);
+            println!("io_uring={}", done(check(ring as libc::c_int)));
+        }
+    }
+
+    /// A process whose parent has ended before it connects.
+    #[allow(clippy::zombie_processes)] // Its parent must not wait for it.
+    fn play_children(run: &Path) {
+        let me = std::env::current_exe().unwrap();
+        if let Some(orphan) = std::env::var_os("ORPHAN") {
+            if orphan == "leave" {
+                let mut c = ferrite_process::command::command(me);
+                c.args([PLAY, "children"]).arg(run).env("ORPHAN", "connect");
+                c.spawn().unwrap();
+                return;
+            }
+            while std::os::unix::process::parent_id().to_string()
+                != std::env::var("HELPER").unwrap()
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let connect = |name: &str| greeting(UnixStream::connect(run.join(name)));
+            println!("bus of an orphan={}", connect("bus"));
+            println!("sound of an orphan={}", connect("pulse/native"));
+            return;
+        }
+        let mut c = ferrite_process::command::command(me);
+        let helper = std::os::unix::process::parent_id().to_string();
+        c.args([PLAY, "children"])
+            .arg(run)
+            .env("ORPHAN", "leave")
+            .env("HELPER", helper)
+            .stdout(std::process::Stdio::piped());
+        // Reading ends when the orphan does.
+        let mut child = c.spawn().unwrap();
+        let mut said = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut said)
+            .unwrap();
+        child.wait().unwrap();
+        print!("{said}");
+    }
+}

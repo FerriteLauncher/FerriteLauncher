@@ -3,17 +3,24 @@
 //! * **Files:** a Landlock ruleset built from the policy's path rules.
 //!   Landlock is an unprivileged kernel feature (Linux 5.13+), so nothing
 //!   has to be installed and no root rights are needed.
-//! * **Signals and abstract sockets:** Landlock scopes (Linux 6.12+) stop
-//!   the game from signalling processes outside the sandbox and from
-//!   connecting to abstract UNIX sockets they created.
-//! * **Network:** the [`crate::seccomp`] filter when the policy forbids
-//!   networking, plus Landlock's TCP rules (Linux 6.7+) as a second layer.
+//! * **Connections to local services:** the game runs under a small helper
+//!   ([`runner`]) that answers every `connect` of the game ([`connect`]) and
+//!   refuses UNIX sockets outside the policy, such as the D-Bus session bus.
+//!   Landlock can do that by itself only since Linux 7.1.
+//! * **Signals:** a Landlock scope (Linux 6.12+) stops the game from
+//!   signalling processes outside the sandbox. Another one keeps it from
+//!   their abstract UNIX sockets where the helper cannot be used.
+//! * **Network:** the [`crate::seccomp`] filter leaves only IP sockets, or
+//!   none when the policy forbids networking; then Landlock's TCP rules
+//!   (Linux 6.7+) are a second layer.
 //!
 //! [`prepare`] does all the work that may fail or allocate (opening the
-//! paths, building the ruleset and the filter) in the launcher.
-//! [`Confinement::enter`] then only makes system calls, so it can run in
-//! the forked child right before `exec`, and the launcher itself is never
-//! restricted.
+//! paths, building the ruleset and the filter). [`Confinement::enter`] then
+//! only makes system calls, so it can run in the forked child right before
+//! `exec`, and the launcher itself is never restricted.
+
+mod connect;
+pub mod runner;
 
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -81,9 +88,10 @@ pub fn support() -> Support {
 }
 
 /// Protections that the running kernel cannot provide, for a kernel with
-/// Landlock ABI `abi`.
-/// `abstract_sockets` is [`Policy::abstract_unix_sockets`].
-pub fn missing_features(abi: u32, network: bool, abstract_sockets: bool) -> Vec<String> {
+/// Landlock ABI `abi`. `x11` tells whether the game needs the abstract
+/// socket of an X11 display, `supervised` whether the runner answers its
+/// connections.
+pub fn missing_features(abi: u32, network: bool, x11: bool, supervised: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if abi < 2 {
         notes.push(
@@ -104,11 +112,19 @@ pub fn missing_features(abi: u32, network: bool, abstract_sockets: bool) -> Vec<
     }
     if abi < 6 {
         notes.push(
-            "the game can send signals to your other programs and connect to abstract UNIX sockets (needs Landlock ABI 6, Linux 6.12)"
+            "the game can send signals to your other programs (needs Landlock ABI 6, Linux 6.12)"
                 .to_owned(),
         );
     }
-    if abi >= 6 && abstract_sockets {
+    if supervised {
+        return notes;
+    }
+    if abi < 6 {
+        notes.push(
+            "the game can connect to abstract UNIX sockets (needs Landlock ABI 6, Linux 6.12)"
+                .to_owned(),
+        );
+    } else if x11 {
         notes.push(
             "the game can connect to abstract UNIX sockets, because the X11 display is reached through one (Wayland sessions without DISPLAY are not affected)"
                 .to_owned(),
@@ -121,7 +137,7 @@ pub fn missing_features(abi: u32, network: bool, abstract_sockets: bool) -> Vec<
             "; name lookups through such services still work offline"
         };
         notes.push(format!(
-            "the game can connect to UNIX sockets by path, such as the D-Bus session bus (and through it the keychain with your account tokens) or an SSH agent (needs Landlock ABI 9, Linux 7.1){tail}"
+            "the game can connect to UNIX sockets by path, such as the D-Bus session bus (and through it the keychain with your account tokens) or an SSH agent: this system does not let Ferrite watch the connections of the game (it needs seccomp, and kernel.yama.ptrace_scope below 2){tail}"
         ));
     }
     notes
@@ -134,10 +150,38 @@ pub struct Confinement {
     seccomp: Option<crate::seccomp::Program>,
 }
 
+/// Who answers the `connect` calls of the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connections {
+    /// The kernel, with what its version of Landlock can refuse.
+    Kernel,
+    /// The [`runner`], for every address the policy does not name.
+    Runner,
+}
+
 impl Confinement {
-    /// Restrict the calling process. Only makes system calls and does not
-    /// allocate, so it may run between `fork` and `exec`.
+    /// Restrict the calling process, for [`Connections::Kernel`]. Only makes
+    /// system calls and does not allocate, so it may run between `fork` and
+    /// `exec`.
     pub fn enter(&self) -> io::Result<()> {
+        self.enter_landlock()?;
+        if let Some(program) = &self.seccomp {
+            crate::seccomp::install(program)?;
+        }
+        Ok(())
+    }
+
+    /// Like [`enter`](Self::enter), for [`Connections::Runner`]. Returns the
+    /// listener on which the `connect` calls arrive.
+    fn enter_supervised(&self) -> io::Result<OwnedFd> {
+        self.enter_landlock()?;
+        match &self.seccomp {
+            Some(program) => crate::seccomp::install_with_listener(program),
+            None => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    fn enter_landlock(&self) -> io::Result<()> {
         // SAFETY: plain system calls; the ruleset fd is valid for the
         // lifetime of `self`.
         unsafe {
@@ -152,9 +196,6 @@ impl Confinement {
             {
                 return Err(io::Error::last_os_error());
             }
-        }
-        if let Some(program) = &self.seccomp {
-            crate::seccomp::install(program)?;
         }
         Ok(())
     }
@@ -188,22 +229,34 @@ fn rights(access: Access, abi: ABI) -> BitFlags<AccessFs> {
 /// Build the confinement for `policy`. Fails when the kernel cannot
 /// enforce the policy at all; protections that only newer kernels offer
 /// are listed in [`Prepared::missing`] instead.
-pub fn prepare(policy: &Policy) -> Result<Prepared, LinuxSandboxError> {
+pub fn prepare(policy: &Policy, connections: Connections) -> Result<Prepared, LinuxSandboxError> {
     let abi = landlock_abi().ok_or(LinuxSandboxError::LandlockUnavailable)?;
-    let seccomp = if policy.network {
-        None
-    } else {
-        if !crate::seccomp::supported() {
-            return Err(LinuxSandboxError::SeccompUnavailable);
+    let supervised = connections == Connections::Runner;
+    let arch = crate::seccomp::Arch::native();
+    let needed = !policy.network || supervised;
+    let seccomp = match arch {
+        _ if !crate::seccomp::supported() => {
+            if needed {
+                return Err(LinuxSandboxError::SeccompUnavailable);
+            }
+            None
         }
-        let arch = crate::seccomp::Arch::native().ok_or(LinuxSandboxError::UnsupportedArch)?;
-        Some(crate::seccomp::network_filter(arch))
+        None if needed => return Err(LinuxSandboxError::UnsupportedArch),
+        None => None,
+        Some(arch) => Some(crate::seccomp::program(
+            arch,
+            crate::seccomp::Filter {
+                network: policy.network,
+                supervise: supervised,
+            },
+        )),
     };
 
+    let x11 = !policy.abstract_sockets.is_empty();
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::BestEffort)
         .handle_access(AccessFs::from_all(ABI_TARGET))?
-        .scope(if policy.abstract_unix_sockets {
+        .scope(if x11 && !supervised {
             BitFlags::from(Scope::Signal)
         } else {
             Scope::from_all(ABI_TARGET)
@@ -246,17 +299,24 @@ pub fn prepare(policy: &Policy) -> Result<Prepared, LinuxSandboxError> {
 
     let ruleset: Option<OwnedFd> = created.into();
     let ruleset = ruleset.ok_or(LinuxSandboxError::LandlockUnavailable)?;
-    let mechanism = if seccomp.is_some() {
-        format!("Landlock ABI {abi} + seccomp network filter")
-    } else {
-        format!("Landlock ABI {abi}")
-    };
     Ok(Prepared {
         confinement: Confinement { ruleset, seccomp },
-        mechanism,
-        missing: missing_features(abi, policy.network, policy.abstract_unix_sockets),
+        mechanism: mechanism(abi, arch.is_some(), supervised),
+        missing: missing_features(abi, policy.network, x11, supervised),
         skipped,
     })
+}
+
+/// The kernel features in use, e.g. `Landlock ABI 7 + seccomp`.
+pub fn mechanism(abi: u32, filter: bool, supervised: bool) -> String {
+    let mut s = format!("Landlock ABI {abi}");
+    if filter && crate::seccomp::supported() {
+        s.push_str(" + seccomp");
+    }
+    if supervised {
+        s.push_str(" + watched connections");
+    }
+    s
 }
 
 fn exists(path: &Path) -> bool {
@@ -293,7 +353,7 @@ mod tests {
             jvm_args: vec![],
             private_dirs: vec![],
             home: None,
-            abstract_unix_sockets: false,
+            abstract_sockets: vec![],
         }
     }
 
@@ -324,13 +384,17 @@ mod tests {
 
     #[test]
     fn missing_features_by_abi() {
-        assert_eq!(missing_features(9, true, false), Vec::<String>::new());
-        assert_eq!(missing_features(7, true, false).len(), 1);
-        assert!(missing_features(7, false, false)[0].contains("name lookups"));
-        assert_eq!(missing_features(1, true, false).len(), 5);
-        assert!(missing_features(9, true, true)[0].contains("abstract"));
+        let kernel = |abi, network, x11| missing_features(abi, network, x11, false);
+        assert_eq!(kernel(9, true, false), Vec::<String>::new());
+        assert_eq!(kernel(7, true, false).len(), 1);
+        assert!(kernel(7, false, false)[0].contains("name lookups"));
+        assert_eq!(kernel(1, true, false).len(), 6);
+        assert!(kernel(9, true, true)[0].contains("abstract"));
         // Older kernels list abstract sockets once, either way.
-        assert_eq!(missing_features(5, true, true).len(), 2);
+        assert_eq!(kernel(5, true, true).len(), 3);
+        // Watched connections need no newer kernel.
+        assert_eq!(missing_features(6, false, true, true), Vec::<String>::new());
+        assert_eq!(missing_features(5, true, true, true).len(), 1);
     }
 
     #[test]
@@ -342,10 +406,13 @@ mod tests {
             vec![rule(Path::new("/nonexistent/ferrite"), Access::Read)],
             true,
         );
-        assert!(matches!(prepare(&p), Err(LinuxSandboxError::Path { .. })));
+        assert!(matches!(
+            prepare(&p, Connections::Kernel),
+            Err(LinuxSandboxError::Path { .. })
+        ));
         let mut optional = rule(Path::new("/nonexistent/ferrite"), Access::Read);
         optional.required = false;
-        let prepared = prepare(&policy(vec![optional], true)).unwrap();
+        let prepared = prepare(&policy(vec![optional], true), Connections::Kernel).unwrap();
         assert_eq!(
             prepared.skipped,
             vec![PathBuf::from("/nonexistent/ferrite")]
@@ -370,7 +437,7 @@ mod tests {
             vec![rule(&game, Access::ReadWrite), rule(&shared, Access::Read)],
             true,
         );
-        let prepared = prepare(&p).unwrap();
+        let prepared = prepare(&p, Connections::Kernel).unwrap();
 
         let new_file = cstr(&game.join("options.txt"));
         let lib = cstr(&shared.join("lib.jar"));
@@ -408,7 +475,11 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let prepared = prepare(&policy(vec![rule(dir.path(), Access::ReadWrite)], false)).unwrap();
+        let prepared = prepare(
+            &policy(vec![rule(dir.path(), Access::ReadWrite)], false),
+            Connections::Kernel,
+        )
+        .unwrap();
         assert!(prepared.mechanism.contains("seccomp"));
         let failed = in_child(&prepared.confinement, || unsafe {
             let mut failed = 0;

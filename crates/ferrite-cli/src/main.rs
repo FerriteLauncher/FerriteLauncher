@@ -338,6 +338,8 @@ struct LaunchArgs {
 }
 
 fn main() {
+    // The helper of a sandboxed game is this program too.
+    ferrite_launcher::run_sandbox_helper_if_asked();
     if let Err(e) = run() {
         let hint = e
             .chain()

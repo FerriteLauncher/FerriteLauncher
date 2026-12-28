@@ -284,30 +284,40 @@ What was verified and what was not:
   environment block and grant plan are unit-tested, on Windows too, but no
   program was started in a container. Whether OpenGL drivers, sound
   and Java work inside an AppContainer was not tried.
+- What the game may connect to is checked by a test that tries to get out:
+  by path, by links, by relative paths, by abstract names, while another
+  thread changes the address, and from a process whose parent has ended.
+  `tests/e2e/run.sh` has the fake game ask a real GNOME Keyring for the
+  account's token over the session bus; it gets it with the sandbox off
+  and not in `filesystem` and `strict`. Before December 28, 2026 it got it
+  there too.
 - The Landlock rules for UNIX sockets (ABI 9, Linux 7.1) and the rules for
   older kernels (ABI 1 to 6) were not run; only ABI 7 was available.
 
-Linux (Landlock + seccomp):
+Linux (Landlock + seccomp + a helper):
 
-- **UNIX sockets by path are open on kernels before Linux 7.1** (Landlock
-  ABI 9). The game can then talk to the D-Bus session bus (which can start
-  programs outside the sandbox through systemd), an SSH or GPG agent, and
-  similar services. Through the bus it can also ask the Secret Service for
-  the account tokens (and any other secret in an unlocked keyring), which
-  it cannot do with `accounts.json`; this was checked on Linux 6.18
-  (Landlock ABI 7), where a confined process connected to a socket outside
-  its rules. This is the biggest gap on current kernels; the
-  launcher warns about it at every launch.
-- **Strict mode still resolves names** through a local resolver socket
-  (systemd-resolved, nscd), so a mod can leak data in DNS queries on such
-  systems. Connections themselves are blocked.
+- **A sandboxed game runs under a helper**, a second small process of
+  Ferrite's (`ferrite-sandbox`). The kernel holds every `connect` of the
+  game until the helper has answered it. It connects the display, the sound
+  server, sockets in the game directory and, in `filesystem`, IP addresses
+  and the services that look up names. Everything else is refused: the
+  D-Bus buses (which could start programs outside the sandbox and read the
+  account tokens from the keychain), SSH and GPG agents, Docker.
+- **Things that use such a service stop working in the sandbox.** Known
+  ones are mods that show the game in Discord, Feral GameMode when a mod
+  asks for it, and desktop notifications.
+- **Where the helper cannot be used, those services stay open** on kernels
+  before Linux 7.1: when `kernel.yama.ptrace_scope` is 2 or 3 or SELinux's
+  `deny_ptrace` is on, and on other processors than x86_64, aarch64 and
+  riscv64. The launcher warns about it at every launch, and
+  `ferrite sandbox` says so.
+- **Force quit.** A display server that ends the program behind a window
+  ends the helper; the game ends with it.
 - **X11 is shared.** Under X11 the game can read other windows and send
-  them input. Wayland does not allow this.
-- **Abstract UNIX sockets are open when `DISPLAY` is set.** X11 clients
-  connect to the display through an abstract socket, so Landlock's scope
-  for abstract sockets (ABI 6) is not applied under X11, and the game can
-  reach any service that listens on one. Without `DISPLAY` (Wayland only)
-  they stay blocked. The launcher warns about this at launch.
+  them input. Wayland does not allow this. Only the display that `DISPLAY`
+  names can be reached; without `DISPLAY`, none.
+- UNIX datagram sockets cannot be created: they name their target in each
+  message, where the helper does not see it.
 - **`/proc` and `/sys` are readable**, so the game can see other
   processes' command lines and hardware details. It cannot read their
   environment or memory (Landlock blocks ptrace on ABI 6 and later).
@@ -315,14 +325,19 @@ Linux (Landlock + seccomp):
   controller libraries need it), and `/dev/shm` is writable (audio and
   graphics use it), so data can be left there.
 - **Older kernels lose protections**: before ABI 6 the game can signal
-  other processes and use abstract UNIX sockets; before ABI 5 device
+  other processes; before ABI 5 device
   `ioctl` is not controlled; before ABI 4 there is no TCP rule (strict
   still blocks network through seccomp); before ABI 3 files can be
   truncated; on ABI 1 renames across directories always fail. Without
   Landlock (before Linux 5.13 or when disabled) the sandbox is refused.
 - **Strict mode filters socket families**, not addresses: local
   `AF_UNIX` and `AF_NETLINK` sockets stay allowed, everything else is
-  refused. `io_uring` is disabled for the game in strict mode.
+  refused. `filesystem` allows IPv4 and IPv6 as well. The game can reach
+  every address there, also servers on this computer and in your home
+  network.
+- `io_uring` is off in the sandbox, because it could connect without
+  asking. Netty and Java use their usual way then. 32-bit programs, a
+  32-bit Java among them, do not run in it.
 - Supported for seccomp: x86_64, aarch64 and riscv64. Other
   architectures can use `filesystem` but not `strict`.
 - Opening links or folders from the game (`xdg-open`) does not work, and

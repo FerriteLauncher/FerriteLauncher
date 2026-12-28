@@ -31,6 +31,9 @@ use crate::running_copy::Start;
 use crate::state::AppState;
 
 fn main() {
+    // The helper of a sandboxed game is this program too.
+    ferrite_launcher::run_sandbox_helper_if_asked();
+
     #[cfg(target_os = "linux")]
     if let Err(why) = wayland_available() {
         eprintln!("{} ({why})", strings::NEEDS_WAYLAND);

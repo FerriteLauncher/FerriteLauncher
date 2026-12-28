@@ -70,7 +70,8 @@ use ferrite_sources::curseforge::CurseForge;
 use ferrite_sources::modrinth::Modrinth;
 
 pub use ferrite_confine::{
-    Sandbox, SandboxError, Support as SandboxSupport, support as sandbox_support,
+    Sandbox, SandboxError, Support as SandboxSupport, run_if_asked as run_sandbox_helper_if_asked,
+    support as sandbox_support,
 };
 pub use ferrite_git::{CommitInfo, DEFAULT_GITIGNORE, Git, GitError, Repo, redact_url};
 pub use ferrite_install::Stage;

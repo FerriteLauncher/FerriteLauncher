@@ -219,7 +219,8 @@ echo "== launching sandboxed profiles"
 echo "do not read" > "$work/secret.txt"
 export FERRITE_E2E_SECRET=leaked
 probe_args=(--jvm-arg "-Dferrite.probe.secret=$work/secret.txt" --jvm-arg "-Dferrite.probe.outside=$work/outside.txt"
-    --jvm-arg "-Dferrite.probe.libs=$work/root/libraries" --jvm-arg "-Dferrite.probe.port=$port")
+    --jvm-arg "-Dferrite.probe.libs=$work/root/libraries" --jvm-arg "-Dferrite.probe.port=$port"
+    --jvm-arg "-Dferrite.probe.bus=$DBUS_SESSION_BUS_ADDRESS" --jvm-arg "-Dferrite.probe.secretName=$owner_uuid/access-token")
 for level in off filesystem strict; do
     "$ferrite" profile create "Sandbox $level" e2e-1.0 --sandbox "$level" "${probe_args[@]}" >/dev/null
     out="$("$ferrite" profile launch "sandbox-$level" --offline Steve 2>&1)"
@@ -233,6 +234,7 @@ for level in off filesystem strict; do
         check "probe.librariesWrite=ok"
         check "probe.env.secret=leaked"
         check "probe.tcp=ok"
+        check "probe.keychain=ok"
         rm -f "$work/outside.txt" "$work/root/libraries/planted.jar"
         continue
     fi
@@ -242,6 +244,7 @@ for level in off filesystem strict; do
     check "probe.librariesWrite=denied"
     check "probe.librariesRead=true"
     check "probe.env.secret=null"
+    check "probe.keychain=denied"
     check "probe.tmpdir=$work/root/instances/sandbox-$level/.ferrite/sandbox/tmp"
     if [ "$level" = strict ]; then check "probe.tcp=denied"; else check "probe.tcp=ok"; fi
 done

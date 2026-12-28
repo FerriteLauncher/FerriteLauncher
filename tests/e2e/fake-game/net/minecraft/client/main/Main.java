@@ -136,6 +136,24 @@ public class Main {
             result = "denied";
         }
         System.out.println("probe.tcp=" + result);
+        System.out.println("probe.keychain=" + tryKeychain());
+    }
+
+    // What a hostile mod would do: ask the keychain for the account's token
+    // over the D-Bus session bus, whose address it knows or guesses.
+    static String tryKeychain() {
+        try {
+            ProcessBuilder b = new ProcessBuilder("secret-tool", "lookup", "service", "ferrite",
+                "username", System.getProperty("ferrite.probe.secretName"));
+            b.environment().put("DBUS_SESSION_BUS_ADDRESS", System.getProperty("ferrite.probe.bus"));
+            Process p = b.redirectErrorStream(false).start();
+            p.getErrorStream().close();
+            String token = new String(p.getInputStream().readAllBytes());
+            p.waitFor();
+            return token.isEmpty() ? "denied" : "ok";
+        } catch (Exception e) {
+            return "failed: " + e;
+        }
     }
 
     static String tryWrite(Path p) {

@@ -752,6 +752,8 @@ dependencies = [
  "ferrite-sandbox",
  "landlock",
  "libc",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "windows-sys 0.61.2",

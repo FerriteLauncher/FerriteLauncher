@@ -127,9 +127,8 @@ Decided by the owner: on Linux the UI assumes a Wayland session.
   on the window. Both are checked at step 2b.
 - **The game is not affected.** The UI's display server says nothing about
   how Minecraft draws: the game's LWJGL/GLFW still connects through X11
-  (XWayland on a Wayland desktop) unless the profile changes that. So the
-  stage 1d note stays true: Landlock's abstract-socket scope stays off for
-  the game, and the sandbox lets the game reach the X11 path socket. The UI
+  (XWayland on a Wayland desktop) unless the profile changes that, and the
+  sandbox lets the game reach the socket of that display. The UI
   only has to pass `DISPLAY` (and `WAYLAND_DISPLAY`) on to the game as the
   CLI does today.
 

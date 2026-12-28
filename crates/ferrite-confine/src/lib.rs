@@ -3,7 +3,7 @@
 //!
 //! | OS      | Files                          | Network                 |
 //! |---------|--------------------------------|-------------------------|
-//! | Linux   | Landlock (`linux`) | seccomp + Landlock TCP |
+//! | Linux   | Landlock (`linux`), and a helper that answers the game's connections (`linux::runner`) | seccomp + Landlock TCP |
 //! | macOS   | Seatbelt via `sandbox-exec` (`macos`) | Seatbelt |
 //! | Windows | AppContainer (`windows`) | AppContainer capabilities |
 //!
@@ -81,6 +81,8 @@ pub fn support(level: SandboxLevel) -> Support {
 enum Kind {
     #[cfg(target_os = "linux")]
     Linux(Arc<LinuxConfine>),
+    #[cfg(target_os = "linux")]
+    Runner(Arc<crate::linux::runner::Runner>),
     #[cfg(target_os = "macos")]
     Seatbelt(String),
     #[cfg(windows)]
@@ -150,7 +152,7 @@ impl Sandbox {
         spec.clear_env = true;
         match &self.kind {
             #[cfg(target_os = "linux")]
-            Kind::Linux(_) => {}
+            Kind::Linux(_) | Kind::Runner(_) => {}
             #[cfg(target_os = "macos")]
             Kind::Seatbelt(profile) => {
                 let (program, args) = crate::macos::wrap(profile, &spec.program, &spec.args);
@@ -169,6 +171,8 @@ impl Sandbox {
         match &self.kind {
             #[cfg(target_os = "linux")]
             Kind::Linux(c) => Isolation::Confine(c.clone()),
+            #[cfg(target_os = "linux")]
+            Kind::Runner(r) => Isolation::Spawner(r.clone()),
             #[cfg(target_os = "macos")]
             Kind::Seatbelt(_) => Isolation::None,
             #[cfg(windows)]
@@ -177,6 +181,18 @@ impl Sandbox {
             Kind::Never(never) => match *never {},
         }
     }
+}
+
+/// Every program that starts sandboxed games calls this first in `main`.
+///
+/// On Linux a sandboxed game runs under a helper, which is the launcher's own
+/// program started again with a special argument. In such a process this
+/// function does the helper's work and never returns. Without the call, games
+/// are started without the helper, and the sandbox is weaker
+/// ([`Sandbox::warnings`]).
+pub fn run_if_asked() {
+    #[cfg(target_os = "linux")]
+    crate::linux::runner::run_if_asked();
 }
 
 /// Create the sandbox's private directories and prepare the backend.
@@ -233,7 +249,7 @@ impl ferrite_process::Confine for LinuxConfine {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
-    use crate::linux;
+    use crate::linux::{self, Connections, runner};
 
     pub fn support(level: SandboxLevel) -> Support {
         let s = linux::support();
@@ -250,31 +266,51 @@ mod imp {
                 mechanism: "none: this kernel has no seccomp filters".to_owned(),
                 missing: Vec::new(),
             },
-            Some(abi) => Support {
-                available: true,
-                mechanism: if level.blocks_network() {
-                    format!("Landlock ABI {abi} + seccomp network filter")
-                } else {
-                    format!("Landlock ABI {abi}")
-                },
-                missing: linux::missing_features(
-                    abi,
-                    !level.blocks_network(),
-                    std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()),
-                ),
-            },
+            Some(abi) => {
+                let supervised = connections() == Connections::Runner;
+                Support {
+                    available: true,
+                    mechanism: linux::mechanism(
+                        abi,
+                        crate::seccomp::Arch::native().is_some(),
+                        supervised,
+                    ),
+                    missing: linux::missing_features(
+                        abi,
+                        !level.blocks_network(),
+                        std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()),
+                        supervised,
+                    ),
+                }
+            }
+        }
+    }
+
+    fn connections() -> Connections {
+        if runner::usable() {
+            Connections::Runner
+        } else {
+            Connections::Kernel
         }
     }
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
-        let prepared = linux::prepare(policy)?;
+        let connections = connections();
+        // A runner does this again for itself. Here it finds what is wrong
+        // before anything is started.
+        let prepared = linux::prepare(policy, connections)?;
         Ok(Sandbox {
             level: policy.level,
             mechanism: prepared.mechanism,
             warnings: prepared.missing,
             env: policy.env.clone(),
             jvm_args: policy.jvm_args.clone(),
-            kind: Kind::Linux(Arc::new(LinuxConfine(prepared.confinement))),
+            kind: match connections {
+                Connections::Runner => Kind::Runner(Arc::new(runner::Runner {
+                    policy: policy.clone(),
+                })),
+                Connections::Kernel => Kind::Linux(Arc::new(LinuxConfine(prepared.confinement))),
+            },
         })
     }
 }

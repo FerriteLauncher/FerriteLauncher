@@ -1,0 +1,446 @@
+//! Answers the `connect` calls of a sandboxed game.
+//!
+//! The kernel holds each call and hands it to the runner through a seccomp
+//! listener. A seccomp filter sees only the pointer to the address, and
+//! another thread of the game could change what is behind it after a check.
+//! So the call is never let through: the runner copies the address and the
+//! socket, looks at its own copy, and connects the socket itself.
+//!
+//! A UNIX socket is found with `O_PATH` first. What was found is what gets
+//! checked and connected to, so a link that the game swaps in between leads
+//! nowhere else.
+
+use std::io;
+use std::mem::{size_of, zeroed};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ferrite_sandbox::{Access, Policy};
+
+/// Connections that may wait for their answer at the same time. A `connect`
+/// on a blocking socket can take minutes.
+const MAX_WAITING: usize = 256;
+
+/// The addresses a game may connect to.
+#[derive(Debug)]
+pub struct Allowed {
+    /// Socket files, and directories whose sockets are all allowed.
+    paths: Vec<PathBuf>,
+    abstract_sockets: Vec<Vec<u8>>,
+    network: bool,
+}
+
+impl Allowed {
+    /// What `policy` allows. Call it before the game starts, which could
+    /// otherwise put links in the place of the paths.
+    pub fn new(policy: &Policy) -> Self {
+        // As with Landlock, the game may use the sockets in directories it
+        // can write to: its own and those of its helpers.
+        let paths = policy
+            .rules
+            .iter()
+            .filter(|r| matches!(r.access, Access::UnixSocket | Access::ReadWrite))
+            .map(|r| std::fs::canonicalize(&r.path).unwrap_or_else(|_| r.path.clone()))
+            .collect();
+        Allowed {
+            paths,
+            abstract_sockets: policy
+                .abstract_sockets
+                .iter()
+                .map(|s| s.clone().into_bytes())
+                .collect(),
+            network: policy.network,
+        }
+    }
+
+    fn path(&self, real: &Path) -> bool {
+        self.paths.iter().any(|p| real.starts_with(p))
+    }
+}
+
+/// An address the game wants to connect to.
+#[derive(Debug, PartialEq, Eq)]
+enum Address<'a> {
+    /// A UNIX socket file.
+    Path(&'a [u8]),
+    /// An abstract UNIX socket, without the leading zero byte.
+    Abstract(&'a [u8]),
+    /// Anything but a UNIX socket.
+    Other(libc::sa_family_t),
+}
+
+/// Take apart the bytes of a `sockaddr`. `None` when the kernel would refuse
+/// it too.
+fn parse(bytes: &[u8]) -> Option<Address<'_>> {
+    let (family, rest) = bytes.split_first_chunk::<2>()?;
+    let family = libc::sa_family_t::from_ne_bytes(*family);
+    if i32::from(family) != libc::AF_UNIX {
+        return Some(Address::Other(family));
+    }
+    if bytes.len() > size_of::<libc::sockaddr_un>() {
+        return None;
+    }
+    match rest.first()? {
+        0 => Some(Address::Abstract(&rest[1..])),
+        _ => {
+            let end = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
+            Some(Address::Path(&rest[..end]))
+        }
+    }
+}
+
+/// Answers calls until no process of the game is left.
+#[derive(Debug)]
+pub struct Supervisor {
+    listener: OwnedFd,
+    allowed: Allowed,
+    waiting: AtomicUsize,
+}
+
+impl Supervisor {
+    pub fn new(listener: OwnedFd, allowed: Allowed) -> Arc<Self> {
+        Arc::new(Supervisor {
+            listener,
+            allowed,
+            waiting: AtomicUsize::new(0),
+        })
+    }
+
+    pub fn serve(self: &Arc<Self>) {
+        while self.wait_for_call() {
+            let Some(call) = self.receive() else {
+                continue;
+            };
+            let socket = match self.socket(&call) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.answer(&call, Err(e));
+                    continue;
+                }
+            };
+            // Only a call on a blocking socket can take long.
+            if !blocks(&socket) || self.waiting.load(Ordering::Relaxed) >= MAX_WAITING {
+                self.answer(&call, self.connect(&call, &socket));
+                continue;
+            }
+            self.waiting.fetch_add(1, Ordering::Relaxed);
+            let this = self.clone();
+            let started = std::thread::Builder::new().spawn(move || {
+                this.answer(&call, this.connect(&call, &socket));
+                this.waiting.fetch_sub(1, Ordering::Relaxed);
+            });
+            if started.is_err() {
+                self.waiting.fetch_sub(1, Ordering::Relaxed);
+                self.answer(&call, Err(errno(libc::EAGAIN)));
+            }
+        }
+    }
+
+    /// `false` once every process under the filter is gone.
+    fn wait_for_call(&self) -> bool {
+        let mut poll = libc::pollfd {
+            fd: self.listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: one valid `pollfd`.
+            let n = unsafe { libc::poll(&mut poll, 1, -1) };
+            if n > 0 {
+                return poll.revents & libc::POLLIN != 0;
+            }
+            if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return false;
+            }
+        }
+    }
+
+    /// The next call. `None` when the game took it back.
+    fn receive(&self) -> Option<Call> {
+        // A newer kernel may write more than this crate knows of.
+        let mut buffer = [0u64; 64];
+        const { assert!(size_of::<libc::seccomp_notif>() <= size_of::<[u64; 64]>() / 2) };
+        // SAFETY: the buffer is zeroed, as the kernel asks for, aligned, and
+        // several times as large as what the kernel writes.
+        let r = unsafe {
+            libc::ioctl(
+                self.listener.as_raw_fd(),
+                libc::SECCOMP_IOCTL_NOTIF_RECV,
+                buffer.as_mut_ptr(),
+            )
+        };
+        if r != 0 {
+            return None;
+        }
+        // SAFETY: the kernel filled in the struct at the start of the buffer.
+        let n = unsafe { buffer.as_ptr().cast::<libc::seccomp_notif>().read() };
+        Some(Call {
+            id: n.id,
+            thread: libc::pid_t::try_from(n.pid).ok()?,
+            // The kernel looks at the low half of these two as well.
+            socket: n.data.args[0] as RawFd,
+            address: n.data.args[1],
+            length: n.data.args[2] as libc::c_int,
+        })
+    }
+
+    /// Whether the thread of `call` still waits, so that its id names that
+    /// thread and not another one that got the same number since.
+    fn still_waits(&self, call: &Call) -> io::Result<()> {
+        // SAFETY: a valid pointer to the id.
+        check(unsafe {
+            libc::ioctl(
+                self.listener.as_raw_fd(),
+                libc::SECCOMP_IOCTL_NOTIF_ID_VALID,
+                &call.id,
+            )
+        })
+    }
+
+    /// A copy of the socket that `call` is about.
+    fn socket(&self, call: &Call) -> io::Result<OwnedFd> {
+        let process = process_of(call.thread)?;
+        let socket = copy_fd(process, call.socket)?;
+        self.still_waits(call)?;
+        Ok(socket)
+    }
+
+    /// Do what `call` asks for, if it is allowed.
+    fn connect(&self, call: &Call, socket: &OwnedFd) -> io::Result<()> {
+        let length = usize::try_from(call.length).map_err(|_| errno(libc::EINVAL))?;
+        let mut buffer = [0u8; size_of::<libc::sockaddr_storage>()];
+        let bytes = buffer
+            .get_mut(..length)
+            .ok_or_else(|| errno(libc::EINVAL))?;
+        read_memory(call.thread, call.address, bytes)?;
+        self.still_waits(call)?;
+        match parse(bytes).ok_or_else(|| errno(libc::EINVAL))? {
+            // Without the network, only netlink sockets get here.
+            Address::Other(family)
+                if self.allowed.network
+                    || matches!(i32::from(family), libc::AF_NETLINK | libc::AF_UNSPEC) =>
+            {
+                connect(socket, bytes)
+            }
+            Address::Other(_) => Err(errno(libc::EACCES)),
+            Address::Abstract(name) => {
+                if self.allowed.abstract_sockets.iter().any(|a| a == name) {
+                    connect(socket, bytes)
+                } else {
+                    Err(errno(libc::EACCES))
+                }
+            }
+            Address::Path(path) => {
+                let found = self.find(call, Path::new(std::ffi::OsStr::from_bytes(path)))?;
+                if self.allowed.path(&real_path(&found)?) {
+                    connect_to_file(socket, &found)
+                } else {
+                    Err(errno(libc::EACCES))
+                }
+            }
+        }
+    }
+
+    /// The file that `path` means to the thread of `call`.
+    fn find(&self, call: &Call, path: &Path) -> io::Result<OwnedFd> {
+        if path.is_absolute() {
+            return open_path(None, path, 0);
+        }
+        let cwd = PathBuf::from(format!("/proc/{}/cwd", call.thread));
+        let cwd = open_path(None, &cwd, libc::O_DIRECTORY)?;
+        self.still_waits(call)?;
+        open_path(Some(&cwd), path, 0)
+    }
+
+    fn answer(&self, call: &Call, result: io::Result<()>) {
+        let error = match result {
+            Ok(()) => 0,
+            Err(e) => -e.raw_os_error().unwrap_or(libc::EACCES),
+        };
+        let mut response = [0u64; 32];
+        // SAFETY: the struct is plain data and fits; a newer kernel that
+        // reads more finds zeroes. A call that was taken back is an error
+        // that nobody has to know of.
+        unsafe {
+            response
+                .as_mut_ptr()
+                .cast::<libc::seccomp_notif_resp>()
+                .write(libc::seccomp_notif_resp {
+                    id: call.id,
+                    val: 0,
+                    error,
+                    flags: 0,
+                });
+            libc::ioctl(
+                self.listener.as_raw_fd(),
+                libc::SECCOMP_IOCTL_NOTIF_SEND,
+                response.as_mut_ptr(),
+            );
+        }
+    }
+}
+
+/// A `connect` that the game waits for.
+#[derive(Debug, Clone, Copy)]
+struct Call {
+    id: u64,
+    thread: libc::pid_t,
+    socket: RawFd,
+    address: u64,
+    length: libc::c_int,
+}
+
+fn errno(code: libc::c_int) -> io::Error {
+    io::Error::from_raw_os_error(code)
+}
+
+fn check(r: libc::c_int) -> io::Result<()> {
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn new_fd(r: libc::c_long) -> io::Result<OwnedFd> {
+    if r < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let fd = RawFd::try_from(r).map_err(|_| errno(libc::EBADF))?;
+    // SAFETY: a new file descriptor that nobody else has.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// The process that `thread` belongs to.
+fn process_of(thread: libc::pid_t) -> io::Result<libc::pid_t> {
+    let status = std::fs::read_to_string(format!("/proc/{thread}/status"))?;
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("Tgid:")?.trim().parse().ok())
+        .ok_or_else(|| errno(libc::ESRCH))
+}
+
+/// A copy of the file descriptor `fd` of `process`.
+pub fn copy_fd(process: libc::pid_t, fd: RawFd) -> io::Result<OwnedFd> {
+    // SAFETY: plain system calls with numbers.
+    unsafe {
+        let process = new_fd(libc::syscall(libc::SYS_pidfd_open, process, 0))?;
+        new_fd(libc::syscall(
+            libc::SYS_pidfd_getfd,
+            process.as_raw_fd(),
+            fd,
+            0,
+        ))
+    }
+}
+
+/// Fill `bytes` with the memory of `thread` at `address`.
+fn read_memory(thread: libc::pid_t, address: u64, bytes: &mut [u8]) -> io::Result<()> {
+    let local = libc::iovec {
+        iov_base: bytes.as_mut_ptr().cast(),
+        iov_len: bytes.len(),
+    };
+    let remote = libc::iovec {
+        iov_base: address as *mut libc::c_void,
+        iov_len: bytes.len(),
+    };
+    // SAFETY: `local` is a valid buffer; the kernel checks `remote`.
+    let n = unsafe { libc::process_vm_readv(thread, &local, 1, &remote, 1, 0) };
+    match usize::try_from(n) {
+        Ok(n) if n == bytes.len() => Ok(()),
+        Ok(_) => Err(errno(libc::EFAULT)),
+        Err(_) => Err(io::Error::last_os_error()),
+    }
+}
+
+fn open_path(dir: Option<&OwnedFd>, path: &Path, flags: libc::c_int) -> io::Result<OwnedFd> {
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    let dir = dir.map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd);
+    // SAFETY: a NUL-terminated path.
+    new_fd(libc::c_long::from(unsafe {
+        libc::openat(dir, path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC | flags)
+    }))
+}
+
+/// Where the file behind `file` is, without any link in its path.
+fn real_path(file: &OwnedFd) -> io::Result<PathBuf> {
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+fn blocks(socket: &OwnedFd) -> bool {
+    // SAFETY: a valid file descriptor.
+    let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+    flags < 0 || flags & libc::O_NONBLOCK == 0
+}
+
+fn connect(socket: &OwnedFd, address: &[u8]) -> io::Result<()> {
+    // SAFETY: an address and its length.
+    check(unsafe {
+        libc::connect(
+            socket.as_raw_fd(),
+            address.as_ptr().cast(),
+            address.len() as libc::socklen_t,
+        )
+    })
+}
+
+/// Connect to the socket that was opened as `file`, whatever has its path
+/// now.
+fn connect_to_file(socket: &OwnedFd, file: &OwnedFd) -> io::Result<()> {
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    // SAFETY: an all-zero address is a valid start.
+    let mut address: libc::sockaddr_un = unsafe { zeroed() };
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (to, from) in address.sun_path.iter_mut().zip(path.bytes()) {
+        *to = from as libc::c_char;
+    }
+    // SAFETY: a valid address with a NUL-terminated path.
+    check(unsafe {
+        libc::connect(
+            socket.as_raw_fd(),
+            (&raw const address).cast(),
+            size_of::<libc::sockaddr_un>() as libc::socklen_t,
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unix(path: &[u8]) -> Vec<u8> {
+        let mut v = (libc::AF_UNIX as libc::sa_family_t).to_ne_bytes().to_vec();
+        v.extend(path);
+        v
+    }
+
+    #[test]
+    fn addresses() {
+        assert_eq!(parse(&unix(b"/a/b")), Some(Address::Path(b"/a/b")));
+        assert_eq!(parse(&unix(b"/a\0rest")), Some(Address::Path(b"/a")));
+        // Every byte of an abstract name counts, zeroes too.
+        assert_eq!(parse(&unix(b"\0x\0")), Some(Address::Abstract(b"x\0")));
+        assert_eq!(parse(&unix(b"")), None);
+        assert_eq!(parse(&unix(&[b'a'; 200])), None);
+        assert_eq!(parse(&[1]), None);
+        let ip = (libc::AF_INET as libc::sa_family_t).to_ne_bytes();
+        assert_eq!(parse(&ip), Some(Address::Other(libc::AF_INET as _)));
+    }
+
+    #[test]
+    fn allowed_paths_are_whole_names() {
+        let allowed = Allowed {
+            paths: vec!["/run/user/1/pulse".into(), "/run/user/1/wayland-0".into()],
+            abstract_sockets: vec![],
+            network: true,
+        };
+        assert!(allowed.path(Path::new("/run/user/1/pulse/native")));
+        assert!(allowed.path(Path::new("/run/user/1/wayland-0")));
+        for no in ["/run/user/1/bus", "/run/user/1/wayland-01", "/run/user/1"] {
+            assert!(!allowed.path(Path::new(no)), "{no}");
+        }
+    }
+}

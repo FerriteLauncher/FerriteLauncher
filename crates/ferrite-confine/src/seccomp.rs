@@ -1,18 +1,22 @@
-//! A seccomp filter that takes IP networking away from a process.
+//! The seccomp filter of a sandboxed game: what Landlock does not cover.
 //!
-//! The filter lets a process create only `AF_UNIX` sockets (the display
-//! server, the sound server) and `AF_NETLINK` sockets (reading interface
-//! information). Every other address family fails with `EAFNOSUPPORT`,
-//! so the process cannot open TCP or UDP connections, raw sockets or any
-//! other kind of network socket. It also closes the ways around that
-//! check:
+//! Every filter
 //!
-//! * `io_uring_setup` fails with `ENOSYS`, because io_uring can create
-//!   sockets without the `socket` system call;
-//! * `pidfd_getfd` fails with `EPERM`, so sockets cannot be copied out of
-//!   other processes;
-//! * system calls made through another ABI (32-bit x86, x32) fail with
+//! * lets the game create only `AF_UNIX` sockets (the display server, the
+//!   sound server), `AF_NETLINK` sockets (reading interface information) and,
+//!   when the policy allows the network, IP sockets. Any other address family
+//!   fails with `EAFNOSUPPORT`; without the network, so do TCP and UDP;
+//! * makes `io_uring_setup` fail with `ENOSYS`, because io_uring can create
+//!   and connect sockets without the system calls the filter looks at;
+//! * makes `pidfd_getfd` fail with `EPERM`, so sockets cannot be copied out
+//!   of other processes;
+//! * refuses system calls made through another ABI (32-bit x86, x32) with
 //!   `EPERM`, because their numbers would bypass the checks.
+//!
+//! With [`Filter::supervise`], every `connect` is held until the sandbox
+//! runner has answered it ([`crate::linux`]), and UNIX datagram sockets fail
+//! with `EACCES`: they name their target in each message, which the runner
+//! does not see.
 //!
 //! The filter is built as plain data on any OS, so it can be inspected
 //! and tested anywhere; only [`install`] needs Linux. The filter is
@@ -77,6 +81,20 @@ impl Arch {
         }
     }
 
+    pub fn sys_socketpair(self) -> u32 {
+        match self {
+            Arch::X86_64 => 53,
+            Arch::Aarch64 | Arch::Riscv64 => 199,
+        }
+    }
+
+    pub fn sys_connect(self) -> u32 {
+        match self {
+            Arch::X86_64 => 42,
+            Arch::Aarch64 | Arch::Riscv64 => 203,
+        }
+    }
+
     pub fn sys_io_uring_setup(self) -> u32 {
         425
     }
@@ -90,21 +108,32 @@ impl Arch {
 const LD_W_ABS: u16 = 0x20;
 const JEQ_K: u16 = 0x15;
 const JGE_K: u16 = 0x35;
+const AND_K: u16 = 0x54;
 const RET_K: u16 = 0x06;
 
-// Offsets in `struct seccomp_data` (little-endian, low half of args[0]).
+// Offsets in `struct seccomp_data` (little-endian, low half of the arguments).
 pub const DATA_NR: u32 = 0;
 pub const DATA_ARCH: u32 = 4;
 pub const DATA_ARG0: u32 = 16;
+pub const DATA_ARG1: u32 = 24;
 
 pub const RET_ALLOW: u32 = 0x7fff_0000;
+/// Hold the system call until the listener has answered it.
+pub const RET_USER_NOTIF: u32 = 0x7fc0_0000;
 const RET_ERRNO: u32 = 0x0005_0000;
 
 pub const EPERM: u32 = 1;
+pub const EACCES: u32 = 13;
 pub const ENOSYS: u32 = 38;
 pub const EAFNOSUPPORT: u32 = 97;
 pub const AF_UNIX: u32 = 1;
+pub const AF_INET: u32 = 2;
+pub const AF_INET6: u32 = 10;
 pub const AF_NETLINK: u32 = 16;
+/// The bits of a socket's type that are not flags.
+const SOCK_TYPE_MASK: u32 = 0xf;
+const SOCK_STREAM: u32 = 1;
+const SOCK_SEQPACKET: u32 = 5;
 /// Set in the system call number of x32 system calls on x86-64.
 pub const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
@@ -121,6 +150,7 @@ enum Target {
 
 enum Step {
     Load(u32),
+    And(u32),
     JumpIfEqual(u32, Target, Target),
     JumpIfAtLeast(u32, Target, Target),
     Return(u32),
@@ -160,6 +190,12 @@ fn assemble(steps: &[Step]) -> Program {
                 jf: 0,
                 k: offset,
             },
+            Step::And(k) => Instruction {
+                code: AND_K,
+                jt: 0,
+                jf: 0,
+                k,
+            },
             Step::JumpIfEqual(k, t, f) => Instruction {
                 code: JEQ_K,
                 jt: resolve(i, t),
@@ -184,8 +220,17 @@ fn assemble(steps: &[Step]) -> Program {
     Program(out)
 }
 
+/// What a filter allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filter {
+    /// Whether the game may create IP sockets.
+    pub network: bool,
+    /// Whether the sandbox runner answers every `connect`.
+    pub supervise: bool,
+}
+
 /// The filter described at the top of this module, for `arch`.
-pub fn network_filter(arch: Arch) -> Program {
+pub fn program(arch: Arch, filter: Filter) -> Program {
     use Step::*;
     use Target::{Label, Next};
     let mut steps = vec![
@@ -196,16 +241,45 @@ pub fn network_filter(arch: Arch) -> Program {
     if arch == Arch::X86_64 {
         steps.push(JumpIfAtLeast(X32_SYSCALL_BIT, Label("deny"), Next));
     }
+    steps.push(JumpIfEqual(arch.sys_socket(), Label("socket"), Next));
+    if filter.supervise {
+        steps.push(JumpIfEqual(arch.sys_connect(), Label("ask"), Next));
+        steps.push(JumpIfEqual(arch.sys_socketpair(), Label("unix"), Next));
+    }
     steps.extend([
-        JumpIfEqual(arch.sys_socket(), Label("socket"), Next),
         JumpIfEqual(arch.sys_io_uring_setup(), Label("nosys"), Next),
         JumpIfEqual(arch.sys_pidfd_getfd(), Label("deny"), Next),
         Return(RET_ALLOW),
         Mark("socket"),
         Load(DATA_ARG0),
-        JumpIfEqual(AF_UNIX, Label("allow"), Next),
+        JumpIfEqual(
+            AF_UNIX,
+            Label(if filter.supervise { "unix" } else { "allow" }),
+            Next,
+        ),
         JumpIfEqual(AF_NETLINK, Label("allow"), Next),
-        Return(ret_errno(EAFNOSUPPORT)),
+    ]);
+    if filter.network {
+        steps.extend([
+            JumpIfEqual(AF_INET, Label("allow"), Next),
+            JumpIfEqual(AF_INET6, Label("allow"), Next),
+        ]);
+    }
+    steps.push(Return(ret_errno(EAFNOSUPPORT)));
+    if filter.supervise {
+        steps.extend([
+            // Not datagrams. `SOCK_RAW` is another name for them here.
+            Mark("unix"),
+            Load(DATA_ARG1),
+            And(SOCK_TYPE_MASK),
+            JumpIfEqual(SOCK_STREAM, Label("allow"), Next),
+            JumpIfEqual(SOCK_SEQPACKET, Label("allow"), Next),
+            Return(ret_errno(EACCES)),
+            Mark("ask"),
+            Return(RET_USER_NOTIF),
+        ]);
+    }
+    steps.extend([
         Mark("allow"),
         Return(RET_ALLOW),
         Mark("deny"),
@@ -224,29 +298,62 @@ pub fn network_filter(arch: Arch) -> Program {
 /// called between `fork` and `exec`.
 #[cfg(target_os = "linux")]
 pub fn install(program: &Program) -> std::io::Result<()> {
+    set_filter(program, 0).map(drop)
+}
+
+/// Like [`install`], for a program with [`Filter::supervise`]. Returns the
+/// listener that the held system calls are read from.
+#[cfg(target_os = "linux")]
+pub fn install_with_listener(program: &Program) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd as _;
+
+    let listener = libc::SECCOMP_FILTER_FLAG_NEW_LISTENER;
+    // Once the runner has read a call, only a signal that ends the game
+    // interrupts it. Otherwise the JVM's own signals would make the kernel
+    // start a `connect` over that the runner has already done. Linux 5.19+.
+    let fd = match set_filter(
+        program,
+        listener | libc::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV,
+    ) {
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => set_filter(program, listener)?,
+        fd => fd?,
+    };
+    let fd = std::os::fd::RawFd::try_from(fd)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EBADF))?;
+    // SAFETY: a new file descriptor that nobody else has.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+#[cfg(target_os = "linux")]
+fn set_filter(program: &Program, flags: libc::c_ulong) -> std::io::Result<libc::c_long> {
     let len = u16::try_from(program.0.len())
         .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
     let fprog = libc::sock_fprog {
         len,
         filter: program.0.as_ptr() as *mut libc::sock_filter,
     };
-    // SAFETY: plain prctl calls; `fprog` points to a valid program that
-    // outlives the calls, and `Instruction` has the layout of
+    // Before Linux 5.16 a filter also turned on slow workarounds for
+    // speculative execution, which the kernel has since left to programs
+    // that ask for them.
+    let flags = flags | libc::SECCOMP_FILTER_FLAG_SPEC_ALLOW;
+    // SAFETY: plain system calls; `fprog` points to a valid program that
+    // outlives them, and `Instruction` has the layout of
     // `struct sock_filter`.
     unsafe {
         if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
             return Err(std::io::Error::last_os_error());
         }
-        if libc::prctl(
-            libc::PR_SET_SECCOMP,
-            libc::SECCOMP_MODE_FILTER,
+        let r = libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            flags,
             &fprog as *const libc::sock_fprog,
-        ) != 0
-        {
+        );
+        if r < 0 {
             return Err(std::io::Error::last_os_error());
         }
+        Ok(r)
     }
-    Ok(())
 }
 
 /// Whether the running kernel accepts seccomp filters.
@@ -262,11 +369,12 @@ mod tests {
     use super::*;
 
     /// Runs `program` on one system call, like the kernel would.
-    fn run(program: &Program, arch: u32, nr: u32, arg0: u32) -> u32 {
+    fn run(program: &Program, arch: u32, nr: u32, args: [u32; 2]) -> u32 {
         let load = |offset: u32| match offset {
             DATA_NR => nr,
             DATA_ARCH => arch,
-            DATA_ARG0 => arg0,
+            DATA_ARG0 => args[0],
+            DATA_ARG1 => args[1],
             other => panic!("unexpected load at {other}"),
         };
         let ins = program.instructions();
@@ -277,6 +385,7 @@ mod tests {
             pc += 1;
             match i.code {
                 LD_W_ABS => acc = load(i.k),
+                AND_K => acc &= i.k,
                 JEQ_K => pc += usize::from(if acc == i.k { i.jt } else { i.jf }),
                 JGE_K => pc += usize::from(if acc >= i.k { i.jt } else { i.jf }),
                 RET_K => return i.k,
@@ -285,28 +394,88 @@ mod tests {
         }
     }
 
+    const STRICT: Filter = Filter {
+        network: false,
+        supervise: false,
+    };
+    const ARCHES: [Arch; 3] = [Arch::X86_64, Arch::Aarch64, Arch::Riscv64];
+
     #[test]
     fn decisions() {
-        for arch in [Arch::X86_64, Arch::Aarch64, Arch::Riscv64] {
-            let p = network_filter(arch);
+        for arch in ARCHES {
+            let p = program(arch, STRICT);
             let a = arch.audit_arch();
             let socket = arch.sys_socket();
-            assert_eq!(run(&p, a, socket, AF_UNIX), RET_ALLOW);
-            assert_eq!(run(&p, a, socket, AF_NETLINK), RET_ALLOW);
-            for family in [2, 10, 17, 40, 44] {
-                assert_eq!(run(&p, a, socket, family), ret_errno(EAFNOSUPPORT));
+            assert_eq!(run(&p, a, socket, [AF_UNIX, 2]), RET_ALLOW);
+            assert_eq!(run(&p, a, socket, [AF_NETLINK, 3]), RET_ALLOW);
+            for family in [AF_INET, AF_INET6, 17, 40, 44] {
+                assert_eq!(run(&p, a, socket, [family, 1]), ret_errno(EAFNOSUPPORT));
             }
-            assert_eq!(run(&p, a, 0, 2), RET_ALLOW);
-            assert_eq!(run(&p, a, 63, 2), RET_ALLOW);
-            assert_eq!(run(&p, a, 425, 0), ret_errno(ENOSYS));
-            assert_eq!(run(&p, a, 438, 0), ret_errno(EPERM));
-            assert_eq!(run(&p, 0x4000_0003, 102, 2), ret_errno(EPERM));
+            assert_eq!(run(&p, a, 0, [2, 0]), RET_ALLOW);
+            assert_eq!(run(&p, a, 63, [2, 0]), RET_ALLOW);
+            assert_eq!(run(&p, a, arch.sys_connect(), [2, 0]), RET_ALLOW);
+            assert_eq!(run(&p, a, 425, [0, 0]), ret_errno(ENOSYS));
+            assert_eq!(run(&p, a, 438, [0, 0]), ret_errno(EPERM));
+            assert_eq!(run(&p, 0x4000_0003, 102, [2, 0]), ret_errno(EPERM));
         }
-        let p = network_filter(Arch::X86_64);
+        let p = program(Arch::X86_64, STRICT);
         assert_eq!(
-            run(&p, Arch::X86_64.audit_arch(), X32_SYSCALL_BIT | 41, 2),
+            run(&p, Arch::X86_64.audit_arch(), X32_SYSCALL_BIT | 41, [2, 1]),
             ret_errno(EPERM)
         );
+    }
+
+    #[test]
+    fn the_network_is_ip_and_nothing_else() {
+        for arch in ARCHES {
+            for supervise in [false, true] {
+                let network = true;
+                let p = program(arch, Filter { network, supervise });
+                let a = arch.audit_arch();
+                for family in [AF_INET, AF_INET6] {
+                    for kind in [1, 2] {
+                        assert_eq!(run(&p, a, arch.sys_socket(), [family, kind]), RET_ALLOW);
+                    }
+                }
+                // Raw packets, the crypto interface, virtual machines.
+                for family in [17, 38, 40] {
+                    let answer = run(&p, a, arch.sys_socket(), [family, 1]);
+                    assert_eq!(answer, ret_errno(EAFNOSUPPORT));
+                }
+                assert_eq!(run(&p, a, 425, [0, 0]), ret_errno(ENOSYS));
+            }
+        }
+    }
+
+    #[test]
+    fn a_supervised_game_asks_before_it_connects() {
+        const FLAGS: u32 = 0o2_004_000;
+        for arch in ARCHES {
+            for network in [false, true] {
+                let p = program(
+                    arch,
+                    Filter {
+                        network,
+                        supervise: true,
+                    },
+                );
+                let a = arch.audit_arch();
+                assert_eq!(run(&p, a, arch.sys_connect(), [5, 0]), RET_USER_NOTIF);
+                for call in [arch.sys_socket(), arch.sys_socketpair()] {
+                    for (kind, answer) in [
+                        (1, RET_ALLOW),
+                        (5, RET_ALLOW),
+                        (2, ret_errno(EACCES)),
+                        (3, ret_errno(EACCES)),
+                    ] {
+                        assert_eq!(run(&p, a, call, [AF_UNIX, kind]), answer);
+                        assert_eq!(run(&p, a, call, [AF_UNIX, kind | FLAGS]), answer);
+                    }
+                }
+                let udp = run(&p, a, arch.sys_socket(), [AF_INET, 2]);
+                assert_eq!(udp == RET_ALLOW, network);
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -314,6 +483,8 @@ mod tests {
     fn numbers_match_libc() {
         let arch = Arch::native().unwrap();
         assert_eq!(arch.sys_socket() as libc::c_long, libc::SYS_socket);
+        assert_eq!(arch.sys_socketpair() as libc::c_long, libc::SYS_socketpair);
+        assert_eq!(arch.sys_connect() as libc::c_long, libc::SYS_connect);
         assert_eq!(
             arch.sys_io_uring_setup() as libc::c_long,
             libc::SYS_io_uring_setup
@@ -324,6 +495,10 @@ mod tests {
         );
         assert_eq!(EAFNOSUPPORT as i32, libc::EAFNOSUPPORT);
         assert_eq!(ENOSYS as i32, libc::ENOSYS);
+        assert_eq!(EACCES as i32, libc::EACCES);
+        assert_eq!(AF_INET6 as i32, libc::AF_INET6);
+        assert_eq!(SOCK_SEQPACKET as i32, libc::SOCK_SEQPACKET);
+        assert_eq!(RET_USER_NOTIF, libc::SECCOMP_RET_USER_NOTIF);
         assert_eq!(AF_NETLINK as i32, libc::AF_NETLINK);
     }
 
@@ -336,7 +511,7 @@ mod tests {
             eprintln!("seccomp not available, skipping");
             return;
         }
-        let program = network_filter(Arch::native().unwrap());
+        let program = program(Arch::native().unwrap(), STRICT);
         // SAFETY: the child only makes system calls (no allocation, no
         // locks) and leaves with _exit.
         unsafe {
