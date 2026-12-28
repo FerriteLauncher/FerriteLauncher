@@ -419,6 +419,12 @@ holds Ferrite's data (with the accounts and the other profiles) or is in it
 are refused. A folder of the list that is not there stops the launch. The
 server of a profile does not get them.
 
+What the sandbox refuses the game is said in the output and on the Log tab,
+in lines that start with `Sandbox: refused`, once for each thing: on Linux
+the connections that the sandbox's helper refuses (an address, a socket of
+another program), and on every OS the files that the game itself says it
+could not open for want of rights, from the messages of Java.
+
 A sandboxed game may write to its game directory, and so to its `mods`
 folder: a mod could change the other mods there, or add one of its own to
 stay after it was removed. Before a sandboxed game of a profile starts,

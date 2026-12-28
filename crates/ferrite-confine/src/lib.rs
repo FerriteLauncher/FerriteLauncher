@@ -425,6 +425,7 @@ impl ferrite_process::Spawner for AppContainer {
             process: Box::new(WindowsProcess(child.process)),
             stdout: Box::new(child.stdout),
             stderr: Box::new(child.stderr),
+            reports: None,
         })
     }
 }

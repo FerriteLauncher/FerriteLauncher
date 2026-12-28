@@ -10,13 +10,16 @@
 //! checked and connected to, so a link that the game swaps in between leads
 //! nowhere else.
 
-use std::io;
+use std::collections::HashSet;
+use std::io::{self, Write as _};
 use std::mem::{size_of, zeroed};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ferrite_sandbox::{Access, Policy};
 
@@ -92,6 +95,56 @@ fn parse(bytes: &[u8]) -> Option<Address<'_>> {
     }
 }
 
+/// How many different refusals are told; the game could try without end.
+const MAX_TOLD: usize = 200;
+
+/// Tells the launcher what the game was refused, each thing once, a line
+/// each. Until the launcher's channel is attached, lines wait.
+#[derive(Debug, Default)]
+pub struct Reporter {
+    state: Mutex<Told>,
+}
+
+#[derive(Debug, Default)]
+struct Told {
+    channel: Option<UnixStream>,
+    waiting: Vec<String>,
+    seen: HashSet<String>,
+}
+
+impl Reporter {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Reporter::default())
+    }
+
+    /// Send what waits, and from now on every line, to `channel`.
+    pub fn attach(&self, mut channel: UnixStream) {
+        let mut told = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for line in told.waiting.drain(..) {
+            let _ = channel.write_all(line.as_bytes());
+        }
+        told.channel = Some(channel);
+    }
+
+    /// Tell that the game was refused `what`, unless that was told.
+    pub fn refused(&self, what: String) {
+        let mut told = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if told.seen.len() > MAX_TOLD || !told.seen.insert(what.clone()) {
+            return;
+        }
+        let line = match told.seen.len() > MAX_TOLD {
+            true => "more was refused; it is not listed\n".to_owned(),
+            false => format!("refused {what}\n"),
+        };
+        match &mut told.channel {
+            Some(channel) => {
+                let _ = channel.write_all(line.as_bytes());
+            }
+            None => told.waiting.push(line),
+        }
+    }
+}
+
 /// Answers calls until no process of the game is left.
 #[derive(Debug)]
 pub struct Supervisor {
@@ -100,15 +153,22 @@ pub struct Supervisor {
     /// Whether the game has a file system of its own.
     own_root: bool,
     waiting: AtomicUsize,
+    reporter: Arc<Reporter>,
 }
 
 impl Supervisor {
-    pub fn new(listener: OwnedFd, allowed: Allowed, own_root: bool) -> Arc<Self> {
+    pub fn new(
+        listener: OwnedFd,
+        allowed: Allowed,
+        own_root: bool,
+        reporter: Arc<Reporter>,
+    ) -> Arc<Self> {
         Arc::new(Supervisor {
             listener,
             allowed,
             own_root,
             waiting: AtomicUsize::new(0),
+            reporter,
         })
     }
 
@@ -228,23 +288,37 @@ impl Supervisor {
             {
                 connect(socket, bytes)
             }
-            Address::Other(_) => Err(errno(libc::EACCES)),
+            Address::Other(_) => {
+                let to = match ip_address(bytes) {
+                    Some(address) => format!("a connection to {address}"),
+                    None => "a network connection".to_owned(),
+                };
+                self.refuse(to)
+            }
             Address::Abstract(name) => {
                 if self.allowed.abstract_sockets.iter().any(|a| a == name) {
                     connect(socket, bytes)
                 } else {
-                    Err(errno(libc::EACCES))
+                    let name = String::from_utf8_lossy(name).replace('\0', "@");
+                    self.refuse(format!("a connection to the abstract socket @{name}"))
                 }
             }
             Address::Path(path) => {
                 let found = self.find(call, Path::new(std::ffi::OsStr::from_bytes(path)))?;
-                if self.allowed.path(&real_path(&found)?) {
+                let real = real_path(&found)?;
+                if self.allowed.path(&real) {
                     connect_to_file(socket, &found)
                 } else {
-                    Err(errno(libc::EACCES))
+                    self.refuse(format!("a connection to the socket {}", real.display()))
                 }
             }
         }
+    }
+
+    /// Tell the launcher, and refuse.
+    fn refuse(&self, what: String) -> io::Result<()> {
+        self.reporter.refused(what);
+        Err(errno(libc::EACCES))
     }
 
     /// The file that `path` means to the thread of `call`.
@@ -311,6 +385,23 @@ struct Call {
     socket: RawFd,
     address: u64,
     length: libc::c_int,
+}
+
+/// The IP address and port of a `sockaddr_in` or `sockaddr_in6`.
+pub fn ip_address(bytes: &[u8]) -> Option<SocketAddr> {
+    let family = libc::sa_family_t::from_ne_bytes(*bytes.first_chunk::<2>()?);
+    let port = u16::from_be_bytes(*bytes.get(2..4)?.first_chunk::<2>()?);
+    match i32::from(family) {
+        libc::AF_INET => {
+            let ip: [u8; 4] = bytes.get(4..8)?.try_into().ok()?;
+            Some(SocketAddr::new(Ipv4Addr::from(ip).into(), port))
+        }
+        libc::AF_INET6 => {
+            let ip: [u8; 16] = bytes.get(8..24)?.try_into().ok()?;
+            Some(SocketAddr::new(Ipv6Addr::from(ip).into(), port))
+        }
+        _ => None,
+    }
 }
 
 fn errno(code: libc::c_int) -> io::Error {
@@ -474,6 +565,49 @@ mod tests {
         assert_eq!(parse(&[1]), None);
         let ip = (libc::AF_INET as libc::sa_family_t).to_ne_bytes();
         assert_eq!(parse(&ip), Some(Address::Other(libc::AF_INET as _)));
+    }
+
+    #[test]
+    fn ip_addresses_are_read() {
+        // SAFETY: all-zero structs are valid.
+        let (mut v4, mut v6): (libc::sockaddr_in, libc::sockaddr_in6) =
+            unsafe { (zeroed(), zeroed()) };
+        v4.sin_family = libc::AF_INET as _;
+        v4.sin_port = 25565u16.to_be();
+        v4.sin_addr.s_addr = u32::from_ne_bytes([93, 184, 216, 34]);
+        v6.sin6_family = libc::AF_INET6 as _;
+        v6.sin6_port = 443u16.to_be();
+        v6.sin6_addr.s6_addr = Ipv6Addr::LOCALHOST.octets();
+        let bytes = |p: *const u8, n: usize| unsafe { std::slice::from_raw_parts(p, n) }.to_vec();
+        let v4 = bytes((&raw const v4).cast(), size_of::<libc::sockaddr_in>());
+        let v6 = bytes((&raw const v6).cast(), size_of::<libc::sockaddr_in6>());
+        assert_eq!(
+            ip_address(&v4),
+            Some("93.184.216.34:25565".parse().unwrap())
+        );
+        assert_eq!(ip_address(&v6), Some("[::1]:443".parse().unwrap()));
+        assert_eq!(ip_address(&v4[..6]), None);
+        assert_eq!(ip_address(&unix(b"/a")), None);
+    }
+
+    #[test]
+    fn each_refusal_is_told_once() {
+        let reporter = Reporter::new();
+        reporter.refused("a".into());
+        reporter.refused("a".into());
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        reporter.attach(ours);
+        reporter.refused("b".into());
+        for i in 0..MAX_TOLD + 10 {
+            reporter.refused(format!("x{i}"));
+        }
+        drop(reporter);
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut theirs, &mut text).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(&lines[..2], ["refused a", "refused b"]);
+        assert_eq!(lines.len(), MAX_TOLD + 1);
+        assert_eq!(lines.last(), Some(&"more was refused; it is not listed"));
     }
 
     #[test]

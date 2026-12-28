@@ -133,6 +133,8 @@ public class Main {
             s.connect(new java.net.InetSocketAddress("127.0.0.1", Integer.parseInt(System.getProperty("ferrite.probe.port"))), 2000);
             result = "ok";
         } catch (Exception e) {
+            // As a mod would log it; the launcher reads refusals from it.
+            System.err.println(e);
             result = "denied";
         }
         System.out.println("probe.tcp=" + result);
@@ -161,6 +163,7 @@ public class Main {
             Files.write(p, "x".getBytes());
             return "ok";
         } catch (Exception e) {
+            System.err.println(e);
             return "denied";
         }
     }
@@ -170,6 +173,7 @@ public class Main {
             Files.readAllBytes(p);
             return "ok";
         } catch (Exception e) {
+            System.err.println(e);
             return "denied";
         }
     }

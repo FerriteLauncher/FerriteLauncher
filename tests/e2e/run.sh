@@ -254,6 +254,12 @@ for level in off filesystem strict; do
     check "probe.keychain=denied"
     check "probe.tmpdir=$work/root/instances/sandbox-$level/.ferrite/sandbox/tmp"
     if [ "$level" = strict ]; then check "probe.tcp=denied"; else check "probe.tcp=ok"; fi
+    # What the sandbox refused is said, once each.
+    check "Sandbox: refused $work/outside.txt (as the game says)"
+    if [ "$(grep -c "Sandbox: refused $work/outside.txt" <<<"$out")" != 1 ]; then
+        echo "FAILED: a refusal was said more than once" >&2
+        exit 1
+    fi
 done
 unset FERRITE_E2E_SECRET
 

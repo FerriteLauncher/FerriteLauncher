@@ -88,7 +88,10 @@ fn start(profile: &Profile, search: CulpritSearch, mod_check: Option<ModCheck>, 
                         replies,
                     },
                     Arc::new(move |stream, line: &str| {
-                        lines.emit(Msg::Line(LogStream::from(stream), line.to_owned()))
+                        lines.emit({
+                            let (stream, line) = LogStream::line(stream, line);
+                            Msg::Line(stream, line)
+                        })
                     }),
                     &|e| r.emit(Msg::Event(e)),
                 )

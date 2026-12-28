@@ -76,6 +76,9 @@ pub struct Spawned {
     pub stdin: Option<Box<dyn Write + Send>>,
     pub stdout: Box<dyn Read + Send>,
     pub stderr: Box<dyn Read + Send>,
+    /// Lines of the sandbox about what it refused the game, if it says
+    /// any ([`Stream::Sandbox`]).
+    pub reports: Option<Box<dyn Read + Send>>,
 }
 
 /// Starts the game in a way `std::process::Command` cannot, for example
@@ -103,6 +106,9 @@ pub enum Isolation {
 pub enum Stream {
     Stdout,
     Stderr,
+    /// What the sandbox refused the game, one thing a line. Written by the
+    /// sandbox, not the game.
+    Sandbox,
 }
 
 pub type LineHandler = dyn Fn(Stream, &str) + Send + Sync;
@@ -241,10 +247,13 @@ fn start(
                     program: spec.program.clone(),
                     source,
                 })?;
-            let readers = vec![
+            let mut readers = vec![
                 forward(spawned.stdout, Stream::Stdout, on_line.clone()),
-                forward(spawned.stderr, Stream::Stderr, on_line),
+                forward(spawned.stderr, Stream::Stderr, on_line.clone()),
             ];
+            if let Some(reports) = spawned.reports {
+                readers.push(forward(reports, Stream::Sandbox, on_line));
+            }
             return Ok(GameProcess {
                 process: spawned.process,
                 readers,
@@ -517,6 +526,7 @@ mod tests {
                     stdin: None,
                     stdout: Box::new(std::io::Cursor::new(format!("{}\n", spec.args[0]))),
                     stderr: Box::new(std::io::Cursor::new("e1\r\ne2")),
+                    reports: Some(Box::new(std::io::Cursor::new("refused x\n"))),
                 })
             }
         }
@@ -539,13 +549,19 @@ mod tests {
         assert_eq!(p.id(), 42);
         assert_eq!(p.wait().unwrap().code(), Some(7));
         let mut lines = lines.lock().unwrap().clone();
-        lines.sort_by_key(|(s, l)| (*s == Stream::Stderr, l.clone()));
+        let order = |s: &Stream| {
+            [Stream::Stdout, Stream::Stderr, Stream::Sandbox]
+                .iter()
+                .position(|x| x == s)
+        };
+        lines.sort_by_key(|(s, l)| (order(s), l.clone()));
         assert_eq!(
             lines,
             vec![
                 (Stream::Stdout, "hello".to_owned()),
                 (Stream::Stderr, "e1".to_owned()),
                 (Stream::Stderr, "e2".to_owned()),
+                (Stream::Sandbox, "refused x".to_owned()),
             ]
         );
     }

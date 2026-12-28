@@ -324,6 +324,15 @@ What was verified and what was not:
   use it; remove the entry in the folder's Security settings if that
   matters.
 
+- **What the sandbox refused** is known only in part. The kernel tells
+  nobody when Landlock, Seatbelt or an AppContainer refuses a file; the Log
+  tab shows the files that the game's own Java messages name, so a mod that
+  swallows the error or native code goes unseen. With bubblewrap, files and
+  sockets that are hidden look missing to the game and are not listed as
+  refused; folders shown read-only are. On Linux the helper lists every
+  connection it refuses; in `strict` the network cannot even be opened, so
+  only Java's message says so. macOS's own log of the sandbox is not read.
+  Tried on Linux with the fake game, with bubblewrap and without.
 - **Mods changed during a sandboxed game** are found only directly in
   `mods`, not in folders below it or in `config`. Each file is kept once
   more under `mod-guard/copies`, so the mods of sandboxed profiles take

@@ -39,7 +39,10 @@ impl CrashWatch {
     pub fn following(&self, on_line: Arc<LineHandler>) -> Arc<LineHandler> {
         let log = self.log.clone();
         Arc::new(move |stream, line: &str| {
-            log.lock().unwrap().line(line, Instant::now());
+            // Only the game's own lines tell how far it got.
+            if stream != ferrite_process::Stream::Sandbox {
+                log.lock().unwrap().line(line, Instant::now());
+            }
             on_line(stream, line);
         })
     }

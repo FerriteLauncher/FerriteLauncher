@@ -15,6 +15,10 @@ pub fn line(stream: Stream, line: &str) {
     let (name, result) = match stream {
         Stream::Stdout => ("stdout", write_line(&mut std::io::stdout().lock(), line)),
         Stream::Stderr => ("stderr", write_line(&mut std::io::stderr().lock(), line)),
+        Stream::Sandbox => (
+            "stderr",
+            write_line(&mut std::io::stderr().lock(), &format!("Sandbox: {line}")),
+        ),
     };
     if let Err(e) = result {
         panic!("failed printing to {name}: {e}");

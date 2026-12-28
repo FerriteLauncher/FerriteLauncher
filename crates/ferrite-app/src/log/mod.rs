@@ -40,6 +40,18 @@ impl From<ferrite_process::Stream> for LogStream {
         match s {
             ferrite_process::Stream::Stdout => LogStream::Stdout,
             ferrite_process::Stream::Stderr => LogStream::Stderr,
+            ferrite_process::Stream::Sandbox => LogStream::Launcher,
+        }
+    }
+}
+
+impl LogStream {
+    /// A line of a process as the log keeps it: the sandbox's own lines say
+    /// that they are its.
+    pub fn line(stream: ferrite_process::Stream, line: &str) -> (LogStream, String) {
+        match stream {
+            ferrite_process::Stream::Sandbox => (LogStream::Launcher, format!("Sandbox: {line}")),
+            other => (other.into(), line.to_owned()),
         }
     }
 }

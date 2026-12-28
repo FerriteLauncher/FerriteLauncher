@@ -441,7 +441,9 @@ impl ProfileView {
                         Notification::success(s::MODS_PUT_BACK)
                     }
                     Ok(Ok(done)) => Notification::error(s::mods_not_put_back(&done.missing)),
-                    Ok(Err(e)) => Notification::error(ferrite_app::Problem::from_error(&e).full_text()),
+                    Ok(Err(e)) => {
+                        Notification::error(ferrite_app::Problem::from_error(&e).full_text())
+                    }
                     Err(e) => Notification::error(e),
                 };
                 window.push_notification(note, cx);

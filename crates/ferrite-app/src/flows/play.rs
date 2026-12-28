@@ -226,6 +226,10 @@ pub fn start(
         }
     }
     let watch = CrashWatch::new(&launcher.game_dir());
+    let on_line = match launcher.config().sandbox.is_enabled() {
+        true => crate::flows::refusals::watching(on_line),
+        false => on_line,
+    };
     let game = launcher.launch(
         prepared,
         session,

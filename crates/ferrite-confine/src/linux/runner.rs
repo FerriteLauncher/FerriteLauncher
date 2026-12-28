@@ -17,7 +17,7 @@
 //!   runner and with it the game, not the launcher;
 //! * the game plays on when the launcher is closed.
 
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, BufRead as _, Read as _, Write as _};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
@@ -30,7 +30,7 @@ use ferrite_sandbox::Policy;
 use serde::{Deserialize, Serialize};
 
 use super::bubblewrap::Bubblewrap;
-use super::connect::{Allowed, Supervisor, copy_fd, open_process};
+use super::connect::{Allowed, Reporter, Supervisor, copy_fd, open_process};
 use super::inside::{self, Inside};
 
 /// The first argument of a runner.
@@ -151,14 +151,17 @@ impl Spawner for Runner {
             policy: self.policy.clone(),
             bubblewrap: self.bubblewrap.clone(),
         };
+        // The answer is the first line; what the sandbox refuses the game
+        // follows, a line each.
+        let mut lines = io::BufReader::new(ours.try_clone()?);
         let answer = serde_json::to_vec(&order)
             .map_err(io::Error::from)
             .and_then(|order| ours.write_all(&order))
             .and_then(|()| ours.shutdown(std::net::Shutdown::Write))
             .and_then(|()| {
-                let mut answer = Vec::new();
-                ours.read_to_end(&mut answer)?;
-                Ok(serde_json::from_slice(&answer)?)
+                let mut answer = String::new();
+                lines.read_line(&mut answer)?;
+                Ok(serde_json::from_str(&answer)?)
             });
         let error = match answer {
             Ok(Answer::Started { pid }) => {
@@ -175,6 +178,7 @@ impl Spawner for Runner {
                     }),
                     stdout: stdout.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
                     stderr: stderr.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
+                    reports: Some(Box::new(lines)),
                 });
             }
             Ok(Answer::Failed {
@@ -264,10 +268,12 @@ fn run() -> ! {
     };
     let signals = block_signals();
     let answer = |answer: Answer, launcher: &mut UnixStream| {
-        let bytes = serde_json::to_vec(&answer).unwrap_or_default();
+        let mut bytes = serde_json::to_vec(&answer).unwrap_or_default();
+        bytes.push(b'\n');
         let _ = launcher.write_all(&bytes);
     };
-    let game = match start(&mut launcher) {
+    let reporter = Reporter::new();
+    let game = match start(&mut launcher, reporter.clone()) {
         Ok(game) => {
             answer(
                 Answer::Started {
@@ -275,7 +281,8 @@ fn run() -> ! {
                 },
                 &mut launcher,
             );
-            drop(launcher);
+            // From now on what the game is refused goes there.
+            reporter.attach(launcher);
             game
         }
         Err(e) => {
@@ -323,7 +330,7 @@ struct Running {
 
 /// Start the game that the launcher orders, and answer its `connect` calls
 /// from a thread.
-fn start(launcher: &mut UnixStream) -> io::Result<Running> {
+fn start(launcher: &mut UnixStream, reporter: std::sync::Arc<Reporter>) -> io::Result<Running> {
     let mut order = Vec::new();
     launcher.read_to_end(&mut order)?;
     let mut order: Order = serde_json::from_slice(&order)?;
@@ -359,7 +366,7 @@ fn start(launcher: &mut UnixStream) -> io::Result<Running> {
             "the connections of the game cannot be watched: {e}"
         )));
     }
-    let supervisor = Supervisor::new(listener, allowed, inside.is_some());
+    let supervisor = Supervisor::new(listener, allowed, inside.is_some(), reporter);
     std::thread::Builder::new().spawn(move || supervisor.serve())?;
     Ok(Running { pid, inside })
 }

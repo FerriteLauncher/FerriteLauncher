@@ -72,7 +72,10 @@ pub fn start_play(
                 };
                 let lines = r.clone();
                 let on_line = Arc::new(move |stream, line: &str| {
-                    lines.emit(PlayMsg::Line(LogStream::from(stream), line.to_owned()))
+                    lines.emit({
+                        let (stream, line) = LogStream::line(stream, line);
+                        PlayMsg::Line(stream, line)
+                    })
                 });
                 play::run(
                     &launcher,
@@ -240,7 +243,8 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
             PlayEvent::FailedAfterUpdate(plan) => job.undo = Some(plan),
             PlayEvent::FailedAfterPackUpdate(last) => job.undo_pack = Some(last),
             PlayEvent::ModsChanged(changes) => {
-                job.log.push(LogStream::Launcher, s::mods_changed_line(&changes));
+                job.log
+                    .push(LogStream::Launcher, s::mods_changed_line(&changes));
                 job.mods_changed = Some(changes);
             }
             PlayEvent::ModsNotNoted(problem) => {

@@ -2298,7 +2298,8 @@ pub fn mods_not_put_back(missing: &[String]) -> String {
     )
 }
 pub const SANDBOX_FOLDERS: &str = "Your folders";
-pub const SANDBOX_FOLDERS_HELP: &str = "Folders of yours that the game may use besides its own, such as one with schematics.";
+pub const SANDBOX_FOLDERS_HELP: &str =
+    "Folders of yours that the game may use besides its own, such as one with schematics.";
 pub const SANDBOX_FOLDER_ADD: &str = "Add folder";
 pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
 pub const SANDBOX_FOLDER_WRITE: &str = "May change";

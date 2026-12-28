@@ -91,7 +91,10 @@ pub fn start_server(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App
                 control.cancel = r.cancel.clone();
                 let lines = r.clone();
                 let on_line = Arc::new(move |stream, line: &str| {
-                    lines.emit(ServerMsg::Line(LogStream::from(stream), line.to_owned()))
+                    lines.emit({
+                        let (stream, line) = LogStream::line(stream, line);
+                        ServerMsg::Line(stream, line)
+                    })
                 });
                 flow::run(
                     &launcher,
