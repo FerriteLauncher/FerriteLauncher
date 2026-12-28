@@ -275,8 +275,10 @@ What was verified and what was not:
   for Minecraft 1.21.1 with JEI and Sodium reached the title screen in
   both `filesystem` and `strict` on Linux x86_64, under Xvfb with Mesa's
   software renderer (llvmpipe) and no sound device. In `strict` the
-  game's own calls to Mojang's services failed as expected. Real GPU
-  drivers, Wayland, PulseAudio or PipeWire and other mods were not tried.
+  game's own calls to Mojang's services failed as expected. A small
+  LWJGL program (December 2026) opened an OpenGL window on X11 and on
+  Wayland and played to a PulseAudio server in both levels, in software
+  too. Real GPU drivers, PipeWire and other mods were not tried.
   If something fails, a missing path in the policy is the likely cause.
 - **macOS is unverified.** The Seatbelt profile is only unit-tested as text;
   no program was started with it.
@@ -343,9 +345,9 @@ Linux (Landlock + seccomp + a helper):
 - Opening links or folders from the game (`xdg-open`) does not work, and
   shader caches and other per-user caches start empty in the private
   `HOME`.
-- A PulseAudio cookie in your real home directory is not visible; this
+- A PulseAudio cookie in your real home directory is not visible. This
   works when the sound server accepts the process by its user (the usual
-  setup), but was not tested.
+  setup).
 
 macOS (Seatbelt through `sandbox-exec`):
 

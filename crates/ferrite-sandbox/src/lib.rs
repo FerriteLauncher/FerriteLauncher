@@ -620,6 +620,9 @@ fn linux_sockets(b: &mut Builder, host: &Host, network: bool) {
         let wayland = host.var("WAYLAND_DISPLAY").unwrap_or("wayland-0");
         b.add(dir.join(wayland), Access::UnixSocket, false);
         b.add(dir.join("pulse"), Access::UnixSocket, false);
+        // The client library opens the directory before the socket in it, and
+        // gives up on sound when it cannot.
+        b.add(dir.join("pulse"), Access::Read, false);
         b.add(dir.join("pipewire-0"), Access::UnixSocket, false);
     }
     if let Some(server) = host.var("PULSE_SERVER") {
@@ -718,6 +721,8 @@ mod tests {
         assert!(has(&p, "/home/u/.Xauthority", Access::Read));
         assert!(has(&p, "/run/user/1000/wayland-1", Access::UnixSocket));
         assert!(has(&p, "/tmp/pulse.sock", Access::UnixSocket));
+        assert!(has(&p, "/run/user/1000/pulse", Access::UnixSocket));
+        assert!(has(&p, "/run/user/1000/pulse", Access::Read));
         // Nothing grants the home directory or the launcher root.
         assert!(!p.rules.iter().any(|r| r.path == Path::new("/home/u")));
         assert!(!p.rules.iter().any(|r| r.path == Path::new("/data")));
