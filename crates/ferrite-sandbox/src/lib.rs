@@ -298,6 +298,7 @@ struct InputDevice {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 enum InputKind {
     Controller,
     /// A keyboard, a mouse, or something unknown.
@@ -342,6 +343,7 @@ fn input_kind(_path: &Path) -> InputKind {
 }
 
 /// The kind of the device that a record of udev is about.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn kind_in_record(record: &str) -> InputKind {
     let has = |property: &str| record.lines().any(|l| l == format!("E:{property}=1"));
     if !has("ID_INPUT") || has("ID_INPUT_KEYBOARD") || has("ID_INPUT_MOUSE") {

@@ -52,7 +52,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::windows::{
-    ALL_APPLICATION_PACKAGES, Grant, Prepared, capabilities, command_line, environment_block,
+    ALL_APPLICATION_PACKAGES, Grant, Prepared, WRITE_RIGHTS, capabilities, command_line,
+    environment_block,
 };
 
 /// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`.
@@ -445,22 +446,33 @@ fn hresult(hr: i32) -> io::Error {
 /// them would also apply to files outside the folder. Children are done
 /// before the top path, so a top path that already has the entry means
 /// the whole tree was done; files created later inherit the entry.
+///
+/// A file that is moved into a folder keeps the access list it had, and
+/// users move mods and worlds into the game directory. So the folders that
+/// the game writes to are looked through each time.
 fn grant(container: &Sid, everyone_app: &Sid, g: &Grant) -> io::Result<()> {
     let root = std::fs::canonicalize(&g.path)?;
     let handle = open(&root, READ_CONTROL, false)?;
-    if allows(&handle, &[container, everyone_app], g.rights)? {
+    let done = allows(&handle, &[container, everyone_app], g.rights)?;
+    let writable = g.rights & WRITE_RIGHTS == WRITE_RIGHTS;
+    if done && !writable {
         return Ok(());
     }
     let is_dir = file_info(&handle)?.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
     drop(handle);
     if is_dir {
-        grant_children(&root, container, g.rights)?;
+        grant_children(&root, container, g.rights, writable)?;
+    }
+    if done {
+        return Ok(());
     }
     let handle = open(&root, READ_CONTROL | WRITE_DAC, false)?;
     add_entry(&handle, container, g.rights, is_dir)
 }
 
-fn grant_children(dir: &Path, container: &Sid, rights: u32) -> io::Result<()> {
+/// Give the container access to what is in `dir`. With `all`, folders that
+/// have the entry already are looked through too.
+fn grant_children(dir: &Path, container: &Sid, rights: u32, all: bool) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let handle = open(&path, READ_CONTROL | WRITE_DAC, true).map_err(|e| context(e, &path))?;
@@ -471,11 +483,12 @@ fn grant_children(dir: &Path, container: &Sid, rights: u32) -> io::Result<()> {
         {
             continue;
         }
-        if allows(&handle, &[container], rights)? {
-            continue;
+        let done = allows(&handle, &[container], rights)?;
+        if is_dir && (all || !done) {
+            grant_children(&path, container, rights, all)?;
         }
-        if is_dir {
-            grant_children(&path, container, rights)?;
+        if done {
+            continue;
         }
         add_entry(&handle, container, rights, is_dir).map_err(|e| context(e, &path))?;
     }

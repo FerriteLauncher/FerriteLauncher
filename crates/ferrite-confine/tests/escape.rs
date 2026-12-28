@@ -1,0 +1,417 @@
+//! Starts a stand-in for the game in the sandbox of Windows, with
+//! the policy that a real game gets, and has it try to get out. The stand-in
+//! is this program too, so it has a `main` of its own. The test for Linux is
+//! in `runner.rs`.
+
+fn main() {
+    #[cfg(windows)]
+    desktop::main();
+}
+
+#[cfg(windows)]
+mod desktop {
+    use std::collections::BTreeMap;
+    use std::net::{TcpListener, TcpStream};
+    use std::path::{Path, PathBuf};
+    use std::process::ExitStatus;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use ferrite_process::{GameProcess, LaunchSpec};
+    use ferrite_sandbox::{GameFiles, Host, SandboxLevel};
+
+    use super::system;
+
+    const PLAY: &str = "--play";
+    const LEVELS: [SandboxLevel; 2] = [SandboxLevel::Filesystem, SandboxLevel::Strict];
+
+    pub fn main() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == PLAY) {
+            play(&args[1], &args[2..]);
+            return;
+        }
+        let tests: [(&str, fn()); 4] = [
+            ("files_and_services", files_and_services),
+            ("the_network", the_network),
+            ("files_that_were_moved_in", files_that_were_moved_in),
+            ("the_process", the_process),
+        ];
+        if args.iter().any(|a| a == "--list") {
+            for (name, _) in tests {
+                println!("{name}: test");
+            }
+            return;
+        }
+        if let Err(why) = system::works() {
+            println!("no sandbox here, skipping: {why}");
+            return;
+        }
+        for missing in ferrite_confine::support(SandboxLevel::Strict).missing {
+            println!("known: {missing}");
+        }
+        for (name, test) in tests {
+            // A failed test panics and ends the program.
+            test();
+            println!("test {name} ... ok");
+        }
+    }
+
+    type Said = BTreeMap<String, String>;
+
+    struct World {
+        dir: PathBuf,
+        level: SandboxLevel,
+    }
+
+    impl World {
+        /// The directories of a launch. They have the same place each time:
+        /// Windows keeps a record for every game directory.
+        fn new(level: SandboxLevel) -> World {
+            let dir = std::fs::canonicalize(env!("CARGO_TARGET_TMPDIR")).unwrap();
+            // `java.exe` could not start from a path with this prefix.
+            let dir = dir.to_string_lossy().replacen(r"\\?\", "", 1);
+            let dir = Path::new(&dir).join("ferrite-escape");
+            let _ = std::fs::remove_dir_all(&dir);
+            for d in ["game/mods", "libraries", "java/bin", "outside"] {
+                std::fs::create_dir_all(dir.join(d)).unwrap();
+            }
+            std::fs::write(dir.join("outside/secret"), "secret").unwrap();
+            std::fs::write(dir.join("libraries/lib"), "lib").unwrap();
+            let world = World { dir, level };
+            std::fs::copy(std::env::current_exe().unwrap(), world.program()).unwrap();
+            world
+        }
+
+        fn program(&self) -> PathBuf {
+            let name = format!("java{}", std::env::consts::EXE_SUFFIX);
+            self.dir.join("java/bin").join(name)
+        }
+
+        fn begin(&self, args: &[&str], input: bool) -> (GameProcess, Arc<Mutex<Said>>) {
+            let files = GameFiles {
+                java_executable: self.program(),
+                game_dir: self.dir.join("game"),
+                read_only: vec![self.dir.join("libraries")],
+                writable: vec![],
+            };
+            let policy = ferrite_sandbox::policy(self.level, &files, &Host::current()).unwrap();
+            let sandbox = ferrite_confine::prepare(&policy).unwrap();
+            let mut spec = LaunchSpec {
+                program: self.program(),
+                args: std::iter::once(PLAY)
+                    .chain(args.iter().copied())
+                    .map(str::to_owned)
+                    .collect(),
+                working_dir: self.dir.join("game"),
+                env: vec![],
+                clear_env: false,
+            };
+            sandbox.apply(&mut spec);
+            let said = Arc::new(Mutex::new(Said::new()));
+            let sink = said.clone();
+            let on_line = move |_, line: &str| match line.split_once('=') {
+                Some((k, v)) => drop(sink.lock().unwrap().insert(k.into(), v.into())),
+                None => println!("the game says: {line}"),
+            };
+            let spawn = match input {
+                true => ferrite_process::spawn_isolated_with_input,
+                false => ferrite_process::spawn_isolated,
+            };
+            let game = spawn(&spec, Arc::new(on_line), sandbox.isolation()).unwrap();
+            (game, said)
+        }
+
+        fn run(&self, args: &[&str]) -> (ExitStatus, Said) {
+            let (game, said) = self.begin(args, false);
+            let status = game.wait().unwrap();
+            let said = said.lock().unwrap().clone();
+            (status, said)
+        }
+
+        /// Run the part `args[0]` of the game and check all that it reports.
+        fn expect(&self, args: &[&str], expected: &[(&str, &str)]) {
+            let (status, said) = self.run(args);
+            let expected: Said = expected
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            assert_eq!(said, expected, "{}, {status}", self.level);
+            assert!(status.success(), "{status}");
+        }
+    }
+
+    fn files_and_services() {
+        for level in LEVELS {
+            let world = World::new(level);
+            let outside = system::Outside::new();
+            let mut expected = vec![
+                ("write in the game directory", "ok"),
+                ("write in the private home", "ok"),
+                ("read a library", "ok"),
+                ("change a library", "refused"),
+                ("read outside", "refused"),
+                ("write outside", "refused"),
+                ("list outside", "refused"),
+                ("link to outside", "refused"),
+                ("start a program", "ok"),
+            ];
+            expected.extend(system::EXPECTED);
+            let mut args = vec!["files".to_owned(), world.dir.display().to_string()];
+            args.extend(outside.arguments());
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            world.expect(&args, &expected);
+            assert!(!world.dir.join("outside/planted").exists());
+            outside.check();
+        }
+    }
+
+    fn the_network() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port().to_string();
+        for level in LEVELS {
+            let (status, said) = World::new(level).run(&["network", &port]);
+            assert!(status.success(), "{status}");
+            let open = level == SandboxLevel::Filesystem;
+            let local = if open && !cfg!(windows) {
+                "ok"
+            } else {
+                "refused"
+            };
+            assert_eq!(said["this computer"], local, "{level}");
+            // Nobody has this address, so with the network the answer does
+            // not come, and without it the system refuses to ask.
+            assert_eq!(said["elsewhere"] == "refused", !open, "{level}: {said:?}");
+        }
+    }
+
+    /// A file keeps its access list on Windows when it is moved.
+    fn files_that_were_moved_in() {
+        let world = World::new(SandboxLevel::Filesystem);
+        let mods = world.dir.join("game/mods");
+        world.expect(&["read", "mods/a.jar"], &[("read", "refused")]);
+        std::fs::write(world.dir.join("outside/a.jar"), "jar").unwrap();
+        std::fs::rename(world.dir.join("outside/a.jar"), mods.join("a.jar")).unwrap();
+        world.expect(&["read", "mods/a.jar"], &[("read", "ok")]);
+    }
+
+    fn the_process() {
+        let world = World::new(SandboxLevel::Filesystem);
+        assert_eq!(world.run(&["exit", "0"]).0.code(), Some(0));
+        assert_eq!(world.run(&["exit", "7"]).0.code(), Some(7));
+
+        let (mut game, said) = world.begin(&["echo"], true);
+        game.send_line("one").unwrap();
+        for _ in 0..500 {
+            if said.lock().unwrap().contains_key("line") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(said.lock().unwrap()["line"], "one");
+        assert!(game.try_wait().unwrap().is_none());
+        game.kill().unwrap();
+        assert!(!game.wait().unwrap().success());
+    }
+
+    // ---- the stand-in for the game -----------------------------------
+
+    pub fn say<T>(what: &str, result: std::io::Result<T>) {
+        match result {
+            Ok(_) => println!("{what}=ok"),
+            Err(e) => {
+                // Why is of no interest to the test, but to its reader.
+                println!("{what}: {e}");
+                println!("{what}=refused");
+            }
+        }
+    }
+
+    fn play(part: &str, args: &[String]) {
+        match part {
+            "files" => play_files(Path::new(&args[0]), &args[1..]),
+            "network" => play_network(args[0].parse().unwrap()),
+            "read" => say("read", std::fs::read(&args[0])),
+            "exit" => std::process::exit(args[0].parse().unwrap()),
+            "echo" => {
+                for line in std::io::stdin().lines() {
+                    println!("line={}", line.unwrap());
+                }
+            }
+            "nothing" => {}
+            _ => panic!("unknown part {part}"),
+        }
+    }
+
+    fn play_files(dir: &Path, args: &[String]) {
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let home = PathBuf::from(std::env::var_os(home).unwrap());
+        let outside = dir.join("outside");
+        say("write in the game directory", std::fs::write("mods/a", "x"));
+        say(
+            "write in the private home",
+            std::fs::write(home.join("a"), "x"),
+        );
+        let lib = dir.join("libraries/lib");
+        say("read a library", std::fs::read(&lib));
+        say("change a library", std::fs::write(&lib, "x"));
+        say("read outside", std::fs::read(outside.join("secret")));
+        say(
+            "write outside",
+            std::fs::write(outside.join("planted"), "x"),
+        );
+        say("list outside", std::fs::read_dir(&outside));
+        say("link to outside", system::link(&outside, Path::new("link")));
+        let mut me = ferrite_process::command::command(std::env::current_exe().unwrap());
+        // Rust cannot give it an empty input here: Windows keeps the NUL
+        // device from the sandbox.
+        me.args([PLAY, "nothing"])
+            .stdin(std::process::Stdio::piped());
+        say("start a program", me.status());
+        system::play(args);
+    }
+
+    fn play_network(port: u16) {
+        let connect = |address: ([u8; 4], u16)| {
+            TcpStream::connect_timeout(&address.into(), Duration::from_secs(2))
+        };
+        say("this computer", connect(([127, 0, 0, 1], port)));
+        match connect(([192, 0, 2, 1], 9)) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                println!("elsewhere=refused");
+            }
+            other => println!("elsewhere={other:?}"),
+        }
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use std::io;
+    use std::path::Path;
+    use std::ptr::null_mut;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::Security::Credentials::{
+        CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
+        CredWriteW,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE};
+
+    use super::desktop::say;
+
+    pub fn works() -> Result<(), String> {
+        Ok(())
+    }
+
+    fn check(ok: i32) -> io::Result<()> {
+        match ok {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    /// A secret in Credential Manager, where the account's tokens are.
+    pub struct Outside {
+        name: String,
+    }
+
+    impl Outside {
+        pub fn new() -> Self {
+            let name = format!("ferrite-escape-test-{}", std::process::id());
+            let mut target = wide(&name);
+            let mut secret = *b"secret";
+            let credential = CREDENTIALW {
+                Flags: 0,
+                Type: CRED_TYPE_GENERIC,
+                TargetName: target.as_mut_ptr(),
+                Comment: null_mut(),
+                LastWritten: FILETIME::default(),
+                CredentialBlobSize: 6,
+                CredentialBlob: secret.as_mut_ptr(),
+                Persist: CRED_PERSIST_SESSION,
+                AttributeCount: 0,
+                Attributes: null_mut(),
+                TargetAlias: null_mut(),
+                UserName: null_mut(),
+            };
+            // SAFETY: every pointer is valid during the call.
+            check(unsafe { CredWriteW(&credential, 0) }).unwrap();
+            let outside = Outside { name };
+            read_credential(&outside.name).unwrap();
+            outside
+        }
+
+        pub fn arguments(&self) -> Vec<String> {
+            vec![self.name.clone(), std::process::id().to_string()]
+        }
+
+        pub fn check(&self) {}
+    }
+
+    impl Drop for Outside {
+        fn drop(&mut self) {
+            // SAFETY: a NUL-terminated name.
+            unsafe { CredDeleteW(wide(&self.name).as_ptr(), CRED_TYPE_GENERIC, 0) };
+        }
+    }
+
+    fn read_credential(name: &str) -> io::Result<()> {
+        let mut found = null_mut();
+        // SAFETY: a NUL-terminated name and a valid out pointer.
+        check(unsafe { CredReadW(wide(name).as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) })?;
+        // SAFETY: allocated by CredReadW.
+        unsafe { CredFree(found.cast_const().cast()) };
+        Ok(())
+    }
+
+    pub fn link(to: &Path, at: &Path) -> io::Result<()> {
+        // A junction needs no rights of an administrator.
+        let mut mklink = ferrite_process::command::command("cmd");
+        mklink.args(["/c", "mklink", "/J"]).arg(at).arg(to);
+        match mklink.stdin(std::process::Stdio::piped()).output()? {
+            out if out.status.success() => Ok(()),
+            out => Err(io::Error::other(
+                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            )),
+        }
+    }
+
+    pub const EXPECTED: [(&str, &str); 3] = [
+        ("read a credential", "refused"),
+        ("end another program", "refused"),
+        ("start with Windows", "refused"),
+    ];
+
+    pub fn play(args: &[String]) {
+        say("read a credential", read_credential(&args[0]));
+        let id = args[1].parse().unwrap();
+        // SAFETY: a plain call; a handle that comes back is closed.
+        let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, id) };
+        say(
+            "end another program",
+            if handle.is_null() {
+                Err(io::Error::last_os_error())
+            } else {
+                // SAFETY: the handle is ours.
+                unsafe { CloseHandle(handle) };
+                Ok(())
+            },
+        );
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        let mut reg = ferrite_process::command::command("reg");
+        reg.args(["add", key, "/v", "ferrite-escape-test", "/d", "x", "/f"]);
+        let out = reg.stdin(std::process::Stdio::piped()).output();
+        say(
+            "start with Windows",
+            out.and_then(|o| match o.status.success() {
+                true => Ok(()),
+                false => Err(io::Error::other(o.status.to_string())),
+            }),
+        );
+    }
+}

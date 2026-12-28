@@ -26,7 +26,15 @@ tempfile = "3"
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Security_Credentials"] }
+
 [[test]]
 name = "runner"
 # Its program is also the helper of the sandbox and the sandboxed game.
+harness = false
+
+[[test]]
+name = "escape"
+# Its program is also the sandboxed game.
 harness = false

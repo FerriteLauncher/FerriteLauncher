@@ -14,7 +14,7 @@ both front ends share one data directory and behave the same.
 | 1 | Core crates and a CLI: install a version, pick Java, sign in, launch | Done |
 | 1b | Mod loaders: Fabric and NeoForge | Done |
 | 1c | Launch profiles: named, saved launch settings | Done |
-| 1d | Game sandbox: confine the started game to its files, optionally offline | Done (Linux), unverified (macOS, Windows) |
+| 1d | Game sandbox: confine the started game to its files, optionally offline | Done; graphics and sound unverified on Windows and macOS |
 | 1e | Mods: search Modrinth and CurseForge, add, update and remove mods of a profile | Done, unverified against the real services |
 | 1f | Mods check: every jar's required mods, versions and incompatibilities, on demand and before each launch | Done |
 | 1g | Dependency overrides: make the loader ignore what a mod declares about another mod, without changing its jar | Done; real loaders read the files, games not started with them |
@@ -282,10 +282,15 @@ What was verified and what was not:
   If something fails, a missing path in the policy is the likely cause.
 - **macOS is unverified.** The Seatbelt profile is only unit-tested as text;
   no program was started with it.
-- **Windows is unverified.** The AppContainer backend's argument quoting,
-  environment block and grant plan are unit-tested, on Windows too, but no
-  program was started in a container. Whether OpenGL drivers, sound
-  and Java work inside an AppContainer was not tried.
+- Verified on Windows Server 2025 (GitHub's runner, December 2026): Java 21
+  and an LWJGL window start in the AppContainer in both levels, connections
+  and name lookups work in `filesystem`. A program in it could not read or
+  write the user's other files, read Credential Manager (where the account
+  tokens are), end other programs, make links or junctions, or change the
+  registry's list of programs that start with Windows. A test does most of
+  that on every run of the CI. **3D graphics, sound and controllers in the
+  AppContainer are unverified**: the runner has no graphics card and no
+  sound device.
 - What the game may connect to is checked by a test that tries to get out:
   by path, by links, by relative paths, by abstract names, while another
   thread changes the address, and from a process whose parent has ended.
@@ -401,10 +406,10 @@ Windows (AppContainer + job object):
   parts of the registry stay readable, as for any Store app.
 - **Network**: `filesystem` gives the container the internet, internet
   server and private network capabilities; `strict` gives none, so
-  Windows Firewall drops all its connections. Either way an AppContainer
-  cannot connect to servers on the same computer (`localhost`), so a
-  local test server or a proxy on this PC does not work. Name lookups go
-  through a Windows service and may still work in `strict`.
+  Windows refuses all its connections and name lookups. Either way an
+  AppContainer cannot connect to servers on the same computer
+  (`localhost`), so a local test server or a proxy on this PC does not
+  work.
 - The job object stops the game from switching desktops, logging you off
   and changing system-wide settings. It does not stop clipboard access,
   and it does not limit display settings (fullscreen needs them). The
@@ -416,10 +421,12 @@ Windows (AppContainer + job object):
   `LOCALAPPDATA` point into `<game dir>\.ferrite\sandbox\`. The Java
   preferences store in the registry cannot be written, which Java reports
   as a warning.
+- Windows keeps the `NUL` device from an AppContainer, so a mod that starts
+  another program and throws its output away that way gets an error.
+- The game directory is looked through at every launch, because files that
+  were moved into it keep the access list they had. That can take a second
+  in a big one.
 - Needs Windows 8 or later.
-- Whether a game in the AppContainer can read Credential Manager, which
-  holds the account tokens, was not checked. The launcher grants the
-  container no capability for it.
 
 All systems:
 

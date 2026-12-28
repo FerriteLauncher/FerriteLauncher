@@ -417,7 +417,8 @@ mod imp {
 
     fn missing(level: SandboxLevel) -> Vec<String> {
         let mut m = vec![
-            "the Windows sandbox has not been tested on a real Windows machine yet".to_owned(),
+            "3D graphics and sound in the Windows sandbox have not been tested with a real graphics card yet"
+                .to_owned(),
             "folders Windows lets every app read (the Windows folder, Program Files) stay readable"
                 .to_owned(),
         ];
