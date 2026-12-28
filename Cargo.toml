@@ -43,6 +43,7 @@ ferrite-git = { path = "crates/ferrite-git" }
 ferrite-modpack = { path = "crates/ferrite-modpack" }
 ferrite-app = { path = "crates/ferrite-app" }
 ferrite-migrate = { path = "crates/ferrite-migrate" }
+ferrite-token-relay = { path = "crates/ferrite-token-relay" }
 
 # External crates
 serde = { version = "1", features = ["derive"] }

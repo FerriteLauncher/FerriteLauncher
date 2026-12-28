@@ -1090,6 +1090,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-token-relay"
+version = "0.1.0"
+dependencies = [
+ "ferrite-jar",
+ "ferrite-net",
+ "getrandom 0.4.4",
+ "serde_json",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "ferrite-tree"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,17 @@
+[package]
+name = "ferrite-token-relay"
+description = "Keeps an account's Minecraft access token out of the game: the game gets a stand-in, and a relay on this computer puts the token into the requests that the game itself makes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ferrite-jar.workspace = true
+ferrite-net.workspace = true
+getrandom = "0.4"
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
