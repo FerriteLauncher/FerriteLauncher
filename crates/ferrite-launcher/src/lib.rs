@@ -206,6 +206,7 @@ pub use modpack::{
 };
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};
+use token::AsksRelay;
 pub use token::TOKEN_CAN_STAY_HERE;
 pub use versions::VersionCheck;
 
@@ -978,14 +979,14 @@ impl Launcher {
         prepared: &Prepared,
         session: &Session,
     ) -> Result<GameCommand, LauncherError> {
-        self.command_with(prepared, session, &[])
+        self.command_with(prepared, session, &AsksRelay::default())
     }
 
     fn command_with(
         &self,
         prepared: &Prepared,
         session: &Session,
-        more_jvm_args: &[String],
+        asks: &AsksRelay,
     ) -> Result<GameCommand, LauncherError> {
         // Every start and every printed command line comes through here.
         self.require_owner(session)?;
@@ -996,7 +997,7 @@ impl Launcher {
             extra_jvm.push(format!("-Xmx{mb}M"));
         }
         extra_jvm.extend(self.config.extra_jvm_args.iter().cloned());
-        extra_jvm.extend(more_jvm_args.iter().cloned());
+        extra_jvm.extend(asks.jvm_args.iter().cloned());
 
         let ctx = LaunchContext {
             player: Player {
@@ -1023,7 +1024,7 @@ impl Launcher {
             extra_game_args: self.config.extra_game_args.clone(),
         };
         let mut args = ferrite_launch_args::build(&installed.version, &ctx, &self.env)?;
-        let sandbox = self.sandbox(prepared)?;
+        let sandbox = self.sandbox(prepared, &asks.ports)?;
         if let Some(sandbox) = &sandbox {
             args.jvm.extend(sandbox.jvm_args().iter().cloned());
         }
@@ -1104,7 +1105,11 @@ impl Launcher {
     }
 
     /// Prepare the sandbox of the configured level, if any.
-    fn sandbox(&self, prepared: &Prepared) -> Result<Option<Sandbox>, LauncherError> {
+    fn sandbox(
+        &self,
+        prepared: &Prepared,
+        relay_ports: &[u16],
+    ) -> Result<Option<Sandbox>, LauncherError> {
         let level = self.config.sandbox;
         if !level.is_enabled() {
             return Ok(None);
@@ -1136,7 +1141,7 @@ impl Launcher {
         let mut policy = ferrite_sandbox::policy(level, &files, &Host::current())
             .expect("an enabled level has a policy");
         let limited = match (&self.config.sandbox_servers, policy.network) {
-            (Some(servers), true) => Some(self.limit_network(&mut policy, servers)?),
+            (Some(servers), true) => Some(self.limit_network(&mut policy, servers, relay_ports)?),
             _ => None,
         };
         let mut sandbox = ferrite_confine::prepare(&policy)?;
@@ -1152,13 +1157,14 @@ impl Launcher {
         Ok(Some(sandbox))
     }
 
-    /// Limit the network of `policy` to `servers` and the game's own
-    /// services, as their names are now. Returns the hosts file for Java,
+    /// Limit the network of `policy` to `servers`, the game's own services,
+    /// as their names are now, and the relay of its token. Returns the hosts file for Java,
     /// its text, and the names that could not be looked up.
     fn limit_network(
         &self,
         policy: &mut ferrite_sandbox::Policy,
         servers: &[String],
+        relay_ports: &[u16],
     ) -> Result<(PathBuf, String, Vec<String>), LauncherError> {
         use std::net::ToSocketAddrs as _;
 
@@ -1176,7 +1182,13 @@ impl Launcher {
             };
             wanted.push((name, false));
         }
-        let mut destinations = Vec::new();
+        let mut destinations: Vec<_> = relay_ports
+            .iter()
+            .map(|port| ferrite_sandbox::Destination {
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                port: Some(*port),
+            })
+            .collect();
         let mut names = Vec::new();
         let mut warnings = Vec::new();
         for (name, chosen) in wanted {
@@ -1228,7 +1240,7 @@ impl Launcher {
         on_line: Arc<LineHandler>,
     ) -> Result<GameProcess, LauncherError> {
         let token = self.token_for_game(prepared, session, on_event, &on_line)?;
-        let command = self.command_with(prepared, &token.session, &token.jvm_args)?;
+        let command = self.command_with(prepared, &token.session, &token.asks)?;
         self.apply_dependency_overrides(prepared, on_event)?;
         self.history_before_launch(on_event);
         let isolation = command.isolation(on_event);

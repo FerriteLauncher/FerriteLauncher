@@ -23,10 +23,18 @@ pub const TOKEN_CAN_STAY_HERE: bool = !cfg!(windows);
 /// Java properties that the relay needs, by how they begin.
 const PROPERTIES: [&str; 2] = ["-Dminecraft.api.", "-Drealms.environment="];
 
+/// What a game needs to ask a relay; empty without one.
+#[derive(Default)]
+pub(crate) struct AsksRelay {
+    pub jvm_args: Vec<String>,
+    /// Ports of `127.0.0.1` that it has to reach.
+    pub ports: Vec<u16>,
+}
+
 pub(crate) struct GameToken {
     /// The session as the game gets it.
     pub session: Session,
-    pub jvm_args: Vec<String>,
+    pub asks: AsksRelay,
     /// To be kept for as long as the game runs.
     pub relay: Option<Relay>,
 }
@@ -105,14 +113,14 @@ impl Launcher {
                 }
                 return Ok(GameToken {
                     session: session.clone(),
-                    jvm_args: Vec::new(),
+                    asks: AsksRelay::default(),
                     relay: None,
                 });
             }
             Plan::StandIn => {
                 return Ok(GameToken {
                     session: with(ferrite_token_relay::stand_in().map_err(LauncherError::Relay)?),
-                    jvm_args: Vec::new(),
+                    asks: AsksRelay::default(),
                     relay: None,
                 });
             }
@@ -133,7 +141,10 @@ impl Launcher {
         }
         Ok(GameToken {
             session: with(relay.stand_in().to_owned()),
-            jvm_args: relay.jvm_args(),
+            asks: AsksRelay {
+                jvm_args: relay.jvm_args(),
+                ports: relay.ports(),
+            },
             relay: Some(relay),
         })
     }

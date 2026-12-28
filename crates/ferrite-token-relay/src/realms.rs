@@ -10,7 +10,7 @@ use crate::http::{Answer, Request, Server};
 use crate::{Account, lock};
 
 /// The port that the game asks with `-Drealms.environment=local`.
-const PORT: u16 = 8080;
+pub(crate) const PORT: u16 = 8080;
 
 static DESK: Mutex<Option<Desk>> = Mutex::new(None);
 

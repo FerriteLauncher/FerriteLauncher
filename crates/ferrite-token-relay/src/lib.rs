@@ -186,6 +186,12 @@ impl Relay {
         self.realms.is_some()
     }
 
+    /// The ports of `127.0.0.1` that the game has to reach.
+    pub fn ports(&self) -> Vec<u16> {
+        let realms = self.has_realms().then_some(realms::PORT);
+        std::iter::once(self.server.port()).chain(realms).collect()
+    }
+
     /// The Java arguments that make the game use the relay.
     pub fn jvm_args(&self) -> Vec<String> {
         let mut args = self.addresses.jvm_args(self.server.port());

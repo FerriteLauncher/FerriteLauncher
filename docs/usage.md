@@ -434,7 +434,8 @@ target/release/ferrite profile edit "Untrusted pack" --any-sandbox-server   # ev
 
 The game's own services stay reachable (`sessionserver.mojang.com`,
 `api.minecraftservices.com`, `api.mojang.com`, `textures.minecraft.net`), so
-joining servers and skins work. Ferrite looks the names up when the game
+joining servers and skins work. So does the part of Ferrite that keeps the
+account's token. Ferrite looks the names up when the game
 starts and lets the game connect to those addresses only, over TCP; the game
 finds the names in a file of Ferrite's (`.ferrite/sandbox/hosts`) and cannot
 ask the system for others. Mods that talk to anything else (voice chat over

@@ -67,8 +67,9 @@ removing the owner ends it.
 `tests/e2e/token.sh` starts a version of the fake game with a fake of
 Mojang's library in it, which joins a server, changes the skin and sends the
 token elsewhere, against `fake_services.py`. It checks what of that works in a
-sandbox, with the token handed over, without a sandbox, with a version whose
-addresses cannot be changed, and without a network.
+sandbox, with only chosen servers in reach, with the token handed over,
+without a sandbox, with a version whose addresses cannot be changed, and
+without a network.
 
 `tests/e2e/run.sh` does the same for mod loaders: a fake Fabric meta service and a fake
 NeoForge maven repository serve a Fabric profile and a NeoForge installer
