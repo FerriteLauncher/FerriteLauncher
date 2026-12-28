@@ -7,6 +7,7 @@
 //! It also extracts native archives into a directory.
 
 use std::collections::HashSet;
+use std::collections::hash_map::{Entry, HashMap};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,10 +55,22 @@ pub struct LibraryPlan {
     pub local_only: Vec<PathBuf>,
 }
 
+/// The version of a library that won, and what its entries gave so far.
+struct Chosen {
+    version: String,
+    artifact: bool,
+    natives: bool,
+}
+
 /// Resolve which libraries apply to `env` and where they live.
 ///
 /// Libraries are deduplicated by group, artifact and classifier; the first
 /// occurrence wins, which lets a child version override its parent.
+///
+/// Minecraft 1.12 to 1.18.2 lists a library with natives twice under the
+/// same name: once for its jar and once more with the natives. A later
+/// entry with the version that won therefore still adds what the entries
+/// before it did not have.
 pub fn plan(
     libraries: &[Library],
     env: &Environment,
@@ -65,7 +78,7 @@ pub fn plan(
     default_repository: &str,
 ) -> Result<LibraryPlan, LibraryError> {
     let mut plan = LibraryPlan::default();
-    let mut seen_keys = HashSet::new();
+    let mut chosen: HashMap<String, Chosen> = HashMap::new();
     let mut seen_paths = HashSet::new();
 
     for lib in libraries {
@@ -79,9 +92,15 @@ pub fn plan(
                 name: lib.name.clone(),
                 source,
             })?;
-        if !seen_keys.insert(coord.key()) {
-            continue;
-        }
+        let chosen = match chosen.entry(coord.key()) {
+            Entry::Occupied(e) if e.get().version != coord.version => continue,
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(Chosen {
+                version: coord.version.clone(),
+                artifact: false,
+                natives: false,
+            }),
+        };
         let repository = lib.url.as_deref().unwrap_or(default_repository);
 
         // Main artifact: goes on the classpath.
@@ -97,7 +116,8 @@ pub fn plan(
             }),
             None => None,
         };
-        if let Some(artifact) = artifact {
+        if let Some(artifact) = artifact.filter(|_| !chosen.artifact) {
+            chosen.artifact = true;
             let rel = artifact.path.clone().unwrap_or_else(|| coord.path());
             let path = layout.library(&rel);
             if seen_paths.insert(path.clone()) {
@@ -107,8 +127,9 @@ pub fn plan(
         }
 
         // Legacy natives: a classifier per OS, extracted before launch.
-        if let Some(natives) = &lib.natives {
+        if let Some(natives) = lib.natives.as_ref().filter(|_| !chosen.natives) {
             if let Some(classifier) = natives.get(env.os.as_str()) {
+                chosen.natives = true;
                 let classifier = classifier.replace("${arch}", env.arch_bits());
                 let download = lib
                     .downloads
@@ -275,6 +296,56 @@ mod tests {
             p.downloads[0].url,
             "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-natives-windows-64.jar"
         );
+    }
+
+    /// The two entries of one library in 1.13 to 1.18.2: the jar, then the
+    /// jar again with the natives.
+    const SPLIT: &str = r#"
+        {"name":"org.lwjgl:lwjgl:3.2.2","downloads":{"artifact":{"path":"l/lwjgl.jar","sha1":"aa","size":1,"url":"https://l/lwjgl.jar"}}},
+        {"name":"org.lwjgl:lwjgl:3.2.2",
+         "downloads":{"artifact":{"path":"l/lwjgl.jar","sha1":"aa","size":1,"url":"https://l/lwjgl.jar"},
+                      "classifiers":{"natives-linux":{"path":"l/linux.jar","sha1":"bb","size":2,"url":"https://l/linux.jar"},
+                                     "natives-windows":{"path":"l/windows.jar","sha1":"cc","size":3,"url":"https://l/windows.jar"}}},
+         "natives":{"linux":"natives-linux","windows":"natives-windows"}}"#;
+
+    #[test]
+    fn natives_in_a_second_entry() {
+        let entries = libs(&format!("[{SPLIT}]"));
+        let mut reversed = entries.clone();
+        reversed.reverse();
+        for (os, native) in [(OsName::Linux, "linux"), (OsName::Windows, "windows")] {
+            for l in [&entries, &reversed] {
+                let p = plan(l, &env(os), &Layout::new("/r"), REPO).unwrap();
+                assert_eq!(
+                    p.classpath,
+                    [PathBuf::from("/r/libraries/l/lwjgl.jar")],
+                    "the jar is there once"
+                );
+                assert_eq!(p.natives.len(), 1);
+                assert_eq!(
+                    p.natives[0].path,
+                    PathBuf::from(format!("/r/libraries/l/{native}.jar"))
+                );
+                assert_eq!(p.downloads.len(), 2);
+            }
+        }
+    }
+
+    /// A child version that brings its own version of the library leaves
+    /// out both entries of its parent.
+    #[test]
+    fn a_child_version_replaces_both_entries() {
+        let l = libs(&format!(
+            r#"[{{"name":"org.lwjgl:lwjgl:3.3.1","url":"https://m/"}},{SPLIT}]"#
+        ));
+        let p = plan(&l, &env(OsName::Linux), &Layout::new("/r"), REPO).unwrap();
+        assert_eq!(
+            p.classpath,
+            [PathBuf::from(
+                "/r/libraries/org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar"
+            )]
+        );
+        assert!(p.natives.is_empty());
     }
 
     #[test]
