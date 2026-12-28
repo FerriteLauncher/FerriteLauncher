@@ -10,6 +10,11 @@ Serves one player (token "test-token") with a skin and two owned capes:
   DELETE /minecraft/profile/capes/active
   GET    /textures/<name>                   the pictures
 
+And of what the game itself asks them:
+
+  GET    /player/attributes
+  POST   /session/minecraft/join            {"accessToken": ...}
+
 Usage: fake_services.py PORT [DEFAULT_SKIN_PNG [CAPE_PNG...]]
 Without pictures, plain generated ones are served. Each change is
 appended to the log on stderr.
@@ -200,9 +205,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.authorized():
                 self.send(200, profile(self.base()))
             return
+        if self.path == "/player/attributes":
+            if self.authorized():
+                self.send(200, {})
+            return
         self.send(404)
 
     def do_POST(self):
+        if self.path == "/session/minecraft/join":
+            joins = json.loads(self.body())["accessToken"] == TOKEN
+            print(f"JOIN {'accepted' if joins else 'refused'}", file=sys.stderr, flush=True)
+            return self.send(204 if joins else 403)
         if self.path != "/minecraft/profile/skins":
             return self.send(404)
         if not self.authorized():

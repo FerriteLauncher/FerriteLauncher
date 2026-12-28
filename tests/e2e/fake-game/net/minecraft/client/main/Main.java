@@ -21,6 +21,11 @@ public class Main {
         System.out.println("assetIndex.present=" + Files.exists(index));
         System.out.println("cwd=" + Paths.get("").toAbsolutePath());
         if (System.getProperty("ferrite.probe.secret") != null) probe(a);
+        if (System.getProperty("ferrite.e2e.services") != null) {
+            // Only the version with the fake authlib has it.
+            Class.forName("com.mojang.authlib.EnvironmentParser").getMethod("probe", Map.class, String.class)
+                .invoke(null, a, System.getProperty("ferrite.e2e.services"));
+        }
         if (System.getProperty("ferrite.e2e.write") != null) {
             // Files the "game" writes into its game directory, comma-separated.
             for (String f : System.getProperty("ferrite.e2e.write").split(",")) {

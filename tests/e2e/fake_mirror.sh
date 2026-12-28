@@ -10,6 +10,9 @@ javac -d "$work/classes" "$here/fake-game/com/example/Lib.java" "$here/fake-game
 mkdir -p "$work/lib2-classes"
 javac -d "$work/lib2-classes" "$here/fake-game-lib2/com/example/Lib.java"
 (cd "$work/lib2-classes" && jar cf "$work/jars/lib2.jar" com)
+mkdir -p "$work/authlib-classes"
+javac -d "$work/authlib-classes" "$here/fake-authlib/com/mojang/authlib/EnvironmentParser.java"
+(cd "$work/authlib-classes" && jar cf "$work/jars/authlib.jar" com)
 echo so > "$work/natives/libfake.so"
 echo m > "$work/natives/META-INF/X.MF"
 (cd "$work/natives" && jar cf "$work/jars/natives.jar" libfake.so META-INF)

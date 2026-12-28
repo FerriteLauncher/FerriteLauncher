@@ -59,6 +59,10 @@ v_escapes = put("versions/e2e-escapes.json", json.dumps({**version, "id": "e2e-e
 unstructured = {k: x for k, x in version.items() if k != "arguments"}
 v_first = put("versions/e2e-name-first.json", json.dumps({**unstructured, "id": "e2e-name-first",
     "minecraftArguments": "${auth_player_name} ${auth_session} --gameDir ${game_directory}"}).encode())
+# A version with a library of Mojang that asks Minecraft's services.
+authlib = put("maven/com/mojang/authlib/9.0/authlib-9.0.jar", rd(os.path.join(jars, "authlib.jar")))
+v_authlib = put("versions/e2e-authlib.json", json.dumps({**version, "id": "e2e-authlib", "libraries": version["libraries"] + [
+    {"name": "com.mojang:authlib:9.0", "downloads": {"artifact": {"path": "com/mojang/authlib/9.0/authlib-9.0.jar", **authlib}}}]}).encode())
 # Another version of the game's library (with its checksum, as Maven
 # repositories publish it) and an extra library (without), for library
 # overrides.
@@ -71,6 +75,7 @@ manifest = {"latest": {"release": "e2e-1.0", "snapshot": "e2e-1.0"},
                          {"id": "e2e-2.0", "type": "release", "url": v2["url"], "sha1": v2["sha1"], "time": "t", "releaseTime": "t"},
                          {"id": "e2e-server-option", "type": "release", "url": v_server["url"], "sha1": v_server["sha1"], "time": "t", "releaseTime": "t"},
                          {"id": "e2e-escapes", "type": "release", "url": v_escapes["url"], "sha1": v_escapes["sha1"], "time": "t", "releaseTime": "t"},
+                         {"id": "e2e-authlib", "type": "release", "url": v_authlib["url"], "sha1": v_authlib["sha1"], "time": "t", "releaseTime": "t"},
                          {"id": "e2e-name-first", "type": "release", "url": v_first["url"], "sha1": v_first["sha1"], "time": "t", "releaseTime": "t"}]}
 put("manifest.json", json.dumps(manifest).encode())
 # Fake Mojang runtime: bin/java is a wrapper around the system JVM.
