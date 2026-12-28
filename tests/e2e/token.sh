@@ -21,9 +21,9 @@ if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
 fi
 
 work="$(mktemp -d)"
-port="${FERRITE_E2E_PORT:-8785}"
+port="${FERRITE_E2E_PORT:-8797}"
 base="http://127.0.0.1:$port"
-services_port="${FERRITE_E2E_SERVICES_PORT:-8786}"
+services_port="${FERRITE_E2E_SERVICES_PORT:-8798}"
 services="http://127.0.0.1:$services_port"
 server_pid=""
 services_pid=""

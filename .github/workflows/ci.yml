@@ -150,7 +150,7 @@ jobs:
           "$APP/ferrite" sandbox
           sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
           "$APP/ferrite" sandbox | grep '+ bubblewrap'
-          tests/e2e/all.sh run server crash
+          tests/e2e/all.sh run token server crash
       - name: Unit tests (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: nix flake check --print-build-logs
