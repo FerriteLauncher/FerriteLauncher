@@ -97,14 +97,17 @@ fn parse(bytes: &[u8]) -> Option<Address<'_>> {
 pub struct Supervisor {
     listener: OwnedFd,
     allowed: Allowed,
+    /// Whether the game has a file system of its own.
+    own_root: bool,
     waiting: AtomicUsize,
 }
 
 impl Supervisor {
-    pub fn new(listener: OwnedFd, allowed: Allowed) -> Arc<Self> {
+    pub fn new(listener: OwnedFd, allowed: Allowed, own_root: bool) -> Arc<Self> {
         Arc::new(Supervisor {
             listener,
             allowed,
+            own_root,
             waiting: AtomicUsize::new(0),
         })
     }
@@ -246,6 +249,9 @@ impl Supervisor {
 
     /// The file that `path` means to the thread of `call`.
     fn find(&self, call: &Call, path: &Path) -> io::Result<OwnedFd> {
+        if self.own_root {
+            return self.find_inside(call, path);
+        }
         if path.is_absolute() {
             return open_path(None, path, 0);
         }
@@ -253,6 +259,20 @@ impl Supervisor {
         let cwd = open_path(None, &cwd, libc::O_DIRECTORY)?;
         self.still_waits(call)?;
         open_path(Some(&cwd), path, 0)
+    }
+
+    /// The same for a game in a file system of its own. What allowed paths
+    /// name there is what they name outside ([`super::bubblewrap`]), and the
+    /// game cannot change it.
+    fn find_inside(&self, call: &Call, path: &Path) -> io::Result<OwnedFd> {
+        let of_thread = |name: &str| PathBuf::from(format!("/proc/{}/{name}", call.thread));
+        let root = open_path(None, &of_thread("root"), libc::O_DIRECTORY)?;
+        let path = match path.is_absolute() {
+            true => path.to_owned(),
+            false => std::fs::read_link(of_thread("cwd"))?.join(path),
+        };
+        self.still_waits(call)?;
+        open_in_root(&root, &path)
     }
 
     fn answer(&self, call: &Call, result: io::Result<()>) {
@@ -369,6 +389,26 @@ fn open_path(dir: Option<&OwnedFd>, path: &Path, flags: libc::c_int) -> io::Resu
     new_fd(libc::c_long::from(unsafe {
         libc::openat(dir, path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC | flags)
     }))
+}
+
+/// Open `path` with `root` as the root directory, also for the links on the
+/// way.
+fn open_in_root(root: &OwnedFd, path: &Path) -> io::Result<OwnedFd> {
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: an all-zero struct is a valid start; the path is
+    // NUL-terminated.
+    unsafe {
+        let mut how: libc::open_how = zeroed();
+        how.flags = (libc::O_PATH | libc::O_CLOEXEC) as u64;
+        how.resolve = libc::RESOLVE_IN_ROOT;
+        new_fd(libc::syscall(
+            libc::SYS_openat2,
+            root.as_raw_fd(),
+            path.as_ptr(),
+            &how,
+            size_of::<libc::open_how>(),
+        ))
+    }
 }
 
 /// Where the file behind `file` is, without any link in its path.

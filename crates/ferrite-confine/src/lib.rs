@@ -3,7 +3,7 @@
 //!
 //! | OS      | Files                          | Network                 |
 //! |---------|--------------------------------|-------------------------|
-//! | Linux   | Landlock (`linux`), and a helper that answers the game's connections (`linux::runner`) | seccomp + Landlock TCP |
+//! | Linux   | Landlock (`linux`), a helper that answers the game's connections (`linux::runner`), and `bwrap` where it works (`linux::bubblewrap`) | seccomp + Landlock TCP |
 //! | macOS   | Seatbelt via `sandbox-exec` (`macos`) | Seatbelt |
 //! | Windows | AppContainer (`windows`) | AppContainer capabilities |
 //!
@@ -253,7 +253,10 @@ impl ferrite_process::Confine for LinuxConfine {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
+    use crate::linux::bubblewrap::Bubblewrap;
     use crate::linux::{self, Connections, runner};
+
+    const WITH_BUBBLEWRAP: &str = " + bubblewrap";
 
     pub fn support(level: SandboxLevel) -> Support {
         let s = linux::support();
@@ -272,7 +275,7 @@ mod imp {
             },
             Some(abi) => {
                 let supervised = connections() == Connections::Runner;
-                Support {
+                let mut support = Support {
                     available: true,
                     mechanism: linux::mechanism(
                         abi,
@@ -285,7 +288,13 @@ mod imp {
                         std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()),
                         supervised,
                     ),
+                };
+                match supervised.then(Bubblewrap::support) {
+                    Some(Ok(())) => support.mechanism.push_str(WITH_BUBBLEWRAP),
+                    Some(Err(why)) => support.missing.push(linux::visible(&why)),
+                    None => {}
                 }
+                support
             }
         }
     }
@@ -303,15 +312,26 @@ mod imp {
         // A runner does this again for itself. Here it finds what is wrong
         // before anything is started.
         let prepared = linux::prepare(policy, connections)?;
+        let mut mechanism = prepared.mechanism;
+        // Many systems have none, or forbid what it needs. That is no reason
+        // to say so at every launch.
+        let bubblewrap = match connections {
+            Connections::Runner => Bubblewrap::new(policy).ok(),
+            Connections::Kernel => None,
+        };
+        if bubblewrap.is_some() {
+            mechanism.push_str(WITH_BUBBLEWRAP);
+        }
         Ok(Sandbox {
             level: policy.level,
-            mechanism: prepared.mechanism,
+            mechanism,
             warnings: prepared.missing,
             env: policy.env.clone(),
             jvm_args: policy.jvm_args.clone(),
             kind: match connections {
                 Connections::Runner => Kind::Runner(Arc::new(runner::Runner {
                     policy: policy.clone(),
+                    bubblewrap,
                 })),
                 Connections::Kernel => Kind::Linux(Arc::new(LinuxConfine(prepared.confinement))),
             },

@@ -86,6 +86,8 @@ have nothing else in common need it:
 | `ferrite_confine::seccomp` | Build and install a seccomp BPF filter that refuses sockets the policy does not allow and holds `connect` calls for the helper | Process (Linux) |
 | `ferrite_confine::linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
 | `ferrite_confine::linux::runner` | The helper that a sandboxed game runs under: the launcher's own program started again (`run_if_asked` in `main`), which starts the game, answers its `connect` calls and ends with it | Process (Linux) |
+| `ferrite_confine::linux::bubblewrap` | Turn a policy into the options of `bwrap`, which gives the game a file system and process ids of its own, and try whether it works | Disk, process (Linux) |
+| `ferrite_confine::linux::inside` | Confine a child and make it the game; with bubblewrap, the launcher's program started once more, as the first process inside | Process (Linux) |
 | `ferrite_confine::macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
 | `ferrite_confine::windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |

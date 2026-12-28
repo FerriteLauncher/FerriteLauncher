@@ -13,13 +13,19 @@
 //! * **Network:** the [`crate::seccomp`] filter leaves only IP sockets, or
 //!   none when the policy forbids networking; then Landlock's TCP rules
 //!   (Linux 6.7+) are a second layer.
+//! * **Sight:** where [`bubblewrap`] is installed and works, the game runs in
+//!   a file system that has only what the policy names, and among its own
+//!   processes only. All of the above holds in there too.
 //!
 //! [`prepare`] does all the work that may fail or allocate (opening the
 //! paths, building the ruleset and the filter). [`Confinement::enter`] then
 //! only makes system calls, so it can run in the forked child right before
 //! `exec`, and the launcher itself is never restricted.
 
+pub mod bubblewrap;
 mod connect;
+mod fds;
+mod inside;
 pub mod runner;
 
 use std::io;
@@ -312,6 +318,13 @@ pub fn prepare(policy: &Policy, connections: Connections) -> Result<Prepared, Li
         missing: missing_features(abi, policy.network, x11, supervised),
         skipped,
     })
+}
+
+/// What the game can see although it cannot open it, for want of bubblewrap.
+pub fn visible(why: &str) -> String {
+    format!(
+        "the game can see which other programs run, with their arguments, and whether a file exists, because bubblewrap (bwrap) is not used: {why}"
+    )
 }
 
 /// The kernel features in use, e.g. `Landlock ABI 7 + seccomp`.

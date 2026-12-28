@@ -302,6 +302,11 @@ What was verified and what was not:
   account's token over the session bus; it gets it with the sandbox off
   and not in `filesystem` and `strict`. Before December 28, 2026 it got it
   there too.
+- The test for Linux runs twice where `bwrap` works, with it and without,
+  and also looks for files and programs that should not be visible. The
+  LWJGL program, a crash of Java, Ctrl+C and "Force quit" were tried both
+  ways too, with bubblewrap 0.9. **Real GPUs (NVIDIA's driver above all),
+  controllers, PipeWire and the real game were not tried with bubblewrap.**
 - The Landlock rules for UNIX sockets (ABI 9, Linux 7.1) and the rules for
   older kernels (ABI 1 to 6) were not run; only ABI 7 was available.
 
@@ -314,6 +319,20 @@ Linux (Landlock + seccomp + a helper):
   and the services that look up names. Everything else is refused: the
   D-Bus buses (which could start programs outside the sandbox and read the
   account tokens from the keychain), SSH and GPG agents, Docker.
+- **bubblewrap (`bwrap`) is used on top where it is installed and works.**
+  The game then runs in a file system that has only what it may use, and
+  among its own processes only. Without it, the game cannot open other files
+  or touch other programs either, but it can find out whether a file exists,
+  and see which programs run and with which arguments. `ferrite sandbox`
+  and the sandbox setting in the window say whether it is used, and why not:
+  some systems forbid ordinary users what it needs (user namespaces), such
+  as Ubuntu 24.04 unless its administrator allows it. The launcher tries it
+  before each launch; if it fails, the game starts without it.
+- **What works only without bubblewrap:** sound straight to a JACK server,
+  and anything else that shares memory with a program outside by a name in
+  `/dev/shm`. A Wayland compositor or PipeWire that restarts while the game
+  runs cannot be reached again. If a graphics driver has trouble with it,
+  start Ferrite with `FERRITE_BWRAP=off`.
 - **Things that use such a service stop working in the sandbox.** Known
   ones are mods that show the game in Discord, Feral GameMode when a mod
   asks for it, and desktop notifications.
@@ -335,15 +354,19 @@ Linux (Landlock + seccomp + a helper):
   names can be reached; without `DISPLAY`, none.
 - UNIX datagram sockets cannot be created: they name their target in each
   message, where the helper does not see it.
-- **`/proc` and `/sys` are readable**, so the game can see other
-  processes' command lines and hardware details. It cannot read their
-  environment or memory (Landlock blocks ptrace on ABI 6 and later).
+- **`/etc`, `/sys` and the system's programs are readable**, so the game can
+  see hardware details, the names of the accounts on the computer and what
+  is installed. Without bubblewrap it also sees other processes' command
+  lines in `/proc`. It cannot read their environment or memory (Landlock
+  blocks ptrace).
 - **Keyboards**: most systems let you open only controllers in
   `/dev/input`, and the game gets that directory. If you can open keyboards
   or mice there (a member of the group `input`), the game gets only the
   controllers that are connected when it starts, and the launch says so.
-- **`/dev/shm`** is writable (audio and graphics use it), so data can be
-  left there.
+- **`/dev/shm`** is writable (audio and graphics use it), so without
+  bubblewrap data can be left there; with it the game has one of its own.
+  System V shared memory, which X11 programs use for pictures, is shared
+  with other programs in both cases.
 - **Older kernels lose protections**: before ABI 6 the game can signal
   other processes; before ABI 5 device
   `ioctl` is not controlled; before ABI 4 there is no TCP rule (strict

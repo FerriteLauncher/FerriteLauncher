@@ -663,7 +663,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
     }
 
     let natives = display(&private.natives);
-    let jvm_args = vec![
+    let mut jvm_args = vec![
         format!("-Djava.io.tmpdir={}", display(&private.tmp)),
         format!("-Duser.home={}", display(&private.home)),
         format!("-Dorg.lwjgl.system.SharedLibraryExtractPath={natives}"),
@@ -673,6 +673,13 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
         // which the sandbox does not allow.
         "-XX:-UsePerfData".to_owned(),
     ];
+    if host.os == HostOs::Linux {
+        // Where Java writes about its own crash anyway. It is said here for
+        // `ferrite-confine`, which puts an id in the place of `%p` when the
+        // game does not know its own.
+        let game = display(&files.game_dir).replace('%', "%%");
+        jvm_args.push(format!("-XX:ErrorFile={game}/hs_err_pid%p.log"));
+    }
 
     Some(Policy {
         level,

@@ -1,9 +1,10 @@
 //! The helper that a sandboxed game runs under.
 //!
 //! The launcher starts its own program again with [`ARGUMENT`] and hands it
-//! an [`Order`]. That process confines a child, which becomes the game, and
-//! then answers the game's `connect` calls ([`super::connect`]) until the
-//! game ends. It is not confined itself, and the game cannot reach it.
+//! an [`Order`]. That process confines a child, which becomes the game
+//! ([`super::inside`]), and then answers the game's `connect` calls
+//! ([`super::connect`]) until the game ends. It is not confined itself, and
+//! the game cannot reach it.
 //!
 //! It is a process of its own, and the parent of the game, for these
 //! reasons:
@@ -28,8 +29,9 @@ use ferrite_process::{LaunchSpec, Spawned, Spawner};
 use ferrite_sandbox::Policy;
 use serde::{Deserialize, Serialize};
 
+use super::bubblewrap::Bubblewrap;
 use super::connect::{Allowed, Supervisor, copy_fd, open_process};
-use super::{Confinement, Connections};
+use super::inside::{self, Inside};
 
 /// The first argument of a runner.
 pub const ARGUMENT: &str = "--ferrite-sandbox-runner";
@@ -44,10 +46,13 @@ static CAN_RUN: AtomicBool = AtomicBool::new(false);
 /// runner's second argument, so that the account token among the arguments
 /// is in one command line, not two.
 #[derive(Debug, Serialize, Deserialize)]
-struct Order {
-    program: PathBuf,
-    args: Vec<String>,
-    policy: Policy,
+pub struct Order {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub working_dir: PathBuf,
+    pub policy: Policy,
+    /// Used once more on top, if the system has it.
+    pub bubblewrap: Option<Bubblewrap>,
 }
 
 /// What became of an [`Order`].
@@ -60,8 +65,10 @@ enum Answer {
 /// Be a runner and never return, if the launcher started this process as
 /// one. Otherwise note that this program can be one.
 pub fn run_if_asked() {
-    if std::env::args_os().nth(1).is_some_and(|a| a == ARGUMENT) {
-        run();
+    match std::env::args_os().nth(1) {
+        Some(a) if a == ARGUMENT => run(),
+        Some(a) if a == inside::ARGUMENT => inside::run(),
+        _ => {}
     }
     CAN_RUN.store(true, Ordering::Relaxed);
 }
@@ -106,6 +113,7 @@ fn may_look_into_children() -> bool {
 #[derive(Debug)]
 pub struct Runner {
     pub policy: Policy,
+    pub bubblewrap: Option<Bubblewrap>,
 }
 
 impl Spawner for Runner {
@@ -125,22 +133,23 @@ impl Spawner for Runner {
             command.env_clear();
         }
         command.envs(spec.env.iter().map(|(k, v)| (k, v)));
-        // SAFETY: a plain system call in the child, on a file descriptor that
-        // is open until the child has started.
-        unsafe {
-            command.pre_exec(move || match libc::fcntl(channel, libc::F_SETFD, 0) {
-                -1 => Err(io::Error::last_os_error()),
-                _ => Ok(()),
-            });
-        }
+        inside::keep_open(&mut command, &[channel]);
         let mut child = command.spawn()?;
         // Reading ends when the runner does.
         drop(theirs);
 
+        // Inside, the id of the game is a small number, the same each time. Its
+        // file about a crash gets the one that is reported for it here.
+        let mut args = spec.args.clone();
+        if self.bubblewrap.is_some() {
+            name_crash_file(&mut args, child.id());
+        }
         let order = Order {
             program: spec.program.clone(),
-            args: spec.args.clone(),
+            args,
+            working_dir: spec.working_dir.clone(),
             policy: self.policy.clone(),
+            bubblewrap: self.bubblewrap.clone(),
         };
         let answer = serde_json::to_vec(&order)
             .map_err(io::Error::from)
@@ -157,8 +166,11 @@ impl Spawner for Runner {
                 return Ok(Spawned {
                     stdin: child.stdin.take().map(|s| Box::new(s) as _),
                     process: Box::new(Game {
+                        id: match self.bubblewrap {
+                            Some(_) => child.id(),
+                            None => pid,
+                        },
                         runner: child,
-                        pid,
                         handle: open_process(pid).ok(),
                     }),
                     stdout: stdout.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
@@ -181,16 +193,15 @@ impl Spawner for Runner {
 /// ends with it.
 struct Game {
     runner: std::process::Child,
-    pid: u32,
+    /// The one in the name of the file that Java writes when it crashes.
+    id: u32,
     /// Names the process of the game, also when its id is used again.
     handle: Option<OwnedFd>,
 }
 
 impl ferrite_process::Process for Game {
-    /// The id of the game itself, which is in the name of the file that Java
-    /// writes when it crashes.
     fn id(&self) -> u32 {
-        self.pid
+        self.id
     }
 
     fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
@@ -221,6 +232,18 @@ impl ferrite_process::Process for Game {
     }
 }
 
+/// Put `id` in the place of Java's own process id, which it would write for
+/// `%p`, in the name of the file about its crash.
+fn name_crash_file(args: &mut [String], id: u32) {
+    for arg in args {
+        if arg.starts_with("-XX:ErrorFile=") {
+            if let Some(start) = arg.strip_suffix("hs_err_pid%p.log") {
+                *arg = format!("{start}hs_err_pid{id}.log");
+            }
+        }
+    }
+}
+
 /// The signals that a runner passes on to the game.
 const PASSED_ON: [libc::c_int; 6] = [
     libc::SIGHUP,
@@ -245,15 +268,15 @@ fn run() -> ! {
         let _ = launcher.write_all(&bytes);
     };
     let game = match start(&mut launcher) {
-        Ok(pid) => {
+        Ok(game) => {
             answer(
                 Answer::Started {
-                    pid: pid.unsigned_abs(),
+                    pid: game.pid.unsigned_abs(),
                 },
                 &mut launcher,
             );
             drop(launcher);
-            pid
+            game
         }
         Err(e) => {
             let failed = Answer::Failed {
@@ -264,8 +287,12 @@ fn run() -> ! {
             std::process::exit(1);
         }
     };
-    std::thread::spawn(move || pass_on(&signals, game));
-    end_like(wait_for(game))
+    let pid = game.pid;
+    std::thread::spawn(move || pass_on(&signals, pid));
+    end_like(match game.inside {
+        Some(inside) => inside.wait(),
+        None => wait_for(pid),
+    })
 }
 
 /// The connection to the launcher.
@@ -287,163 +314,59 @@ fn take_channel() -> io::Result<UnixStream> {
     }
 }
 
-/// Leave the input of this process to the game.
-fn let_go_of_stdin() -> io::Result<()> {
-    let null = std::fs::File::open("/dev/null")?;
-    // SAFETY: a plain system call on valid file descriptors.
-    if unsafe { libc::dup2(null.as_raw_fd(), 0) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+/// A game that was started.
+struct Running {
+    pid: libc::pid_t,
+    /// How its end is told, when it is no child of this process.
+    inside: Option<Inside>,
 }
 
 /// Start the game that the launcher orders, and answer its `connect` calls
-/// from a thread. Returns the id of the game's process.
-fn start(launcher: &mut UnixStream) -> io::Result<libc::pid_t> {
+/// from a thread.
+fn start(launcher: &mut UnixStream) -> io::Result<Running> {
     let mut order = Vec::new();
     launcher.read_to_end(&mut order)?;
-    let order: Order = serde_json::from_slice(&order)?;
+    let mut order: Order = serde_json::from_slice(&order)?;
 
     // SAFETY: a plain system call. Processes that the game leaves behind
     // become children of this one.
     unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
 
-    let confinement = super::prepare(&order.policy, Connections::Runner)
-        .map_err(io::Error::other)?
-        .confinement;
     let allowed = Allowed::new(&order.policy);
-    let (ours, theirs) = socket_pair()?;
-    let channel = theirs.as_raw_fd();
-    let mut command = ferrite_process::command::command(&order.program);
-    command.args(&order.args);
-    // SAFETY: `enter` only makes system calls. `theirs` is open until the
-    // child has started.
-    unsafe {
-        command.pre_exec(move || enter(&confinement, channel));
-    }
-    let child = command.spawn()?;
-    drop(theirs);
-    let_go_of_stdin()?;
-    let pid = child.id() as libc::pid_t;
-    let listener = receive_fd(&ours).and_then(|listener| {
-        match copy_fd(pid, 0).map_err(|e| e.raw_os_error()) {
-            // It has ended already, or closed its input.
-            Ok(_) | Err(Some(libc::ESRCH | libc::EBADF)) => Ok(listener),
-            // Without this the game could not even open its window.
-            Err(code) => Err(io::Error::from_raw_os_error(code.unwrap_or(libc::EPERM))),
-        }
-    });
-    let supervisor = match listener {
-        Ok(listener) => Supervisor::new(listener, allowed),
-        Err(e) => {
-            // SAFETY: a plain system call on a child that was not waited for.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-            return Err(io::Error::other(format!(
-                "the connections of the game cannot be watched: {e}"
-            )));
+    let bubblewrap = order.bubblewrap.take();
+    let inside = bubblewrap.map(|b| Inside::start(&b, &order));
+    let (pid, listener, inside) = match inside {
+        Some(Ok(it)) => (it.pid?, it.listener, Some(it.inside)),
+        other => {
+            let (pid, listener) = inside::start(&order)?;
+            if let Some(Err(e)) = other {
+                eprintln!("The sandbox works without bubblewrap this time: {e}");
+            }
+            (pid, listener, None)
         }
     };
+    inside::let_go_of_stdin()?;
+    let watched = match copy_fd(pid, 0).map_err(|e| e.raw_os_error()) {
+        // It has ended already, or closed its input.
+        Ok(_) | Err(Some(libc::ESRCH | libc::EBADF)) => Ok(()),
+        // Without this the game could not even open its window.
+        Err(code) => Err(io::Error::from_raw_os_error(code.unwrap_or(libc::EPERM))),
+    };
+    if let Err(e) = watched {
+        // SAFETY: a plain system call on a child that was not waited for.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        return Err(io::Error::other(format!(
+            "the connections of the game cannot be watched: {e}"
+        )));
+    }
+    let supervisor = Supervisor::new(listener, allowed, inside.is_some());
     std::thread::Builder::new().spawn(move || supervisor.serve())?;
-    Ok(pid)
-}
-
-/// What the child does right before it becomes the game.
-fn enter(confinement: &Confinement, channel: RawFd) -> io::Result<()> {
-    // SAFETY: plain system calls with valid pointers.
-    unsafe {
-        let mut none: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut none);
-        libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-        // The game ends with its runner, which would leave its connections
-        // without an answer.
-        if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    let listener = confinement.enter_supervised()?;
-    send_fd(channel, listener.as_raw_fd())
-}
-
-fn socket_pair() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0; 2];
-    // SAFETY: room for two file descriptors, which are then ours.
-    unsafe {
-        let kind = libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC;
-        if libc::socketpair(libc::AF_UNIX, kind, 0, fds.as_mut_ptr()) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])))
-    }
-}
-
-/// Room for a control message with one file descriptor, aligned.
-type Control = [u64; 4];
-
-/// A message of one byte that carries a file descriptor in `control`.
-fn message(iov: &mut libc::iovec, control: &mut Control) -> libc::msghdr {
-    // SAFETY: `CMSG_SPACE` only counts; an all-zero header is a valid start.
-    unsafe {
-        let space = libc::CMSG_SPACE(size_of::<RawFd>() as u32) as usize;
-        debug_assert!(space <= size_of::<Control>());
-        let mut m: libc::msghdr = std::mem::zeroed();
-        m.msg_iov = iov;
-        m.msg_iovlen = 1;
-        m.msg_control = control.as_mut_ptr().cast();
-        m.msg_controllen = space as _;
-        m
-    }
-}
-
-/// Send `fd` over `channel`. Only makes system calls.
-fn send_fd(channel: RawFd, fd: RawFd) -> io::Result<()> {
-    let mut byte = [0u8; 1];
-    let mut iov = libc::iovec {
-        iov_base: byte.as_mut_ptr().cast(),
-        iov_len: 1,
-    };
-    let mut control: Control = [0; 4];
-    let m = message(&mut iov, &mut control);
-    // SAFETY: `m` points to live buffers with room for one descriptor.
-    unsafe {
-        let c = libc::CMSG_FIRSTHDR(&m);
-        (*c).cmsg_level = libc::SOL_SOCKET;
-        (*c).cmsg_type = libc::SCM_RIGHTS;
-        (*c).cmsg_len = libc::CMSG_LEN(size_of::<RawFd>() as u32) as _;
-        libc::CMSG_DATA(c).cast::<RawFd>().write_unaligned(fd);
-        if libc::sendmsg(channel, &m, libc::MSG_NOSIGNAL) < 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    Ok(())
-}
-
-fn receive_fd(channel: &OwnedFd) -> io::Result<OwnedFd> {
-    let mut byte = [0u8; 1];
-    let mut iov = libc::iovec {
-        iov_base: byte.as_mut_ptr().cast(),
-        iov_len: 1,
-    };
-    let mut control: Control = [0; 4];
-    let mut m = message(&mut iov, &mut control);
-    // SAFETY: `m` points to live buffers; a descriptor that arrives is ours.
-    unsafe {
-        if libc::recvmsg(channel.as_raw_fd(), &mut m, libc::MSG_CMSG_CLOEXEC) < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let c = libc::CMSG_FIRSTHDR(&m);
-        if c.is_null() || (*c).cmsg_level != libc::SOL_SOCKET || (*c).cmsg_type != libc::SCM_RIGHTS
-        {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        Ok(OwnedFd::from_raw_fd(
-            libc::CMSG_DATA(c).cast::<RawFd>().read_unaligned(),
-        ))
-    }
+    Ok(Running { pid, inside })
 }
 
 /// Keep the signals of [`PASSED_ON`] for [`pass_on`], in every thread that is
 /// started from now on.
-fn block_signals() -> libc::sigset_t {
+pub fn block_signals() -> libc::sigset_t {
     // SAFETY: plain calls on a set of signals.
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -473,7 +396,7 @@ fn pass_on(signals: &libc::sigset_t, game: libc::pid_t) {
 }
 
 /// Wait until `game` has ended, and pick up what else ends until then.
-fn wait_for(game: libc::pid_t) -> libc::c_int {
+pub fn wait_for(game: libc::pid_t) -> libc::c_int {
     loop {
         let mut status = 0;
         // SAFETY: a valid pointer for the status.
@@ -509,4 +432,26 @@ fn end_like(status: libc::c_int) -> ! {
         std::process::exit(128 + signal);
     }
     std::process::exit(libc::WEXITSTATUS(status))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn crash_files_get_the_id_that_is_reported() {
+        let mut args = [
+            "-XX:ErrorFile=/50%%/hs_err_pid%p.log",
+            "-XX:ErrorFile=/mine/%p",
+            "hs_err_pid%p.log",
+        ]
+        .map(str::to_owned);
+        super::name_crash_file(&mut args, 12);
+        assert_eq!(
+            args,
+            [
+                "-XX:ErrorFile=/50%%/hs_err_pid12.log",
+                "-XX:ErrorFile=/mine/%p",
+                "hs_err_pid%p.log",
+            ]
+        );
+    }
 }

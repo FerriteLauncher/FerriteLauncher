@@ -52,6 +52,9 @@ mod linux {
             the_game_ends_as_it_would_alone,
         ),
         ("stopping_the_game", stopping_the_game),
+        ("what_the_game_can_see", what_the_game_can_see),
+        ("what_the_game_shares", what_the_game_shares),
+        ("when_bubblewrap_fails", when_bubblewrap_fails),
         ("lines_reach_its_input", lines_reach_its_input),
         ("a_game_that_ends_at_once", a_game_that_ends_at_once),
         ("a_game_that_does_not_start", a_game_that_does_not_start),
@@ -77,18 +80,41 @@ mod linux {
             return;
         }
         let names: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-        for (name, test) in TESTS {
-            if names.is_empty() || names.iter().any(|n| name.contains(n.as_str())) {
-                // A failed test panics and ends the program.
-                test();
-                println!("test {name} ... ok");
+        let tests = || {
+            for (name, test) in TESTS {
+                if names.is_empty() || names.iter().any(|n| name.contains(n.as_str())) {
+                    // A failed test panics and ends the program.
+                    test();
+                    println!("test {name} ... ok");
+                }
             }
+        };
+        if with_bubblewrap() {
+            println!("with bubblewrap");
+            tests();
+        } else if std::env::var_os("FERRITE_TEST_BWRAP").is_some() {
+            panic!("{:?}", ferrite_confine::support(SandboxLevel::Filesystem));
+        } else {
+            println!("no bubblewrap that works, testing without it only");
         }
+        // SAFETY: no other thread uses the environment but through Rust.
+        unsafe { std::env::set_var("FERRITE_BWRAP", "off") };
+        assert!(!with_bubblewrap());
+        println!("without bubblewrap");
+        tests();
+    }
+
+    /// Whether games get a file system and processes of their own now.
+    fn with_bubblewrap() -> bool {
+        ferrite_confine::support(SandboxLevel::Filesystem)
+            .mechanism
+            .contains("bubblewrap")
     }
 
     /// The directories of one test, and sockets outside the sandbox.
     struct World {
-        dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
+        base: PathBuf,
         level: SandboxLevel,
         abstract_sockets: Vec<String>,
     }
@@ -98,18 +124,31 @@ mod linux {
     impl World {
         fn new(level: SandboxLevel) -> World {
             let dir = tempfile::tempdir().unwrap();
-            for d in ["game", "run/pulse"] {
+            for d in ["game", "run/pulse", "shared/cache"] {
                 std::fs::create_dir_all(dir.path().join(d)).unwrap();
             }
             World {
-                dir,
+                base: dir.path().to_owned(),
+                _dir: dir,
                 level,
                 abstract_sockets: Vec::new(),
             }
         }
 
         fn path(&self, name: &str) -> PathBuf {
-            self.dir.path().join(name)
+            self.base.join(name)
+        }
+
+        /// The same directories by a path that goes over a link.
+        fn over_a_link() -> World {
+            let mut world = World::new(SandboxLevel::Filesystem);
+            std::fs::create_dir(world.path("real")).unwrap();
+            for d in ["game", "run", "shared"] {
+                std::fs::rename(world.path(d), world.path("real").join(d)).unwrap();
+            }
+            std::os::unix::fs::symlink("real", world.path("link")).unwrap();
+            world.base = world.path("link");
+            world
         }
 
         fn policy(&self) -> Policy {
@@ -122,6 +161,8 @@ mod linux {
             let mut rules = vec![
                 rule(self.path("game"), Access::ReadWrite),
                 rule(self.path("run/pulse"), Access::UnixSocket),
+                rule(self.path("shared"), Access::Read),
+                rule(self.path("shared/cache"), Access::ReadWrite),
                 rule(me.parent().unwrap().to_owned(), Access::ReadExec),
                 rule("/dev/null".into(), Access::Device),
                 rule("/proc".into(), Access::Read),
@@ -150,6 +191,10 @@ mod linux {
             input: bool,
         ) -> Result<(GameProcess, Arc<Mutex<Said>>), ProcessError> {
             let sandbox = ferrite_confine::prepare(&self.policy()).unwrap();
+            assert_eq!(
+                sandbox.mechanism().contains("bubblewrap"),
+                with_bubblewrap()
+            );
             let mut spec = LaunchSpec {
                 program: program.to_owned(),
                 args: args.iter().map(|a| (*a).to_owned()).collect(),
@@ -162,7 +207,10 @@ mod linux {
             let sink = said.clone();
             let on_line = move |_, line: &str| match line.split_once('=') {
                 Some((k, v)) => drop(sink.lock().unwrap().insert(k.into(), v.into())),
-                None => println!("the game says: {line}"),
+                None => {
+                    assert!(!line.contains("without bubblewrap"), "{line}");
+                    println!("the game says: {line}");
+                }
             };
             let spawn = match input {
                 true => ferrite_process::spawn_isolated_with_input,
@@ -211,7 +259,9 @@ mod linux {
     }
 
     fn unused_name(what: &str) -> String {
-        format!("ferrite-test-{what}-{}", std::process::id())
+        static USED: AtomicUsize = AtomicUsize::new(0);
+        let n = USED.fetch_add(1, Ordering::Relaxed);
+        format!("ferrite-test-{what}-{}-{n}", std::process::id())
     }
 
     fn sockets_outside_the_policy_are_out_of_reach() {
@@ -234,17 +284,23 @@ mod linux {
             std::os::unix::fs::symlink(world.path("run/bus"), world.path("game/link")).unwrap();
             std::os::unix::fs::symlink(world.path("run"), world.path("game/dir")).unwrap();
 
+            // Inside, the socket is not even there.
+            let no = if with_bubblewrap() {
+                "ENOENT"
+            } else {
+                "EACCES"
+            };
             let run = world.path("run");
             world.expect(
                 &["sockets", run.to_str().unwrap(), &x11, &other],
                 &[
                     ("env", "in the sandbox"),
-                    ("bus", "EACCES"),
-                    ("bus by a link", "EACCES"),
-                    ("bus by a linked folder", "EACCES"),
-                    ("bus from the folder", "EACCES"),
-                    ("bus by /proc", "EACCES"),
-                    ("bus without waiting", "EACCES"),
+                    ("bus", no),
+                    ("bus by a link", no),
+                    ("bus by a linked folder", no),
+                    ("bus from the folder", no),
+                    ("bus by /proc", no),
+                    ("bus without waiting", no),
                     ("sound", "hi"),
                     ("own", "hi"),
                     ("own from the folder", "hi"),
@@ -349,10 +405,15 @@ mod linux {
         let world = World::new(SandboxLevel::Filesystem);
         let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
         let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
+        let no = if with_bubblewrap() {
+            "ENOENT"
+        } else {
+            "EACCES"
+        };
         let run = world.path("run");
         world.expect(
             &["children", run.to_str().unwrap()],
-            &[("bus of an orphan", "EACCES"), ("sound of an orphan", "hi")],
+            &[("bus of an orphan", no), ("sound of an orphan", "hi")],
         );
         assert_eq!(bus.load(Ordering::SeqCst), 0);
         assert_eq!(sound.load(Ordering::SeqCst), 1);
@@ -376,32 +437,176 @@ mod linux {
         panic!("the game never said {key}");
     }
 
+    /// The processes with `mark` among their arguments.
+    fn processes_with(mark: &str) -> Vec<u32> {
+        let processes = std::fs::read_dir("/proc").unwrap();
+        processes
+            .filter_map(|p| p.unwrap().file_name().to_str()?.parse().ok())
+            .filter(|pid: &u32| {
+                std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| {
+                    let mut args = line.split(|b| *b == 0);
+                    args.any(|a| a == mark.as_bytes())
+                })
+            })
+            .collect()
+    }
+
+    fn parent_of(pid: u32) -> u32 {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        let parent = status.lines().find_map(|l| l.strip_prefix("PPid:"));
+        parent.unwrap().trim().parse().unwrap()
+    }
+
     fn stopping_the_game() {
         let world = World::new(SandboxLevel::Filesystem);
-        let runs = |pid: u32| Path::new(&format!("/proc/{pid}/status")).exists();
+        let mark = unused_name("sleeper");
 
         // It asks the kernel not to end it with its helper.
-        let (mut game, said) = world.begin(&["sleep", "stubborn"]);
-        // The id is the one of the game, not of its helper.
-        let pid: u32 = wait_for(&said, "pid").parse().unwrap();
-        assert_eq!(game.id(), pid);
+        let (mut game, said) = world.begin(&["sleep", &mark, "stubborn"]);
+        wait_for(&said, "sleeps");
+        let pid = processes_with(&mark)[0];
+        if !with_bubblewrap() {
+            // The id is the one of the game, not of its helper.
+            assert_eq!(game.id(), pid);
+        }
         assert!(game.try_wait().unwrap().is_none());
         game.kill().unwrap();
         assert_eq!(game.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert_ends(&mark);
+
+        // A signal for the helper reaches the game.
+        let (game, said) = world.begin(&["sleep", &mark]);
+        wait_for(&said, "sleeps");
+        let helper = match with_bubblewrap() {
+            true => game.id(),
+            false => parent_of(processes_with(&mark)[0]),
+        };
+        // SAFETY: a plain system call on the helper that was just started.
+        unsafe { libc::kill(helper as libc::pid_t, libc::SIGTERM) };
+        assert_eq!(game.wait().unwrap().signal(), Some(libc::SIGTERM));
+        assert_ends(&mark);
+    }
+
+    /// The process with `mark` is gone, or will be in a moment.
+    fn assert_ends(mark: &str) {
         for _ in 0..500 {
-            if !runs(pid) {
-                break;
+            if processes_with(mark).is_empty() {
+                return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(!runs(pid), "the game outlived its helper");
+        panic!("the game outlived its helper");
+    }
 
-        // A signal for the helper reaches the game.
-        let (game, said) = world.begin(&["sleep"]);
-        let parent: libc::pid_t = wait_for(&said, "parent").parse().unwrap();
-        // SAFETY: a plain system call on the helper that was just started.
-        unsafe { libc::kill(parent, libc::SIGTERM) };
-        assert_eq!(game.wait().unwrap().signal(), Some(libc::SIGTERM));
+    /// With bubblewrap, what the game may not use is not there for it.
+    fn what_the_game_can_see() {
+        let world = World::new(SandboxLevel::Filesystem);
+        std::fs::write(world.path("secret"), "secret").unwrap();
+        std::fs::create_dir(world.path("game/home")).unwrap();
+        let shared = Path::new("/dev/shm").join(unused_name("shared"));
+        std::fs::write(&shared, "secret").unwrap();
+        // A program with something to hide among its arguments.
+        let mark = unused_name("visible");
+        let mut other = ferrite_process::command::command("/bin/sh");
+        other.args(["-c", "read wait", &mark]);
+        let mut other = other.stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let base = world.path("");
+        let args = [base.to_str().unwrap(), shared.to_str().unwrap(), &mark];
+        let args: Vec<&str> = std::iter::once("look").chain(args).collect();
+        let no = with_bubblewrap();
+        world.expect(
+            &args,
+            &[
+                ("a file outside", if no { "ENOENT" } else { "there" }),
+                ("reading it", if no { "ENOENT" } else { "EACCES" }),
+                (
+                    "shared memory of others",
+                    if no { "ENOENT" } else { "there" },
+                ),
+                ("another program", if no { "hidden" } else { "seen" }),
+                ("the folder outside", "EACCES"),
+                ("own folder", "home"),
+                ("making a file outside", if no { "EROFS" } else { "EACCES" }),
+            ],
+        );
+        std::fs::remove_file(shared).unwrap();
+        drop(other.stdin.take());
+        other.wait().unwrap();
+    }
+
+    fn what_the_game_shares() {
+        for world in [World::new(SandboxLevel::Filesystem), World::over_a_link()] {
+            let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
+            let base = world.path("");
+            world.expect(
+                &["share", base.to_str().unwrap()],
+                &[
+                    (
+                        "a shared folder",
+                        if with_bubblewrap() { "EROFS" } else { "EACCES" },
+                    ),
+                    ("a cache in it", "ok"),
+                    ("own file by its path", "ok"),
+                    ("sound", "hi"),
+                    ("own", "hi"),
+                ],
+            );
+            assert!(world.path("shared/cache/new").exists());
+            assert!(world.path("game/new").exists());
+            assert_eq!(sound.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    /// bubblewrap that works when it is tried and not when it is needed.
+    fn when_bubblewrap_fails() {
+        if !with_bubblewrap() {
+            return;
+        }
+        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("bwrap"))
+            .find(|p| p.is_file())
+            .unwrap();
+        let world = World::new(SandboxLevel::Filesystem);
+        let stand_in = world.path("bwrap");
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *' -1 '*) exec {} \"$@\";; esac\nexit 1\n",
+            real.display()
+        );
+        std::fs::write(&stand_in, script).unwrap();
+        let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&stand_in, executable).unwrap();
+        // SAFETY: no other thread uses the environment but through Rust.
+        unsafe { std::env::set_var("FERRITE_BWRAP", &stand_in) };
+        assert!(with_bubblewrap());
+        let sandbox = ferrite_confine::prepare(&world.policy()).unwrap();
+        let mut spec = LaunchSpec {
+            program: "/bin/sh".into(),
+            args: ["-c", "echo x >>count; echo $PPID; exit 4"]
+                .map(str::to_owned)
+                .into(),
+            working_dir: world.path("game"),
+            env: vec![],
+            clear_env: false,
+        };
+        sandbox.apply(&mut spec);
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let on_line = move |_, line: &str| sink.lock().unwrap().push(line.to_owned());
+        let game = ferrite_process::spawn_isolated(&spec, Arc::new(on_line), sandbox.isolation());
+        let game = game.unwrap();
+        let helper = game.id();
+        assert_eq!(game.wait().unwrap().code(), Some(4));
+        // It ran once, and says what it had to go without.
+        let started = std::fs::read_to_string(world.path("game/count")).unwrap();
+        assert_eq!(started, "x\n");
+        let lines = lines.lock().unwrap();
+        assert!(lines.contains(&helper.to_string()), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains("without bubblewrap")),
+            "{lines:?}"
+        );
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("FERRITE_BWRAP") };
     }
 
     fn lines_reach_its_input() {
@@ -460,13 +665,14 @@ mod linux {
             "children" => play_children(Path::new(&args[0])),
             "exit" => std::process::exit(args[0].parse().unwrap()),
             "abort" => std::process::abort(),
+            "look" => play_look(Path::new(&args[0]), Path::new(&args[1]), &args[2]),
+            "share" => play_share(Path::new(&args[0])),
             "sleep" => {
-                if !args.is_empty() {
+                if args.len() > 1 {
                     // SAFETY: a plain system call.
                     unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, 0, 0, 0, 0) };
                 }
-                println!("parent={}", std::os::unix::process::parent_id());
-                println!("pid={}", std::process::id());
+                println!("sleeps=now");
                 std::thread::sleep(Duration::from_secs(60));
             }
             _ => panic!("unknown part {part}"),
@@ -484,6 +690,7 @@ mod linux {
             (libc::ENOENT, "ENOENT"),
             (libc::ENOSYS, "ENOSYS"),
             (libc::EPERM, "EPERM"),
+            (libc::EROFS, "EROFS"),
         ];
         names
             .iter()
@@ -668,6 +875,47 @@ mod linux {
             let ring = libc::syscall(libc::SYS_io_uring_setup, 1, 0usize);
             println!("io_uring={}", done(check(ring as libc::c_int)));
         }
+    }
+
+    fn play_look(outside: &Path, shared: &Path, other: &str) {
+        let there = |path: &Path| match path.metadata() {
+            Ok(_) => "there".to_owned(),
+            Err(e) => error(e),
+        };
+        let names = |path: &Path| match std::fs::read_dir(path) {
+            Ok(entries) => {
+                let mut names: Vec<_> = entries
+                    .map(|e| e.unwrap().file_name().into_string().unwrap())
+                    .collect();
+                names.sort();
+                names.join(" ")
+            }
+            Err(e) => error(e),
+        };
+        let secret = outside.join("secret");
+        println!("a file outside={}", there(&secret));
+        println!("reading it={}", done(std::fs::read(&secret).map(drop)));
+        println!("shared memory of others={}", there(shared));
+        let me = std::process::id();
+        let seen = processes_with(other).iter().any(|pid| *pid != me);
+        println!("another program={}", if seen { "seen" } else { "hidden" });
+        println!("the folder outside={}", names(outside));
+        println!("own folder={}", names(Path::new(".")));
+        let planted = std::fs::write(outside.join("planted"), "");
+        println!("making a file outside={}", done(planted));
+    }
+
+    fn play_share(base: &Path) {
+        let write = |path: &str| done(std::fs::write(base.join(path), ""));
+        println!("a shared folder={}", write("shared/new"));
+        println!("a cache in it={}", write("shared/cache/new"));
+        println!("own file by its path={}", write("game/new"));
+        let own = base.join("game/own");
+        let listener = UnixListener::bind(&own).unwrap();
+        std::thread::spawn(move || listener.accept().unwrap().0.write_all(b"hi"));
+        println!("own={}", greeting(UnixStream::connect(own)));
+        let sound = base.join("run/pulse/native");
+        println!("sound={}", greeting(UnixStream::connect(sound)));
     }
 
     fn play_kernel() {

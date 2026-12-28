@@ -84,7 +84,10 @@ over the session bus. The test launches it with `off`, `filesystem` and
 `strict` and checks each result. `ferrite-confine` also has unit tests that
 apply real Landlock rules and the seccomp filter in a forked child, and
 `crates/ferrite-confine/tests/runner.rs`: it starts itself as the game under
-the sandbox's helper and tries sockets that it must not reach.
+the sandbox's helper and tries sockets that it must not reach, and looks for
+files and programs that it should not see. Where `bwrap` works it does all of
+that twice, with bubblewrap and without; `FERRITE_TEST_BWRAP=1` makes it fail
+where `bwrap` does not work.
 `crates/ferrite-confine/tests/escape.rs` does the same on Windows and macOS:
 as the game, it tries files, links, stored passwords, other programs, the
 system's ways to start something, and the network. On macOS that needs

@@ -398,7 +398,12 @@ the network with `strict` too.
 
 The sandbox is applied by the launcher when it starts the game, with no
 extra program to install: Landlock and seccomp on Linux, the system
-`sandbox-exec` on macOS, an AppContainer on Windows. If the level asked
+`sandbox-exec` on macOS, an AppContainer on Windows. On Linux,
+[bubblewrap](https://github.com/containers/bubblewrap) (the package
+`bubblewrap` of your distribution) is used on top if it is installed: other
+files and programs are then not only out of reach but not there for the
+game. `FERRITE_BWRAP=off` goes without it, and `FERRITE_BWRAP=<path>` uses
+another `bwrap` than the one in `PATH`. If the level asked
 for cannot be applied, the launch fails with a message; it never
 silently runs unconfined. See
 [the sandbox limits](limitations.md#stage-1d-game-sandbox) for what each
