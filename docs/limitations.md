@@ -340,6 +340,9 @@ Linux (Landlock + seccomp + a helper):
 - `io_uring` is off in the sandbox, because it could connect without
   asking. Netty and Java use their usual way then. 32-bit programs, a
   32-bit Java among them, do not run in it.
+- The kernel's key store, `bpf`, `perf_event_open` and new user namespaces
+  are refused. Profilers inside the game (spark) count time another way;
+  an embedded browser has to run without its own sandbox.
 - Supported for seccomp: x86_64, aarch64 and riscv64. Other
   architectures can use `filesystem` but not `strict`.
 - Opening links or folders from the game (`xdg-open`) does not work, and

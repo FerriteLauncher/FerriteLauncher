@@ -42,6 +42,7 @@ mod linux {
             the_network_works_when_allowed,
         ),
         ("strict_has_no_network", strict_has_no_network),
+        ("the_kernel_offers_less", the_kernel_offers_less),
         (
             "what_the_game_starts_is_watched_too",
             what_the_game_starts_is_watched_too,
@@ -324,6 +325,19 @@ mod linux {
         );
     }
 
+    fn the_kernel_offers_less() {
+        for level in [SandboxLevel::Filesystem, SandboxLevel::Strict] {
+            World::new(level).expect(
+                &["kernel"],
+                &[
+                    ("user namespace", "EPERM"),
+                    ("key store", "EPERM"),
+                    ("threads and processes", "ok"),
+                ],
+            );
+        }
+    }
+
     fn what_the_game_starts_is_watched_too() {
         let world = World::new(SandboxLevel::Filesystem);
         let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
@@ -406,6 +420,7 @@ mod linux {
             "sockets" => play_sockets(Path::new(&args[0]), &args[1], &args[2]),
             "race" => play_race(Path::new(&args[0])),
             "network" => play_network(args[0].parse().unwrap(), args[1].parse().unwrap()),
+            "kernel" => play_kernel(),
             "children" => play_children(Path::new(&args[0])),
             "exit" => std::process::exit(args[0].parse().unwrap()),
             "abort" => std::process::abort(),
@@ -428,6 +443,7 @@ mod linux {
             (libc::EINVAL, "EINVAL"),
             (libc::ENOENT, "ENOENT"),
             (libc::ENOSYS, "ENOSYS"),
+            (libc::EPERM, "EPERM"),
         ];
         names
             .iter()
@@ -612,6 +628,31 @@ mod linux {
             let ring = libc::syscall(libc::SYS_io_uring_setup, 1, 0usize);
             println!("io_uring={}", done(check(ring as libc::c_int)));
         }
+    }
+
+    fn play_kernel() {
+        // SAFETY: plain system calls. Only this process would change.
+        unsafe {
+            println!(
+                "user namespace={}",
+                done(check(libc::unshare(libc::CLONE_NEWUSER)))
+            );
+            const KEYCTL_GET_KEYRING_ID: libc::c_long = 0;
+            const KEY_SPEC_SESSION_KEYRING: libc::c_long = -3;
+            let id = libc::syscall(
+                libc::SYS_keyctl,
+                KEYCTL_GET_KEYRING_ID,
+                KEY_SPEC_SESSION_KEYRING,
+                0,
+            );
+            println!("key store={}", done(check(id.min(0) as libc::c_int)));
+        }
+        let thread = std::thread::spawn(|| {
+            let mut c = ferrite_process::command::command("/bin/sh");
+            c.args(["-c", "exit 0"]).status()
+        });
+        let ended = thread.join().unwrap();
+        println!("threads and processes={}", done(ended.map(drop)));
     }
 
     /// A process whose parent has ended before it connects.

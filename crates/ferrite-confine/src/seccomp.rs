@@ -10,6 +10,12 @@
 //!   and connect sockets without the system calls the filter looks at;
 //! * makes `pidfd_getfd` fail with `EPERM`, so sockets cannot be copied out
 //!   of other processes;
+//! * makes the kernel's key store (`keyctl` and the like), `bpf` and
+//!   `perf_event_open` fail with `EPERM`: the first can hold secrets of the
+//!   user's session, and no game needs any of them;
+//! * refuses new user namespaces, in which the game would have rights that
+//!   open much more of the kernel to attacks. `clone3`, whose flags are out
+//!   of the filter's sight, fails with `ENOSYS`, and C libraries use `clone`;
 //! * refuses system calls made through another ABI (32-bit x86, x32) with
 //!   `EPERM`, because their numbers would bypass the checks.
 //!
@@ -95,6 +101,32 @@ impl Arch {
         }
     }
 
+    pub fn sys_clone(self) -> u32 {
+        match self {
+            Arch::X86_64 => 56,
+            Arch::Aarch64 | Arch::Riscv64 => 220,
+        }
+    }
+
+    pub fn sys_unshare(self) -> u32 {
+        match self {
+            Arch::X86_64 => 272,
+            Arch::Aarch64 | Arch::Riscv64 => 97,
+        }
+    }
+
+    pub fn sys_clone3(self) -> u32 {
+        435
+    }
+
+    /// `add_key`, `request_key`, `keyctl`, `perf_event_open` and `bpf`.
+    pub fn sys_never_needed(self) -> [u32; 5] {
+        match self {
+            Arch::X86_64 => [248, 249, 250, 298, 321],
+            Arch::Aarch64 | Arch::Riscv64 => [217, 218, 219, 241, 280],
+        }
+    }
+
     pub fn sys_io_uring_setup(self) -> u32 {
         425
     }
@@ -108,6 +140,7 @@ impl Arch {
 const LD_W_ABS: u16 = 0x20;
 const JEQ_K: u16 = 0x15;
 const JGE_K: u16 = 0x35;
+const JSET_K: u16 = 0x45;
 const AND_K: u16 = 0x54;
 const RET_K: u16 = 0x06;
 
@@ -134,6 +167,7 @@ pub const AF_NETLINK: u32 = 16;
 const SOCK_TYPE_MASK: u32 = 0xf;
 const SOCK_STREAM: u32 = 1;
 const SOCK_SEQPACKET: u32 = 5;
+const CLONE_NEWUSER: u32 = 0x1000_0000;
 /// Set in the system call number of x32 system calls on x86-64.
 pub const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
@@ -153,6 +187,7 @@ enum Step {
     And(u32),
     JumpIfEqual(u32, Target, Target),
     JumpIfAtLeast(u32, Target, Target),
+    JumpIfAnyBit(u32, Target, Target),
     Return(u32),
     Mark(&'static str),
 }
@@ -208,6 +243,12 @@ fn assemble(steps: &[Step]) -> Program {
                 jf: resolve(i, f),
                 k,
             },
+            Step::JumpIfAnyBit(k, t, f) => Instruction {
+                code: JSET_K,
+                jt: resolve(i, t),
+                jf: resolve(i, f),
+                k,
+            },
             Step::Return(k) => Instruction {
                 code: RET_K,
                 jt: 0,
@@ -247,9 +288,21 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
         steps.push(JumpIfEqual(arch.sys_socketpair(), Label("unix"), Next));
     }
     steps.extend([
+        JumpIfEqual(arch.sys_clone(), Label("namespace"), Next),
+        JumpIfEqual(arch.sys_unshare(), Label("namespace"), Next),
+        JumpIfEqual(arch.sys_clone3(), Label("nosys"), Next),
         JumpIfEqual(arch.sys_io_uring_setup(), Label("nosys"), Next),
         JumpIfEqual(arch.sys_pidfd_getfd(), Label("deny"), Next),
+    ]);
+    for call in arch.sys_never_needed() {
+        steps.push(JumpIfEqual(call, Label("deny"), Next));
+    }
+    steps.extend([
         Return(RET_ALLOW),
+        // The flags are the first argument of both calls.
+        Mark("namespace"),
+        Load(DATA_ARG0),
+        JumpIfAnyBit(CLONE_NEWUSER, Label("deny"), Label("allow")),
         Mark("socket"),
         Load(DATA_ARG0),
         JumpIfEqual(
@@ -387,6 +440,7 @@ mod tests {
                 LD_W_ABS => acc = load(i.k),
                 AND_K => acc &= i.k,
                 JEQ_K => pc += usize::from(if acc == i.k { i.jt } else { i.jf }),
+                JSET_K => pc += usize::from(if acc & i.k != 0 { i.jt } else { i.jf }),
                 JGE_K => pc += usize::from(if acc >= i.k { i.jt } else { i.jf }),
                 RET_K => return i.k,
                 other => panic!("unexpected opcode {other:#x}"),
@@ -417,6 +471,18 @@ mod tests {
             assert_eq!(run(&p, a, 425, [0, 0]), ret_errno(ENOSYS));
             assert_eq!(run(&p, a, 438, [0, 0]), ret_errno(EPERM));
             assert_eq!(run(&p, 0x4000_0003, 102, [2, 0]), ret_errno(EPERM));
+            assert_eq!(run(&p, a, arch.sys_clone3(), [0, 0]), ret_errno(ENOSYS));
+            for call in arch.sys_never_needed() {
+                assert_eq!(run(&p, a, call, [0, 0]), ret_errno(EPERM));
+            }
+            for call in [arch.sys_clone(), arch.sys_unshare()] {
+                // The flags of a new thread, and of a new process.
+                assert_eq!(run(&p, a, call, [0x003d_0f00, 0]), RET_ALLOW);
+                assert_eq!(run(&p, a, call, [17, 0]), RET_ALLOW);
+                for flags in [CLONE_NEWUSER, CLONE_NEWUSER | 0x0002_0000] {
+                    assert_eq!(run(&p, a, call, [flags, 0]), ret_errno(EPERM));
+                }
+            }
         }
         let p = program(Arch::X86_64, STRICT);
         assert_eq!(
@@ -493,6 +559,20 @@ mod tests {
             arch.sys_pidfd_getfd() as libc::c_long,
             libc::SYS_pidfd_getfd
         );
+        assert_eq!(arch.sys_clone() as libc::c_long, libc::SYS_clone);
+        assert_eq!(arch.sys_clone3() as libc::c_long, libc::SYS_clone3);
+        assert_eq!(arch.sys_unshare() as libc::c_long, libc::SYS_unshare);
+        assert_eq!(
+            arch.sys_never_needed().map(libc::c_long::from),
+            [
+                libc::SYS_add_key,
+                libc::SYS_request_key,
+                libc::SYS_keyctl,
+                libc::SYS_perf_event_open,
+                libc::SYS_bpf,
+            ]
+        );
+        assert_eq!(CLONE_NEWUSER as i32, libc::CLONE_NEWUSER);
         assert_eq!(EAFNOSUPPORT as i32, libc::EAFNOSUPPORT);
         assert_eq!(ENOSYS as i32, libc::ENOSYS);
         assert_eq!(EACCES as i32, libc::EACCES);
