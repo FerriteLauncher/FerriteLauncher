@@ -51,6 +51,17 @@ What was verified and what was not:
   GLX visual under Xvfb) and then waited until it was killed. This looks
   like a limit of the virtual display, not of the launcher, but 26.4.x on
   a real desktop was not tried.
+- Every release from 1.12.2 to 1.18.2 and 1.19.2, 1.20.1 and 1.21.1
+  reached the title screen under Xvfb (December 2026, Linux x86_64, demo
+  mode), and so did Fabric for 1.14.4, 1.16.5, 1.18.2 and 1.21.1 and
+  NeoForge for 1.20.4 and 1.21.1. The Windows files of 1.13, 1.16.5 and
+  1.18.2 did under Wine; Windows itself was not tried. For macOS only the
+  file lists were checked.
+- **Minecraft 1.18.2 and older does not start on Macs with Apple silicon.**
+  Its LWJGL exists for Intel only, and Mojang publishes none of the Java
+  runtimes these versions ask for (`jre-legacy`, `java-runtime-alpha` and
+  `-beta`) for these Macs. This was read in the files; an Intel Java under
+  Rosetta, given with `--java`, was not tried.
 - Real responses send downloads to `piston-meta.mojang.com`,
   `piston-data.mojang.com`, `libraries.minecraft.net` and
   `resources.download.minecraft.net`. The game itself then contacts
