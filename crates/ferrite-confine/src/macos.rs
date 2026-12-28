@@ -8,12 +8,15 @@
 //! The profile starts from "everything allowed" and takes away:
 //!
 //! * writing anywhere except the game directory, the writable caches,
-//!   `/dev` and the per-user temporary folders under `/private/var/folders`;
+//!   `/dev` and the per-user temporary folders under `/private/var/folders`,
+//!   and making links, which the launcher would follow;
 //! * reading file contents or listing directories inside the home
-//!   directory, except the paths of the policy;
-//! * sending Apple Events, so the game cannot script other applications;
-//! * with networking forbidden, every network operation except UNIX
-//!   sockets.
+//!   directory, other users' ones, other disks and the shared temporary
+//!   folders, except the paths of the policy;
+//! * UNIX sockets outside the game directory (SSH agents, Docker);
+//! * with networking forbidden, every network operation;
+//! * what [`EXTRAS`] lists: ways to have a program outside the sandbox do
+//!   something, the keychain, Spotlight, and other programs.
 //!
 //! A profile that denies everything by default would be stricter, but
 //! an OpenGL game needs a long, undocumented list of system services to
@@ -27,6 +30,60 @@ use ferrite_sandbox::{Access, Policy};
 
 /// The program that applies a Seatbelt profile and runs a command.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// The socket of the service that looks up names.
+const RESOLVER: &str = "/private/var/run/mDNSResponder";
+
+/// Where files of users are, beside the home directory.
+const PRIVATE: &[&str] = &["/Users", "/Volumes", "/private/tmp", "/private/var/tmp"];
+
+/// A part of the profile that a macOS may not know: the language of these
+/// profiles is not documented and has changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extra {
+    pub rules: &'static str,
+    /// What the game can do without it.
+    pub without: &'static str,
+}
+
+pub const EXTRAS: &[Extra] = &[
+    Extra {
+        rules: "(deny appleevent-send)",
+        without: "the game can control other applications with Apple events",
+    },
+    Extra {
+        rules: "(deny lsopen)",
+        without: "the game can open applications and files outside the sandbox",
+    },
+    Extra {
+        rules: "(deny job-creation)",
+        without: "the game can have the system start programs outside the sandbox",
+    },
+    Extra {
+        rules: "(deny mach-lookup\n    (global-name \"com.apple.SecurityServer\")\n    (global-name \"com.apple.securityd.xpc\"))",
+        without: "the game can ask for passwords in the keychain",
+    },
+    Extra {
+        rules: "(deny file-write-create (vnode-type SYMLINK))",
+        without: "the game can make links that the launcher follows",
+    },
+    Extra {
+        rules: "(deny file-link)",
+        without: "the game can make links that the launcher follows",
+    },
+    Extra {
+        rules: "(deny signal)\n(allow signal (target self))\n(allow signal (target same-sandbox))",
+        without: "the game can end other programs",
+    },
+    Extra {
+        rules: "(deny mach-lookup (global-name-regex #\"^com\\.apple\\.metadata\\.mds\"))",
+        without: "the game can search your files with Spotlight",
+    },
+    Extra {
+        rules: "(deny user-preference-write)",
+        without: "the game can change the settings of other applications",
+    },
+];
 
 /// Quote `s` as a Seatbelt string literal.
 fn quote(s: &str) -> String {
@@ -55,8 +112,8 @@ fn filter_list(paths: &[PathBuf]) -> String {
 
 /// The Seatbelt profile for `policy`. Paths are used as they are; see
 /// [`resolve`] for turning them into the real paths Seatbelt compares
-/// against.
-pub fn profile(policy: &Policy) -> String {
+/// against. `extras` are the parts of [`EXTRAS`] that this macOS knows.
+pub fn profile(policy: &Policy, extras: &[Extra]) -> String {
     let collect = |access: &[Access]| -> Vec<PathBuf> {
         policy
             .rules
@@ -79,21 +136,46 @@ pub fn profile(policy: &Policy) -> String {
         "(allow file-write*{}\n    (subpath \"/dev\")\n    (subpath \"/private/var/folders\"))\n",
         filter_list(&writable)
     ));
-    if let Some(home) = &policy.home {
-        out.push_str("\n; The home directory is private, except the game's files.\n");
-        out.push_str(&format!("(deny file-read-data {})\n", subpath(home)));
-        if !readable.is_empty() {
-            out.push_str(&format!(
-                "(allow file-read-data{})\n",
-                filter_list(&readable)
-            ));
+    let private: Vec<PathBuf> = PRIVATE
+        .iter()
+        .map(PathBuf::from)
+        .chain(policy.home.clone())
+        .collect();
+    out.push_str("\n; What belongs to users is private, except the game's files.\n");
+    out.push_str(&format!("(deny file-read-data{})\n", filter_list(&private)));
+    if !readable.is_empty() {
+        out.push_str(&format!(
+            "(allow file-read-data{})\n",
+            filter_list(&readable)
+        ));
+    }
+    if !policy.network {
+        out.push_str("\n; No network.\n(deny network*)\n");
+    }
+    out.push_str("\n; UNIX sockets of the game itself and no others.\n");
+    out.push_str("(deny network-outbound (remote unix-socket))\n");
+    // A rule for `network*` would not count against the one above: rules that
+    // name the operation go first, wherever they stand.
+    for (operation, end) in [
+        ("network-outbound", "remote"),
+        ("network-bind", "local"),
+        ("network-inbound", "local"),
+    ] {
+        for dir in &writable {
+            let dir = subpath(dir);
+            out.push_str(&format!("(allow {operation} ({end} unix-socket {dir}))\n"));
         }
     }
-    out.push_str("\n; No scripting of other applications.\n(deny appleevent-send)\n");
-    if !policy.network {
-        out.push_str(
-            "\n; No network, except local UNIX sockets.\n(deny network*)\n(allow network* (local unix-socket) (remote unix-socket))\n",
-        );
+    if policy.network {
+        out.push_str(&format!(
+            "(allow network-outbound (literal {}))\n",
+            quote(RESOLVER)
+        ));
+    }
+    out.push_str("\n; Nothing outside the sandbox does something for the game.\n");
+    for e in extras {
+        out.push_str(e.rules);
+        out.push('\n');
     }
     out
 }
@@ -124,6 +206,31 @@ pub fn wrap(profile: &str, program: &Path, args: &[String]) -> (PathBuf, Vec<Str
     ];
     wrapped.extend(args.iter().cloned());
     (PathBuf::from(SANDBOX_EXEC), wrapped)
+}
+
+/// The parts of [`EXTRAS`] that this macOS takes, and those that it does
+/// not. Asked once, by starting a program that does nothing under each.
+#[cfg(target_os = "macos")]
+pub fn extras() -> &'static (Vec<Extra>, Vec<Extra>) {
+    static KNOWN: std::sync::OnceLock<(Vec<Extra>, Vec<Extra>)> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| {
+        let accepted = |rules: &str| {
+            let profile = format!("(version 1)\n(allow default)\n{rules}\n");
+            let (program, args) = wrap(&profile, Path::new("/usr/bin/true"), &[]);
+            ferrite_process::command::command(program)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let all: Vec<&str> = EXTRAS.iter().map(|e| e.rules).collect();
+        if accepted(&all.join("\n")) {
+            return (EXTRAS.to_vec(), Vec::new());
+        }
+        EXTRAS.iter().partition(|e| accepted(e.rules))
+    })
 }
 
 /// Whether `sandbox-exec` is present.
@@ -162,34 +269,52 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn filesystem_profile() {
-        let p = profile(&policy(SandboxLevel::Filesystem));
+        let p = profile(&policy(SandboxLevel::Filesystem), EXTRAS);
         assert!(p.starts_with("(version 1)\n(allow default)\n"));
         assert!(p.contains("(deny file-write*)"));
         assert!(
             p.contains("(subpath \"/Users/u/Library/Application Support/ferrite/instances/p\")")
         );
-        assert!(p.contains("(deny file-read-data (subpath \"/Users/u\"))"));
+        for private in ["/Users", "/Users/u", "/Volumes", "/private/tmp"] {
+            let (deny, _) = p.split_once("(allow file-read-data").unwrap();
+            assert!(deny.contains(&subpath(Path::new(private))), "{private}");
+        }
         assert!(p.contains("ferrite/libraries\")"));
         assert!(p.contains("(subpath \"/Library/Java/JavaVirtualMachines/x.jdk\")"));
         assert!(p.contains("(deny appleevent-send)"));
-        assert!(!p.contains("network"));
+        assert!(!p.contains("(deny network*)"));
+        assert!(p.contains(RESOLVER));
+        let sockets = p.find("(deny network-outbound (remote unix-socket))");
+        assert!(sockets.unwrap() < p.find("(allow network-outbound").unwrap());
+        assert!(!p.contains("(allow network*"));
         // The allow rules come after the deny rules they override.
         assert!(p.find("(deny file-write*)").unwrap() < p.find("(allow file-write*").unwrap());
         assert!(p.find("(deny file-read-data").unwrap() < p.find("(allow file-read-data").unwrap());
-        // Parentheses balance.
-        let depth = p.chars().fold(0i32, |d, c| match c {
+        // Every part has an end, and says what is missing without it.
+        for text in EXTRAS.iter().map(|e| e.rules).chain([p.as_str()]) {
+            assert_eq!(depth(text), 0, "{text}");
+        }
+        assert!(
+            EXTRAS
+                .iter()
+                .all(|e| e.without.starts_with("the game can "))
+        );
+    }
+
+    fn depth(text: &str) -> i32 {
+        text.chars().fold(0i32, |d, c| match c {
             '(' => d + 1,
             ')' => d - 1,
             _ => d,
-        });
-        assert_eq!(depth, 0);
+        })
     }
 
     #[test]
     fn strict_profile_blocks_network() {
-        let p = profile(&policy(SandboxLevel::Strict));
+        let p = profile(&policy(SandboxLevel::Strict), &[]);
         assert!(p.contains("(deny network*)"));
-        assert!(p.contains("(allow network* (local unix-socket) (remote unix-socket))"));
+        assert!(!p.contains(RESOLVER));
+        assert!(!p.contains("appleevent"));
     }
 
     #[test]

@@ -280,8 +280,12 @@ What was verified and what was not:
   Wayland and played to a PulseAudio server in both levels, in software
   too. Real GPU drivers, PipeWire and other mods were not tried.
   If something fails, a missing path in the policy is the likely cause.
-- **macOS is unverified.** The Seatbelt profile is only unit-tested as text;
-  no program was started with it.
+- Verified on macOS 26 and 15 (GitHub's Macs, Apple silicon, December 2026):
+  Java 21 starts and opens an LWJGL window without 3D in both levels, and
+  connections and name lookups work in `filesystem`. What the list for macOS
+  below says is refused was tried and refused, most of it by a test that
+  runs in the CI. **3D graphics, sound and controllers are unverified**: these
+  Macs have none that would work, sandbox or not.
 - Verified on Windows Server 2025 (GitHub's runner, December 2026): Java 21
   and an LWJGL window start in the AppContainer in both levels, connections
   and name lookups work in `filesystem`. A program in it could not read or
@@ -368,17 +372,28 @@ Linux (Landlock + seccomp + a helper):
 
 macOS (Seatbelt through `sandbox-exec`):
 
-- The profile denies writes outside the game directory and reading files
-  in your home directory except the allowed ones, and in `strict` all
-  network except local sockets. It starts from "allow everything", so
-  system services, Mach ports and other operating system interfaces stay
-  reachable; through them a mod may still be able to start programs that
-  are not sandboxed (for example with the `open` command). Treat it as
-  weaker than Linux.
-- The keychain is one of those services. Its entries for the account
-  tokens allow only the `ferrite` program to read them without asking, so
-  a mod that asks through Java should make macOS show a password prompt
-  for `java`. This was not tried on a Mac.
+- The game can write only to its own directories and the per-user temporary
+  folder, and cannot read what is in your home directory, those of other
+  users, `/Volumes` and `/tmp`, except the files it needs. In `strict` it
+  has no network.
+- It cannot read passwords from the keychain, control other applications
+  with Apple events, open applications, have the system start programs,
+  connect to sockets of other programs, end them, change their settings, or
+  search your files with Spotlight. It also cannot make links, which the
+  launcher would follow. `open` and links from the game to the browser do
+  not work.
+- **It starts from "allow everything"**: other system services stay
+  reachable, because a game needs many that are documented nowhere. One of
+  them may be a way out. Treat it as weaker than Linux.
+- Which rules a macOS takes is documented nowhere. The launcher asks the
+  system about the ones for the services above before it uses them, and the
+  start names those that it refuses.
+- **Still open**: the command lines and the settings of other programs, the
+  clipboard, the per-user temporary folder and files outside home
+  directories can be read, and `launchctl` can switch background services
+  of your account off. A picture of the screen, the camera and the
+  microphone need a permission that macOS asks you for, in the name of
+  Ferrite; one that Ferrite has, the game has too.
 
 Windows (AppContainer + job object):
 

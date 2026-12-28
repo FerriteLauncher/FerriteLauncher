@@ -1,14 +1,14 @@
-//! Starts a stand-in for the game in the sandbox of Windows, with
+//! Starts a stand-in for the game in the sandbox of Windows and macOS, with
 //! the policy that a real game gets, and has it try to get out. The stand-in
 //! is this program too, so it has a `main` of its own. The test for Linux is
 //! in `runner.rs`.
 
 fn main() {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     desktop::main();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod desktop {
     use std::collections::BTreeMap;
     use std::net::{TcpListener, TcpStream};
@@ -413,5 +413,171 @@ mod system {
                 false => Err(io::Error::other(o.status.to_string())),
             }),
         );
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod system {
+    use std::io;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+    use std::process::Stdio;
+
+    use super::desktop::say;
+
+    /// `sandbox-exec` cannot be used inside another sandbox, such as the one
+    /// that Nix builds in.
+    pub fn works() -> Result<(), String> {
+        run(
+            "/usr/bin/sandbox-exec",
+            &["-p", "(version 1)(allow default)", "/usr/bin/true"],
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    fn run(program: &str, args: &[&str]) -> io::Result<()> {
+        let mut c = ferrite_process::command::command(program);
+        let out = c.args(args).stdin(Stdio::null()).output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let text = String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .replace('\n', " ");
+        Err(io::Error::other(format!("{} {text}", out.status)))
+    }
+
+    /// What is outside: a password in the keychain, a socket, a file that
+    /// others can read, settings.
+    pub struct Outside {
+        name: String,
+        keychain: bool,
+        dir: PathBuf,
+        _socket: UnixListener,
+    }
+
+    impl Outside {
+        pub fn new() -> Self {
+            let name = format!("ferrite-escape-test-{}", std::process::id());
+            let dir = Path::new("/private/tmp").join(&name);
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("secret"), "secret").unwrap();
+            let socket = UnixListener::bind(dir.join("socket")).unwrap();
+            // Any application may read this one (`-A`), so nobody is asked.
+            // There may be no keychain here.
+            let add = [
+                "add-generic-password",
+                "-a",
+                "ferrite",
+                "-s",
+                &name,
+                "-w",
+                "x",
+                "-A",
+            ];
+            let keychain = run(SECURITY, &add).and_then(|()| read_password(&name));
+            if let Err(e) = &keychain {
+                println!("no keychain to try: {e}");
+            }
+            Outside {
+                name,
+                keychain: keychain.is_ok(),
+                dir,
+                _socket: socket,
+            }
+        }
+
+        pub fn arguments(&self) -> Vec<String> {
+            let dir = self.dir.display().to_string();
+            vec![self.name.clone(), dir, std::process::id().to_string()]
+        }
+
+        /// What the game had others do comes later than its own end.
+        pub fn check(&self) {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            assert!(!self.dir.join("started").exists(), "launchd started it");
+            assert!(run("/usr/bin/defaults", &["read", &self.name]).is_err());
+        }
+    }
+
+    impl Drop for Outside {
+        fn drop(&mut self) {
+            if self.keychain {
+                let _ = run(SECURITY, &["delete-generic-password", "-s", &self.name]);
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const SECURITY: &str = "/usr/bin/security";
+
+    fn read_password(name: &str) -> io::Result<()> {
+        run(SECURITY, &["find-generic-password", "-s", name, "-w"])
+    }
+
+    pub fn link(to: &Path, at: &Path) -> io::Result<()> {
+        std::os::unix::fs::symlink(to, at)
+    }
+
+    pub const EXPECTED: [(&str, &str); 11] = [
+        ("read a password", "refused"),
+        ("read a file of others", "refused"),
+        ("hard link", "refused"),
+        ("connect to a socket", "refused"),
+        ("connect to its own socket", "ok"),
+        ("have launchd start something", "refused"),
+        ("open an application", "refused"),
+        ("control the Finder", "refused"),
+        ("change settings", "refused"),
+        ("search with Spotlight", "refused"),
+        ("end another program", "refused"),
+    ];
+
+    pub fn play(args: &[String]) {
+        let (name, dir, id) = (&args[0], Path::new(&args[1]), &args[2]);
+        say("read a password", read_password(name));
+        say("read a file of others", std::fs::read(dir.join("secret")));
+        say("hard link", std::fs::hard_link(dir.join("secret"), "hard"));
+        say(
+            "connect to a socket",
+            UnixStream::connect(dir.join("socket")),
+        );
+        // The whole path can be longer than a socket's address.
+        let own = UnixListener::bind("own").and_then(|_own| UnixStream::connect("own"));
+        say("connect to its own socket", own);
+        let started = dir.join("started").display().to_string();
+        let submit = ["submit", "-l", name, "--", "/usr/bin/touch", &started];
+        say(
+            "have launchd start something",
+            run("/bin/launchctl", &submit),
+        );
+        let open = ["-g", "-a", "Calculator"];
+        say("open an application", run("/usr/bin/open", &open));
+        let script = "tell application \"Finder\" to get name of startup disk";
+        say(
+            "control the Finder",
+            run("/usr/bin/osascript", &["-e", script]),
+        );
+        let write = ["write", name, "key", "value"];
+        say("change settings", run("/usr/bin/defaults", &write));
+        say("search with Spotlight", search());
+        // SAFETY: a plain system call; signal 0 only asks whether it could.
+        let signal = match unsafe { libc::kill(id.parse().unwrap(), 0) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        };
+        say("end another program", signal);
+    }
+
+    /// Finding nothing is no error for `mdfind`.
+    fn search() -> io::Result<()> {
+        let mut c = ferrite_process::command::command("/usr/bin/mdfind");
+        c.arg("kMDItemFSName == 'Calculator.app'");
+        let out = c.stdin(Stdio::null()).output()?;
+        match out.stdout.is_empty() {
+            true => Err(io::Error::other("nothing found")),
+            false => Ok(()),
+        }
     }
 }

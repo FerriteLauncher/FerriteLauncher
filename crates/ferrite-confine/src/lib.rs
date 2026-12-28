@@ -322,16 +322,26 @@ mod imp {
     use super::*;
     use crate::macos;
 
-    const MISSING: &[&str] = &[
-        "the sandbox starts from allowing everything and only hides your home directory and blocks writes; system services stay reachable",
-    ];
+    fn missing() -> Vec<String> {
+        let mut out = vec![
+            "macOS has no complete sandbox for games: your files are out of reach, but system services stay reachable"
+                .to_owned(),
+        ];
+        for extra in &macos::extras().1 {
+            let without = format!("{} (this macOS does not take the rule)", extra.without);
+            if !out.contains(&without) {
+                out.push(without);
+            }
+        }
+        out
+    }
 
     pub fn support(_level: SandboxLevel) -> Support {
         if macos::available() {
             Support {
                 available: true,
-                mechanism: "Seatbelt (sandbox-exec)".to_owned(),
-                missing: MISSING.iter().map(|s| (*s).to_owned()).collect(),
+                mechanism: MECHANISM.to_owned(),
+                missing: missing(),
             }
         } else {
             Support {
@@ -346,16 +356,18 @@ mod imp {
         if !macos::available() {
             return Err(SandboxError::MissingTool(macos::SANDBOX_EXEC.into()));
         }
-        let profile = macos::profile(&macos::resolve(policy));
+        let profile = macos::profile(&macos::resolve(policy), &macos::extras().0);
         Ok(Sandbox {
             level: policy.level,
-            mechanism: "Seatbelt (sandbox-exec)".to_owned(),
-            warnings: MISSING.iter().map(|s| (*s).to_owned()).collect(),
+            mechanism: MECHANISM.to_owned(),
+            warnings: missing(),
             env: policy.env.clone(),
             jvm_args: policy.jvm_args.clone(),
             kind: Kind::Seatbelt(profile),
         })
     }
+
+    const MECHANISM: &str = "Seatbelt (sandbox-exec)";
 }
 
 /// Starts the game inside its AppContainer.

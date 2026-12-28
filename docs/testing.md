@@ -85,6 +85,9 @@ over the session bus. The test launches it with `off`, `filesystem` and
 apply real Landlock rules and the seccomp filter in a forked child, and
 `crates/ferrite-confine/tests/runner.rs`: it starts itself as the game under
 the sandbox's helper and tries sockets that it must not reach.
+`crates/ferrite-confine/tests/escape.rs` does the same on Windows and macOS:
+as the game, it tries files, links, stored passwords, other programs, the
+system's ways to start something, and the network.
 
 `tests/e2e/mods.sh` starts `fake_mod_api.py`, a small server that answers
 the Modrinth and CurseForge endpoints the launcher uses with the same
