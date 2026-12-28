@@ -4,6 +4,7 @@
 cargo test --workspace        # unit tests; no network needed
 bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 bash tests/e2e/offline.sh     # offline play only with a signed-in owner of the game
+bash tests/e2e/token.sh       # what a sandboxed game can do with the account's token
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
 bash tests/e2e/modpack_update.sh  # updating modpacks against the same fake APIs
@@ -63,7 +64,13 @@ anything is downloaded. It then plays offline as a signed-in owner, also
 with the mirror stopped and the owner's token expired, and checks that
 removing the owner ends it.
 
-It does the same for mod loaders: a fake Fabric meta service and a fake
+`tests/e2e/token.sh` starts a version of the fake game with a fake of
+Mojang's library in it, which joins a server, changes the skin and sends the
+token elsewhere, against `fake_services.py`. It checks what of that works in a
+sandbox, with the token handed over, without a sandbox, with a version whose
+addresses cannot be changed, and without a network.
+
+`tests/e2e/run.sh` does the same for mod loaders: a fake Fabric meta service and a fake
 NeoForge maven repository serve a Fabric profile and a NeoForge installer
 whose client processor patches a jar (with a server-only processor that
 must not run). The test launches both loaders, checks that the loader's

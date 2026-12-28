@@ -41,7 +41,7 @@ one; to change it, sign in again.
 
 | What | Where | Used for |
 | --- | --- | --- |
-| Minecraft access token | System keychain, `ferrite`: `<uuid>/access-token` | Given to the game at launch; reading and changing the account's skin and cape |
+| Minecraft access token | System keychain, `ferrite`: `<uuid>/access-token` | Given to the game at launch, or used for it ([below](#the-token-and-the-game)); reading and changing the account's skin and cape |
 | Microsoft refresh token | System keychain, `ferrite`: `<uuid>/refresh-token` | Getting a new access token when the old one has expired; never given to the game |
 | Player name, UUID, Xbox user ID, token expiry, client ID, the address that confirmed ownership | `accounts.json` in the data directory | Showing the account and choosing it |
 
@@ -51,12 +51,55 @@ no fallback to a file. The Microsoft access token and the Xbox tokens are
 used during the sign-in and are not stored.
 
 Ferrite leaves the access token out when it prints a command line
-(`--dry-run`). The game itself gets the token on its command line, so
-other programs of the same user can see it while the game runs.
+(`--dry-run`).
 
 `ferrite accounts remove`, or removing the account in the desktop app,
 deletes its keychain entries. It does not revoke anything at Microsoft; the
 player can do that on their Microsoft account's page for apps with access.
+
+## The token and the game
+
+Whoever has the Minecraft access token can use the account for about a day:
+join servers, and change its name, skin and cape. Without a sandbox the game
+gets it on its command line, as with every launcher, where its mods and
+other programs of the same user can read it.
+
+With the sandbox level `filesystem`, on Linux and macOS and from Minecraft
+1.16 on, the game gets a stand-in: a random text that means nothing to
+Mojang's servers. Ferrite tells the game, through Java properties that
+Mojang's own library reads, to send what it asks these servers to Ferrite
+instead, on this computer. There Ferrite puts the token into the requests
+that the game itself makes, and sends them on:
+
+- joining a server, and the key for signed chat;
+- what the account may do, blocked players, friends, reports, and
+  Minecraft's telemetry;
+- Realms.
+
+It refuses everything else, above all changing the name, the skin or the
+cape, and says so in the game's log. Each server that the account joins is
+in the log too.
+
+A mod can no longer take the account along. **It can still join servers as
+the player while the game runs**, also for somebody elsewhere who tells it
+which one, because joining a server is what the game does.
+
+What else to know:
+
+- A mod that sends the token to Mojang by itself, and does not read the
+  properties, stops working. Of the 300 most downloaded Fabric mods for
+  1.21.1 on Modrinth (December 2026) that was one function of one mod:
+  uploading a skin from Entity Texture Features. For such a mod, turn off
+  **Keep the access token from the game** in the profile's Advanced tab, or
+  use `ferrite profile edit <profile> --real-token`.
+- The game keeps running when Ferrite is quit, but can no longer join a
+  server.
+- With `strict` the game has no network, so the stand-in is all it gets.
+- On Windows, and with older versions, the game gets the token as before.
+  The launch says so. See [the sandbox limits](limitations.md#stage-1d-game-sandbox).
+
+The code is in [`ferrite-token-relay`](../crates/ferrite-token-relay/src/lib.rs).
+The Modrinth App works the same way.
 
 ## Offline play
 
@@ -98,6 +141,7 @@ analytics. It contacts these, over HTTPS, when the feature is used:
 | --- | --- |
 | `piston-meta.mojang.com`, `piston-data.mojang.com`, `libraries.minecraft.net`, `resources.download.minecraft.net` | Minecraft's version list, game files, libraries, assets and Java runtimes |
 | `login.microsoftonline.com`, `user.auth.xboxlive.com`, `xsts.auth.xboxlive.com`, `api.minecraftservices.com` | Signing in, checking ownership, skins and capes |
+| `sessionserver.mojang.com`, `api.minecraftservices.com`, `discovery.minecraftservices.com`, `pc.realms.minecraft.net` and other addresses of Realms | What a sandboxed game asks them, sent on with the token ([above](#the-token-and-the-game)) |
 | `textures.minecraft.net` | The account's skin and cape pictures |
 | `meta.fabricmc.net`, `maven.fabricmc.net`, `maven.neoforged.net` | Mod loaders and their libraries |
 | `api.modrinth.com`, `api.curseforge.com` and the download addresses they give | Mods, packs and modpacks (CurseForge only with your own API key). When the list of a profile's mods is opened, the window asks for newer versions of them, at most every half an hour |

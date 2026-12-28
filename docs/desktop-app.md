@@ -10,7 +10,7 @@ CurseForge modpack (including the files CurseForge does not allow to
 download), import profiles from other launchers, start the game straight into one of the profile's worlds (the
 Worlds tab), edit the game's server list, see who is on and join a server in one
 click (the Multiplayer tab), choose for each profile the tab it opens on and
-whether the page goes to the log when the game starts (the Advanced tab), choose the sandbox, keep and push the git history, and run the
+whether the page goes to the log when the game starts (the Advanced tab), choose the sandbox and whether the game gets the account's access token, keep and push the git history, and run the
 profile's server (the Server tab: start and stop with a console, the
 EULA, settings, the profile mods it shares and its own mods). Both
 front ends use the same data directory, so profiles made in one show up in

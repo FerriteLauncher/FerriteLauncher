@@ -397,7 +397,10 @@ such as mods that show the game in Discord ([limits](limitations.md#stage-1d-gam
   directories and its Java runtime, and use the system files, devices and
   display, audio and GPU connections a game needs. Your home directory,
   other profiles, `accounts.json` and other programs' data are out of
-  reach. It gets a clean environment (no tokens or keys from your shell)
+  reach. It does not get the account's access token either, on Linux and
+  macOS and from Minecraft 1.16 on (see
+  [The token and the game](accounts.md#the-token-and-the-game);
+  `--real-token` hands it over). It gets a clean environment (no tokens or keys from your shell)
   and private `HOME`, temp and native-library directories under
   `<game dir>/.ferrite/sandbox/`.
 - `strict`: `filesystem`, and the game cannot open network connections

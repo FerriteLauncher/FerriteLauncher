@@ -110,10 +110,10 @@ Functional limits:
   by the account's UUID only, so two data directories (`--root`) signed in
   to the same account use the same tokens, and removing the account in one
   of them signs the other out too.
-- The game still receives the Minecraft access token on its command line
-  (`--accessToken`), as with every launcher, so other programs of the same
-  user can see it while the game runs. The refresh token never reaches the
-  game.
+- Without a sandbox, the game receives the Minecraft access token on its
+  command line (`--accessToken`), as with every launcher, so other programs
+  of the same user can see it while the game runs. The refresh token never
+  reaches the game. What a sandboxed game gets is under stage 1d.
 - **Java selection:** an exact major version match is preferred. For
   versions that need Java 16 or newer, a newer Java is accepted; versions
   that need Java 8 only accept Java 8. If nothing fits, the Java runtime
@@ -531,6 +531,28 @@ All systems:
   nobody could join it otherwise. On Windows it is not sandboxed: the game
   on the same computer could not reach a server in an AppContainer. The
   start says both.
+- **The account's token** ([how it is kept](accounts.md#the-token-and-the-game)):
+  - A mod can join servers as the player while the game runs. Ferrite cannot
+    tell which server a request is for: the game sends a number made from it.
+    The log has a line for each.
+  - On Windows the game gets the token. An AppContainer cannot reach other
+    programs on its computer unless an administrator allows it, which Ferrite
+    does not ask for.
+  - Minecraft 1.15 and older get the token: their addresses are fixed. It
+    would take a program inside Java (an agent) to change them.
+  - Realms works in the games of one Ferrite only, and not when another
+    program uses port 8080, the only one that the game would ask; the launch
+    says so. Its screen says "LOCAL!". Uploading a world does not work where
+    the game sends the token to a server of its own for that (seen up to
+    26.1.2; 26.4 has another way too, which was not tried).
+  - In Minecraft 26.4 the news of friends coming and going does not arrive by
+    itself: the game takes no other address for it.
+  - A version of the game that takes its addresses in a new way could fail to
+    join servers. `--real-token` helps then.
+  - Verified with the real 1.16.5, 1.21.1 and 26.1.2 on Linux, against fake
+    services and a fake server that asks for the proof of the account; 26.4.1
+    asked Ferrite, but opened no window there. **Not verified: Mojang's real
+    servers, a real online server, playing on Realms, signed chat, macOS.**
 - The launcher itself, installers and NeoForge's installer processors are
   not sandboxed; only the started game and server are.
 

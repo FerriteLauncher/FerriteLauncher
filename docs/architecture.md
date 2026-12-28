@@ -15,13 +15,14 @@ pipelines    ferrite-install  ferrite-loaders  ferrite-accounts
 features     ferrite-profile  ferrite-java  ferrite-process
              ferrite-launch-args  ferrite-multiplayer  ferrite-worlds
              ferrite-skin  ferrite-git  ferrite-jar  ferrite-tree  ferrite-notes
+             ferrite-token-relay
 transport    ferrite-net
 data         ferrite-meta  ferrite-paths  ferrite-sandbox  ferrite-nbt
 ```
 
 A crate only depends on crates in its own layer or below. The data crates do
 no I/O, and everything networked talks through the `ferrite-net` `Transport`
-trait, so all of it is tested without network access. The exception is
+trait, so all of it is tested without network access. An exception is
 `ferrite_multiplayer::status`: a Minecraft server does not speak HTTP, so it
 opens its own connections, and its tests ask servers on the same computer.
 
@@ -90,6 +91,7 @@ have nothing else in common need it:
 | `ferrite_confine::linux::inside` | Confine a child and make it the game; with bubblewrap, the launcher's program started once more, as the first process inside | Process (Linux) |
 | `ferrite_confine::macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
 | `ferrite_confine::windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
+| `ferrite-token-relay` | Keep the account's access token out of the game: a stand-in for it, and a small HTTP server on this computer that puts the token into the game's own requests to Mojang | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
 | `ferrite_mods::model` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
 | `ferrite_mods::version` | Compare mod version strings; Fabric version predicates | No |
