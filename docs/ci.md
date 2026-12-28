@@ -20,6 +20,11 @@ has to end and leave the first one alone. On Windows the window is closed to
 the system tray and opened again by another start; on Linux it is closed
 without a tray, which has to end the app.
 
+On Linux, the end-to-end tests run on Ubuntu as it is, where `bwrap` is
+installed but forbidden to ordinary users. Those that use the sandbox then
+run again after it was allowed (see
+[the sandbox limits](limitations.md#stage-1d-game-sandbox)).
+
 GitHub has few free Macs. A job that gets none within a quarter of an hour
 shows as cancelled, and the run as failed: **Re-run failed jobs** on the
 run's page tries again.

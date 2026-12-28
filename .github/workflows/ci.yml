@@ -72,6 +72,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # The tests of the sandbox use bubblewrap, which Ubuntu forbids.
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - run: nix flake check --print-build-logs
 
   nix-app:
@@ -120,7 +122,8 @@ jobs:
           echo "APP=$RUNNER_TEMP/ferrite" >>"$GITHUB_ENV"
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends \
-            sway grim tesseract-ocr mesa-vulkan-drivers dbus gnome-keyring libsecret-tools
+            sway grim tesseract-ocr mesa-vulkan-drivers dbus gnome-keyring libsecret-tools \
+            bubblewrap
       - name: Unpack (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -138,6 +141,16 @@ jobs:
           # The others need Linux: they start its game files and keyring.
           if [ "$RUNNER_OS" = macOS ]; then set -- mods modlist modpack packs templates groups folders history server; fi
           tests/e2e/all.sh "$@"
+      # Ubuntu does not let bubblewrap work, so until here the sandbox did
+      # without it.
+      - name: End-to-end tests of the sandbox with bubblewrap
+        if: ${{ !cancelled() && env.APP != '' && runner.os == 'Linux' }}
+        run: |
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH" FERRITE_E2E_BIN="$APP/ferrite"
+          "$APP/ferrite" sandbox
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          "$APP/ferrite" sandbox | grep '+ bubblewrap'
+          tests/e2e/all.sh run server crash
       - name: Unit tests (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: nix flake check --print-build-logs

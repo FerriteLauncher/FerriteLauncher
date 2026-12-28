@@ -26,6 +26,7 @@
   patchelf,
   darwin,
   git,
+  bubblewrap,
 }:
 
 let
@@ -202,7 +203,7 @@ rec {
     // {
       pname = "ferrite-core-tests";
       cargoTestFlags = [ "--workspace" ];
-      nativeCheckInputs = [ git ];
+      nativeCheckInputs = [ git ] ++ lib.optional isLinux bubblewrap;
       # Tests of ferrite_multiplayer::status ask servers of their own.
       __darwinAllowLocalNetworking = true;
     }
