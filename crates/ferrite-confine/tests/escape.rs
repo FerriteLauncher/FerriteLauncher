@@ -43,11 +43,13 @@ mod desktop {
             }
             return;
         }
-        if let Err(why) = system::works() {
-            println!("no sandbox here, skipping: {why}");
+        let support = ferrite_confine::support(SandboxLevel::Strict);
+        // Such as where Nix builds, on macOS.
+        if !support.available {
+            println!("no sandbox here, skipping: {}", support.mechanism);
             return;
         }
-        for missing in ferrite_confine::support(SandboxLevel::Strict).missing {
+        for missing in support.missing {
             println!("known: {missing}");
         }
         for (name, test) in tests {
@@ -300,10 +302,6 @@ mod system {
 
     use super::desktop::say;
 
-    pub fn works() -> Result<(), String> {
-        Ok(())
-    }
-
     fn check(ok: i32) -> io::Result<()> {
         match ok {
             0 => Err(io::Error::last_os_error()),
@@ -424,16 +422,6 @@ mod system {
     use std::process::Stdio;
 
     use super::desktop::say;
-
-    /// `sandbox-exec` cannot be used inside another sandbox, such as the one
-    /// that Nix builds in.
-    pub fn works() -> Result<(), String> {
-        run(
-            "/usr/bin/sandbox-exec",
-            &["-p", "(version 1)(allow default)", "/usr/bin/true"],
-        )
-        .map_err(|e| e.to_string())
-    }
 
     fn run(program: &str, args: &[&str]) -> io::Result<()> {
         let mut c = ferrite_process::command::command(program);

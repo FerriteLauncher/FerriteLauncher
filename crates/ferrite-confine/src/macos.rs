@@ -214,23 +214,34 @@ pub fn wrap(profile: &str, program: &Path, args: &[String]) -> (PathBuf, Vec<Str
 pub fn extras() -> &'static (Vec<Extra>, Vec<Extra>) {
     static KNOWN: std::sync::OnceLock<(Vec<Extra>, Vec<Extra>)> = std::sync::OnceLock::new();
     KNOWN.get_or_init(|| {
-        let accepted = |rules: &str| {
-            let profile = format!("(version 1)\n(allow default)\n{rules}\n");
-            let (program, args) = wrap(&profile, Path::new("/usr/bin/true"), &[]);
-            ferrite_process::command::command(program)
-                .args(args)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        };
         let all: Vec<&str> = EXTRAS.iter().map(|e| e.rules).collect();
         if accepted(&all.join("\n")) {
             return (EXTRAS.to_vec(), Vec::new());
         }
         EXTRAS.iter().partition(|e| accepted(e.rules))
     })
+}
+
+/// Whether a program starts with `rules` in its profile.
+#[cfg(target_os = "macos")]
+fn accepted(rules: &str) -> bool {
+    let profile = format!("(version 1)\n(allow default)\n{rules}\n");
+    let (program, args) = wrap(&profile, Path::new("/usr/bin/true"), &[]);
+    ferrite_process::command::command(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Whether the system lets this program sandbox another one. It does not
+/// when this program is in a sandbox itself.
+#[cfg(target_os = "macos")]
+pub fn allowed() -> bool {
+    static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KNOWN.get_or_init(|| accepted("(deny file-write* (subpath \"/nowhere\"))"))
 }
 
 /// Whether `sandbox-exec` is present.

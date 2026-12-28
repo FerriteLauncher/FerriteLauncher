@@ -11,13 +11,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 source "$here/common.sh"
 work="$(mktemp -d)"
+# A sandboxed game may use the folder for temporary files on macOS.
+private="$work"
+if [ "$(uname)" = Darwin ]; then private="$(mktemp -d "$HOME/ferrite-e2e.XXXXXX")"; fi
 port="${FERRITE_E2E_SERVER_PORT:-8774}"
 base="http://127.0.0.1:$port"
 server_pid=""
 cleanup() {
     show_failure $?
     if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; fi
-    rm -rf "$work"
+    rm -rf "$work" "$private"
 }
 trap cleanup EXIT
 
@@ -248,18 +251,18 @@ run server git commit vanilla
 check "Nothing changed since the last commit"
 
 echo "== the server of a sandboxed profile is in a sandbox"
-echo "do not read" >"$work/secret.txt"
-feed "probe $work/secret.txt\\nstop\\n" server start --profile neo
+echo "do not read" >"$private/secret.txt"
+feed "probe $private/secret.txt\\nstop\\n" server start --profile neo
 check "probe.secretRead=ok probe.listen=ok"
 for profile in vanilla fab neo; do
     run profile edit "$profile" --sandbox filesystem
-    feed "probe $work/secret.txt\\nstop\\n" server start --profile "$profile"
+    feed "probe $private/secret.txt\\nstop\\n" server start --profile "$profile"
     check "Sandbox: filesystem"
     check "probe.secretRead=denied probe.listen=ok"
     check "The server stopped."
 done
 run profile edit fab --sandbox strict
-feed "probe $work/secret.txt\\nstop\\n" server start --profile fab
+feed "probe $private/secret.txt\\nstop\\n" server start --profile fab
 check "the server has the network"
 check "probe.secretRead=denied probe.listen=ok"
 

@@ -141,6 +141,13 @@ jobs:
       - name: Unit tests (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: nix flake check --print-build-logs
+      # Nix builds in a sandbox, and macOS allows no other one in there.
+      - name: The sandbox holds (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          cargo "+$RUST_VERSION" test --locked -p ferrite-confine --test escape | tee escape.log
+          grep 'test files_and_services ... ok' escape.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && hashFiles('window-*.png') != '' }}
         with:

@@ -46,6 +46,8 @@ pub enum SandboxError {
     Windows(#[from] crate::windows::WindowsSandboxError),
     #[error("{0} is missing, so the game cannot be sandboxed")]
     MissingTool(PathBuf),
+    #[error("Ferrite runs in a sandbox itself, where macOS allows no other")]
+    Nested,
     #[error("sandbox directory {path} could not be created")]
     PrivateDir {
         path: PathBuf,
@@ -336,26 +338,33 @@ mod imp {
         out
     }
 
+    fn check() -> Result<(), SandboxError> {
+        if !macos::available() {
+            return Err(SandboxError::MissingTool(macos::SANDBOX_EXEC.into()));
+        }
+        if !macos::allowed() {
+            return Err(SandboxError::Nested);
+        }
+        Ok(())
+    }
+
     pub fn support(_level: SandboxLevel) -> Support {
-        if macos::available() {
-            Support {
+        match check() {
+            Ok(()) => Support {
                 available: true,
                 mechanism: MECHANISM.to_owned(),
                 missing: missing(),
-            }
-        } else {
-            Support {
+            },
+            Err(why) => Support {
                 available: false,
-                mechanism: format!("none: {} is missing", macos::SANDBOX_EXEC),
+                mechanism: format!("none: {why}"),
                 missing: Vec::new(),
-            }
+            },
         }
     }
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
-        if !macos::available() {
-            return Err(SandboxError::MissingTool(macos::SANDBOX_EXEC.into()));
-        }
+        check()?;
         let profile = macos::profile(&macos::resolve(policy), &macos::extras().0);
         Ok(Sandbox {
             level: policy.level,
