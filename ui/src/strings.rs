@@ -2270,7 +2270,6 @@ pub const SANDBOX_FOLDERS: &str = "Folders";
 pub const SANDBOX_FOLDERS_HELP: &str = "The game has its own folder and cannot open the rest of your files. Give it more folders here, such as one with schematics. This applies from the next start.";
 pub const SANDBOX_FOLDER_ADD: &str = "Add folder";
 pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
-pub const SANDBOX_FOLDER_WRITE: &str = "May change";
 pub const SANDBOX_NETWORK: &str = "Network";
 pub const SANDBOX_NETWORK_HELP: &str = "The narrowest rule about an address counts. Rules apply right away, also while the game runs. Joining servers with the account and loading skins always works, unless a rule blocks it.";
 pub const SANDBOX_NETWORK_BLOCKED: &str = "The level \"Files and network\" blocks the whole network. Choose \"Files\" to allow some addresses.";

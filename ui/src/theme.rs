@@ -29,8 +29,20 @@ const BLACK_PRESSED: u32 = 0x2B2D34;
 const BLACK_LINE: u32 = 0x2E3038;
 const BLACK_INPUT_LINE: u32 = 0x42454F;
 
+// What someone allowed or blocked. The same in every theme: white can be read
+// on both, and both stand out from every surface.
+const ALLOWED: u32 = 0x15803D;
+const BLOCKED: u32 = 0xC42B2B;
+const ON_DECIDED: u32 = 0xFFFFFF;
+
 fn c(hex: u32) -> Hsla {
     rgb(hex).into()
+}
+
+/// The color of a choice that allows or blocks something, and of the text on it.
+pub fn decided(allows: bool) -> (Hsla, Hsla) {
+    let color = if allows { ALLOWED } else { BLOCKED };
+    (c(color), c(ON_DECIDED))
 }
 
 /// The theme mode for `setting`, following the system for `System`.
@@ -208,6 +220,26 @@ mod tests {
                     let ratio = contrast(text, under);
                     assert!(ratio >= 4.5, "{text:?} on {under:?}: {ratio}");
                 }
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn what_is_decided_can_be_read_in_every_theme(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            for setting in [ThemeSetting::Light, ThemeSetting::Dark, ThemeSetting::Black] {
+                let t = colors(setting, cx);
+                for allows in [true, false] {
+                    let (color, text) = decided(allows);
+                    let ratio = contrast(text, color);
+                    assert!(ratio >= READABLE, "{allows}: {ratio}");
+                    let ratio = contrast(color, t.background);
+                    assert!(ratio >= 3.0, "{allows} in {setting:?}: {ratio}");
+                }
+                // The choices beside it.
+                let ratio = contrast(t.muted_foreground, t.background);
+                assert!(ratio >= READABLE, "{setting:?}: {ratio}");
             }
         });
     }

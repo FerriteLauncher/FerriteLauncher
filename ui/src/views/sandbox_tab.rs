@@ -35,6 +35,7 @@ use super::version_fields::label_row;
 use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
+use crate::theme;
 use crate::widgets::{help, on_enter};
 
 /// How often it is looked whether the game tried something else.
@@ -363,32 +364,40 @@ impl SandboxTab {
         let folders = profile.sandbox_folders.iter().enumerate();
         let rows: Vec<_> = folders
             .map(|(i, folder)| {
-                let (path, to_remove) = (folder.path.clone(), folder.path.clone());
+                let path = folder.path.clone();
+                let ways = [
+                    (false, s::SANDBOX_READ, s::sandbox_let_read(&path)),
+                    (true, s::SANDBOX_CHANGE, s::sandbox_let_change(&path)),
+                ];
+                let buttons = ways.map(|(write, label, tip)| {
+                    let path = path.clone();
+                    let choose = act(&cx.weak_entity(), move |this, cx| {
+                        let path = path.clone();
+                        let set = move |folders: &mut Vec<SharedFolder>| {
+                            for f in folders.iter_mut().filter(|f| f.path == path) {
+                                f.write = write;
+                            }
+                        };
+                        this.change_folders(set, cx);
+                    });
+                    Way {
+                        label,
+                        tip,
+                        allows: true,
+                        chosen: folder.write == write,
+                        choose,
+                    }
+                });
                 row()
-                    .child(Icon::new(IconName::FolderOpen).small())
+                    .child(setting(&format!("folder-{i}"), buttons, cx))
                     .child(name(folder.path.display().to_string()))
-                    .child(
-                        Switch::new(SharedString::from(format!("folder-write-{i}")))
-                            .small()
-                            .checked(folder.write)
-                            .label(s::SANDBOX_FOLDER_WRITE)
-                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                let (path, on) = (path.clone(), *on);
-                                let set = move |folders: &mut Vec<SharedFolder>| {
-                                    for f in folders.iter_mut().filter(|f| f.path == path) {
-                                        f.write = on;
-                                    }
-                                };
-                                this.change_folders(set, cx);
-                            })),
-                    )
                     .child(
                         Button::new(SharedString::from(format!("folder-remove-{i}")))
                             .xsmall()
                             .ghost()
                             .label(s::REMOVE)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let path = to_remove.clone();
+                                let path = path.clone();
                                 this.change_folders(move |f| f.retain(|f| f.path != path), cx);
                             })),
                     )
@@ -532,9 +541,15 @@ impl SandboxTab {
             ];
             let buttons = ways.map(|(access, label, tip)| {
                 let at = access.map(|_| folder.clone());
-                (label, tip, given == access, set(at, access))
+                Way {
+                    label,
+                    tip,
+                    allows: access.is_some(),
+                    chosen: given == access,
+                    choose: set(at, access),
+                }
             });
-            setting(&format!("tried-file-{i}"), buttons)
+            setting(&format!("tried-file-{i}"), buttons, cx)
         });
         let folders = file.folders.clone();
         let menu = (!folders.is_empty()).then(|| {
@@ -604,10 +619,16 @@ impl SandboxTab {
                         this.change(move |p| access::decide_site(p, site, allow, None), cx);
                     });
                     let tip = sentence(&rule.site, allow);
-                    (verb(allow), tip, rule.allow == allow, choose)
+                    Way {
+                        label: verb(allow),
+                        tip,
+                        allows: allow,
+                        chosen: rule.allow == allow,
+                        choose,
+                    }
                 });
                 row()
-                    .child(setting(&format!("rule-{i}"), buttons))
+                    .child(setting(&format!("rule-{i}"), buttons, cx))
                     .child(name(site.to_string()))
                     .child(
                         Button::new(SharedString::from(format!("rule-remove-{i}")))
@@ -629,12 +650,13 @@ impl SandboxTab {
                 true => s::SANDBOX_OTHERS_ALLOW_TIP,
                 false => s::SANDBOX_OTHERS_BLOCK_TIP,
             };
-            (
-                verb(allow),
-                tip.to_owned(),
-                rules.block_others != allow,
+            Way {
+                label: verb(allow),
+                tip: tip.to_owned(),
+                allows: allow,
+                chosen: rules.block_others != allow,
                 choose,
-            )
+            }
         });
         let others_name = match rules.rules.is_empty() {
             true => s::SANDBOX_EVERYTHING,
@@ -653,7 +675,7 @@ impl SandboxTab {
             .children(list)
             .child(
                 row()
-                    .child(setting("others", others))
+                    .child(setting("others", others, cx))
                     .child(name(others_name.to_owned())),
             )
             .child(
@@ -694,9 +716,15 @@ impl SandboxTab {
         let choice = host.map(|host| {
             let buttons = [true, false].map(|allow| {
                 let tip = sentence(host, allow);
-                (verb(allow), tip, may == allow, set(host, allow))
+                Way {
+                    label: verb(allow),
+                    tip,
+                    allows: allow,
+                    chosen: may == allow,
+                    choose: set(host, allow),
+                }
             });
-            setting(&format!("tried-site-{i}"), buttons)
+            setting(&format!("tried-site-{i}"), buttons, cx)
         });
         let menu = (!is_whole).then(|| {
             Button::new(SharedString::from(format!("tried-site-more-{i}")))
@@ -821,29 +849,37 @@ fn name(text: String) -> impl IntoElement {
         .child(text)
 }
 
-/// A choice between a few ways, each with its label, what it does, whether it
-/// is the one that counts, and what chooses it. All settings of the page about
-/// one folder or address look like this, and nothing else does.
-fn setting<const N: usize>(
-    id: &str,
-    ways: [(
-        &'static str,
-        String,
-        bool,
-        impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ); N],
-) -> gpui::Div {
-    let buttons = (ways.into_iter().enumerate()).map(|(i, (label, tip, is_chosen, act))| {
-        Button::new(SharedString::from(format!("{id}-{i}")))
+/// One of the ways to choose from in a [`setting`].
+struct Way<F> {
+    label: &'static str,
+    /// What it does, in full.
+    tip: String,
+    allows: bool,
+    /// Whether it is the one that counts.
+    chosen: bool,
+    choose: F,
+}
+
+/// A choice between a few ways. All settings of the page about one folder or
+/// address look like this, and nothing else has its colors: green for what is
+/// allowed, red for what is blocked.
+fn setting<const N: usize, F>(id: &str, ways: [Way<F>; N], cx: &App) -> gpui::Div
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let buttons = ways.into_iter().enumerate().map(|(i, way)| {
+        let button = Button::new(SharedString::from(format!("{id}-{i}")))
             .xsmall()
-            .label(label)
-            .tooltip(tip)
-            .toggled(is_chosen)
-            // In the color of the switches, the other settings here.
-            .map(|b| match is_chosen {
-                true => b.primary(),
-                false => b.ghost().on_click(act),
-            })
+            .label(way.label)
+            .tooltip(way.tip)
+            .toggled(way.chosen);
+        if !way.chosen {
+            let muted = cx.theme().muted_foreground;
+            return button.ghost().text_color(muted).on_click(way.choose);
+        }
+        // Selected, it looks the same under the mouse: a click changes nothing.
+        let (color, text) = theme::decided(way.allows);
+        button.selected(true).bg(color).text_color(text)
     });
     h_flex().flex_none().gap_0p5().children(buttons)
 }
@@ -863,9 +899,10 @@ fn tried_row(
     cx: &App,
 ) -> gpui::Div {
     let theme = cx.theme();
+    // Without a color, which would look like a setting.
     let (icon, color) = match entry.allowed {
         true => (IconName::Check, theme.muted_foreground),
-        false => (IconName::Close, theme.danger),
+        false => (IconName::Close, theme.foreground),
     };
     let small = |text: String| {
         let small = div().flex_none().text_xs();
