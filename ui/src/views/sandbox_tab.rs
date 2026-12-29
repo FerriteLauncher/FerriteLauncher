@@ -314,6 +314,7 @@ impl SandboxTab {
             .child(help(
                 match chosen {
                     SandboxLevel::Off => s::SANDBOX_OFF_HELP.to_owned(),
+                    SandboxLevel::Filesystem if self.can_watch => s::SANDBOX_FILES_HELP.to_owned(),
                     level => capitalized(level.description()),
                 },
                 cx,

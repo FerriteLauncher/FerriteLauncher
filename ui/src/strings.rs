@@ -2262,6 +2262,7 @@ pub const SANDBOX_FILES: &str = "Files";
 pub const SANDBOX_STRICT: &str = "Files and network";
 pub const SANDBOX_OFF_HELP: &str =
     "The game and its mods can reach all of your files and the network.";
+pub const SANDBOX_FILES_HELP: &str = "The game has its own folder and what it needs of the system. The network follows the rules below.";
 pub const SANDBOX_UNAVAILABLE: &str =
     "Not available on this computer; the game would not start with this level.";
 pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
