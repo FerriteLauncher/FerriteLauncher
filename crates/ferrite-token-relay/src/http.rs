@@ -56,7 +56,7 @@ impl Answer {
         }
     }
 
-    fn write(&self, stream: &mut TcpStream) -> io::Result<()> {
+    fn write(&self, stream: &mut impl Write) -> io::Result<()> {
         // The words after the number mean nothing to anyone.
         let mut out = format!("HTTP/1.1 {} -\r\nConnection: close\r\n", self.status);
         for (name, value) in &self.headers {
@@ -228,7 +228,17 @@ fn serve(
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
-    let answer = match read(&mut stream) {
+    serve_stream(&mut stream, port, answer)
+}
+
+/// Answer the one request that comes on `stream`, which the game sent to
+/// `port` of this computer.
+pub fn serve_stream(
+    stream: &mut (impl Read + Write),
+    port: u16,
+    answer: &dyn Fn(u16, &Request) -> Answer,
+) -> io::Result<()> {
+    let answer = match read(stream) {
         // A web page can make a browser send requests here, but not under
         // this name.
         Ok(request) if !is_for(&request, port) => Answer::error(403, "not a request of the game"),
@@ -236,7 +246,7 @@ fn serve(
         Err(e) if e.kind() == io::ErrorKind::InvalidData => Answer::error(400, &e.to_string()),
         Err(e) => return Err(e),
     };
-    answer.write(&mut stream)
+    answer.write(stream)
 }
 
 fn is_for(request: &Request, port: u16) -> bool {

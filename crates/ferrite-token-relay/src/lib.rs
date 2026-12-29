@@ -19,7 +19,7 @@ mod realms;
 mod rules;
 
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -131,6 +131,7 @@ pub struct Options {
 pub(crate) struct Account {
     client: Client,
     services: Services,
+    addresses: Addresses,
     player: String,
     token: String,
     stand_in: String,
@@ -146,33 +147,96 @@ pub(crate) struct Account {
 pub struct Relay {
     addresses: Addresses,
     stand_in: String,
-    server: Server,
+    door: Door,
     realms: Option<realms::Guest>,
+}
+
+/// Where the game's requests come in.
+enum Door {
+    /// A port of this computer's own address.
+    Listening(Server),
+    /// Someone else listens on `port` for the game and brings what comes
+    /// ([`Answerer`]): on Windows, a program in the game's sandbox.
+    Given {
+        port: u16,
+        realms: bool,
+        answerer: Answerer,
+    },
+}
+
+/// Answers what comes to a relay that does not listen itself.
+#[derive(Clone)]
+pub struct Answerer {
+    account: Arc<Account>,
+    port: u16,
+}
+
+impl Answerer {
+    /// Answer the one request that the game sent on `stream`: to the port of
+    /// the relay, or with `realms` to that of Realms.
+    pub fn serve(&self, mut stream: impl Read + Write, realms: bool) -> io::Result<()> {
+        if realms {
+            let account = &self.account;
+            return http::serve_stream(&mut stream, realms::PORT, &|_, request| match account
+                .is_named_by(request)
+            {
+                true => realms::answer(account, request),
+                false => Answer::error(401, "no game of Ferrite asks this"),
+            });
+        }
+        http::serve_stream(&mut stream, self.port, &|port, request| {
+            rules::answer(&self.account, port, request)
+        })
+    }
 }
 
 impl Relay {
     pub fn start(options: Options) -> io::Result<Self> {
-        let account = Arc::new(Account {
-            client: options.client,
-            services: options.services,
-            player: options.player,
-            token: options.token,
-            stand_in: stand_in()?,
-            on_event: options.on_event,
-            listed: Mutex::default(),
-            refused: Mutex::default(),
-            other_realms: AtomicBool::new(false),
-        });
+        let account = Arc::new(Account::new(options)?);
         let answering = account.clone();
         let server = Server::start(0, move |port, request| {
             rules::answer(&answering, port, request)
         })?;
         Ok(Self {
-            addresses: options.addresses,
+            addresses: account.addresses,
             stand_in: account.stand_in.clone(),
             realms: realms::Guest::arrive(account),
-            server,
+            door: Door::Listening(server),
         })
+    }
+
+    /// A relay that does not listen itself: the game is told to ask `port`
+    /// of this computer, and with `realms` also the port of Realms, and
+    /// whoever listens there brings the requests to the relay's
+    /// [`Answerer`]. For Windows, where a sandboxed game cannot reach a port
+    /// of other programs.
+    pub fn without_listening(options: Options, port: u16, realms: bool) -> io::Result<Self> {
+        let account = Arc::new(Account::new(options)?);
+        Ok(Self {
+            addresses: account.addresses,
+            stand_in: account.stand_in.clone(),
+            realms: None,
+            door: Door::Given {
+                port,
+                realms,
+                answerer: Answerer { account, port },
+            },
+        })
+    }
+
+    /// What answers the requests of a relay that does not listen itself.
+    pub fn answerer(&self) -> Option<Answerer> {
+        match &self.door {
+            Door::Listening(_) => None,
+            Door::Given { answerer, .. } => Some(answerer.clone()),
+        }
+    }
+
+    fn port(&self) -> u16 {
+        match &self.door {
+            Door::Listening(server) => server.port(),
+            Door::Given { port, .. } => *port,
+        }
     }
 
     /// What the game gets in place of the token.
@@ -183,18 +247,21 @@ impl Relay {
     /// Whether Realms works in this game. It does not when another program
     /// uses the only port that the game would ask.
     pub fn has_realms(&self) -> bool {
-        self.realms.is_some()
+        match &self.door {
+            Door::Listening(_) => self.realms.is_some(),
+            Door::Given { realms, .. } => *realms,
+        }
     }
 
     /// The ports of `127.0.0.1` that the game has to reach.
     pub fn ports(&self) -> Vec<u16> {
         let realms = self.has_realms().then_some(realms::PORT);
-        std::iter::once(self.server.port()).chain(realms).collect()
+        std::iter::once(self.port()).chain(realms).collect()
     }
 
     /// The Java arguments that make the game use the relay.
     pub fn jvm_args(&self) -> Vec<String> {
-        let mut args = self.addresses.jvm_args(self.server.port());
+        let mut args = self.addresses.jvm_args(self.port());
         if self.has_realms() {
             args.push("-Drealms.environment=local".into());
         }
@@ -241,6 +308,21 @@ const TOLD: usize = 100;
 const GIVEN_BACK: [&str; 4] = ["content-type", "etag", "retry-after", "www-authenticate"];
 
 impl Account {
+    fn new(options: Options) -> io::Result<Self> {
+        Ok(Self {
+            client: options.client,
+            services: options.services,
+            addresses: options.addresses,
+            player: options.player,
+            token: options.token,
+            stand_in: stand_in()?,
+            on_event: options.on_event,
+            listed: Mutex::default(),
+            refused: Mutex::default(),
+            other_realms: AtomicBool::new(false),
+        })
+    }
+
     /// Whether `request` shows the stand-in in a header for tokens.
     fn is_named_by(&self, request: &Request) -> bool {
         request

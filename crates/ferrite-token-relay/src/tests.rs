@@ -40,7 +40,7 @@ fn game(addresses: Addresses) -> Game {
 
 impl Game {
     fn ask(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, String) {
-        ask(self.relay.server.port(), method, path, headers, body)
+        ask(self.relay.port(), method, path, headers, body)
     }
 
     /// As the game asks: with what it believes to be its token.
@@ -241,7 +241,7 @@ fn the_list_of_addresses_leads_to_the_relay() {
             .unwrap()
             .to_owned()
     };
-    let relay = format!("http://127.0.0.1:{}", game.relay.server.port());
+    let relay = format!("http://127.0.0.1:{}", game.relay.port());
     assert_eq!(uri("session/join"), format!("{relay}/listed/session/join"));
     assert_eq!(
         uri("player/getAttributes"),
@@ -269,6 +269,7 @@ fn realms_gets_the_token_in_its_cookie() {
     let account = Account {
         client: Client::new(game.mojang.clone()),
         services: Services::default(),
+        addresses: Addresses::PerServer,
         player: PLAYER.into(),
         token: TOKEN.into(),
         stand_in: "stand-in".into(),
@@ -364,11 +365,75 @@ fn which_addresses_may_get_the_token() {
 #[test]
 fn what_the_game_is_told() {
     let game = game(Addresses::PerServer);
-    let port = game.relay.server.port();
+    let port = game.relay.port();
     let args = game.relay.jvm_args();
     let session = format!("-Dminecraft.api.session.host=http://127.0.0.1:{port}/session");
     assert!(args.contains(&session), "{args:?}");
     assert!(!args.iter().any(|a| a.contains(TOKEN)));
     let realms = args.contains(&"-Drealms.environment=local".to_owned());
     assert_eq!(realms, game.relay.has_realms());
+}
+
+/// On Windows another program listens for the game and brings its
+/// connections; here a listener of the test stands in for it.
+#[test]
+fn a_relay_that_does_not_listen_answers_what_is_brought() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mojang = Arc::new(MemoryTransport::new());
+    mojang.route(JOIN, 204, "");
+    let relay = Relay::without_listening(
+        Options {
+            client: Client::new(mojang.clone()),
+            services: Services::default(),
+            addresses: Addresses::PerServer,
+            player: PLAYER.into(),
+            token: TOKEN.into(),
+            on_event: Arc::new(|_| {}),
+        },
+        port,
+        true,
+    )
+    .unwrap();
+    assert_eq!(relay.ports(), [port, realms::PORT]);
+    let session = format!("-Dminecraft.api.session.host=http://127.0.0.1:{port}/session");
+    assert!(relay.jvm_args().contains(&session));
+    assert!(
+        relay
+            .jvm_args()
+            .contains(&"-Drealms.environment=local".to_owned())
+    );
+    let answerer = relay.answerer().unwrap();
+    let bring = |realms: bool| {
+        let (stream, _) = listener.accept().unwrap();
+        answerer.serve(stream, realms).unwrap();
+    };
+    let stand_in = relay.stand_in().to_owned();
+    let body = json!({"accessToken": stand_in, "selectedProfile": PLAYER, "serverId": "-1f"});
+    let asking = std::thread::spawn(move || {
+        let path = "/session/session/minecraft/join";
+        ask(port, "POST", path, &[], &body.to_string()).0
+    });
+    bring(false);
+    assert_eq!(asking.join().unwrap(), 204);
+    let sent = mojang.requests();
+    assert!(matches!(&sent[0].body, Body::Raw { bytes, .. } if contains(bytes, TOKEN.as_bytes())));
+    // Realms' port is another; a request there that names nobody is refused.
+    let asking = std::thread::spawn(move || ask(port, "GET", "/worlds", &[], "").0);
+    bring(true);
+    // The Host says the relay's port, not Realms'.
+    assert_eq!(asking.join().unwrap(), 403);
+    assert!(
+        Relay::start(Options {
+            client: Client::new(mojang),
+            services: Services::default(),
+            addresses: Addresses::PerServer,
+            player: PLAYER.into(),
+            token: TOKEN.into(),
+            on_event: Arc::new(|_| {}),
+        })
+        .unwrap()
+        .answerer()
+        .is_none()
+    );
 }
