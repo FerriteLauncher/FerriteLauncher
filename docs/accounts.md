@@ -95,8 +95,10 @@ What else to know:
 - The game keeps running when Ferrite is quit, but can no longer join a
   server.
 - With `strict` the game has no network, so the stand-in is all it gets.
-- On Windows, and with older versions, the game gets the token as before.
-  The launch says so. See [the sandbox limits](limitations.md#stage-1d-game-sandbox).
+- With older versions the game gets the token as before. The launch says
+  so. On Windows the game reaches Ferrite through a small program of
+  Ferrite's in its own sandbox, since Windows keeps it from other programs.
+  See [the sandbox limits](limitations.md#stage-1d-game-sandbox).
 
 The code is in [`ferrite-token-relay`](../crates/ferrite-token-relay/src/lib.rs).
 The Modrinth App works the same way.

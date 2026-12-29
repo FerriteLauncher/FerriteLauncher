@@ -15,7 +15,7 @@ use ferrite_app::flows::profile;
 use ferrite_launcher::access::{Entry, Log, Target};
 use ferrite_launcher::{
     Counts, NetworkRule, NetworkRules, Profile, ProfileEdit, Protocol, SandboxLevel,
-    SandboxSupport, SharedFolder, Site, TOKEN_CAN_STAY_HERE, can_watch_games, sandbox_support,
+    SandboxSupport, SharedFolder, Site, can_watch_games, sandbox_support,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
@@ -1101,10 +1101,9 @@ impl Render for SandboxTab {
                 d.child(self.render_folders(&profile, cx))
                     .child(self.render_network(&profile, cx))
             })
-            .when(
-                !shows_log && level == SandboxLevel::Filesystem && TOKEN_CAN_STAY_HERE,
-                |d| d.child(self.render_account(&profile, cx)),
-            )
+            .when(!shows_log && level == SandboxLevel::Filesystem, |d| {
+                d.child(self.render_account(&profile, cx))
+            })
             .into_any_element()
     }
 }

@@ -214,7 +214,6 @@ pub use modpack::{
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};
 use token::AsksRelay;
-pub use token::TOKEN_CAN_STAY_HERE;
 pub use versions::VersionCheck;
 
 pub const LAUNCHER_NAME: &str = "ferrite";

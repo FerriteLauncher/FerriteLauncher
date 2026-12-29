@@ -4,6 +4,8 @@
 //! in `runner.rs`.
 
 fn main() {
+    // The doorway of Windows is this program too.
+    ferrite_confine::run_if_asked();
     #[cfg(any(windows, target_os = "macos"))]
     desktop::main();
 }
@@ -31,13 +33,16 @@ mod desktop {
             play(&args[1], &args[2..]);
             return;
         }
-        let tests: [(&str, fn()); 5] = [
+        #[allow(unused_mut)]
+        let mut tests: Vec<(&str, fn())> = vec![
             ("files_and_services", files_and_services),
             ("the_network", the_network),
             ("files_that_were_moved_in", files_that_were_moved_in),
             ("the_process", the_process),
             ("real_javas", real_javas),
         ];
+        #[cfg(windows)]
+        tests.push(("the_doorway", the_doorway));
         if args.iter().any(|a| a == "--list") {
             for (name, _) in tests {
                 println!("{name}: test");
@@ -284,6 +289,49 @@ mod desktop {
         }
     }
 
+    /// The game reaches the launcher through the doorway in its container,
+    /// with the network and without.
+    #[cfg(windows)]
+    fn the_doorway() {
+        use std::io::{BufRead, BufReader, Write};
+
+        use ferrite_confine::doorway::{self, PipeServer, Route};
+
+        for level in LEVELS {
+            let world = World::new(level);
+            let game = world.dir.join("game");
+            let pipe = format!("ferrite-escape-{}-{level}", std::process::id());
+            let _server = PipeServer::start(&pipe, &game, |file| {
+                let mut line = String::new();
+                if BufReader::new(&mut *file).read_line(&mut line).is_ok() {
+                    let _ = writeln!(file, "pong {}", line.trim());
+                }
+            })
+            .unwrap();
+            let me = std::env::current_exe().unwrap();
+            let routes = [Route { port: 0, pipe }];
+            let door = doorway::open(&game, &me, &routes).unwrap();
+            let port = door.ports()[0].unwrap().to_string();
+            world.expect(&["doorway", &port], &[("through the doorway", "ok")]);
+            // Programs outside are not the game.
+            let outside = std::net::TcpStream::connect(("127.0.0.1", door.ports()[0].unwrap()));
+            assert!(outside.is_err(), "{level}");
+        }
+    }
+
+    fn through(port: u16) -> std::io::Result<()> {
+        use std::io::{BufRead, BufReader, Write};
+        let address = ([127, 0, 0, 1], port).into();
+        let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
+        stream.write_all(b"ping\n")?;
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line)?;
+        match line.trim() {
+            "pong ping" => Ok(()),
+            other => Err(std::io::Error::other(format!("the answer was {other:?}"))),
+        }
+    }
+
     // ---- the stand-in for the game -----------------------------------
 
     pub fn say<T>(what: &str, result: std::io::Result<T>) {
@@ -302,6 +350,7 @@ mod desktop {
             "files" => play_files(Path::new(&args[0]), &args[1..]),
             "network" => play_network(args[0].parse().unwrap()),
             "read" => say("read", std::fs::read(&args[0])),
+            "doorway" => say("through the doorway", through(args[0].parse().unwrap())),
             "exit" => std::process::exit(args[0].parse().unwrap()),
             "echo" => {
                 for line in std::io::stdin().lines() {

@@ -26,6 +26,10 @@ mod seccomp;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod windows;
 
+/// How a sandboxed game on Windows reaches the launcher.
+#[cfg(windows)]
+pub use windows::doorway;
+
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "linux", windows))]
@@ -205,6 +209,8 @@ impl Sandbox {
 pub fn run_if_asked() {
     #[cfg(target_os = "linux")]
     crate::linux::runner::run_if_asked();
+    #[cfg(windows)]
+    crate::windows::doorway::run_if_asked();
 }
 
 /// What a watched game gets to trust when a rule is about the path of an

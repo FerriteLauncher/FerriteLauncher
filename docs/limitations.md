@@ -567,9 +567,16 @@ All systems:
   - A mod can join servers as the player while the game runs. Ferrite cannot
     tell which server a request is for: the game sends a number made from it.
     The log has a line for each.
-  - On Windows the game gets the token. An AppContainer cannot reach other
-    programs on its computer unless an administrator allows it, which Ferrite
-    does not ask for.
+  - On Windows an AppContainer cannot reach other programs on its computer
+    unless an administrator allows it, which Ferrite does not ask for. It can
+    reach a program in its own container, though, and open a named pipe that
+    names the container. So Ferrite starts itself there as a small *doorway*
+    for each game, which listens on a port of `127.0.0.1` and brings what the
+    game sends there through a pipe to Ferrite. A mod could use the pipe too,
+    as it could use the relay; the pipe takes this user and the profile's
+    container only. Realms works when no other program has port 8080, as
+    elsewhere. **Tried on Windows Server 2025 with a stand-in for the game
+    and a fake relay only (December 2026): not with the real game.**
   - Minecraft 1.15 and older get the token: their addresses are fixed. It
     would take a program inside Java (an agent) to change them.
   - Realms works in the games of one Ferrite only, and not when another

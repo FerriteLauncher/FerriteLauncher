@@ -5,6 +5,11 @@
 //! stays with the launcher, which a [`Relay`] puts into the game's requests
 //! to Mojang. Where that cannot be done, the game gets the token and a
 //! warning says so.
+//!
+//! On Windows the game cannot reach a port of the launcher, so the relay
+//! does not listen itself: a doorway of the launcher's in the game's
+//! sandbox listens for it and brings the requests through named pipes
+//! (`ferrite_confine::doorway`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,11 +19,6 @@ use ferrite_process::{LineHandler, Stream};
 use ferrite_token_relay::{Addresses, Event, Options, Relay, Services};
 
 use crate::{LaunchEvent, Launcher, LauncherConfig, LauncherError, Prepared};
-
-/// Whether a sandboxed game can reach the launcher on this system. An
-/// AppContainer of Windows cannot reach other programs on its computer,
-/// unless an administrator allows it.
-pub const TOKEN_CAN_STAY_HERE: bool = !cfg!(windows);
 
 /// Java properties that the relay needs, by how they begin.
 const PROPERTIES: [&str; 2] = ["-Dminecraft.api.", "-Drealms.environment="];
@@ -35,8 +35,9 @@ pub(crate) struct GameToken {
     /// The session as the game gets it.
     pub session: Session,
     pub asks: AsksRelay,
-    /// To be kept for as long as the game runs.
-    pub relay: Option<Relay>,
+    /// To be kept for as long as the game runs: the relay and what brings
+    /// the game to it.
+    pub relay: Option<Box<dyn std::any::Any + Send>>,
 }
 
 /// What to do about the token of a launch.
@@ -57,11 +58,6 @@ fn plan(config: &LauncherConfig, session: &Session, libraries: &[PathBuf]) -> Pl
     }
     if level.blocks_network() {
         return Plan::StandIn;
-    }
-    if !TOKEN_CAN_STAY_HERE {
-        return Plan::HandOver(Some(
-            "the game gets the account's token, because Windows does not let it ask Ferrite",
-        ));
     }
     let sets_addresses = |a: &String| PROPERTIES.iter().any(|p| a.starts_with(p));
     if config.extra_jvm_args.iter().any(sets_addresses) {
@@ -127,15 +123,35 @@ impl Launcher {
             Plan::Relay(addresses) => addresses,
         };
         let on_line = on_line.clone();
-        let relay = Relay::start(Options {
+        let options = Options {
             client: self.client.clone(),
             services: Services::at(&self.config.services_url),
             addresses,
             player: session.uuid.clone(),
             token: session.access_token.clone(),
             on_event: Arc::new(move |event| on_line(Stream::Stdout, &log_line(&event))),
-        })
-        .map_err(LauncherError::Relay)?;
+        };
+        #[cfg(windows)]
+        let started = match self.relay_through_doorway(options) {
+            Ok(started) => started,
+            Err(e) => {
+                warn(&format!(
+                    "the game gets the account's token, because the way from the sandbox to Ferrite could not be opened: {e}"
+                ));
+                return Ok(GameToken {
+                    session: session.clone(),
+                    asks: AsksRelay::default(),
+                    relay: None,
+                });
+            }
+        };
+        #[cfg(not(windows))]
+        let started = {
+            let relay = Relay::start(options).map_err(LauncherError::Relay)?;
+            let kept: Box<dyn std::any::Any + Send> = Box::new(());
+            (relay, kept)
+        };
+        let (relay, kept) = started;
         if !relay.has_realms() {
             warn("Realms does not work in this game: another program uses port 8080");
         }
@@ -145,10 +161,61 @@ impl Launcher {
                 jvm_args: relay.jvm_args(),
                 ports: relay.ports(),
             },
-            relay: Some(relay),
+            relay: Some(Box::new((relay, kept))),
         })
     }
+
+    /// A relay that the game reaches through a doorway in its sandbox, and
+    /// what has to be kept for that.
+    #[cfg(windows)]
+    fn relay_through_doorway(
+        &self,
+        options: Options,
+    ) -> Result<(Relay, Box<dyn std::any::Any + Send>), LauncherError> {
+        use ferrite_confine::doorway::{self, PipeServer, Route};
+
+        let error = LauncherError::Relay;
+        // The same folder that names the game's container (see `sandbox`).
+        let game_dir = self.game_dir();
+        std::fs::create_dir_all(&game_dir).map_err(error)?;
+        // A name nobody can guess, so that no other program takes it first.
+        let name = format!(
+            "ferrite-relay-{}",
+            ferrite_token_relay::stand_in().map_err(error)?
+        );
+        let routes = [
+            Route {
+                port: 0,
+                pipe: name.clone(),
+            },
+            Route {
+                port: REALMS_PORT,
+                pipe: format!("{name}-realms"),
+            },
+        ];
+        let program = std::env::current_exe().map_err(error)?;
+        let door = doorway::open(&game_dir, &program, &routes).map_err(error)?;
+        let (Some(port), realms) = (door.ports()[0], door.ports()[1]) else {
+            return Err(error(std::io::Error::other("the doorway has no port")));
+        };
+        let relay = Relay::without_listening(options, port, realms.is_some()).map_err(error)?;
+        let answerer = relay.answerer().expect("a relay that does not listen");
+        let mut pipes = Vec::new();
+        for (route, for_realms) in routes.iter().zip([false, true]) {
+            let answerer = answerer.clone();
+            let server = PipeServer::start(&route.pipe, &game_dir, move |file| {
+                let _ = answerer.serve(file, for_realms);
+            })
+            .map_err(error)?;
+            pipes.push(server);
+        }
+        Ok((relay, Box::new((pipes, door))))
+    }
 }
+
+/// The port that the game asks for Realms with `-Drealms.environment=local`.
+#[cfg(windows)]
+const REALMS_PORT: u16 = 8080;
 
 fn log_line(event: &Event) -> String {
     match event {
@@ -203,10 +270,6 @@ mod tests {
             Plan::HandOver(Some(reason)) => reason,
             other => panic!("{other:?}"),
         };
-        if cfg!(windows) {
-            assert!(warned(&files).contains("Windows"));
-            return;
-        }
         assert!(warned(&files).contains("1.16"));
         let own = LauncherConfig {
             extra_jvm_args: vec!["-Dminecraft.api.session.host=https://a.example".into()],
