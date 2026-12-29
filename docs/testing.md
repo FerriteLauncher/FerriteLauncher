@@ -106,6 +106,10 @@ where `bwrap` does not work.
 as the game, it tries files, links, stored passwords, other programs, the
 system's ways to start something, and the network. On macOS that needs
 `cargo test`: in the sandbox that Nix builds in, macOS allows no other one.
+With `FERRITE_TEST_JAVA_HOMES` (folders, separated as in `PATH`) it also
+starts each of those Javas in the sandbox and checks that exactly those that
+the launcher keeps out of it fail; the Windows CI gives it Java 25.0.1, which
+does, and the runner's Java 21 and 25.
 
 `tests/e2e/mods.sh` starts `fake_mod_api.py`, a small server that answers
 the Modrinth and CurseForge endpoints the launcher uses with the same

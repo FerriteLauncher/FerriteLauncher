@@ -31,11 +31,12 @@ mod desktop {
             play(&args[1], &args[2..]);
             return;
         }
-        let tests: [(&str, fn()); 4] = [
+        let tests: [(&str, fn()); 5] = [
             ("files_and_services", files_and_services),
             ("the_network", the_network),
             ("files_that_were_moved_in", files_that_were_moved_in),
             ("the_process", the_process),
+            ("real_javas", real_javas),
         ];
         if args.iter().any(|a| a == "--list") {
             for (name, _) in tests {
@@ -215,6 +216,72 @@ mod desktop {
         assert!(game.try_wait().unwrap().is_none());
         game.kill().unwrap();
         assert!(!game.wait().unwrap().success());
+    }
+
+    /// Each Java in `FERRITE_TEST_JAVA_HOMES` (a list of folders, as in
+    /// `PATH`) starts in the sandbox and reads its security settings, unless
+    /// it is one that the launcher keeps out of the sandbox. On Windows, Java
+    /// 24 to 25.0.4 stop there with "Could not initialize class
+    /// sun.security.jca.Providers"; the CI gives one of those and newer ones.
+    fn real_javas() {
+        let Some(homes) = std::env::var_os("FERRITE_TEST_JAVA_HOMES") else {
+            println!("no FERRITE_TEST_JAVA_HOMES, so no real Java is tried");
+            return;
+        };
+        for home in std::env::split_paths(&homes) {
+            let java = home
+                .join("bin")
+                .join(format!("java{}", std::env::consts::EXE_SUFFIX));
+            let mut probe = ferrite_process::command::command(&java);
+            probe.args(["-XshowSettings:properties", "-version"]);
+            let out = probe.stdin(std::process::Stdio::null()).output().unwrap();
+            let text = String::from_utf8_lossy(&out.stderr);
+            let version = text
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("java.version = "))
+                .unwrap_or_else(|| panic!("no version from {}: {text}", java.display()))
+                .to_owned();
+            let refused =
+                cfg!(windows) && ferrite_sandbox::java_lists_the_folders_above_itself(&version);
+            for level in LEVELS {
+                let world = World::new(level);
+                let files = GameFiles {
+                    java_executable: java.clone(),
+                    game_dir: world.dir.join("game"),
+                    read_only: vec![],
+                    writable: vec![],
+                    chosen: Vec::new(),
+                };
+                let policy = ferrite_sandbox::policy(level, &files, &Host::current()).unwrap();
+                let sandbox = ferrite_confine::prepare(&policy).unwrap();
+                let mut spec = LaunchSpec {
+                    program: java.clone(),
+                    args: vec![
+                        "-XshowSettings:security:properties".into(),
+                        "-version".into(),
+                    ],
+                    working_dir: world.dir.join("game"),
+                    env: vec![],
+                    clear_env: false,
+                };
+                sandbox.apply(&mut spec);
+                let lines = Arc::new(Mutex::new(Vec::new()));
+                let sink = lines.clone();
+                let on_line = move |_, line: &str| sink.lock().unwrap().push(line.to_owned());
+                let game =
+                    ferrite_process::spawn_isolated(&spec, Arc::new(on_line), sandbox.isolation())
+                        .unwrap();
+                let status = game.wait().unwrap();
+                let lines = lines.lock().unwrap().join("\n");
+                let read = lines.contains("security.provider.1=");
+                println!("Java {version} in {level}: {status}, settings read: {read}");
+                assert_eq!(
+                    status.success() && read,
+                    !refused,
+                    "Java {version} in {level}:\n{lines}"
+                );
+            }
+        }
     }
 
     // ---- the stand-in for the game -----------------------------------

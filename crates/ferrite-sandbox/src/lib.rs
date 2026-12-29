@@ -928,9 +928,46 @@ fn linux_sockets(b: &mut Builder, host: &Host, network: bool) {
     }
 }
 
+/// Whether Java `version` looks at every folder above its own when it
+/// starts: Java 24 to 25.0.4 do, to read the file of its security settings
+/// (JDK-8352728). Where one of those folders may not be listed, as in the
+/// sandbox of Windows, Java stops at once with "Could not initialize class
+/// sun.security.jca.Providers". Java 25.0.5, 26 and newer, and those before
+/// 24, read the file without looking above it.
+pub fn java_lists_the_folders_above_itself(version: &str) -> bool {
+    let numbers: Vec<u32> = version
+        .split(|c: char| !c.is_ascii_digit())
+        .map_while(|n| n.parse().ok())
+        .collect();
+    match numbers.first() {
+        Some(24) => true,
+        Some(25) => numbers.get(2).copied().unwrap_or(0) < 5,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn javas_that_list_the_folders_above_them() {
+        for v in ["24", "24.0.2", "25", "25-ea", "25.0.1", "25.0.4.1"] {
+            assert!(java_lists_the_folders_above_itself(v), "{v}");
+        }
+        for v in [
+            "1.8.0_412",
+            "17.0.21",
+            "21.0.13.1",
+            "23.0.2",
+            "25.0.5",
+            "25.0.5.1",
+            "26",
+            "26.0.1",
+        ] {
+            assert!(!java_lists_the_folders_above_itself(v), "{v}");
+        }
+    }
 
     fn host(os: HostOs) -> Host {
         Host {

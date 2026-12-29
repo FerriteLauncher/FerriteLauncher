@@ -450,6 +450,10 @@ pub enum LauncherError {
     },
     #[error("no Java {0} runtime found")]
     NoJava(u32),
+    #[error(
+        "Java {version} ({path}) stops at once in the sandbox of Windows: Java 24 to 25.0.4 look into every folder above their own, which the sandbox keeps from the game. Use Java 25.0.5 or newer, such as the one Ferrite downloads, or turn the sandbox off for this profile"
+    )]
+    JavaNotForTheSandbox { version: String, path: PathBuf },
     #[error(transparent)]
     Loader(#[from] LoaderError),
     #[error(transparent)]
@@ -606,6 +610,18 @@ pub fn java_mismatch(required: u32, chosen: u32) -> String {
     } else {
         format!("this version asks for Java {required}; the profile is set to Java {chosen}")
     }
+}
+
+/// Whether `java` can start in the sandbox of Windows, if the game is to
+/// run in it (see [`ferrite_sandbox::java_lists_the_folders_above_itself`]).
+fn java_for_sandbox(java: &JavaInstall, windows_sandbox: bool) -> Result<(), LauncherError> {
+    if windows_sandbox && ferrite_sandbox::java_lists_the_folders_above_itself(&java.version) {
+        return Err(LauncherError::JavaNotForTheSandbox {
+            version: java.version.clone(),
+            path: java.executable.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// The sandbox level that profiles created from now on start with:
@@ -886,6 +902,7 @@ impl Launcher {
         match choice {
             JavaChoice::Path(path) => {
                 let java = self.probe_java(path)?;
+                self.check_java_for_sandbox(&java)?;
                 if java.major != required {
                     on_event(LaunchEvent::Warning(format!(
                         "version wants Java {required} but {} is Java {}",
@@ -931,7 +948,23 @@ impl Launcher {
         cancel: &CancelToken,
         on_event: &(dyn Fn(LaunchEvent) + Sync),
     ) -> Result<JavaInstall, LauncherError> {
-        let fits = |java: &JavaInstall| !exact || java.major == major;
+        // A Java that the sandbox stops is passed over; if no other is
+        // found, the error says why.
+        let refused = std::cell::RefCell::new(None);
+        let allowed = |java: &JavaInstall| match self.check_java_for_sandbox(java) {
+            Ok(()) => true,
+            Err(e) => {
+                refused.borrow_mut().get_or_insert(e);
+                false
+            }
+        };
+        let fits = |java: &JavaInstall| (!exact || java.major == major) && allowed(java);
+        let none_found = || {
+            refused
+                .borrow_mut()
+                .take()
+                .unwrap_or(LauncherError::NoJava(major))
+        };
         let provisioner = self.provisioner();
         if let Some(exe) = component.as_deref().and_then(|c| provisioner.installed(c)) {
             if let Ok(java) = self.probe_java(&exe) {
@@ -943,13 +976,14 @@ impl Launcher {
         if exact {
             for (_, exe) in provisioner.installed_all() {
                 if let Ok(java) = self.probe_java(&exe) {
-                    if java.major == major && java.matches_host_arch() {
+                    if java.major == major && java.matches_host_arch() && allowed(&java) {
                         return Ok(java);
                     }
                 }
             }
         }
-        let system = self.java_memory().discover(&[]);
+        let mut system = self.java_memory().discover(&[]);
+        system.retain(|java| allowed(java));
         let found = if exact {
             system
                 .iter()
@@ -961,7 +995,7 @@ impl Launcher {
             return Ok(java.clone());
         }
         if !self.config.download_runtime {
-            return Err(LauncherError::NoJava(major));
+            return Err(none_found());
         }
         let component = match component {
             Some(c) => c,
@@ -971,14 +1005,21 @@ impl Launcher {
         let exe = provisioner.ensure(&component, &downloader, cancel, &|p| {
             on_event(LaunchEvent::RuntimeDownload(component.clone(), p.clone()))
         })?;
-        // The new runtime is run for the first time here.
+        // The new runtime is run for the first time here. A runtime that
+        // was installed before is brought up to the build that the index
+        // has now, which a Java that the sandbox stopped needs.
         on_event(LaunchEvent::CheckingJava);
         let java = self.probe_java(&exe)?;
         if !fits(&java) {
             // The index said this component holds `major`; it did not.
-            return Err(LauncherError::NoJava(major));
+            return Err(none_found());
         }
         Ok(java)
+    }
+
+    /// Whether `java` can start in the sandbox of this launch.
+    fn check_java_for_sandbox(&self, java: &JavaInstall) -> Result<(), LauncherError> {
+        java_for_sandbox(java, cfg!(windows) && self.config.sandbox.is_enabled())
     }
 
     /// Build the process description without starting it. Fails when
@@ -1733,6 +1774,25 @@ mod tests {
             launcher.find_java(33, None, true, &cancel, &|_| {}),
             Err(LauncherError::NoJava(33))
         ));
+    }
+
+    #[test]
+    fn javas_that_the_sandbox_of_windows_stops() {
+        let java = |version: &str| JavaInstall {
+            executable: PathBuf::from("java"),
+            version: version.to_owned(),
+            major: 25,
+            arch: None,
+            vendor: None,
+        };
+        let refused = java_for_sandbox(&java("25.0.1"), true).unwrap_err();
+        assert!(matches!(
+            refused,
+            LauncherError::JavaNotForTheSandbox { .. }
+        ));
+        assert!(refused.to_string().contains("25.0.5 or newer"));
+        assert!(java_for_sandbox(&java("25.0.1"), false).is_ok());
+        assert!(java_for_sandbox(&java("25.0.5.1"), true).is_ok());
     }
 
     #[cfg(unix)]

@@ -506,6 +506,15 @@ Windows (AppContainer + job object):
   skipped.
 - A Java runtime under `Program Files` is used as it is (every app may
   read it); one elsewhere gets an entry too.
+- **Java 24 to 25.0.4 cannot start in the sandbox.** When they start, they
+  look into every folder above their own to read their security settings
+  (a Java bug, JDK-8352728), and an AppContainer may not look into
+  `C:\` or `C:\Users`. They stop at once with "Could not initialize class
+  sun.security.jca.Providers". Only an administrator could change those
+  folders, so the launcher does not use such a Java for a sandboxed game:
+  it brings its own Java up to date (Mojang's runtime has 25.0.5 since
+  November 2026), passes over such a Java found on the computer, and says
+  why when the profile names one. Java 8 to 23, 25.0.5 and 26 work.
 - **Readable for every app**: the Windows folder, `Program Files` and
   parts of the registry stay readable, as for any Store app.
 - **Network**: `filesystem` gives the container the internet, internet
