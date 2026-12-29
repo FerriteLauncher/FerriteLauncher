@@ -2277,28 +2277,35 @@ pub const SANDBOX_NETWORK_BLOCKED: &str = "The level \"Files and network\" block
 pub const SANDBOX_NETWORK_ONLY_LINUX: &str = "On this computer the network can only be allowed or blocked as a whole. Rules for single addresses need a recent Linux for now.";
 pub const SANDBOX_RULES_NOT_HERE: &str = "The game does not start with these rules on this computer. Remove them, or block the network with the level.";
 pub const SANDBOX_REMOVE_RULES: &str = "Remove all rules";
-pub const SANDBOX_OTHERS: &str = "Without a rule";
-pub const SANDBOX_OTHERS_ALLOW: &str = "Allow";
-pub const SANDBOX_OTHERS_BLOCK: &str = "Block";
+pub const SANDBOX_OTHERS: &str = "Everything else";
+pub const SANDBOX_EVERYTHING: &str = "Everything";
+pub const SANDBOX_OTHERS_ALLOW_TIP: &str = "Allow what no rule is about";
+pub const SANDBOX_OTHERS_BLOCK_TIP: &str = "Block what no rule is about";
+pub const SANDBOX_SETTINGS: &str = "Settings";
+pub const SANDBOX_LOG: &str = "Access log";
+pub const SANDBOX_LOG_HELP: &str = "What the game tried to reach outside its own folder, the latest first. The last column is the setting for the next time (for folders, from the next start), and can be changed here.";
+pub const SANDBOX_LOG_HELP_FILES: &str = "Files outside its own folder that the game says it could not open, the latest first. The last column is the setting from the next start on, and can be changed here.";
+pub const SANDBOX_COLUMN_RESULT: &str = "Last time";
+pub const SANDBOX_COLUMN_FILE: &str = "File or folder";
+pub const SANDBOX_COLUMN_ADDRESS: &str = "Address";
+pub const SANDBOX_COLUMN_TIMES: &str = "Tries";
+pub const SANDBOX_COLUMN_SETTING: &str = "Setting";
+pub const SANDBOX_WAS_READ: &str = "read";
+pub const SANDBOX_WAS_CHANGED: &str = "changed";
+pub const SANDBOX_WAS_NOT_READ: &str = "reading refused";
+pub const SANDBOX_WAS_NOT_CHANGED: &str = "changing refused";
+pub const SANDBOX_WAS_CONNECTED: &str = "connected";
+pub const SANDBOX_WAS_NOT_CONNECTED: &str = "refused";
+pub const SANDBOX_CANNOT_ALLOW: &str = "Cannot be allowed";
 pub const SANDBOX_RULE_PLACEHOLDER: &str = "example.com or https://example.com/path";
 pub const SANDBOX_ALLOW: &str = "Allow";
 pub const SANDBOX_BLOCK: &str = "Block";
-pub const SANDBOX_ALLOWED: &str = "Allowed";
-pub const SANDBOX_BLOCKED: &str = "Blocked";
-pub const SANDBOX_ALLOW_READING: &str = "Allow reading";
-pub const SANDBOX_ALLOW_CHANGING: &str = "Allow changing";
 pub const SANDBOX_READ: &str = "Read";
 pub const SANDBOX_CHANGE: &str = "Change";
 pub const SANDBOX_OTHER_RULES: &str = "Other rules about this";
 pub const SANDBOX_OTHER_FOLDERS: &str = "Other folders";
-pub const SANDBOX_TRIED_FILES: &str = "What the game tried to open";
-pub const SANDBOX_TRIED_NETWORK: &str = "What the game tried to connect to";
 pub const SANDBOX_TRIED_NOTHING: &str = "Nothing yet. It shows here while the game runs.";
 pub const SANDBOX_CLEAR_LOG: &str = "Clear";
-pub const SANDBOX_ALLOWED_NOW: &str = "allowed from now on";
-pub const SANDBOX_BLOCKED_NOW: &str = "blocked from now on";
-pub const SANDBOX_ALLOWED_NEXT: &str = "allowed from the next start";
-pub const SANDBOX_BLOCKED_NEXT: &str = "blocked from the next start";
 pub const ACCOUNT_TOKEN: &str = "Account";
 pub const KEEP_TOKEN: &str = "Keep the access token from the game";
 pub const TOKEN_KEPT_HELP: &str = "Mods cannot take the account along. While the game runs they can still join servers with it. Works from Minecraft 1.16 on.";
@@ -2306,13 +2313,6 @@ pub const TOKEN_GIVEN_HELP: &str = "Every mod can read the token and use the acc
 
 pub fn sandbox_folder_refused(path: &std::path::Path, why: &str) -> String {
     format!("{} cannot be given to the game: {why}.", path.display())
-}
-
-pub fn sandbox_times(times: u64) -> String {
-    match times {
-        1 => "once".to_owned(),
-        n => format!("{n} times"),
-    }
 }
 
 pub fn sandbox_older(count: usize) -> String {

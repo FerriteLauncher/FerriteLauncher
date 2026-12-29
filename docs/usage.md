@@ -478,8 +478,9 @@ Log tab, in a line that starts with `Sandbox: refused`. On Windows and macOS
 the log has only the files that the game itself says it could not open, from
 the messages of Java.
 
-The Sandbox tab of the window has all of this: the level, the folders, the
-rules and the log, with buttons to allow or block what is in it.
+The Sandbox tab of the window has all of this: the level, the folders and
+the rules under Settings, and under Access log what the game tried, with the
+setting for each thing beside it.
 
 A sandboxed game may write to its game directory, and so to its `mods`
 folder: a mod could change the other mods there, or add one of its own to

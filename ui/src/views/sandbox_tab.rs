@@ -1,6 +1,7 @@
-//! The Sandbox tab: what the game may reach. Its level, the folders and the
-//! addresses of the network it may use, each with a list of what it tried,
-//! from which that is allowed or blocked, and the account's token.
+//! The Sandbox tab: what the game may reach. One part has the settings: the
+//! level, the folders and the addresses of the network that it may use, and the
+//! account's token. The other is the log of what it tried, whose last column
+//! has the setting for each thing.
 //!
 //! What is chosen here is saved right away.
 
@@ -34,7 +35,7 @@ use super::version_fields::label_row;
 use crate::background;
 use crate::state::AppState;
 use crate::strings as s;
-use crate::widgets::{badge, help, on_enter};
+use crate::widgets::{help, on_enter};
 
 /// How often it is looked whether the game tried something else.
 const LOOK: Duration = Duration::from_secs(1);
@@ -59,6 +60,8 @@ struct TriedFile {
 
 pub struct SandboxTab {
     id: String,
+    /// Whether the log shows, and not the settings.
+    shows_log: bool,
     support: SandboxSupport,
     /// Whether there can be rules for single addresses here.
     can_watch: bool,
@@ -90,6 +93,7 @@ impl SandboxTab {
         .detach();
         Self {
             id: profile.id.clone(),
+            shows_log: false,
             support: sandbox_support(profile.sandbox),
             can_watch: cfg!(test) || can_watch_games(),
             tried: Tried::default(),
@@ -405,33 +409,64 @@ impl SandboxTab {
             .when_some(self.folder_error.clone(), |d, e| {
                 d.child(div().text_xs().text_color(theme.danger).child(e))
             })
+    }
+
+    /// What the game tried to reach, with the setting for each thing in the
+    /// last column.
+    fn render_log(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
+        let help_text = match self.can_watch {
+            true => s::SANDBOX_LOG_HELP,
+            false => s::SANDBOX_LOG_HELP_FILES,
+        };
+        v_flex()
+            .gap_4()
+            .child(help(help_text, cx))
             .child(self.render_tried(
                 true,
-                s::SANDBOX_TRIED_FILES,
+                s::SANDBOX_FOLDERS,
+                s::SANDBOX_COLUMN_FILE,
                 self.tried.files.len(),
                 |this, i, cx| this.render_file(i, profile, cx),
                 cx,
             ))
+            .when(self.can_watch, |d| {
+                d.child(self.render_tried(
+                    false,
+                    s::SANDBOX_NETWORK,
+                    s::SANDBOX_COLUMN_ADDRESS,
+                    self.tried.network.len(),
+                    |this, i, cx| this.render_connection(i, profile, cx),
+                    cx,
+                ))
+            })
     }
 
-    /// The list of what the game tried of one kind, of which `line` makes
+    /// The table of what the game tried of one kind, of which `line` makes
     /// a line.
     fn render_tried(
         &self,
         files: bool,
         title: &'static str,
+        what: &'static str,
         count: usize,
         line: impl Fn(&Self, usize, &mut Context<Self>) -> AnyElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let theme = cx.theme().clone();
         let lines: Vec<_> = (0..count.min(SHOWN)).map(|i| line(self, i, cx)).collect();
+        let column = |text: &'static str| {
+            let text = div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(text);
+            text.truncate()
+        };
         v_flex()
-            .gap_1()
-            .pt_2()
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().text_sm().child(title))
+                    .pb_1()
+                    .child(div().text_sm().font_medium().child(title))
                     .when(count > 0, |d| {
                         d.child(
                             Button::new(SharedString::from(format!("clear-files-{files}")))
@@ -444,8 +479,17 @@ impl SandboxTab {
                         )
                     }),
             )
-            .children(lines)
             .when(count == 0, |d| d.child(help(s::SANDBOX_TRIED_NOTHING, cx)))
+            .when(count > 0, |d| {
+                d.child(
+                    row()
+                        .child(column(s::SANDBOX_COLUMN_RESULT).w(RESULT_WIDTH))
+                        .child(column(what).flex_1().min_w_0())
+                        .child(column(s::SANDBOX_COLUMN_TIMES).w(TIMES_WIDTH))
+                        .child(column(s::SANDBOX_COLUMN_SETTING).w(SETTING_WIDTH)),
+                )
+            })
+            .children(lines)
             .when(count > SHOWN, |d| {
                 d.child(help(s::sandbox_older(count - SHOWN), cx))
             })
@@ -453,17 +497,7 @@ impl SandboxTab {
 
     fn render_file(&self, i: usize, profile: &Profile, cx: &mut Context<Self>) -> AnyElement {
         let file = &self.tried.files[i];
-        let wanted = match file.write {
-            true => FolderAccess::Change,
-            false => FolderAccess::Read,
-        };
         let given = folder_access(profile, &file.path);
-        let is_enough = given >= Some(wanted);
-        let news = match (file.entry.allowed, is_enough) {
-            (false, true) => Some(s::SANDBOX_ALLOWED_NEXT),
-            (true, false) => Some(s::SANDBOX_BLOCKED_NEXT),
-            _ => None,
-        };
         let this = cx.weak_entity();
         let set = {
             let path = file.path.clone();
@@ -475,31 +509,33 @@ impl SandboxTab {
                 })
             }
         };
-        let button = Button::new(SharedString::from(format!("tried-file-{i}")))
-            .xsmall()
-            .outline();
-        let button = match (is_enough, file.folders.first()) {
-            (true, _) => {
-                let mut chosen = profile.sandbox_folders.iter();
-                let folder = chosen.find(|f| file.path.starts_with(&f.path));
-                Some(
-                    button
-                        .label(s::SANDBOX_BLOCK)
-                        .when_some(folder, |b, f| b.tooltip(s::sandbox_no_longer(&f.path)))
-                        .on_click(set(None, None)),
-                )
-            }
-            // Nothing that may be given to a game, such as the home folder.
-            (false, None) => None,
-            (false, Some(folder)) => {
-                let (label, tip) = match file.write {
-                    true => (s::SANDBOX_ALLOW_CHANGING, s::sandbox_let_change(folder)),
-                    false => (s::SANDBOX_ALLOW_READING, s::sandbox_let_read(folder)),
-                };
-                let act = set(Some(folder.clone()), Some(wanted));
-                Some(button.label(label).tooltip(tip).on_click(act))
-            }
-        };
+        // The folder that the setting is about: the one it was given with, or
+        // the one that would be given.
+        let chosen = (profile.sandbox_folders.iter())
+            .filter(|f| file.path.starts_with(&f.path))
+            .max_by_key(|f| f.path.as_os_str().len())
+            .map(|f| f.path.clone());
+        let folder = chosen.or_else(|| file.folders.first().cloned());
+        let choice = folder.map(|folder| {
+            let ways = [
+                (None, s::SANDBOX_BLOCK, s::sandbox_no_longer(&folder)),
+                (
+                    Some(FolderAccess::Read),
+                    s::SANDBOX_READ,
+                    s::sandbox_let_read(&folder),
+                ),
+                (
+                    Some(FolderAccess::Change),
+                    s::SANDBOX_CHANGE,
+                    s::sandbox_let_change(&folder),
+                ),
+            ];
+            let buttons = ways.map(|(access, label, tip)| {
+                let at = access.map(|_| folder.clone());
+                (label, tip, given == access, set(at, access))
+            });
+            setting(&format!("tried-file-{i}"), buttons)
+        });
         let folders = file.folders.clone();
         let menu = (!folders.is_empty()).then(|| {
             Button::new(SharedString::from(format!("tried-file-more-{i}")))
@@ -518,16 +554,14 @@ impl SandboxTab {
                     })
                 })
         });
-        let kind = match file.write {
-            true => s::SANDBOX_CHANGE,
-            false => s::SANDBOX_READ,
+        let result = match (file.entry.allowed, file.write) {
+            (true, false) => s::SANDBOX_WAS_READ,
+            (true, true) => s::SANDBOX_WAS_CHANGED,
+            (false, false) => s::SANDBOX_WAS_NOT_READ,
+            (false, true) => s::SANDBOX_WAS_NOT_CHANGED,
         };
         let text = file.path.display().to_string();
-        let decide = format!("decide-{text}");
-        tried_row(&file.entry, Some(kind), text, news, cx)
-            .children(button.map(|b| div().debug_selector(move || decide).child(b)))
-            .children(menu)
-            .into_any_element()
+        tried_row(&file.entry, result, text, choice, menu, cx).into_any_element()
     }
 
     fn render_network(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
@@ -555,57 +589,57 @@ impl SandboxTab {
                 },
             )
         };
-        section(s::SANDBOX_NETWORK, "", cx)
-            .child(body)
-            .when(self.can_watch, |d| {
-                d.child(self.render_tried(
-                    false,
-                    s::SANDBOX_TRIED_NETWORK,
-                    self.tried.network.len(),
-                    |this, i, cx| this.render_connection(i, rules, is_whole, cx),
-                    cx,
-                ))
-            })
+        section(s::SANDBOX_NETWORK, "", cx).child(body)
     }
 
     fn render_rules(&self, rules: &NetworkRules, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let others = [
-            (false, s::SANDBOX_OTHERS_ALLOW),
-            (true, s::SANDBOX_OTHERS_BLOCK),
-        ];
         let list: Vec<_> = (rules.rules.iter().enumerate())
             .map(|(i, rule)| {
-                let (allow, site) = (rule.allow, rule.site.clone());
-                let to_remove = site.clone();
+                let site = rule.site.clone();
+                let buttons = [true, false].map(|allow| {
+                    let site = site.clone();
+                    let choose = act(&cx.weak_entity(), move |this, cx| {
+                        let site = site.clone();
+                        this.change(move |p| access::decide_site(p, site, allow, None), cx);
+                    });
+                    let tip = sentence(&rule.site, allow);
+                    (verb(allow), tip, rule.allow == allow, choose)
+                });
                 row()
-                    .child(state_badge(allow, cx))
+                    .child(setting(&format!("rule-{i}"), buttons))
                     .child(name(site.to_string()))
-                    .child(
-                        Button::new(SharedString::from(format!("rule-turn-{i}")))
-                            .xsmall()
-                            .outline()
-                            .label(verb(!allow))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let site = site.clone();
-                                this.change(
-                                    move |p| access::decide_site(p, site, !allow, None),
-                                    cx,
-                                );
-                            })),
-                    )
                     .child(
                         Button::new(SharedString::from(format!("rule-remove-{i}")))
                             .xsmall()
                             .ghost()
                             .label(s::REMOVE)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let site = to_remove.clone();
+                                let site = site.clone();
                                 this.change_rules(move |r| r.rules.retain(|r| r.site != site), cx);
                             })),
                     )
             })
             .collect();
+        let others = [true, false].map(|allow| {
+            let choose = act(&cx.weak_entity(), move |this, cx| {
+                this.change_rules(move |r| r.block_others = !allow, cx);
+            });
+            let tip = match allow {
+                true => s::SANDBOX_OTHERS_ALLOW_TIP,
+                false => s::SANDBOX_OTHERS_BLOCK_TIP,
+            };
+            (
+                verb(allow),
+                tip.to_owned(),
+                rules.block_others != allow,
+                choose,
+            )
+        });
+        let others_name = match rules.rules.is_empty() {
+            true => s::SANDBOX_EVERYTHING,
+            false => s::SANDBOX_OTHERS,
+        };
         let add = |allow: bool, id: &'static str, cx: &mut Context<Self>| {
             Button::new(id)
                 .small()
@@ -616,28 +650,12 @@ impl SandboxTab {
         v_flex()
             .gap_1()
             .child(help(s::SANDBOX_NETWORK_HELP, cx))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .py_1()
-                    .child(div().text_sm().child(s::SANDBOX_OTHERS))
-                    .child(
-                        ButtonGroup::new("sandbox-others")
-                            .small()
-                            .children(others.iter().map(|(block, label)| {
-                                Button::new(SharedString::from(format!("others-{block}")))
-                                    .label(*label)
-                                    .selected(rules.block_others == *block)
-                            }))
-                            .on_click(cx.listener(move |this, sel: &Vec<usize>, _, cx| {
-                                if let Some(i) = sel.first() {
-                                    let block = others[*i].0;
-                                    this.change_rules(move |r| r.block_others = block, cx);
-                                }
-                            })),
-                    ),
-            )
             .children(list)
+            .child(
+                row()
+                    .child(setting("others", others))
+                    .child(name(others_name.to_owned())),
+            )
             .child(
                 h_flex()
                     .gap_2()
@@ -655,21 +673,11 @@ impl SandboxTab {
             })
     }
 
-    fn render_connection(
-        &self,
-        i: usize,
-        rules: &NetworkRules,
-        is_whole: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_connection(&self, i: usize, profile: &Profile, cx: &mut Context<Self>) -> AnyElement {
         let entry = &self.tried.network[i];
+        let is_whole = profile.sandbox.blocks_network();
         let connection = entry.target.connection();
-        let may = !is_whole && connection.is_some_and(|c| rules.may_allow(&c));
-        let news = match (entry.allowed, may) {
-            (false, true) => Some(s::SANDBOX_ALLOWED_NOW),
-            (true, false) => Some(s::SANDBOX_BLOCKED_NOW),
-            _ => None,
-        };
+        let may = connection.is_some_and(|c| profile.sandbox_network.may_allow(&c));
         let sites = entry.target.sites();
         let this = cx.weak_entity();
         let target = entry.target.clone();
@@ -681,33 +689,35 @@ impl SandboxTab {
                 this.change(edit, cx);
             })
         };
+        // Of the rules that could be made the widest: the whole host.
+        let host = sites.last().filter(|_| !is_whole);
+        let choice = host.map(|host| {
+            let buttons = [true, false].map(|allow| {
+                let tip = sentence(host, allow);
+                (verb(allow), tip, may == allow, set(host, allow))
+            });
+            setting(&format!("tried-site-{i}"), buttons)
+        });
+        let menu = (!is_whole).then(|| {
+            Button::new(SharedString::from(format!("tried-site-more-{i}")))
+                .xsmall()
+                .ghost()
+                .icon(IconName::Ellipsis)
+                .tooltip(s::SANDBOX_OTHER_RULES)
+                .dropdown_menu(move |menu, _, _| {
+                    let of = |allow: bool| sites.iter().map(move |site| (site, allow));
+                    of(!may).chain(of(may)).fold(menu, |menu, (site, allow)| {
+                        let item = PopupMenuItem::new(sentence(site, allow));
+                        menu.item(item.on_click(set(site, allow)))
+                    })
+                })
+        });
+        let result = match entry.allowed {
+            true => s::SANDBOX_WAS_CONNECTED,
+            false => s::SANDBOX_WAS_NOT_CONNECTED,
+        };
         let text = entry.target.to_string();
-        let decide = format!("decide-{text}");
-        tried_row(entry, None, text, news.filter(|_| !is_whole), cx)
-            // Of the rules that could be made the widest: the whole host.
-            .when_some(sites.last().filter(|_| !is_whole).cloned(), |d, host| {
-                let button = Button::new(SharedString::from(format!("tried-site-{i}")))
-                    .xsmall()
-                    .outline()
-                    .label(verb(!may))
-                    .tooltip(sentence(&host, !may))
-                    .on_click(set(&host, !may));
-                let menu = Button::new(SharedString::from(format!("tried-site-more-{i}")))
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::Ellipsis)
-                    .tooltip(s::SANDBOX_OTHER_RULES)
-                    .dropdown_menu(move |menu, _, _| {
-                        let of = |allow: bool| sites.iter().map(move |site| (site, allow));
-                        of(!may).chain(of(may)).fold(menu, |menu, (site, allow)| {
-                            let item = PopupMenuItem::new(sentence(site, allow));
-                            menu.item(item.on_click(set(site, allow)))
-                        })
-                    });
-                d.child(div().debug_selector(move || decide).child(button))
-                    .child(menu)
-            })
-            .into_any_element()
+        tried_row(entry, result, text, choice, menu, cx).into_any_element()
     }
 
     fn render_account(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
@@ -811,30 +821,83 @@ fn name(text: String) -> impl IntoElement {
         .child(text)
 }
 
-fn state_badge(allowed: bool, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    div().w(px(64.)).flex_none().child(match allowed {
-        true => badge(s::SANDBOX_ALLOWED, theme.success),
-        false => badge(s::SANDBOX_BLOCKED, theme.danger),
-    })
+/// A choice between a few ways, each with its label, what it does, whether it
+/// is the one that counts, and what chooses it. All settings of the page about
+/// one folder or address look like this, and nothing else does.
+fn setting<const N: usize>(
+    id: &str,
+    ways: [(
+        &'static str,
+        String,
+        bool,
+        impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ); N],
+) -> gpui::Div {
+    let buttons = (ways.into_iter().enumerate()).map(|(i, (label, tip, is_chosen, act))| {
+        Button::new(SharedString::from(format!("{id}-{i}")))
+            .xsmall()
+            .label(label)
+            .tooltip(tip)
+            .toggled(is_chosen)
+            // In the color of the switches, the other settings here.
+            .map(|b| match is_chosen {
+                true => b.primary(),
+                false => b.ghost().on_click(act),
+            })
+    });
+    h_flex().flex_none().gap_0p5().children(buttons)
 }
 
-/// A line about `entry`, without its buttons.
+const RESULT_WIDTH: gpui::Pixels = px(120.);
+const TIMES_WIDTH: gpui::Pixels = px(48.);
+const SETTING_WIDTH: gpui::Pixels = px(196.);
+
+/// A line of the log: how the last try ended, what it was about, how often,
+/// and the setting for the next.
 fn tried_row(
     entry: &Entry,
-    kind: Option<&'static str>,
+    result: &'static str,
     text: String,
-    news: Option<&'static str>,
+    choice: Option<gpui::Div>,
+    menu: Option<impl IntoElement>,
     cx: &App,
 ) -> gpui::Div {
-    let muted = cx.theme().muted_foreground;
-    let small = |text: String| div().flex_none().text_xs().text_color(muted).child(text);
+    let theme = cx.theme();
+    let (icon, color) = match entry.allowed {
+        true => (IconName::Check, theme.muted_foreground),
+        false => (IconName::Close, theme.danger),
+    };
+    let small = |text: String| {
+        let small = div().flex_none().text_xs();
+        small.text_color(theme.muted_foreground).child(text)
+    };
+    let decide = format!("decide-{text}");
     row()
-        .child(state_badge(entry.allowed, cx))
-        .when_some(kind, |d, kind| d.child(small(kind.to_owned()).w(px(48.))))
+        .border_t_1()
+        .border_color(theme.border)
+        .child(
+            h_flex()
+                .w(RESULT_WIDTH)
+                .flex_none()
+                .gap_1()
+                .text_xs()
+                .text_color(color)
+                .child(Icon::new(icon).xsmall())
+                .child(result),
+        )
         .child(name(text))
-        .when_some(news, |d, news| d.child(small(news.to_owned())))
-        .child(small(s::sandbox_times(entry.times)))
+        .child(small(entry.times.to_string()).w(TIMES_WIDTH))
+        .child(
+            h_flex()
+                .w(SETTING_WIDTH)
+                .flex_none()
+                .gap_1()
+                .when(choice.is_none(), |d| {
+                    d.child(small(s::SANDBOX_CANNOT_ALLOW.to_owned()))
+                })
+                .children(choice.map(|c| div().debug_selector(move || decide).child(c)))
+                .children(menu),
+        )
 }
 
 fn capitalized(text: &str) -> String {
@@ -851,18 +914,39 @@ impl Render for SandboxTab {
             return div().into_any_element();
         };
         let level = profile.sandbox;
+        // The settings and the log are never seen together: they are about the
+        // same folders and addresses. Nor does the log move under the mouse
+        // when something chosen in it makes the settings longer.
+        let shows_log = self.shows_log && level.is_enabled();
+        let parts = [(false, s::SANDBOX_SETTINGS), (true, s::SANDBOX_LOG)];
         v_flex()
             .gap_4()
-            .child(self.render_level(level, cx))
+            .when(level.is_enabled(), |d| {
+                let parts = parts.map(|(log, label)| {
+                    let chosen = shows_log == log;
+                    let button = Button::new(label).label(label).selected(chosen);
+                    div()
+                        .debug_selector(move || format!("sandbox-part-{log}"))
+                        .child(button.small().outline().on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.shows_log = log;
+                                cx.notify();
+                            },
+                        )))
+                });
+                d.child(h_flex().gap_2().children(parts))
+            })
             .when_some(self.problem.as_ref(), |d, p| {
                 d.child(problem_panel("sandbox", p, None, cx))
             })
-            .when(level.is_enabled(), |d| {
+            .when(shows_log, |d| d.child(self.render_log(&profile, cx)))
+            .when(!shows_log, |d| d.child(self.render_level(level, cx)))
+            .when(!shows_log && level.is_enabled(), |d| {
                 d.child(self.render_folders(&profile, cx))
                     .child(self.render_network(&profile, cx))
             })
             .when(
-                level == SandboxLevel::Filesystem && TOKEN_CAN_STAY_HERE,
+                !shows_log && level == SandboxLevel::Filesystem && TOKEN_CAN_STAY_HERE,
                 |d| d.child(self.render_account(&profile, cx)),
             )
             .into_any_element()
@@ -895,9 +979,11 @@ mod tests {
         "decide-C:/ferrite-test/schematics",
     ];
 
-    fn click(what: &'static str, cx: &mut VisualTestContext) {
+    /// Click on `what`, `part` of the way from its left end to its right one.
+    fn click(what: &'static str, part: f32, cx: &mut VisualTestContext) {
         wait_to_see(what, cx);
-        let at = cx.debug_bounds(what).unwrap().center();
+        let bounds = cx.debug_bounds(what).unwrap();
+        let at = gpui::point(bounds.left() + bounds.size.width * part, bounds.center().y);
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();
     }
@@ -949,28 +1035,34 @@ mod tests {
             AppState::show_tab("p", ProfileTab::Sandbox, window, cx)
         });
         cx.simulate_resize(gpui::size(px(1200.), px(1400.)));
-        let profile = || services.profiles().get("p").unwrap();
+        // What the page shows, which is what was saved.
+        let profile = |cx: &App| {
+            let profiles = AppState::get(cx).profiles.read(cx);
+            profiles.get("p").cloned().unwrap()
+        };
 
         // It is not there, so what would be given is the folder it is in.
-        click(decide_wanted, cx);
+        click("sandbox-part-true", 0.5, cx);
+        click(decide_wanted, 0.5, cx);
         let given = [SharedFolder::read_only(folder)];
-        wait_for(cx, |_| profile().sandbox_folders == given);
+        wait_for(cx, |cx| profile(cx).sandbox_folders == given);
+        click("sandbox-part-false", 0.5, cx);
         wait_to_see(folder_row, cx);
-        click(decide_wanted, cx);
-        wait_for(cx, |_| profile().sandbox_folders.is_empty());
+        click("sandbox-part-true", 0.5, cx);
+        click(decide_wanted, 0.1, cx);
+        wait_for(cx, |cx| profile(cx).sandbox_folders.is_empty());
 
-        click("decide-https://example.com", cx);
-        let rules = || -> Vec<(bool, String)> {
-            let rules = profile().sandbox_network.rules;
+        click("decide-https://example.com", 0.2, cx);
+        let rules = |cx: &App| -> Vec<(bool, String)> {
+            let rules = profile(cx).sandbox_network.rules;
             rules
                 .iter()
                 .map(|r| (r.allow, r.site.to_string()))
                 .collect()
         };
-        wait_for(cx, |_| rules() == [(true, "example.com".to_owned())]);
-        wait_to_see("sandbox-example.com", cx);
-        click("decide-https://example.com", cx);
-        wait_for(cx, |_| rules() == [(false, "example.com".to_owned())]);
+        wait_for(cx, |cx| rules(cx) == [(true, "example.com".to_owned())]);
+        click("decide-https://example.com", 0.8, cx);
+        wait_for(cx, |cx| rules(cx) == [(false, "example.com".to_owned())]);
         drop(dir);
     }
 }
