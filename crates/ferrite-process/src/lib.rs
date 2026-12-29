@@ -2,7 +2,8 @@
 //! that log4j writes as XML are forwarded as plain lines. What a start that
 //! went wrong leaves behind is read by [`crash`]. Starting any other
 //! program goes through [`command`]. How much memory the computer has for it
-//! is told by [`computer_memory_mb`].
+//! is told by [`computer_memory_mb`]. Lines that are not UTF-8 are read as
+//! [`text`] says.
 
 pub mod command;
 mod computer;
@@ -11,6 +12,7 @@ pub mod local_time;
 mod log4j;
 #[cfg(unix)]
 pub mod testing;
+pub mod text;
 
 pub use computer::computer_memory_mb;
 
@@ -345,7 +347,7 @@ fn forward(
             match reader.read_until(b'\n', &mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
-                    let line = String::from_utf8_lossy(&buf);
+                    let line = text::decode(&buf);
                     decoder.line(line.trim_end_matches(['\r', '\n']), &mut out);
                 }
             }

@@ -262,41 +262,7 @@ impl Lines<'_> {
 }
 
 fn decode(line: &[u8]) -> String {
-    match std::str::from_utf8(line) {
-        Ok(line) => line.to_owned(),
-        Err(_) => decode_other(line).unwrap_or_else(|| String::from_utf8_lossy(line).into_owned()),
-    }
-}
-
-/// Before Java 18, the game writes its logs in the code page of Windows, such
-/// as Shift JIS.
-#[cfg(windows)]
-fn decode_other(line: &[u8]) -> Option<String> {
-    use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
-    let size = i32::try_from(line.len()).ok()?;
-    let convert = |to: &mut [u16]| {
-        // SAFETY: both pointers are valid for the sizes given with them. With
-        // no room for the text, only its size is returned.
-        let n = unsafe {
-            MultiByteToWideChar(
-                CP_ACP,
-                0,
-                line.as_ptr(),
-                size,
-                to.as_mut_ptr(),
-                to.len() as i32,
-            )
-        };
-        usize::try_from(n).ok().filter(|n| *n > 0)
-    };
-    let mut wide = vec![0; convert(&mut [])?];
-    convert(&mut wide)?;
-    Some(String::from_utf16_lossy(&wide))
-}
-
-#[cfg(not(windows))]
-fn decode_other(_: &[u8]) -> Option<String> {
-    None
+    ferrite_process::text::decode(line).into_owned()
 }
 
 #[cfg(test)]
