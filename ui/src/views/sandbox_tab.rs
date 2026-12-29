@@ -859,8 +859,9 @@ struct Way<F> {
 }
 
 /// A choice between a few ways. All settings of the page about one folder or
-/// address look like this, and nothing else has its colors: green for what is
-/// allowed, red for what is blocked.
+/// address look like this, and nothing else has its colors: the way that counts
+/// is a green tag when it allows and a red one when it blocks. The others have
+/// no color.
 fn setting<const N: usize, F>(id: &str, ways: [Way<F>; N], cx: &App) -> gpui::Div
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -876,8 +877,8 @@ where
             return button.ghost().text_color(muted).on_click(way.choose);
         }
         // Selected, it looks the same under the mouse: a click changes nothing.
-        let (color, text) = theme::decided(way.allows);
-        button.selected(true).bg(color).text_color(text)
+        let (ground, text) = theme::decided(way.allows, cx.theme());
+        (button.selected(true).bg(ground).text_color(text)).border_color(gpui::transparent_black())
     });
     h_flex().flex_none().gap_0p5().children(buttons)
 }

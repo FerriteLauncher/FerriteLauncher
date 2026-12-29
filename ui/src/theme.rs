@@ -29,20 +29,17 @@ const BLACK_PRESSED: u32 = 0x2B2D34;
 const BLACK_LINE: u32 = 0x2E3038;
 const BLACK_INPUT_LINE: u32 = 0x42454F;
 
-// What someone allowed or blocked. The same in every theme: white can be read
-// on both, and both stand out from every surface.
-const ALLOWED: u32 = 0x15803D;
-const BLOCKED: u32 = 0xC42B2B;
-const ON_DECIDED: u32 = 0xFFFFFF;
-
 fn c(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
-/// The color of a choice that allows or blocks something, and of the text on it.
-pub fn decided(allows: bool) -> (Hsla, Hsla) {
-    let color = if allows { ALLOWED } else { BLOCKED };
-    (c(color), c(ON_DECIDED))
+/// The ground of a choice that allows or blocks something, and the color of the
+/// text on it: a pale green or red with a text of the same hue, like
+/// [`crate::widgets::badge`].
+pub fn decided(allows: bool, t: &ThemeColor) -> (Hsla, Hsla) {
+    let color = if allows { t.success } else { t.danger };
+    let ground = color.opacity(0.14);
+    (ground, made_readable(color, t.background.blend(ground)))
 }
 
 /// The theme mode for `setting`, following the system for `System`.
@@ -184,7 +181,10 @@ const READABLE: f32 = 4.5;
 /// `color`, which someone chose for another background (red, green and
 /// blue), made darker or lighter until it can be read on `background`.
 pub fn readable([r, g, b]: [u8; 3], background: Hsla) -> Hsla {
-    let mut color = c(u32::from_be_bytes([0, r, g, b]));
+    made_readable(c(u32::from_be_bytes([0, r, g, b])), background)
+}
+
+fn made_readable(mut color: Hsla, background: Hsla) -> Hsla {
     let step = if luminance(background) < 0.18 {
         0.02
     } else {
@@ -231,11 +231,9 @@ mod tests {
             for setting in [ThemeSetting::Light, ThemeSetting::Dark, ThemeSetting::Black] {
                 let t = colors(setting, cx);
                 for allows in [true, false] {
-                    let (color, text) = decided(allows);
-                    let ratio = contrast(text, color);
-                    assert!(ratio >= READABLE, "{allows}: {ratio}");
-                    let ratio = contrast(color, t.background);
-                    assert!(ratio >= 3.0, "{allows} in {setting:?}: {ratio}");
+                    let (ground, text) = decided(allows, &t);
+                    let ratio = contrast(text, t.background.blend(ground));
+                    assert!(ratio >= READABLE, "{allows} in {setting:?}: {ratio}");
                 }
                 // The choices beside it.
                 let ratio = contrast(t.muted_foreground, t.background);
