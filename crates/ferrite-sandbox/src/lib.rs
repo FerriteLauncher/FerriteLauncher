@@ -274,7 +274,7 @@ pub struct GameFiles {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SharedFolder {
     pub path: PathBuf,
-    /// Whether the game may change what is in it, and not only read it.
+    /// Whether the game may write to it, and not only read it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub write: bool,
 }

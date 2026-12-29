@@ -244,7 +244,7 @@ pub fn folder_access(profile: &Profile, path: &Path) -> Option<FolderAccess> {
     folders
         .filter(|f| path.starts_with(&f.path))
         .map(|f| match f.write {
-            true => FolderAccess::Change,
+            true => FolderAccess::Write,
             false => FolderAccess::Read,
         })
         .max()
@@ -257,7 +257,7 @@ pub fn decide_folder(profile: &Profile, path: &Path, access: Option<FolderAccess
     match access {
         None => folders.retain(|f| !path.starts_with(&f.path)),
         Some(access) => {
-            let write = access == FolderAccess::Change;
+            let write = access == FolderAccess::Write;
             // One that is in it is no longer needed, unless it allows more.
             folders.retain(|f| !f.path.starts_with(path) || (f.write && !write && f.path != path));
             folders.push(SharedFolder {
@@ -275,7 +275,7 @@ pub fn decide_folder(profile: &Profile, path: &Path, access: Option<FolderAccess
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FolderAccess {
     Read,
-    Change,
+    Write,
 }
 
 #[cfg(test)]
@@ -392,7 +392,7 @@ mod tests {
             [SharedFolder::read_only(castles)]
         );
         let all = dir.path().join("schematics");
-        folders(castles, Some(FolderAccess::Change));
+        folders(castles, Some(FolderAccess::Write));
         assert_eq!(
             folders(&all, Some(FolderAccess::Read)),
             [
@@ -401,7 +401,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            folders(&all, Some(FolderAccess::Change)),
+            folders(&all, Some(FolderAccess::Write)),
             [SharedFolder::writable(&all)]
         );
         assert_eq!(folders(&house, None), []);

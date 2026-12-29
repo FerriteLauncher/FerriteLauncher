@@ -231,7 +231,7 @@ pub struct SettingArgs {
     /// the stored list).
     #[arg(long = "sandbox-folder", value_name = "PATH")]
     sandbox_folders: Vec<PathBuf>,
-    /// A folder of yours that a sandboxed game may read and change.
+    /// A folder of yours that a sandboxed game may read and write.
     #[arg(long = "sandbox-folder-rw", value_name = "PATH")]
     sandbox_folders_rw: Vec<PathBuf>,
     /// Let a sandboxed game use no folder of yours besides its own.
@@ -1230,7 +1230,7 @@ fn sandbox_folders(folders: &[SharedFolder]) -> String {
     let folders: Vec<String> = folders
         .iter()
         .map(|f| {
-            let how = if f.write { "read and change" } else { "read" };
+            let how = if f.write { "read and write" } else { "read" };
             format!("{} ({how})", f.path.display())
         })
         .collect();

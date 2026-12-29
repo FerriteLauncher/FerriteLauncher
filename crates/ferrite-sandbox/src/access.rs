@@ -18,7 +18,7 @@ pub enum Target {
     /// A file or folder outside what every game may use.
     File {
         path: PathBuf,
-        /// Whether the game wanted to change it, and not only read it.
+        /// Whether the game wanted to write to it, and not only read it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         write: bool,
     },
@@ -36,7 +36,7 @@ pub enum Target {
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Target::File { path, write: true } => write!(f, "changing {}", path.display()),
+            Target::File { path, write: true } => write!(f, "writing {}", path.display()),
             Target::File { path, write: false } => write!(f, "reading {}", path.display()),
             Target::Network { .. } => f.write_str(
                 &self

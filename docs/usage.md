@@ -408,7 +408,7 @@ such as mods that show the game in Discord ([limits](limitations.md#stage-1d-gam
   servers, LAN worlds, skins and Realms do not.
 
 A sandboxed game can also use folders of yours that you choose, such as one
-with schematics or a folder for screenshots, read-only or to change:
+with schematics or a folder for screenshots, read-only or to write to:
 
 ```sh
 target/release/ferrite profile edit "Untrusted pack" --sandbox-folder ~/Schematics \

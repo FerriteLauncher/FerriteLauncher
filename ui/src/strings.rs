@@ -2290,9 +2290,9 @@ pub const SANDBOX_COLUMN_ADDRESS: &str = "Address";
 pub const SANDBOX_COLUMN_TIMES: &str = "Tries";
 pub const SANDBOX_COLUMN_SETTING: &str = "Setting";
 pub const SANDBOX_WAS_READ: &str = "read";
-pub const SANDBOX_WAS_CHANGED: &str = "changed";
-pub const SANDBOX_WAS_NOT_READ: &str = "reading refused";
-pub const SANDBOX_WAS_NOT_CHANGED: &str = "changing refused";
+pub const SANDBOX_WAS_WRITTEN: &str = "written";
+pub const SANDBOX_WAS_NOT_READ: &str = "read refused";
+pub const SANDBOX_WAS_NOT_WRITTEN: &str = "write refused";
 pub const SANDBOX_WAS_CONNECTED: &str = "connected";
 pub const SANDBOX_WAS_NOT_CONNECTED: &str = "refused";
 pub const SANDBOX_CANNOT_ALLOW: &str = "Cannot be allowed";
@@ -2300,7 +2300,7 @@ pub const SANDBOX_RULE_PLACEHOLDER: &str = "example.com or https://example.com/p
 pub const SANDBOX_ALLOW: &str = "Allow";
 pub const SANDBOX_BLOCK: &str = "Block";
 pub const SANDBOX_READ: &str = "Read";
-pub const SANDBOX_CHANGE: &str = "Change";
+pub const SANDBOX_WRITE: &str = "Write";
 pub const SANDBOX_OTHER_RULES: &str = "Other rules about this";
 pub const SANDBOX_OTHER_FOLDERS: &str = "Other folders";
 pub const SANDBOX_TRIED_NOTHING: &str = "Nothing yet. It shows here while the game runs.";
@@ -2322,8 +2322,8 @@ pub fn sandbox_let_read(folder: &std::path::Path) -> String {
     format!("Let the game read {}", folder.display())
 }
 
-pub fn sandbox_let_change(folder: &std::path::Path) -> String {
-    format!("Let the game change {}", folder.display())
+pub fn sandbox_let_write(folder: &std::path::Path) -> String {
+    format!("Let the game read and write {}", folder.display())
 }
 
 pub fn sandbox_no_longer(folder: &std::path::Path) -> String {

@@ -506,12 +506,12 @@ mod linux {
         assert_eq!(
             tried,
             [
-                (&*at("changing", "private/new"), "allowed: false, times: 1"),
                 (
                     &*at("reading", "private/secret"),
                     "allowed: false, times: 2"
                 ),
                 (&*at("reading", "schematics"), "allowed: true, times: 1"),
+                (&*at("writing", "private/new"), "allowed: false, times: 1"),
             ]
         );
         assert_eq!(said["own"], "ok");

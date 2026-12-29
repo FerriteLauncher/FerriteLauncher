@@ -255,8 +255,8 @@ for level in off filesystem strict; do
     check "probe.tmpdir=$work/root/instances/sandbox-$level/.ferrite/sandbox/tmp"
     if [ "$level" = strict ]; then check "probe.tcp=denied"; else check "probe.tcp=ok"; fi
     # What the sandbox refused is said, once each.
-    check "Sandbox: refused changing $work/outside.txt"
-    if [ "$(grep -c "Sandbox: refused changing $work/outside.txt" <<<"$out")" != 1 ]; then
+    check "Sandbox: refused writing $work/outside.txt"
+    if [ "$(grep -c "Sandbox: refused writing $work/outside.txt" <<<"$out")" != 1 ]; then
         echo "FAILED: a refusal was said more than once" >&2
         exit 1
     fi
@@ -273,7 +273,7 @@ folder_args=(--jvm-arg "-Dferrite.probe.secret=$work/schematics/house.txt"
 "$ferrite" profile create "Sandbox folders" e2e-1.0 --sandbox strict "${folder_args[@]}" \
     --sandbox-folder "$work/schematics" --sandbox-folder-rw "$work/screenshots" >/dev/null
 out="$("$ferrite" profile show "Sandbox folders" 2>&1)"
-check "$work/schematics (read), $work/screenshots (read and change)"
+check "$work/schematics (read), $work/screenshots (read and write)"
 out="$("$ferrite" profile launch "Sandbox folders" --offline Steve 2>&1)"
 echo "$out"
 check "probe.secretRead=ok"

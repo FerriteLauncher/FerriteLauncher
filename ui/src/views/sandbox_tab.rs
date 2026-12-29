@@ -367,7 +367,7 @@ impl SandboxTab {
                 let path = folder.path.clone();
                 let ways = [
                     (false, s::SANDBOX_READ, s::sandbox_let_read(&path)),
-                    (true, s::SANDBOX_CHANGE, s::sandbox_let_change(&path)),
+                    (true, s::SANDBOX_WRITE, s::sandbox_let_write(&path)),
                 ];
                 let buttons = ways.map(|(write, label, tip)| {
                     let path = path.clone();
@@ -534,9 +534,9 @@ impl SandboxTab {
                     s::sandbox_let_read(&folder),
                 ),
                 (
-                    Some(FolderAccess::Change),
-                    s::SANDBOX_CHANGE,
-                    s::sandbox_let_change(&folder),
+                    Some(FolderAccess::Write),
+                    s::SANDBOX_WRITE,
+                    s::sandbox_let_write(&folder),
                 ),
             ];
             let buttons = ways.map(|(access, label, tip)| {
@@ -561,19 +561,17 @@ impl SandboxTab {
                 .dropdown_menu(move |menu, _, _| {
                     folders.iter().fold(menu, |menu, folder| {
                         let read = set(Some(folder.clone()), Some(FolderAccess::Read));
-                        let change = set(Some(folder.clone()), Some(FolderAccess::Change));
+                        let write = set(Some(folder.clone()), Some(FolderAccess::Write));
                         menu.item(PopupMenuItem::new(s::sandbox_let_read(folder)).on_click(read))
-                            .item(
-                                PopupMenuItem::new(s::sandbox_let_change(folder)).on_click(change),
-                            )
+                            .item(PopupMenuItem::new(s::sandbox_let_write(folder)).on_click(write))
                     })
                 })
         });
         let result = match (file.entry.allowed, file.write) {
             (true, false) => s::SANDBOX_WAS_READ,
-            (true, true) => s::SANDBOX_WAS_CHANGED,
+            (true, true) => s::SANDBOX_WAS_WRITTEN,
             (false, false) => s::SANDBOX_WAS_NOT_READ,
-            (false, true) => s::SANDBOX_WAS_NOT_CHANGED,
+            (false, true) => s::SANDBOX_WAS_NOT_WRITTEN,
         };
         let text = file.path.display().to_string();
         tried_row(&file.entry, result, text, choice, menu, cx).into_any_element()
