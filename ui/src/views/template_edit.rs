@@ -548,7 +548,7 @@ impl TemplateView {
                     .child(Textarea::new(&self.jvm_args).small()),
             ))
             .child(label_row(
-                s::SANDBOX,
+                s::SANDBOX_LEVEL,
                 ButtonGroup::new("template-sandbox")
                     .outline()
                     .small()

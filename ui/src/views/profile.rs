@@ -40,6 +40,7 @@ use super::problem::problem_panel;
 use super::profile_actions::{open_copy, open_delete};
 use super::profile_icon::profile_icon;
 use super::reorder::EdgeScroll;
+use super::sandbox_tab::SandboxTab;
 use super::server_tab::ServerTab;
 use super::shell::{Route, profile_subtitle};
 use super::versions_tab::VersionsTab;
@@ -86,6 +87,7 @@ pub fn tab_label(tab: ProfileTab) -> &'static str {
         ProfileTab::Worlds => s::TAB_WORLDS,
         ProfileTab::Multiplayer => s::TAB_MULTIPLAYER,
         ProfileTab::Versions => s::TAB_VERSIONS,
+        ProfileTab::Sandbox => s::TAB_SANDBOX,
         ProfileTab::Advanced => s::TAB_ADVANCED,
         ProfileTab::History => s::TAB_HISTORY,
         ProfileTab::Server => s::TAB_SERVER,
@@ -134,6 +136,7 @@ pub struct ProfileView {
     /// The lists with an order scroll while something is dragged in them.
     packs_edges: EdgeScroll,
     servers_edges: EdgeScroll,
+    sandbox: Option<Entity<SandboxTab>>,
     advanced: Option<Entity<AdvancedTab>>,
     history: Option<Entity<HistoryTab>>,
     server: Option<Entity<ServerTab>>,
@@ -183,6 +186,7 @@ impl ProfileView {
             multiplayer: None,
             packs_edges: EdgeScroll::default(),
             servers_edges: EdgeScroll::default(),
+            sandbox: None,
             advanced: None,
             history: None,
             server: None,
@@ -960,6 +964,18 @@ impl Render for ProfileView {
                         .id("multiplayer-scroll")
                         .size_full()
                         .overflow_y_scroll())
+                    .child(tab)
+                    .into_any_element()
+            }
+            ProfileTab::Sandbox => {
+                let tab = self
+                    .sandbox
+                    .get_or_insert_with(|| cx.new(|cx| SandboxTab::new(&profile, window, cx)))
+                    .clone();
+                div()
+                    .id("sandbox-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
                     .child(tab)
                     .into_any_element()
             }

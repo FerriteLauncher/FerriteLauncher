@@ -303,13 +303,14 @@ pub enum ProfileTab {
     Worlds,
     Multiplayer,
     Versions,
+    Sandbox,
     Advanced,
     History,
     Server,
 }
 
 impl ProfileTab {
-    pub const ALL: [ProfileTab; 10] = [
+    pub const ALL: [ProfileTab; 11] = [
         ProfileTab::Log,
         ProfileTab::Mods,
         ProfileTab::ResourcePacks,
@@ -317,6 +318,7 @@ impl ProfileTab {
         ProfileTab::Worlds,
         ProfileTab::Multiplayer,
         ProfileTab::Versions,
+        ProfileTab::Sandbox,
         ProfileTab::Advanced,
         ProfileTab::History,
         ProfileTab::Server,
@@ -332,6 +334,7 @@ impl ProfileTab {
             ProfileTab::Worlds => "worlds",
             ProfileTab::Multiplayer => "multiplayer",
             ProfileTab::Versions => "versions",
+            ProfileTab::Sandbox => "sandbox",
             ProfileTab::Advanced => "advanced",
             ProfileTab::History => "history",
             ProfileTab::Server => "server",

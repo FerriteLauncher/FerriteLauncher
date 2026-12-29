@@ -141,6 +141,7 @@ pub const TAB_SHADERS: &str = "Shaders";
 pub const TAB_WORLDS: &str = "Worlds";
 pub const TAB_MULTIPLAYER: &str = "Multiplayer";
 pub const TAB_VERSIONS: &str = "Versions & Java";
+pub const TAB_SANDBOX: &str = "Sandbox";
 pub const TAB_ADVANCED: &str = "Advanced";
 pub const TAB_HISTORY: &str = "History";
 
@@ -1866,7 +1867,7 @@ pub const REMOVE_LISTED_SERVER: &str = "Remove from the list";
 pub const NO_LISTED_SERVERS: &str = "No servers yet. Add one to join it from here.";
 pub const LISTED_SERVERS_LOCKED: &str =
     "The list can be changed once the game and other jobs have finished.";
-pub const STRICT_SANDBOX_NO_SERVER: &str = "The strict sandbox of this profile blocks the network, so the game cannot join servers. The filesystem level (Advanced) allows it.";
+pub const STRICT_SANDBOX_NO_SERVER: &str = "The strict sandbox of this profile blocks the network, so the game cannot join servers. The level Files (in the Sandbox tab) allows it.";
 pub const LISTED_SERVER_NAME: &str = "Name";
 pub const LISTED_SERVER_NAME_PLACEHOLDER: &str = "The address, if left empty";
 pub const LISTED_SERVER_ADDRESS: &str = "Address";
@@ -2254,6 +2255,89 @@ pub fn mismatched_file(path: &str, found: &str) -> String {
     format!("{found} has the name of {path} but other contents; it was not used.")
 }
 
+// Sandbox tab
+pub const SANDBOX_LEVEL: &str = "Sandbox";
+pub const SANDBOX_OFF: &str = "Off";
+pub const SANDBOX_FILES: &str = "Files";
+pub const SANDBOX_STRICT: &str = "Files and network";
+pub const SANDBOX_OFF_HELP: &str =
+    "The game and its mods can reach all of your files and the network.";
+pub const SANDBOX_UNAVAILABLE: &str =
+    "Not available on this computer; the game would not start with this level.";
+pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
+pub const SANDBOX_FOLDERS: &str = "Folders";
+pub const SANDBOX_FOLDERS_HELP: &str = "The game has its own folder and cannot open the rest of your files. Give it more folders here, such as one with schematics. This applies from the next start.";
+pub const SANDBOX_FOLDER_ADD: &str = "Add folder";
+pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
+pub const SANDBOX_FOLDER_WRITE: &str = "May change";
+pub const SANDBOX_NETWORK: &str = "Network";
+pub const SANDBOX_NETWORK_HELP: &str = "The narrowest rule about an address counts. Rules apply right away, also while the game runs. Joining servers with the account and loading skins always works, unless a rule blocks it.";
+pub const SANDBOX_NETWORK_BLOCKED: &str = "The level \"Files and network\" blocks the whole network. Choose \"Files\" to allow some addresses.";
+pub const SANDBOX_NETWORK_ONLY_LINUX: &str = "On this computer the network can only be allowed or blocked as a whole. Rules for single addresses need a recent Linux for now.";
+pub const SANDBOX_RULES_NOT_HERE: &str = "The game does not start with these rules on this computer. Remove them, or block the network with the level.";
+pub const SANDBOX_REMOVE_RULES: &str = "Remove all rules";
+pub const SANDBOX_OTHERS: &str = "Without a rule";
+pub const SANDBOX_OTHERS_ALLOW: &str = "Allow";
+pub const SANDBOX_OTHERS_BLOCK: &str = "Block";
+pub const SANDBOX_RULE_PLACEHOLDER: &str = "example.com or https://example.com/path";
+pub const SANDBOX_ALLOW: &str = "Allow";
+pub const SANDBOX_BLOCK: &str = "Block";
+pub const SANDBOX_ALLOWED: &str = "Allowed";
+pub const SANDBOX_BLOCKED: &str = "Blocked";
+pub const SANDBOX_ALLOW_READING: &str = "Allow reading";
+pub const SANDBOX_ALLOW_CHANGING: &str = "Allow changing";
+pub const SANDBOX_READ: &str = "Read";
+pub const SANDBOX_CHANGE: &str = "Change";
+pub const SANDBOX_OTHER_RULES: &str = "Other rules about this";
+pub const SANDBOX_OTHER_FOLDERS: &str = "Other folders";
+pub const SANDBOX_TRIED_FILES: &str = "What the game tried to open";
+pub const SANDBOX_TRIED_NETWORK: &str = "What the game tried to connect to";
+pub const SANDBOX_TRIED_NOTHING: &str = "Nothing yet. It shows here while the game runs.";
+pub const SANDBOX_CLEAR_LOG: &str = "Clear";
+pub const SANDBOX_ALLOWED_NOW: &str = "allowed from now on";
+pub const SANDBOX_BLOCKED_NOW: &str = "blocked from now on";
+pub const SANDBOX_ALLOWED_NEXT: &str = "allowed from the next start";
+pub const SANDBOX_BLOCKED_NEXT: &str = "blocked from the next start";
+pub const ACCOUNT_TOKEN: &str = "Account";
+pub const KEEP_TOKEN: &str = "Keep the access token from the game";
+pub const TOKEN_KEPT_HELP: &str = "Mods cannot take the account along. While the game runs they can still join servers with it. Works from Minecraft 1.16 on.";
+pub const TOKEN_GIVEN_HELP: &str = "Every mod can read the token and use the account for about a day. Some mods that change your skin from inside the game need it.";
+
+pub fn sandbox_folder_refused(path: &std::path::Path, why: &str) -> String {
+    format!("{} cannot be given to the game: {why}.", path.display())
+}
+
+pub fn sandbox_times(times: u64) -> String {
+    match times {
+        1 => "once".to_owned(),
+        n => format!("{n} times"),
+    }
+}
+
+pub fn sandbox_older(count: usize) -> String {
+    format!("and {count} older")
+}
+
+pub fn sandbox_let_read(folder: &std::path::Path) -> String {
+    format!("Let the game read {}", folder.display())
+}
+
+pub fn sandbox_let_change(folder: &std::path::Path) -> String {
+    format!("Let the game change {}", folder.display())
+}
+
+pub fn sandbox_no_longer(folder: &std::path::Path) -> String {
+    format!("No longer let the game use {}", folder.display())
+}
+
+pub fn sandbox_allow_site(site: &str) -> String {
+    format!("Allow {site}")
+}
+
+pub fn sandbox_block_site(site: &str) -> String {
+    format!("Block {site}")
+}
+
 // Advanced tab
 pub const OPENS_ON: &str = "Opens on";
 pub const OPENS_ON_LAST: &str = "The tab I left";
@@ -2261,19 +2345,7 @@ pub const ON_PLAY: &str = "On play";
 pub const LOG_ON_PLAY: &str = "Go to the Log tab";
 pub const LOG_ON_PLAY_OFF_HELP: &str = "If the start fails, a notification says why.";
 pub const SHOW_LOG_TAB: &str = "Show";
-pub const SANDBOX: &str = "Sandbox";
-pub const SANDBOX_OFF_HELP: &str = "The game and its mods can reach your files and the network.";
 pub const MODS_CHECK_HELP: &str = "Runs before each launch.";
-pub const SANDBOX_OFF: &str = "Off";
-pub const SANDBOX_FILES: &str = "Files";
-pub const SANDBOX_STRICT: &str = "Files and network";
-pub const SANDBOX_UNAVAILABLE: &str =
-    "Not available on this computer; the game would not start with this level.";
-pub const ACCOUNT_TOKEN: &str = "Account";
-pub const KEEP_TOKEN: &str = "Keep the access token from the game";
-pub const TOKEN_KEPT_HELP: &str = "Mods cannot take the account along. While the game runs they can still join servers with it. Works from Minecraft 1.16 on.";
-pub const TOKEN_GIVEN_HELP: &str = "Every mod can read the token and use the account for about a day. Some mods that change your skin from inside the game need it.";
-pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
 pub const MODS_CHANGED_TITLE: &str = "The game changed its mods folder while it ran";
 pub const MODS_CHANGED_HELP: &str = "A mod may be trying to stay after it is removed, or to spread. Ferrite kept a copy of the mods from before the game started.";
 pub const MODS_CHANGED_CHANGED: &str = "Changed";
@@ -2299,16 +2371,6 @@ pub fn mods_not_put_back(missing: &[String]) -> String {
         "The copies of {} are gone, so they were not put back.",
         missing.join(", ")
     )
-}
-pub const SANDBOX_FOLDERS: &str = "Your folders";
-pub const SANDBOX_FOLDERS_HELP: &str =
-    "Folders of yours that the game may use besides its own, such as one with schematics.";
-pub const SANDBOX_FOLDER_ADD: &str = "Add folder";
-pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
-pub const SANDBOX_FOLDER_WRITE: &str = "May change";
-
-pub fn sandbox_folder_refused(path: &std::path::Path, why: &str) -> String {
-    format!("{} cannot be given to the game: {why}.", path.display())
 }
 pub const MODS_CHECK: &str = "Mods check";
 pub const MODS_CHECK_STRICT: &str = "Stop on errors";

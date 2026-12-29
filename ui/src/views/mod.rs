@@ -40,6 +40,7 @@ pub mod profile_actions;
 pub mod profile_icon;
 pub mod project_details;
 pub mod reorder;
+pub mod sandbox_tab;
 pub mod server_tab;
 pub mod settings;
 pub mod shell;

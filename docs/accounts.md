@@ -90,7 +90,7 @@ What else to know:
   properties, stops working. Of the 300 most downloaded Fabric mods for
   1.21.1 on Modrinth (December 2026) that was one function of one mod:
   uploading a skin from Entity Texture Features. For such a mod, turn off
-  **Keep the access token from the game** in the profile's Advanced tab, or
+  **Keep the access token from the game** in the profile's Sandbox tab, or
   use `ferrite profile edit <profile> --real-token`.
 - The game keeps running when Ferrite is quit, but can no longer join a
   server.

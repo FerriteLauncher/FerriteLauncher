@@ -416,7 +416,7 @@ target/release/ferrite profile edit "Untrusted pack" --sandbox-folder ~/Schemati
 target/release/ferrite profile edit "Untrusted pack" --clear-sandbox-folders
 ```
 
-The flags replace the list; the Advanced tab of the window has the same.
+The flags replace the list; the Sandbox tab of the window has the same.
 The home folder, a folder above it, the root of a drive and anything that
 holds Ferrite's data (with the accounts and the other profiles) or is in it
 are refused. A folder of the list that is not there stops the launch. The
@@ -477,6 +477,9 @@ The first time that something is refused also shows in the output and on the
 Log tab, in a line that starts with `Sandbox: refused`. On Windows and macOS
 the log has only the files that the game itself says it could not open, from
 the messages of Java.
+
+The Sandbox tab of the window has all of this: the level, the folders, the
+rules and the log, with buttons to allow or block what is in it.
 
 A sandboxed game may write to its game directory, and so to its `mods`
 folder: a mod could change the other mods there, or add one of its own to
