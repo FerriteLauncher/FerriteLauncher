@@ -1,5 +1,6 @@
 //! The multi-step operations both front ends run, without any printing.
 
+pub mod access;
 pub mod appearance;
 pub mod crash;
 pub mod culprit;

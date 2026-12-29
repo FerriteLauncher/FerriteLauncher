@@ -22,7 +22,8 @@
 //! With [`Filter::supervise`], every `connect` is held until the sandbox
 //! runner has answered it ([`crate::linux`]), and UNIX datagram sockets fail
 //! with `EACCES`: they name their target in each message, which the runner
-//! does not see.
+//! does not see. With [`Filter::watch_files`], the calls that open, look for
+//! or create a file are held as well ([`FileCall`]).
 //!
 //! The filter is built as plain data on any OS, so it can be inspected
 //! and tested anywhere; only [`install`] needs Linux. The filter is
@@ -149,6 +150,104 @@ impl Arch {
             Arch::X86_64 => 46,
             Arch::Aarch64 | Arch::Riscv64 => 211,
         }
+    }
+}
+
+/// `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC` and `O_APPEND`.
+const O_WRITES: u64 = 0o1 | 0o2 | 0o100 | 0o1000 | 0o2000;
+
+/// Whether the flags of an `open` are for changing the file.
+pub fn opens_to_write(flags: u64) -> bool {
+    flags & O_WRITES != 0
+}
+
+/// A system call that uses a file by its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileCall {
+    /// The folder that a relative path starts at, or `AT_FDCWD`; `None` for
+    /// a call that always starts at the current one.
+    pub dir: Option<i32>,
+    /// Where the path is in the game's memory.
+    pub path: u64,
+    pub write: bool,
+    /// Where the flags are in the game's memory, which say whether the game
+    /// writes, if they are no argument.
+    pub flags_at: Option<u64>,
+}
+
+/// How the arguments of a call are to be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// `(path, …)`, which reads or writes.
+    Path { write: bool },
+    /// `(path, flags, …)`
+    Open,
+    /// `(folder, path, …)`
+    At { write: bool },
+    /// `(folder, path, flags, …)`
+    OpenAt,
+    /// `(folder, path, pointer to flags, …)`
+    OpenAt2,
+}
+
+impl FileCall {
+    /// The calls that use a file by its path, by their numbers. Those that
+    /// change one that is there (`rename`, `unlink`) come after one of these
+    /// in nearly every program.
+    fn all(arch: Arch) -> Vec<(u32, Shape)> {
+        const READ: Shape = Shape::At { write: false };
+        const WRITE: Shape = Shape::At { write: true };
+        let mut all = match arch {
+            Arch::X86_64 => vec![
+                (2, Shape::Open),
+                // `stat`, `lstat`, `access`
+                (4, Shape::Path { write: false }),
+                (6, Shape::Path { write: false }),
+                (21, Shape::Path { write: false }),
+                // `mkdir`, `creat`
+                (83, Shape::Path { write: true }),
+                (85, Shape::Path { write: true }),
+                (257, Shape::OpenAt),
+                // `mkdirat`, `newfstatat`, `faccessat`, `statx`
+                (258, WRITE),
+                (262, READ),
+                (269, READ),
+                (332, READ),
+            ],
+            Arch::Aarch64 | Arch::Riscv64 => vec![
+                (56, Shape::OpenAt),
+                (34, WRITE),
+                (79, READ),
+                (48, READ),
+                (291, READ),
+            ],
+        };
+        // `openat2`, `faccessat2`
+        all.extend([(437, Shape::OpenAt2), (439, READ)]);
+        all
+    }
+
+    /// The call with the number `nr` and these arguments, if it is one.
+    pub fn of(arch: Arch, nr: u32, args: &[u64; 6]) -> Option<Self> {
+        let (_, shape) = Self::all(arch).into_iter().find(|(n, _)| *n == nr)?;
+        // The kernel looks at the low half of it as well.
+        let dir = Some(args[0] as i32);
+        let call = |dir, path, write| FileCall {
+            dir,
+            path,
+            write,
+            flags_at: None,
+        };
+        Some(match shape {
+            Shape::Path { write } => call(None, args[0], write),
+            Shape::Open => call(None, args[0], opens_to_write(args[1])),
+            Shape::At { write } => call(dir, args[1], write),
+            Shape::OpenAt => call(dir, args[1], opens_to_write(args[2])),
+            Shape::OpenAt2 => FileCall {
+                flags_at: Some(args[2]),
+                ..call(dir, args[1], false)
+            },
+        })
     }
 }
 
@@ -294,6 +393,8 @@ pub struct Filter {
     /// no sending with `MSG_FASTOPEN`, which connects by itself. For a
     /// network that is limited to some addresses.
     pub connect_only: bool,
+    /// Whether the sandbox runner sees every path that the game uses.
+    pub watch_files: bool,
 }
 
 /// The filter described at the top of this module, for `arch`.
@@ -312,6 +413,11 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
     if filter.supervise {
         steps.push(JumpIfEqual(arch.sys_connect(), Label("ask"), Next));
         steps.push(JumpIfEqual(arch.sys_socketpair(), Label("unix"), Next));
+    }
+    if filter.watch_files {
+        for (call, _) in FileCall::all(arch) {
+            steps.push(JumpIfEqual(call, Label("ask"), Next));
+        }
     }
     if filter.connect_only {
         for call in arch.sys_send_flags_fourth() {
@@ -510,6 +616,7 @@ mod tests {
         network: false,
         supervise: false,
         connect_only: false,
+        watch_files: false,
     };
     const ARCHES: [Arch; 3] = [Arch::X86_64, Arch::Aarch64, Arch::Riscv64];
 
@@ -562,6 +669,7 @@ mod tests {
                         network,
                         supervise,
                         connect_only,
+                        watch_files: false,
                     },
                 );
                 let a = arch.audit_arch();
@@ -591,6 +699,7 @@ mod tests {
                         network,
                         supervise: true,
                         connect_only: false,
+                        watch_files: false,
                     },
                 );
                 let a = arch.audit_arch();
@@ -618,6 +727,7 @@ mod tests {
             network: true,
             supervise: true,
             connect_only: true,
+            watch_files: false,
         };
         for arch in ARCHES {
             let p = program(arch, filter);
@@ -654,6 +764,7 @@ mod tests {
             Arch::X86_64,
             Filter {
                 connect_only: false,
+                watch_files: false,
                 ..filter
             },
         );
@@ -752,5 +863,39 @@ mod tests {
             assert!(libc::WIFEXITED(status));
             assert_eq!(libc::WEXITSTATUS(status), 0, "failed checks (bit mask)");
         }
+    }
+
+    #[test]
+    fn a_watched_game_waits_for_calls_that_use_files() {
+        for arch in ARCHES {
+            let filter = |watch_files| Filter {
+                network: true,
+                supervise: true,
+                connect_only: false,
+                watch_files,
+            };
+            let a = arch.audit_arch();
+            for (call, _) in FileCall::all(arch) {
+                let run = |watch| run(&program(arch, filter(watch)), a, call, [0, 0]);
+                assert_eq!(run(true), RET_USER_NOTIF, "{arch:?} {call}");
+                assert_eq!(run(false), RET_ALLOW, "{arch:?} {call}");
+            }
+        }
+    }
+
+    #[test]
+    fn file_calls_are_read() {
+        let of = |nr, args| FileCall::of(Arch::X86_64, nr, &args);
+        let openat = of(257, [0xffff_ff9c, 7, 0o1101, 0, 0, 0]).unwrap();
+        assert_eq!(
+            (openat.dir, openat.path, openat.write),
+            (Some(-100), 7, true)
+        );
+        let stat = of(4, [7, 1, 0, 0, 0, 0]).unwrap();
+        assert_eq!((stat.dir, stat.path, stat.write), (None, 7, false));
+        let openat2 = of(437, [5, 7, 9, 0, 0, 0]).unwrap();
+        assert_eq!((openat2.dir, openat2.flags_at), (Some(5), Some(9)));
+        assert_eq!(of(42, [0; 6]), None);
+        assert!(!opens_to_write(0o2000000));
     }
 }

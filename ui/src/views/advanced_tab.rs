@@ -58,10 +58,6 @@ pub struct AdvancedTab {
     /// The folders of the user's that a sandboxed game may use.
     sandbox_folders: Vec<SharedFolder>,
     folder_error: Option<String>,
-    /// Whether the network of the filesystem sandbox is limited to the
-    /// servers in `servers`.
-    limit_servers: bool,
-    servers: Entity<TextareaState>,
     mod_check: ModCheck,
     dir: DirChoice,
     folder: Entity<InputState>,
@@ -145,15 +141,6 @@ impl AdvancedTab {
             support: sandbox_support(profile.sandbox),
             sandbox_folders: profile.sandbox_folders.clone(),
             folder_error: None,
-            limit_servers: profile.sandbox_servers.is_some(),
-            servers: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .rows(3)
-                    .placeholder(s::SANDBOX_SERVERS_PLACEHOLDER)
-                    .default_value(args_text(
-                        profile.sandbox_servers.as_deref().unwrap_or_default(),
-                    ))
-            }),
             mod_check: profile.mod_check,
             dir,
             folder: input("/path/to/folder", folder, window, cx),
@@ -189,12 +176,6 @@ impl AdvancedTab {
         }
         if self.sandbox_folders != p.sandbox_folders {
             edit.sandbox_folders = Some(self.sandbox_folders.clone());
-        }
-        let servers = self
-            .limit_servers
-            .then(|| args_of(&self.servers.read(cx).value()));
-        if servers != p.sandbox_servers {
-            edit.sandbox_servers = Some(servers);
         }
         if self.real_token != p.real_token {
             edit.real_token = Some(self.real_token);
@@ -479,27 +460,6 @@ impl AdvancedTab {
             })
     }
 
-    fn render_servers(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .child(
-                Switch::new("limit-servers")
-                    .small()
-                    .checked(self.limit_servers)
-                    .label(s::SANDBOX_SERVERS_LIMIT)
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        this.limit_servers = *on;
-                        cx.notify();
-                    })),
-            )
-            .when(self.limit_servers, |d| {
-                d.child(Textarea::new(&self.servers).small())
-                    .child(help(s::SANDBOX_SERVERS_HELP, cx))
-            })
-    }
-
     fn set_lib_action(&mut self, action: LibAction, window: &mut Window, cx: &mut Context<Self>) {
         self.lib_action = action;
         let (key, value) = match action {
@@ -607,11 +567,6 @@ impl AdvancedTab {
             .when(self.sandbox != SandboxLevel::Off, |d| {
                 d.child(label_row(s::SANDBOX_FOLDERS, self.render_folders(cx)))
             })
-            // The other systems cannot limit the network to some servers yet.
-            .when(
-                cfg!(target_os = "linux") && self.sandbox == SandboxLevel::Filesystem,
-                |d| d.child(label_row(s::SANDBOX_SERVERS, self.render_servers(cx))),
-            )
             .when(
                 self.sandbox == SandboxLevel::Filesystem && TOKEN_CAN_STAY_HERE,
                 |d| {

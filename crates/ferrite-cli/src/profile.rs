@@ -7,11 +7,12 @@ use clap::{Args, Subcommand};
 use ferrite_app::flows;
 use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
+use ferrite_launcher::access::{Entry, Log};
 use ferrite_launcher::{
     Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher, LauncherConfig,
-    ModCheck, ModLoader, PlayTime, Profile, ProfileEdit, ProfileIcon, ProfileTab, ProfilesError,
-    QuickPlay, Resolution, SandboxLevel, SharedFolder, VersionCheck, group_key, grouped_in,
-    java_decides, most_that_fits,
+    ModCheck, ModLoader, NetworkRule, NetworkRules, PlayTime, Profile, ProfileEdit, ProfileIcon,
+    ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel, SharedFolder, Site,
+    VersionCheck, group_key, grouped_in, java_decides, most_that_fits,
 };
 use ferrite_net::download::CancelToken;
 use serde::Serialize;
@@ -106,6 +107,22 @@ pub enum ProfileAction {
         /// Start with a new, empty folder. The others stay as they are.
         #[arg(long)]
         new: bool,
+    },
+    /// List what the sandboxed games of a profile tried to reach outside
+    /// their own folder: files and network addresses, newest first (default:
+    /// the selected profile). Linux only for now, apart from files that a
+    /// game itself says it was refused.
+    SandboxLog {
+        profile: Option<String>,
+        /// Only what was refused.
+        #[arg(long)]
+        refused: bool,
+        /// Print the log as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Forget everything in the log.
+        #[arg(long, conflicts_with_all = ["refused", "json"])]
+        clear: bool,
     },
     /// Show or change what profiles without a setting of their own use.
     Defaults {
@@ -220,19 +237,24 @@ pub struct SettingArgs {
     /// Let a sandboxed game use no folder of yours besides its own.
     #[arg(long, conflicts_with_all = ["sandbox_folders", "sandbox_folders_rw"])]
     clear_sandbox_folders: bool,
-    /// A server that a game in the filesystem sandbox may connect to, by
-    /// name or address, with a port or without (repeatable; replaces the
-    /// stored list). Other servers are then out of reach; the game's own
-    /// services (sign-in on servers, skins) stay. Linux only for now.
-    #[arg(long = "sandbox-server", value_name = "HOST[:PORT]")]
-    sandbox_servers: Vec<String>,
-    /// Let a game in the filesystem sandbox reach no server but the game's
-    /// own services.
-    #[arg(long, conflicts_with_all = ["sandbox_servers", "any_sandbox_server"])]
-    no_sandbox_servers: bool,
-    /// Let a game in the filesystem sandbox reach any server (default).
-    #[arg(long, conflicts_with = "sandbox_servers")]
-    any_sandbox_server: bool,
+    /// What a game in the filesystem sandbox may connect to:
+    /// [https://|http://|tcp://]HOST[:PORT][/PATH], where HOST is a name, an
+    /// IP address, or *.NAME for every name below it (repeatable, together
+    /// with --sandbox-block; replaces the stored rules). Linux only for now.
+    #[arg(long = "sandbox-allow", value_name = "ADDRESS")]
+    sandbox_allow: Vec<Site>,
+    /// What it may not connect to, written the same way. Of the rules about
+    /// an address the narrowest counts.
+    #[arg(long = "sandbox-block", value_name = "ADDRESS")]
+    sandbox_block: Vec<Site>,
+    /// Remove the rules about single addresses.
+    #[arg(long, conflicts_with_all = ["sandbox_allow", "sandbox_block"])]
+    clear_sandbox_rules: bool,
+    /// What happens with addresses that no rule is about: `allow` (default),
+    /// or `block`, which leaves only the game's own services (joining
+    /// servers, skins).
+    #[arg(long, value_name = "ALLOW|BLOCK", value_parser = ["allow", "block"])]
+    sandbox_others: Option<String>,
     /// Give a sandboxed game the account's access token itself. Some mods
     /// that change the skin from inside the game need it; any mod can take
     /// it.
@@ -413,6 +435,32 @@ fn parse_open_tab(s: &str) -> Result<Reset<ProfileTab>, String> {
 
 impl SettingArgs {
     /// The folders given, each a full path, read-only ones first.
+    /// The rules for the network, if something about them was given. The rest
+    /// stays as in `before`.
+    fn sandbox_network(&self, before: Option<&Profile>) -> Option<NetworkRules> {
+        let is_list_given = self.clear_sandbox_rules
+            || !self.sandbox_allow.is_empty()
+            || !self.sandbox_block.is_empty();
+        if !is_list_given && self.sandbox_others.is_none() {
+            return None;
+        }
+        let mut rules = before
+            .map(|p| p.sandbox_network.clone())
+            .unwrap_or_default();
+        if let Some(others) = &self.sandbox_others {
+            rules.block_others = others == "block";
+        }
+        if is_list_given {
+            rules.rules.clear();
+            for (allow, sites) in [(true, &self.sandbox_allow), (false, &self.sandbox_block)] {
+                for site in sites.iter().cloned() {
+                    rules.set(NetworkRule { allow, site });
+                }
+            }
+        }
+        Some(rules)
+    }
+
     fn sandbox_folders(&self) -> Option<Vec<SharedFolder>> {
         let full = |p: &PathBuf| std::path::absolute(p).unwrap_or_else(|_| p.clone());
         let folders: Vec<SharedFolder> = (self.sandbox_folders.iter())
@@ -426,7 +474,8 @@ impl SettingArgs {
         (self.clear_sandbox_folders || !folders.is_empty()).then_some(folders)
     }
 
-    fn edit(&self) -> ProfileEdit {
+    /// `before` is the profile that is changed, if there is one.
+    fn edit(&self, before: Option<&Profile>) -> ProfileEdit {
         let list = |values: &Vec<String>, clear: bool| {
             (clear || !values.is_empty()).then(|| values.clone())
         };
@@ -462,13 +511,7 @@ impl SettingArgs {
             account: self.account.clone().map(|a| (a != "default").then_some(a)),
             sandbox: self.sandbox,
             sandbox_folders: self.sandbox_folders(),
-            sandbox_servers: if self.any_sandbox_server {
-                Some(None)
-            } else if self.no_sandbox_servers || !self.sandbox_servers.is_empty() {
-                Some(Some(self.sandbox_servers.clone()))
-            } else {
-                None
-            },
+            sandbox_network: self.sandbox_network(before),
             real_token: (self.real_token || self.no_real_token).then_some(self.real_token),
             mod_check: self.mod_check,
             open_tab: self.open_tab.clone().map(Reset::into_option),
@@ -554,6 +597,26 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 show(&launcher, &p);
             }
         }
+        ProfileAction::SandboxLog {
+            profile,
+            refused,
+            json,
+            clear,
+        } => {
+            let p = store.resolve_read(profile.as_deref())?;
+            if clear {
+                flows::access::clear(&launcher, &p.id, |_| true)?;
+                println!("Cleared the sandbox log of profile {:?}", p.name);
+                return Ok(());
+            }
+            let mut log = flows::access::log(&launcher, &p.id);
+            log.entries.retain(|e| !refused || !e.allowed);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&log)?);
+            } else {
+                print_sandbox_log(&log);
+            }
+        }
         ProfileAction::Defaults { memory } => {
             let defaults = match memory {
                 Some(m) => store.set_default_memory(m.into_option())?,
@@ -571,7 +634,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             dry_run,
         } => {
             if let Some(template) = template {
-                let place = settings.edit();
+                let place = settings.edit(None);
                 let others = ProfileEdit {
                     game_dir: None,
                     group: None,
@@ -591,7 +654,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 return Ok(());
             }
             warn_unknown_account(&launcher, settings.account.as_deref());
-            let edit = settings.edit();
+            let edit = settings.edit(None);
             let p = saved(flows::profile::create(
                 &launcher, &name, &version, &edit, force,
             ))?
@@ -608,10 +671,11 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
             settings,
             force,
         } => {
+            let before = store.resolve_read(Some(&profile))?;
             let edit = ProfileEdit {
                 name,
                 version,
-                ..settings.edit()
+                ..settings.edit(Some(&before))
             };
             if edit.is_empty() {
                 bail!("nothing to change; see `ferrite profile edit --help`");
@@ -1045,14 +1109,7 @@ fn show(launcher: &Launcher, p: &Profile) {
             format!("{} ({})", p.sandbox, p.sandbox.description()),
         ),
         ("Sandbox folders", sandbox_folders(&p.sandbox_folders)),
-        (
-            "Sandbox servers",
-            match &p.sandbox_servers {
-                None => "any".to_owned(),
-                Some(list) if list.is_empty() => "only the game's own services".to_owned(),
-                Some(list) => format!("{} and the game's own services", list.join(", ")),
-            },
-        ),
+        ("Sandbox network", sandbox_network(&p.sandbox_network)),
         (
             "Token",
             if !p.sandbox.is_enabled() {
@@ -1129,6 +1186,43 @@ fn show(launcher: &Launcher, p: &Profile) {
 }
 
 /// The folders a sandboxed game may use, for `profile show`.
+fn print_sandbox_log(log: &Log) {
+    let lists: [(&str, Vec<&Entry>); 2] = [
+        ("Folders", log.files().collect()),
+        ("Network", log.network().collect()),
+    ];
+    for (title, entries) in lists {
+        println!("{title}:");
+        if entries.is_empty() {
+            println!("  nothing");
+        }
+        for e in entries {
+            let result = if e.allowed { "allowed" } else { "refused" };
+            println!("  {result}  {:>6}x  {}", e.times, e.target);
+        }
+    }
+}
+
+fn sandbox_network(rules: &NetworkRules) -> String {
+    let others = match rules.block_others {
+        true => "only the game's own services",
+        false => "everything",
+    };
+    let list = |allow| {
+        let sites = rules.rules.iter().filter(|r| r.allow == allow);
+        let sites: Vec<_> = sites.map(|r| r.site.to_string()).collect();
+        (!sites.is_empty()).then(|| sites.join(", "))
+    };
+    let mut text = others.to_owned();
+    if let Some(allowed) = list(true) {
+        text.push_str(&format!("; allowed: {allowed}"));
+    }
+    if let Some(blocked) = list(false) {
+        text.push_str(&format!("; blocked: {blocked}"));
+    }
+    text
+}
+
 fn sandbox_folders(folders: &[SharedFolder]) -> String {
     if folders.is_empty() {
         return "none besides its own".to_owned();

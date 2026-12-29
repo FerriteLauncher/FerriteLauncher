@@ -9,6 +9,4 @@ rust-version.workspace = true
 [dependencies]
 ferrite-paths.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

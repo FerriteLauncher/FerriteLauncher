@@ -25,8 +25,15 @@
 pub mod bubblewrap;
 mod connect;
 mod fds;
+mod files;
+mod gate;
 mod inside;
+mod names;
+mod network;
+mod report;
 pub mod runner;
+
+pub use gate::authority as new_authority;
 
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -53,9 +60,9 @@ pub enum LinuxSandboxError {
     #[error("this CPU architecture is not supported by the network filter")]
     UnsupportedArch,
     #[error(
-        "the game's network cannot be limited to chosen servers here, because the sandbox's helper cannot be used (see `ferrite sandbox`); allow every server or use the strict level"
+        "single addresses cannot be allowed or blocked here, because the sandbox's helper cannot be used (see `ferrite sandbox`); allow the whole network in the profile's sandbox settings, or use the strict level"
     )]
-    NoLimitedNetwork,
+    NoNetworkRules,
     #[error("{path} cannot be opened for the sandbox")]
     Path {
         path: PathBuf,
@@ -250,8 +257,8 @@ pub fn prepare(policy: &Policy, connections: Connections) -> Result<Prepared, Li
     let abi = landlock_abi().ok_or(LinuxSandboxError::LandlockUnavailable)?;
     let supervised = connections == Connections::Runner;
     // Only the helper sees where the game connects to.
-    if policy.network && policy.destinations.is_some() && !supervised {
-        return Err(LinuxSandboxError::NoLimitedNetwork);
+    if policy.has_network_rules() && !supervised {
+        return Err(LinuxSandboxError::NoNetworkRules);
     }
     let arch = crate::seccomp::Arch::native();
     let needed = !policy.network || supervised;
@@ -269,7 +276,8 @@ pub fn prepare(policy: &Policy, connections: Connections) -> Result<Prepared, Li
             crate::seccomp::Filter {
                 network: policy.network,
                 supervise: supervised,
-                connect_only: policy.network && policy.destinations.is_some(),
+                connect_only: policy.is_limited(),
+                watch_files: supervised && policy.watch.is_some(),
             },
         )),
     };
@@ -384,7 +392,7 @@ mod tests {
             home: None,
             abstract_sockets: vec![],
             notes: vec![],
-            destinations: None,
+            watch: None,
         }
     }
 

@@ -11,12 +11,16 @@
 //! system is captured in a [`Host`], so policies can be tested for any OS
 //! on any OS.
 
+pub mod access;
+pub mod network;
+
 use std::fmt;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use ferrite_paths::NOTES_DIR;
+use network::NetworkRules;
 use serde::{Deserialize, Serialize};
 
 /// Name of the directory inside [`NOTES_DIR`] of the game directory that
@@ -184,141 +188,65 @@ pub struct Policy {
     /// What does not work, or is not protected, because of how this system
     /// is set up.
     pub notes: Vec<String>,
-    /// The only addresses that the game may connect to over IP, when the
-    /// network is limited to them ([`limit_network`]). `None` for any.
+    /// Whether the launcher wants to know what the game tries to reach, and
+    /// has rules about it ([`Watch`]). Only the sandbox's helper on Linux can
+    /// do that.
     #[serde(default)]
-    pub destinations: Option<Vec<Destination>>,
+    pub watch: Option<Watch>,
 }
 
-/// An address that a game whose network is limited may connect to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Destination {
-    pub ip: IpAddr,
-    /// Any port when `None`.
-    pub port: Option<u16>,
+/// What a watched game may connect to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Watch {
+    pub rules: NetworkRules,
+    /// Addresses of the launcher's own that the game always gets, and that
+    /// are not told.
+    pub direct: Vec<SocketAddr>,
+    /// Folders of the user's that the game may use; what it does there is
+    /// told too.
+    pub folders: Vec<SharedFolder>,
+    /// Set when a rule is about the path of an encrypted connection.
+    pub authority: Option<Authority>,
 }
 
-impl Destination {
-    /// Whether a connection to `to` goes here. An IPv4 address written as
-    /// IPv6 (`::ffff:a.b.c.d`) is the same address.
-    pub fn allows(&self, to: SocketAddr) -> bool {
-        let plain = |ip: IpAddr| match ip {
-            IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
-            v4 => v4,
-        };
-        plain(self.ip) == plain(to.ip()) && self.port.is_none_or(|p| p == to.port())
-    }
+/// What signs the certificates with which the sandbox opens an encrypted
+/// connection of the game's, to see the path. The game trusts it, and
+/// nothing else does. New for each start of a game.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Authority {
+    /// Both as PEM.
+    pub certificate: String,
+    pub key: String,
 }
 
-/// A server that a game with a limited network may connect to, as the
-/// player writes it: a name or an IP address, with a port or without
-/// (`mc.example.com`, `mc.example.com:25566`, `203.0.113.7`, `[2001:db8::1]:25565`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServerName {
-    pub host: String,
-    /// Any port when `None`.
-    pub port: Option<u16>,
-}
-
-impl FromStr for ServerName {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let s = s.trim();
-        let bad = || {
-            format!(
-                "{s:?} is not a server name or address (like mc.example.com or mc.example.com:25566)"
-            )
-        };
-        let port = |p: &str| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(bad);
-        if let Ok(ip) = s.parse::<IpAddr>() {
-            return Ok(ServerName {
-                host: ip.to_string(),
-                port: None,
-            });
-        }
-        let (host, port) = if let Some(rest) = s.strip_prefix('[') {
-            let (ip, after) = rest.split_once(']').ok_or_else(bad)?;
-            let ip: std::net::Ipv6Addr = ip.parse().map_err(|_| bad())?;
-            let port = match after {
-                "" => None,
-                p => Some(port(p.strip_prefix(':').ok_or_else(bad)?)?),
-            };
-            (ip.to_string(), port)
-        } else {
-            match s.rsplit_once(':') {
-                Some((host, p)) => (host.to_owned(), Some(port(p)?)),
-                None => (s.to_owned(), None),
-            }
-        };
-        let label_ok = |l: &str| {
-            !l.is_empty()
-                && l.len() <= 63
-                && l.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        };
-        let named = host.parse::<IpAddr>().is_ok()
-            || (host.len() <= 253 && host.trim_end_matches('.').split('.').all(label_ok));
-        if !named {
-            return Err(bad());
-        }
-        Ok(ServerName {
-            host: host.to_ascii_lowercase(),
-            port,
-        })
-    }
-}
-
-impl fmt::Display for ServerName {
+impl fmt::Debug for Authority {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let v6 = self.host.contains(':');
-        match (self.port, v6) {
-            (None, _) => f.write_str(&self.host),
-            (Some(p), true) => write!(f, "[{}]:{p}", self.host),
-            (Some(p), false) => write!(f, "{}:{p}", self.host),
-        }
+        f.write_str("Authority(..)")
     }
-}
-
-/// Names whose addresses a game with a limited network always gets: the
-/// services that sign the player in on a server, the player's own profile
-/// and the skins. Without them no online server can be joined.
-pub const GAME_SERVICES: &[&str] = &[
-    "sessionserver.mojang.com",
-    "api.minecraftservices.com",
-    "api.mojang.com",
-    "textures.minecraft.net",
-];
-
-/// Limit the network of `policy` to `destinations`, and have Java find the
-/// names in `names` (name and address, as the launcher looked them up) in
-/// the file `hosts_file`, which the launcher writes, and nowhere else: the
-/// services that look up names for programs stay out of reach, as through
-/// them names could carry data out. Without the network this changes
-/// nothing.
-pub fn limit_network(policy: &mut Policy, destinations: Vec<Destination>, hosts_file: &Path) {
-    if !policy.network {
-        return;
-    }
-    policy.destinations = Some(destinations);
-    policy.rules.retain(|r| {
-        !(r.access == Access::UnixSocket && LINUX_RESOLVERS.iter().any(|p| r.path == Path::new(p)))
-    });
-    policy
-        .jvm_args
-        .push(format!("-Djdk.net.hosts.file={}", hosts_file.display()));
-}
-
-/// The text of the hosts file of [`limit_network`] for `names`.
-pub fn hosts_file_text(names: &[(String, IpAddr)]) -> String {
-    let mut out = String::from("127.0.0.1 localhost\n::1 localhost\n");
-    for (name, ip) in names {
-        out.push_str(&format!("{ip} {name}\n"));
-    }
-    out
 }
 
 impl Policy {
+    /// The services that look up names for programs do that out of sight, so
+    /// a watched game gets none of them. The C library then asks the servers
+    /// for names, and the sandbox's helper answers in their place.
+    pub fn look_up_names_in_sight(&mut self) {
+        self.rules.retain(|r| {
+            !(r.access == Access::UnixSocket
+                && LINUX_RESOLVERS.iter().any(|p| r.path == Path::new(p)))
+        });
+    }
+
+    /// Whether the game may reach only what the rules allow.
+    pub fn is_limited(&self) -> bool {
+        self.network && self.watch.as_ref().is_some_and(|w| w.rules.block_others)
+    }
+
+    /// Whether some address is blocked and others are not, which only the
+    /// sandbox's helper on Linux can do.
+    pub fn has_network_rules(&self) -> bool {
+        self.network && (self.watch.as_ref()).is_some_and(|w| !w.rules.allow_all())
+    }
+
     /// Rules with the given access.
     pub fn paths(&self, access: Access) -> impl Iterator<Item = &PathRule> {
         self.rules.iter().filter(move |r| r.access == access)
@@ -919,7 +847,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
             _ => Vec::new(),
         },
         notes,
-        destinations: None,
+        watch: None,
     })
 }
 
@@ -1259,67 +1187,29 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_limited_network_reaches_only_its_destinations() {
+    fn a_watched_game_looks_names_up_in_sight() {
         let mut p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
         let resolver = "/run/systemd/resolve/io.systemd.Resolve";
         assert!(has(&p, resolver, Access::UnixSocket));
-        let server = Destination {
-            ip: "203.0.113.7".parse().unwrap(),
-            port: Some(25565),
-        };
-        let any_port = Destination {
-            ip: "2001:db8::1".parse().unwrap(),
-            port: None,
-        };
-        limit_network(&mut p, vec![server, any_port], Path::new("/g/hosts"));
-        assert!(p.network);
+        assert!(!p.is_limited());
+        p.watch = Some(Watch {
+            rules: NetworkRules {
+                block_others: true,
+                rules: Vec::new(),
+            },
+            authority: Some(Authority {
+                certificate: "certificate".into(),
+                key: "the key".into(),
+            }),
+            ..Watch::default()
+        });
+        p.look_up_names_in_sight();
+        assert!(p.is_limited());
         assert!(!has(&p, resolver, Access::UnixSocket));
         assert!(has(&p, "/run/user/1000/pulse", Access::UnixSocket));
-        assert!(
-            p.jvm_args
-                .contains(&"-Djdk.net.hosts.file=/g/hosts".to_owned())
-        );
-        assert!(server.allows("203.0.113.7:25565".parse().unwrap()));
-        assert!(server.allows("[::ffff:203.0.113.7]:25565".parse().unwrap()));
-        assert!(!server.allows("203.0.113.7:25566".parse().unwrap()));
-        assert!(!server.allows("203.0.113.8:25565".parse().unwrap()));
-        assert!(any_port.allows("[2001:db8::1]:443".parse().unwrap()));
+        assert!(!format!("{p:?}").contains("the key"));
         let json = serde_json::to_string(&p).unwrap();
-        let back: Policy = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.destinations, p.destinations);
-
-        let mut strict = policy(SandboxLevel::Strict, &files(), &host(HostOs::Linux)).unwrap();
-        limit_network(&mut strict, vec![server], Path::new("/g/hosts"));
-        assert_eq!(strict.destinations, None);
-        let text = hosts_file_text(&[("mc.example.com".into(), server.ip)]);
-        assert!(text.ends_with("203.0.113.7 mc.example.com\n"));
-    }
-
-    #[test]
-    fn server_names_are_read() {
-        let read = |s: &str| s.parse::<ServerName>().map(|n| n.to_string());
-        for (given, read_as) in [
-            ("mc.example.com", "mc.example.com"),
-            (" MC.Example.com:25566 ", "mc.example.com:25566"),
-            ("203.0.113.7", "203.0.113.7"),
-            ("203.0.113.7:25565", "203.0.113.7:25565"),
-            ("2001:db8::1", "2001:db8::1"),
-            ("[2001:db8::1]:25565", "[2001:db8::1]:25565"),
-            ("localhost", "localhost"),
-        ] {
-            assert_eq!(read(given).as_deref(), Ok(read_as), "{given}");
-        }
-        for bad in [
-            "",
-            "mc.example.com:0",
-            "mc.example.com:x",
-            "a b",
-            "[::1",
-            "https://x.y",
-            "a..b",
-        ] {
-            assert!(read(bad).is_err(), "{bad}");
-        }
+        assert_eq!(serde_json::from_str::<Policy>(&json).unwrap(), p);
     }
 
     #[test]

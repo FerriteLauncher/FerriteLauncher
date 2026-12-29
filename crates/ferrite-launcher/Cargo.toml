@@ -24,6 +24,7 @@ ferrite-token-relay.workspace = true
 ferrite-tree.workspace = true
 ferrite-sandbox.workspace = true
 ferrite-confine.workspace = true
+tempfile = "3"
 ferrite-mods.workspace = true
 ferrite-packs.workspace = true
 ferrite-sources.workspace = true
@@ -38,5 +39,4 @@ sha2 = "0.10"
 thiserror.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }

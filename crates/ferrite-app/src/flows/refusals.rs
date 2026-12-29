@@ -55,13 +55,21 @@ pub fn refused_in(line: &str) -> Option<String> {
     None
 }
 
+/// Ends what is told of a file.
+const FROM_THE_GAME: &str = " (as the game says)";
+
+/// The file in a line that [`watching`] added.
+pub(crate) fn file_in(line: &str) -> Option<&str> {
+    line.strip_prefix("refused ")?.strip_suffix(FROM_THE_GAME)
+}
+
 /// A file named in a line, if it looks like a full path.
 fn file(path: &str) -> Option<String> {
     let path = path.trim();
     let full = path.starts_with('/')
         || path.starts_with("\\\\")
         || path.as_bytes().get(1..3) == Some(b":\\");
-    full.then(|| format!("{path} (as the game says)"))
+    full.then(|| format!("{path}{FROM_THE_GAME}"))
 }
 
 /// `on_line`, which also gets a line of the sandbox for each file that the

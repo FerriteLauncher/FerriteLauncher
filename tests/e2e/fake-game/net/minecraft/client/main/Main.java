@@ -21,6 +21,7 @@ public class Main {
         System.out.println("assetIndex.present=" + Files.exists(index));
         System.out.println("cwd=" + Paths.get("").toAbsolutePath());
         if (System.getProperty("ferrite.probe.secret") != null) probe(a);
+        if (System.getProperty("ferrite.e2e.fetch") != null) fetch(System.getProperty("ferrite.e2e.fetch"));
         if (System.getProperty("ferrite.e2e.services") != null) {
             // Only the version with the fake authlib has it.
             Class.forName("com.mojang.authlib.EnvironmentParser").getMethod("probe", Map.class, String.class)
@@ -120,6 +121,41 @@ public class Main {
         if (trace != null) event += "    <log4j:Throwable><![CDATA[" + trace + "]]></log4j:Throwable>\r\n";
         System.out.print(event + "  </log4j:Event>\r\n");
         System.out.flush();
+    }
+
+    // Opens web addresses, tcp://HOST:PORT and file: ones, for the sandbox's rules.
+    // One that is given with "?until=RESULT" is opened again until that is
+    // its result.
+    static void fetch(String addresses) throws Exception {
+        for (String address : addresses.split(",")) {
+            String[] parts = address.split("[?]until=");
+            String result = fetchOnce(parts[0]);
+            for (int i = 0; i < 100 && parts.length > 1 && !result.equals(parts[1]); i++) {
+                Thread.sleep(100);
+                result = fetchOnce(parts[0]);
+            }
+            System.out.println("fetch." + parts[0] + "=" + result);
+            System.out.flush();
+        }
+    }
+
+    static String fetchOnce(String address) {
+        try {
+            if (address.startsWith("tcp:")) {
+                java.net.URI uri = new java.net.URI(address);
+                try (java.net.Socket s = new java.net.Socket(uri.getHost(), uri.getPort())) {
+                    s.setSoTimeout(5000);
+                    s.getOutputStream().write(1);
+                    return "" + s.getInputStream().read();
+                }
+            }
+            java.net.URLConnection c = new java.net.URI(address).toURL().openConnection();
+            if (c instanceof java.net.HttpURLConnection) return "" + ((java.net.HttpURLConnection) c).getResponseCode();
+            c.getInputStream().close();
+            return "ok";
+        } catch (Exception e) {
+            return "failed";
+        }
     }
 
     // Reports what the process may touch, for the sandbox end-to-end checks.

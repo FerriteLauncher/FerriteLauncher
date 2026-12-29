@@ -335,24 +335,39 @@ What was verified and what was not:
   use it; remove the entry in the folder's Security settings if that
   matters.
 
-- **A network limited to chosen servers** (Linux only) is checked by
-  address: the names are looked up once when the game starts, and any other
-  site on the same address (a shared host, a CDN such as the one in front
-  of Mojang's services) is reachable too. Only TCP is allowed: UDP, other
-  protocols and TCP Fast Open are refused, and the services that look up
-  names are out of reach. It needs the sandbox's helper; where `ferrite
-  sandbox` says that the helper cannot be used, such a profile does not
-  start. Tried on Linux with the fake game, with bubblewrap and without; not
-  with the real game on a real server.
-- **What the sandbox refused** is known only in part. The kernel tells
-  nobody when Landlock, Seatbelt or an AppContainer refuses a file; the Log
-  tab shows the files that the game's own Java messages name, so a mod that
-  swallows the error or native code goes unseen. With bubblewrap, files and
-  sockets that are hidden look missing to the game and are not listed as
-  refused; folders shown read-only are. On Linux the helper lists every
-  connection it refuses; in `strict` the network cannot even be opened, so
-  only Java's message says so. macOS's own log of the sandbox is not read.
-  Tried on Linux with the fake game, with bubblewrap and without.
+- **Rules for the network** (Linux only) are followed by the sandbox's
+  helper, which looks up the names for the game and sees every connection
+  before it is made:
+  - A rule about a name is checked with the name that the game asked for and,
+    in web connections, with the one that the connection gives. A mod that
+    brings its own way to look up names (DNS over HTTPS) connects to a bare
+    address, for which only rules about addresses and the choice "without a
+    rule" count.
+  - Where a rule is about a protocol or a path, the helper reads the start of
+    the connection first. A protocol in which the server speaks first is let
+    through three seconds late then, and a server that is not there looks
+    like one that hangs up.
+  - **A path of an `https` site can only be seen by opening the encryption.**
+    The helper does that on this computer, only for the hosts of such rules,
+    with a certificate that is made for one start of the game and that only
+    this game's Java trusts; it checks the certificate of the real site
+    itself. A mod that brings its own list of whom to trust cannot reach
+    such a site at all.
+  - Such connections, and all `http` ones that a rule about a path concerns,
+    carry one request each. WebSockets do not work there.
+  - UDP is refused when everything without a rule is blocked. Otherwise it is
+    allowed and does not show in the log unless the program connects its
+    socket first.
+  - It needs the helper; where `ferrite sandbox` says that it cannot be used,
+    a profile with rules that block something does not start.
+- **The log of what the game tried** is made by the helper on Linux. It has
+  the connections with name and port (the protocol is a guess from the port,
+  unless a rule made the helper read it), and files and folders outside the
+  game's own and the system's that are there. Files that do not exist are left
+  out, and so is what a mod opens with `io_uring`, which the sandbox refuses.
+  In `strict` the network cannot even be opened, so that is not in the log. On
+  Windows and macOS nobody tells what was refused: the log has the files that
+  the game's own Java messages name. A profile keeps the last 300 things.
 - **Mods changed during a sandboxed game** are found only directly in
   `mods`, not in folders below it or in `config`. Each file is kept once
   more under `mod-guard/copies`, so the mods of sandboxed profiles take

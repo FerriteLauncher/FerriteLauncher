@@ -422,33 +422,61 @@ holds Ferrite's data (with the accounts and the other profiles) or is in it
 are refused. A folder of the list that is not there stops the launch. The
 server of a profile does not get them.
 
-On Linux, the network of the `filesystem` level can be limited to servers
-that you choose, by name or address, with a port or without:
+On Linux, rules say what the game may connect to at the level `filesystem`:
 
 ```sh
-target/release/ferrite profile edit "Untrusted pack" --sandbox-server mc.example.com \
-    --sandbox-server 203.0.113.7:25566
-target/release/ferrite profile edit "Untrusted pack" --no-sandbox-servers   # only the game's services
-target/release/ferrite profile edit "Untrusted pack" --any-sandbox-server   # every server again
+# Everything but some addresses
+target/release/ferrite profile edit "Untrusted pack" --sandbox-block stats.example.com
+# Only some addresses
+target/release/ferrite profile edit "Untrusted pack" --sandbox-others block \
+    --sandbox-allow mc.example.com --sandbox-allow "*.modrinth.com" \
+    --sandbox-allow https://api.example.com/v2
+target/release/ferrite profile edit "Untrusted pack" --clear-sandbox-rules
 ```
 
-The game's own services stay reachable (`sessionserver.mojang.com`,
-`api.minecraftservices.com`, `api.mojang.com`, `textures.minecraft.net`), so
-joining servers and skins work. So does the part of Ferrite that keeps the
-account's token. Ferrite looks the names up when the game
-starts and lets the game connect to those addresses only, over TCP; the game
-finds the names in a file of Ferrite's (`.ferrite/sandbox/hosts`) and cannot
-ask the system for others. Mods that talk to anything else (voice chat over
-UDP, update checks, Discord) stop working, and a server whose port is in a
-DNS SRV record needs its port written out. The Advanced tab has the same
-under "Only these servers". On Windows and macOS a profile with such a list
-does not start yet.
+A rule is about `[https://|http://|tcp://]HOST[:PORT][/PATH]`:
 
-What the sandbox refuses the game is said in the output and on the Log tab,
-in lines that start with `Sandbox: refused`, once for each thing: on Linux
-the connections that the sandbox's helper refuses (an address, a socket of
-another program), and on every OS the files that the game itself says it
-could not open for want of rights, from the messages of Java.
+| Rule | What it is about |
+| --- | --- |
+| `example.com` | everything at that name, with every protocol and port |
+| `*.example.com` | every name below it, but not itself |
+| `mc.example.com:25566` | one port |
+| `https://example.com` | encrypted web connections (port 443 unless there is another in the rule) |
+| `https://example.com/api` | only `/api` and what is below it |
+| `example.com/api` | the same, encrypted or not |
+| `203.0.113.7`, `localhost` | an address, this computer |
+
+`tcp://` stands for everything that is not a web connection, such as the
+game's own servers. Of the rules about an address the narrowest counts, and
+of two as narrow the one that blocks. `--sandbox-allow` and `--sandbox-block`
+replace the list, and `--sandbox-others` says what happens without a rule.
+The game's own services stay reachable unless a rule blocks them
+(`sessionserver.mojang.com`, `api.minecraftservices.com`, `api.mojang.com`,
+`textures.minecraft.net`), so joining servers and skins work. So does the
+part of Ferrite that keeps the account's token.
+
+Rules that change count within a second for a game that runs, for its new
+connections. The one exception is the first rule about a path of an `https`
+site: until the next start that site is blocked. With `--sandbox-others
+block` only TCP goes through, so mods with voice chat over UDP stop working,
+and so does all else that no rule allows, such as update checks. How the
+rules are followed, and what they cannot see, is in the
+[limits](limitations.md#stage-1d-game-sandbox). On Windows and macOS, a
+profile with rules that block something does not start yet.
+
+What a sandboxed game of a profile tried to reach outside its own folder is
+kept, the latest first, with how often and whether it was let through:
+
+```sh
+target/release/ferrite profile sandbox-log "Untrusted pack"            # folders, then network
+target/release/ferrite profile sandbox-log "Untrusted pack" --refused
+target/release/ferrite profile sandbox-log "Untrusted pack" --clear
+```
+
+The first time that something is refused also shows in the output and on the
+Log tab, in a line that starts with `Sandbox: refused`. On Windows and macOS
+the log has only the files that the game itself says it could not open, from
+the messages of Java.
 
 A sandboxed game may write to its game directory, and so to its `mods`
 folder: a mod could change the other mods there, or add one of its own to

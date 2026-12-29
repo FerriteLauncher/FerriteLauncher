@@ -5,6 +5,7 @@ cargo test --workspace        # unit tests; no network needed
 bash tests/e2e/run.sh         # end-to-end launch against a local fake mirror
 bash tests/e2e/offline.sh     # offline play only with a signed-in owner of the game
 bash tests/e2e/token.sh       # what a sandboxed game can do with the account's token
+bash tests/e2e/sandbox_rules.sh  # what it may connect to, and the log of what it tried
 bash tests/e2e/mods.sh        # end-to-end mod commands against fake Modrinth/CurseForge APIs
 bash tests/e2e/modpack.sh     # end-to-end modpack import against the same fake APIs
 bash tests/e2e/modpack_update.sh  # updating modpacks against the same fake APIs
@@ -70,6 +71,11 @@ token elsewhere, against `fake_services.py`. It checks what of that works in a
 sandbox, with only chosen servers in reach, with the token handed over,
 without a sandbox, with a version whose addresses cannot be changed, and
 without a network.
+
+`tests/e2e/sandbox_rules.sh` has the fake game open files and web addresses
+of `fake_sites.py` on this computer, encrypted and not, with rules by
+protocol, name and path, also ones that change while it runs, and checks
+what reached the site and what is in the log.
 
 `tests/e2e/run.sh` does the same for mod loaders: a fake Fabric meta service and a fake
 NeoForge maven repository serve a Fabric profile and a NeoForge installer

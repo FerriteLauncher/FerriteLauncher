@@ -32,7 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ferrite_process::{Isolation, LaunchSpec};
-use ferrite_sandbox::{Policy, SandboxLevel};
+use ferrite_sandbox::network::NetworkRules;
+use ferrite_sandbox::{Authority, Policy, SandboxLevel};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
@@ -49,9 +50,9 @@ pub enum SandboxError {
     #[error("Ferrite runs in a sandbox itself, where macOS allows no other")]
     Nested,
     #[error(
-        "the sandbox on {0} cannot limit the game's network to chosen servers yet; allow every server or use the strict level"
+        "the sandbox on {0} cannot allow or block single addresses yet; allow the whole network in the profile's sandbox settings, or use the strict level"
     )]
-    LimitedNetwork(&'static str),
+    NetworkRules(&'static str),
     #[error("sandbox directory {path} could not be created")]
     PrivateDir {
         path: PathBuf,
@@ -206,6 +207,32 @@ pub fn run_if_asked() {
     crate::linux::runner::run_if_asked();
 }
 
+/// What a watched game gets to trust when a rule is about the path of an
+/// encrypted connection. `None` where games cannot be watched.
+pub fn new_authority() -> io::Result<Option<Authority>> {
+    #[cfg(target_os = "linux")]
+    return crate::linux::new_authority().map(Some);
+    #[cfg(not(target_os = "linux"))]
+    Ok(None)
+}
+
+/// Whether rules about single addresses can be enforced here, and what the
+/// game tries to reach can be told.
+pub fn can_watch() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::linux::runner::usable();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Have a running game use other rules for the network. `control` is what
+/// [`ferrite_process::GameProcess::take_control`] gave.
+pub fn change_rules(control: &mut dyn io::Write, rules: &NetworkRules) -> io::Result<()> {
+    let mut line = serde_json::to_vec(rules)?;
+    line.push(b'\n');
+    control.write_all(&line)
+}
+
 /// Create the sandbox's private directories and prepare the backend.
 pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
     for dir in &policy.private_dirs {
@@ -318,6 +345,17 @@ mod imp {
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
         let connections = connections();
+        let mut policy = policy.clone();
+        if policy.watch.is_some() {
+            match connections {
+                Connections::Runner => policy.look_up_names_in_sight(),
+                Connections::Kernel if policy.has_network_rules() => {
+                    return Err(linux::LinuxSandboxError::NoNetworkRules.into());
+                }
+                Connections::Kernel => policy.watch = None,
+            }
+        }
+        let policy = &policy;
         // A runner does this again for itself. Here it finds what is wrong
         // before anything is started.
         let prepared = linux::prepare(policy, connections)?;
@@ -394,8 +432,8 @@ mod imp {
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
         check()?;
-        if policy.network && policy.destinations.is_some() {
-            return Err(SandboxError::LimitedNetwork("macOS"));
+        if policy.has_network_rules() {
+            return Err(SandboxError::NetworkRules("macOS"));
         }
         let profile = macos::profile(&macos::resolve(policy), &macos::extras().0);
         Ok(Sandbox {
@@ -438,6 +476,7 @@ impl ferrite_process::Spawner for AppContainer {
             stdout: Box::new(child.stdout),
             stderr: Box::new(child.stderr),
             reports: None,
+            control: None,
         })
     }
 }
@@ -499,8 +538,8 @@ mod imp {
     }
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
-        if policy.network && policy.destinations.is_some() {
-            return Err(SandboxError::LimitedNetwork("Windows"));
+        if policy.has_network_rules() {
+            return Err(SandboxError::NetworkRules("Windows"));
         }
         let prepared = windows::prepare(policy)?;
         Ok(Sandbox {

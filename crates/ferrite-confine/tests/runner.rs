@@ -12,7 +12,7 @@ fn main() {
 mod linux {
     use std::collections::BTreeMap;
     use std::io::{Read as _, Write as _};
-    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::net::{TcpListener, TcpStream, ToSocketAddrs as _, UdpSocket};
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     use std::os::linux::net::SocketAddrExt as _;
     use std::os::unix::ffi::OsStrExt as _;
@@ -25,7 +25,9 @@ mod linux {
     use std::time::Duration;
 
     use ferrite_process::{GameProcess, LaunchSpec, ProcessError};
-    use ferrite_sandbox::{Access, PathRule, Policy, SandboxLevel};
+    use ferrite_sandbox::access::Attempt;
+    use ferrite_sandbox::network::{NetworkRule, NetworkRules};
+    use ferrite_sandbox::{Access, PathRule, Policy, SandboxLevel, SharedFolder, Watch};
 
     const PLAY: &str = "--play";
     const TESTS: &[(&str, fn())] = &[
@@ -42,6 +44,15 @@ mod linux {
             the_network_works_when_allowed,
         ),
         ("strict_has_no_network", strict_has_no_network),
+        (
+            "a_watched_game_plays_as_any_other",
+            a_watched_game_plays_as_any_other,
+        ),
+        (
+            "rules_decide_where_a_game_connects",
+            rules_decide_where_a_game_connects,
+        ),
+        ("what_a_game_tries_is_told", what_a_game_tries_is_told),
         ("the_kernel_offers_less", the_kernel_offers_less),
         (
             "what_the_game_starts_is_watched_too",
@@ -117,6 +128,7 @@ mod linux {
         base: PathBuf,
         level: SandboxLevel,
         abstract_sockets: Vec<String>,
+        watch: Option<Watch>,
     }
 
     type Said = BTreeMap<String, String>;
@@ -132,6 +144,7 @@ mod linux {
                 _dir: dir,
                 level,
                 abstract_sockets: Vec::new(),
+                watch: None,
             }
         }
 
@@ -181,7 +194,7 @@ mod linux {
                 home: None,
                 abstract_sockets: self.abstract_sockets.clone(),
                 notes: vec![],
-                destinations: None,
+                watch: self.watch.clone(),
             }
         }
 
@@ -207,6 +220,13 @@ mod linux {
             let said = Arc::new(Mutex::new(Said::new()));
             let sink = said.clone();
             let on_line = move |_, line: &str| match line.split_once('=') {
+                _ if line.starts_with("tried ") => {
+                    let tried = Attempt::in_line(line).unwrap();
+                    let key = format!("tried {}", tried.target);
+                    let (allowed, times) = (tried.allowed, tried.times);
+                    let told = format!("allowed: {allowed}, times: {times}");
+                    sink.lock().unwrap().insert(key, told);
+                }
                 Some((k, v)) => drop(sink.lock().unwrap().insert(k.into(), v.into())),
                 None => {
                     assert!(!line.contains("without bubblewrap"), "{line}");
@@ -339,14 +359,27 @@ mod linux {
         assert!(sound.load(Ordering::SeqCst) > 0);
     }
 
+    /// A port that nobody listens on, and that nobody else gets meanwhile.
+    fn closed_port() -> u16 {
+        // SAFETY: plain system calls on a socket and an address of its own.
+        unsafe {
+            let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+            let mut address: libc::sockaddr_in = std::mem::zeroed();
+            address.sin_family = libc::AF_INET as libc::sa_family_t;
+            address.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
+            let mut size = size_of::<libc::sockaddr_in>() as libc::socklen_t;
+            let at = (&raw mut address).cast();
+            assert_eq!(libc::bind(socket, at, size), 0);
+            assert_eq!(libc::getsockname(socket, at, &mut size), 0);
+            // Kept until the test program ends.
+            u16::from_be(address.sin_port)
+        }
+    }
+
     /// The port of a TCP server that greets, and one nobody listens on.
     fn greeter() -> (u16, u16) {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-        let ports = (
-            server.local_addr().unwrap().port(),
-            closed.local_addr().unwrap().port(),
-        );
+        let ports = (server.local_addr().unwrap().port(), closed_port());
         std::thread::spawn(move || {
             for c in server.incoming() {
                 let _ = c.unwrap().write_all(b"hi");
@@ -387,6 +420,103 @@ mod linux {
                 ("io_uring", "ENOSYS"),
             ],
         );
+    }
+
+    fn a_watched_game_plays_as_any_other() {
+        let mut world = World::new(SandboxLevel::Filesystem);
+        world.watch = Some(Watch::default());
+        let (open, closed) = greeter();
+        let (status, mut said) = world.run(&["network", &open.to_string(), &closed.to_string()]);
+        assert!(status.success());
+        let mut tried = |what: &str, port| said.remove(&format!("tried {what}localhost:{port}"));
+        assert_eq!(
+            tried("tcp://", open).unwrap(),
+            "allowed: true, times: 52",
+            "each connection counts"
+        );
+        assert_eq!(tried("tcp://", closed).unwrap(), "allowed: true, times: 1");
+        assert_eq!(tried("", open).unwrap(), "allowed: true, times: 1");
+        assert_eq!(said["tcp"], "hi");
+        assert_eq!(said["tcp without waiting"], "hi");
+        assert_eq!(said["tcp closed"], "ECONNREFUSED");
+        assert_eq!(said["many at once"], "50");
+        assert_eq!(said.len(), 7);
+    }
+
+    fn rules(block_others: bool, allowed: &[&str]) -> NetworkRules {
+        let rule = |site: &&str| NetworkRule {
+            allow: true,
+            site: site.parse().unwrap(),
+        };
+        NetworkRules {
+            block_others,
+            rules: allowed.iter().map(rule).collect(),
+        }
+    }
+
+    fn rules_decide_where_a_game_connects() {
+        let mut world = World::new(SandboxLevel::Filesystem);
+        let (open, other) = greeter();
+        world.watch = Some(Watch {
+            rules: rules(true, &[&format!("localhost:{open}")]),
+            ..Watch::default()
+        });
+        let (mut game, said) = world.begin(&["ask", &open.to_string(), &other.to_string()]);
+        assert_eq!(wait_for(&said, "allowed"), "hi");
+        assert_eq!(wait_for(&said, "another port"), "EACCES");
+        assert_eq!(wait_for(&said, "udp"), "EACCES");
+        // Nobody was asked for it, and it leads nowhere.
+        assert_eq!(wait_for(&said, "blocked name"), "198.18.0.1: EACCES");
+        assert_eq!(wait_for(&said, "blocked name again"), "198.18.0.1: EACCES");
+        let blocked = wait_for(&said, "tried https://mods.example.invalid");
+        assert!(blocked.starts_with("allowed: false"), "{blocked}");
+        wait_for(&said, "waits");
+        // Another rule while the game runs.
+        let mut control = game.take_control().unwrap();
+        let now = [
+            format!("localhost:{other}"),
+            format!("tcp://localhost:{open}"),
+        ];
+        let now = rules(true, &now.each_ref().map(|r| r.as_str()));
+        ferrite_confine::change_rules(&mut control, &now).unwrap();
+        assert_eq!(wait_for(&said, "the port in the end"), "ECONNREFUSED");
+        assert_eq!(wait_for(&said, "by its protocol"), "hi");
+        assert_eq!(game.wait().unwrap().code(), Some(0));
+    }
+
+    fn what_a_game_tries_is_told() {
+        let mut world = World::new(SandboxLevel::Filesystem);
+        for d in ["home/schematics", "home/private"] {
+            std::fs::create_dir_all(world.path(d)).unwrap();
+        }
+        std::fs::write(world.path("home/private/secret"), "").unwrap();
+        world.watch = Some(Watch {
+            folders: vec![SharedFolder::read_only(world.path("home/schematics"))],
+            ..Watch::default()
+        });
+        // What the game does with files stays as it is without this.
+        let home = world.path("home");
+        let (status, said) = world.run(&["files", home.to_str().unwrap()]);
+        assert!(status.success());
+        let tried: Vec<_> = said
+            .iter()
+            .filter_map(|(k, v)| Some((k.strip_prefix("tried ")?, v.as_str())))
+            .collect();
+        let at = |what: &str, name: &str| format!("{what} {}", home.join(name).display());
+        assert_eq!(
+            tried,
+            [
+                (&*at("changing", "private/new"), "allowed: false, times: 1"),
+                (
+                    &*at("reading", "private/secret"),
+                    "allowed: false, times: 2"
+                ),
+                (&*at("reading", "schematics"), "allowed: true, times: 1"),
+            ]
+        );
+        assert_eq!(said["own"], "ok");
+        assert_ne!(said["secret"], "ok");
+        assert_ne!(said["new"], "ok");
     }
 
     fn the_kernel_offers_less() {
@@ -662,6 +792,8 @@ mod linux {
             "sockets" => play_sockets(Path::new(&args[0]), &args[1], &args[2]),
             "race" => play_race(Path::new(&args[0])),
             "network" => play_network(args[0].parse().unwrap(), args[1].parse().unwrap()),
+            "ask" => play_ask(args[0].parse().unwrap(), args[1].parse().unwrap()),
+            "files" => play_files(Path::new(&args[0])),
             "kernel" => play_kernel(),
             "children" => play_children(Path::new(&args[0])),
             "exit" => std::process::exit(args[0].parse().unwrap()),
@@ -876,6 +1008,44 @@ mod linux {
             let ring = libc::syscall(libc::SYS_io_uring_setup, 1, 0usize);
             println!("io_uring={}", done(check(ring as libc::c_int)));
         }
+    }
+
+    fn play_ask(open: u16, other: u16) {
+        println!(
+            "allowed={}",
+            greeting(TcpStream::connect(("localhost", open)))
+        );
+        let there = std::net::SocketAddr::from(([127, 0, 0, 1], other));
+        println!("another port={}", greeting(TcpStream::connect(there)));
+        println!("udp={}", done(UdpSocket::bind("127.0.0.1:0").map(drop)));
+        for key in ["blocked name", "blocked name again"] {
+            let found = ("mods.example.invalid", 443).to_socket_addrs();
+            let address = found.unwrap().next().unwrap();
+            let connected = greeting(TcpStream::connect(address));
+            println!("{key}={}: {connected}", address.ip());
+        }
+        println!("waits=now");
+        for _ in 0..1000 {
+            let connected = greeting(TcpStream::connect(there));
+            if connected != "EACCES" {
+                println!("the port in the end={connected}");
+                let open = TcpStream::connect(("localhost", open));
+                println!("by its protocol={}", greeting(open));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn play_files(home: &Path) {
+        println!("own={}", done(std::fs::write("own", "")));
+        let secret = home.join("private/secret");
+        println!("secret={}", done(std::fs::read(&secret).map(drop)));
+        let _ = secret.metadata();
+        println!("new={}", done(std::fs::write(home.join("private/new"), "")));
+        // There is nothing there to ask for.
+        let _ = std::fs::read(home.join("private/missing"));
+        let _ = std::fs::read(home.join("schematics/house.nbt"));
     }
 
     fn play_look(outside: &Path, shared: &Path, other: &str) {

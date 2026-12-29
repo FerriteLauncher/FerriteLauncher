@@ -2301,10 +2301,6 @@ pub fn mods_not_put_back(missing: &[String]) -> String {
     )
 }
 pub const SANDBOX_FOLDERS: &str = "Your folders";
-pub const SANDBOX_SERVERS: &str = "Servers";
-pub const SANDBOX_SERVERS_LIMIT: &str = "Only these servers";
-pub const SANDBOX_SERVERS_PLACEHOLDER: &str = "mc.example.com\nplay.example.net:25566";
-pub const SANDBOX_SERVERS_HELP: &str = "One server a line, by name or address, with a port or without. Minecraft's own services (signing in on servers, skins) stay reachable; mods that talk to anything else stop working.";
 pub const SANDBOX_FOLDERS_HELP: &str =
     "Folders of yours that the game may use besides its own, such as one with schematics.";
 pub const SANDBOX_FOLDER_ADD: &str = "Add folder";

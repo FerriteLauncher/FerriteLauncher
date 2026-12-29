@@ -68,6 +68,14 @@ pub fn start(order: &Order) -> io::Result<(libc::pid_t, OwnedFd)> {
     let (ours, theirs) = fds::socket_pair()?;
     let mut command = ferrite_process::command::command(&order.program);
     command.args(&order.args).current_dir(&order.working_dir);
+    for variable in super::runner::CERTIFICATES {
+        command.env_remove(variable);
+    }
+    if order.policy.watch.is_some() {
+        // Over UDP, questions about names could not be led to the runner
+        // where the game gets no UDP.
+        command.env("RES_OPTIONS", "use-vc");
+    }
     // SAFETY: `enter` only makes system calls.
     unsafe {
         command.pre_exec(move || enter(&confinement, &theirs));

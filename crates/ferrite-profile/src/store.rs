@@ -224,6 +224,12 @@ impl ProfileStore {
         known(self.found(self.load(id)?))
     }
 
+    /// The rules for the network of the sandboxed games of a profile, for a
+    /// game that follows them while it runs.
+    pub fn sandbox_network(&self, id: &str) -> Result<crate::NetworkRules> {
+        Ok(self.load(id)?.sandbox_network)
+    }
+
     /// `profile` with its folder looked for and its play time read.
     fn found(&self, mut profile: Profile) -> Profile {
         let mut folders = Folders::open(&self.layout);
@@ -500,7 +506,8 @@ impl ProfileStore {
     /// behind a problem (`culprit/<id>`) holds only copies and always goes,
     /// and so do the jars kept to undo an update (`mod-updates/<id>`), what
     /// was noted of its mods (`mod-guard/profiles/<id>.json`, `mod-guard/taken-out/<id>`),
-    /// the play time (`play-time/<id>`) and the picture of its icon when no
+    /// the play time (`play-time/<id>`), what its games tried to reach
+    /// (`sandbox-log/<id>.json`) and the picture of its icon when no
     /// other profile has it.
     pub fn delete(&self, key: &str, delete_game_dir: bool) -> Result<Deleted> {
         let profile = self.read(key)?;
@@ -525,6 +532,7 @@ impl ProfileStore {
         let _ = fs::remove_file(self.layout.mod_guard_record(&profile.id));
         let _ = fs::remove_dir_all(self.layout.mod_guard_taken_out(&profile.id));
         let _ = fs::remove_dir_all(self.layout.play_time_dir(&profile.id));
+        let _ = fs::remove_file(self.layout.sandbox_log(&profile.id));
         let mut removed = None;
         if let Some(dir) = own_dir.clone().filter(|_| delete_game_dir) {
             match fs::remove_dir_all(&dir) {

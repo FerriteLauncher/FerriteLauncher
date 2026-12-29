@@ -17,7 +17,7 @@
 //!   runner and with it the game, not the launcher;
 //! * the game plays on when the launcher is closed.
 
-use std::io::{self, BufRead as _, Read as _, Write as _};
+use std::io::{self, BufRead as _, Write as _};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
@@ -27,14 +27,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferrite_process::{LaunchSpec, Spawned, Spawner};
 use ferrite_sandbox::Policy;
+use ferrite_sandbox::network::NetworkRules;
 use serde::{Deserialize, Serialize};
 
 use super::bubblewrap::Bubblewrap;
-use super::connect::{Allowed, Reporter, Supervisor, copy_fd, open_process};
+use super::connect::{Allowed, Supervisor, Watcher, copy_fd, open_process};
+use super::files::{Files, Rest};
 use super::inside::{self, Inside};
+use super::network::Network;
+use super::report::Reporter;
 
 /// The first argument of a runner.
 pub const ARGUMENT: &str = "--ferrite-sandbox-runner";
+
+/// Say where the certificates are that the system trusts. The runner needs
+/// them to check servers ([`super::gate`]); the game does not get them.
+pub const CERTIFICATES: [&str; 2] = ["SSL_CERT_FILE", "SSL_CERT_DIR"];
 
 /// The program that is running, also after an update replaced its file.
 const THIS_PROGRAM: &str = "/proc/self/exe";
@@ -133,6 +141,11 @@ impl Spawner for Runner {
             command.env_clear();
         }
         command.envs(spec.env.iter().map(|(k, v)| (k, v)));
+        command.envs(
+            CERTIFICATES
+                .iter()
+                .filter_map(|k| Some((k, std::env::var_os(k)?))),
+        );
         inside::keep_open(&mut command, &[channel]);
         let mut child = command.spawn()?;
         // Reading ends when the runner does.
@@ -152,12 +165,15 @@ impl Spawner for Runner {
             bubblewrap: self.bubblewrap.clone(),
         };
         // The answer is the first line; what the sandbox refuses the game
-        // follows, a line each.
+        // follows, a line each. In the other direction, the order is the
+        // first line, and other rules for the network may follow.
         let mut lines = io::BufReader::new(ours.try_clone()?);
         let answer = serde_json::to_vec(&order)
             .map_err(io::Error::from)
-            .and_then(|order| ours.write_all(&order))
-            .and_then(|()| ours.shutdown(std::net::Shutdown::Write))
+            .and_then(|mut order| {
+                order.push(b'\n');
+                ours.write_all(&order)
+            })
             .and_then(|()| {
                 let mut answer = String::new();
                 lines.read_line(&mut answer)?;
@@ -179,6 +195,7 @@ impl Spawner for Runner {
                     stdout: stdout.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
                     stderr: stderr.map_or_else(|| Box::new(io::empty()) as _, |s| Box::new(s) as _),
                     reports: Some(Box::new(lines)),
+                    control: self.policy.watch.is_some().then(|| Box::new(ours) as _),
                 });
             }
             Ok(Answer::Failed {
@@ -273,7 +290,11 @@ fn run() -> ! {
         let _ = launcher.write_all(&bytes);
     };
     let reporter = Reporter::new();
-    let game = match start(&mut launcher, reporter.clone()) {
+    let told = reporter.clone();
+    let game = match launcher
+        .try_clone()
+        .and_then(|channel| start(io::BufReader::new(channel), told))
+    {
         Ok(game) => {
             answer(
                 Answer::Started {
@@ -296,10 +317,15 @@ fn run() -> ! {
     };
     let pid = game.pid;
     std::thread::spawn(move || pass_on(&signals, pid));
-    end_like(match game.inside {
+    let status = match game.inside {
         Some(inside) => inside.wait(),
         None => wait_for(pid),
-    })
+    };
+    if let Some(rest) = game.rest {
+        rest.wait();
+    }
+    reporter.tell_counts();
+    end_like(status)
 }
 
 /// The connection to the launcher.
@@ -326,20 +352,40 @@ struct Running {
     pid: libc::pid_t,
     /// How its end is told, when it is no child of this process.
     inside: Option<Inside>,
+    /// What there is still to tell of a watched game when it has ended.
+    rest: Option<Rest>,
 }
 
 /// Start the game that the launcher orders, and answer its `connect` calls
 /// from a thread.
-fn start(launcher: &mut UnixStream, reporter: std::sync::Arc<Reporter>) -> io::Result<Running> {
-    let mut order = Vec::new();
-    launcher.read_to_end(&mut order)?;
-    let mut order: Order = serde_json::from_slice(&order)?;
+fn start(
+    mut launcher: io::BufReader<UnixStream>,
+    reporter: std::sync::Arc<Reporter>,
+) -> io::Result<Running> {
+    let mut order = String::new();
+    launcher.read_line(&mut order)?;
+    let mut order: Order = serde_json::from_str(&order)?;
 
     // SAFETY: a plain system call. Processes that the game leaves behind
     // become children of this one.
     unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
 
     let allowed = Allowed::new(&order.policy);
+    let watcher = match &mut order.policy.watch {
+        Some(watch) => {
+            let network = Network::start(watch, reporter.clone())?;
+            // The game's side has no use for the key.
+            watch.authority = None;
+            reporter.keep_counting()?;
+            let for_rules = network.clone();
+            std::thread::Builder::new().spawn(move || take_rules(launcher, &for_rules))?;
+            Some(Watcher {
+                network,
+                files: Files::start(&order.policy, reporter.clone())?,
+            })
+        }
+        None => None,
+    };
     let bubblewrap = order.bubblewrap.take();
     let inside = bubblewrap.map(|b| Inside::start(&b, &order));
     let (pid, listener, inside) = match inside {
@@ -368,9 +414,22 @@ fn start(launcher: &mut UnixStream, reporter: std::sync::Arc<Reporter>) -> io::R
             "the connections of the game cannot be watched: {e}"
         )));
     }
-    let supervisor = Supervisor::new(listener, allowed, inside.is_some(), reporter);
+    let rest = watcher.as_ref().map(|w| w.files.rest());
+    let supervisor = Supervisor::new(listener, allowed, inside.is_some(), reporter, watcher);
     std::thread::Builder::new().spawn(move || supervisor.serve())?;
-    Ok(Running { pid, inside })
+    Ok(Running { pid, inside, rest })
+}
+
+/// Use the rules that the launcher sends while the game runs.
+fn take_rules(launcher: io::BufReader<UnixStream>, network: &Network) {
+    for line in launcher.lines() {
+        let Ok(line) = line else {
+            return;
+        };
+        if let Ok(rules) = serde_json::from_str::<NetworkRules>(&line) {
+            network.set_rules(rules);
+        }
+    }
 }
 
 /// Whether the process `pid` has ended, without waiting for it and without

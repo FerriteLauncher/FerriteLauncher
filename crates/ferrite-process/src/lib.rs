@@ -79,6 +79,8 @@ pub struct Spawned {
     /// Lines of the sandbox about what it refused the game, if it says
     /// any ([`Stream::Sandbox`]).
     pub reports: Option<Box<dyn Read + Send>>,
+    /// Takes orders for the sandbox while the game runs, if it can change.
+    pub control: Option<Box<dyn Write + Send>>,
 }
 
 /// Starts the game in a way `std::process::Command` cannot, for example
@@ -139,6 +141,7 @@ pub struct GameProcess {
     /// (see [`spawn_with_input`]).
     stdin: Option<Box<dyn Write + Send>>,
     kept: Vec<Box<dyn std::any::Any + Send>>,
+    control: Option<Box<dyn Write + Send>>,
 }
 
 impl GameProcess {
@@ -146,6 +149,11 @@ impl GameProcess {
     /// is waited for: something that the process uses while it runs.
     pub fn keep(&mut self, thing: impl std::any::Any + Send) {
         self.kept.push(Box::new(thing));
+    }
+
+    /// Take what gives orders to the sandbox while the game runs.
+    pub fn take_control(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.control.take()
     }
 
     /// Send one line to the process's input, as typed in its console.
@@ -266,6 +274,7 @@ fn start(
                 readers,
                 stdin: spawned.stdin,
                 kept: Vec::new(),
+                control: spawned.control,
             });
         }
     };
@@ -302,6 +311,7 @@ fn start(
         readers,
         stdin,
         kept: Vec::new(),
+        control: None,
     })
 }
 
@@ -536,6 +546,7 @@ mod tests {
                     stdout: Box::new(std::io::Cursor::new(format!("{}\n", spec.args[0]))),
                     stderr: Box::new(std::io::Cursor::new("e1\r\ne2")),
                     reports: Some(Box::new(std::io::Cursor::new("refused x\n"))),
+                    control: None,
                 })
             }
         }

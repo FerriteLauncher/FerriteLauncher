@@ -9,13 +9,17 @@ rust-version.workspace = true
 [dependencies]
 ferrite-sandbox.workspace = true
 ferrite-process.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 landlock.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# The same as in ureq, which ferrite-net uses.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

@@ -22,8 +22,10 @@ use ferrite_launcher::{
 use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
 
+use crate::flows::access;
 use crate::flows::crash::CrashWatch;
 use crate::flows::kept_look::{self, PutBack};
+use crate::flows::refusals;
 use crate::flows::undo;
 
 /// How often a running game is polled for its exit and for a stop.
@@ -83,6 +85,10 @@ pub struct Running {
     profile_id: Option<String>,
     /// Measures how long the profile is played.
     clock: Option<GameClock>,
+    /// What the sandboxed game tried to reach.
+    tried: Option<access::Tried>,
+    /// The rules for its network, which can change while it runs.
+    rules: Option<access::RulesInUse>,
 }
 
 /// How the game ended.
@@ -226,16 +232,22 @@ pub fn start(
         }
     }
     let watch = CrashWatch::new(&launcher.game_dir());
-    let on_line = match launcher.config().sandbox.is_enabled() {
-        true => crate::flows::refusals::watching(on_line),
-        false => on_line,
+    let (on_line, tried) = match launcher.config().sandbox.is_enabled() {
+        true => {
+            let log = profile_id.map(|id| launcher.layout().sandbox_log(id));
+            let (on_line, tried) = access::watching(on_line, log);
+            (refusals::watching(on_line), Some(tried))
+        }
+        false => (on_line, None),
     };
-    let game = launcher.launch(
+    let mut game = launcher.launch(
         prepared,
         session,
         &|e| on_event(PlayEvent::Launch(e)),
         watch.following(on_line),
     )?;
+    let rules = (profile_id.zip(game.take_control()))
+        .map(|(id, control)| access::RulesInUse::new(launcher, id, control));
     let clock = profile_id.map(|id| GameClock::start(launcher.layout(), id, Instant::now()));
     on_event(PlayEvent::Started {
         pid: game.id(),
@@ -254,6 +266,8 @@ pub fn start(
         watch,
         profile_id: profile_id.map(str::to_owned),
         clock,
+        tried,
+        rules,
     })
 }
 
@@ -272,6 +286,8 @@ pub fn wait(
         watch,
         profile_id,
         mut clock,
+        tried,
+        mut rules,
     } = running;
     let profile_id = profile_id.as_deref();
     let pid = game.id();
@@ -287,6 +303,12 @@ pub fn wait(
             settled = watch.log().settled(Instant::now());
             game.kill()?;
         }
+        if let Some(tried) = &tried {
+            tried.save_when_due();
+        }
+        if let Some(rules) = &mut rules {
+            rules.follow(launcher);
+        }
         if let Some(clock) = &mut clock {
             // One that fails is made up for by the next, or by the end.
             let _ = clock.tick(Instant::now());
@@ -300,6 +322,7 @@ pub fn wait(
     }
     // Collects the status again and drains the output readers.
     let status = game.wait()?;
+    drop(tried);
     let exit = Exit { status, stopped };
     on_event(PlayEvent::Exited(exit));
     let crash = (!stopped).then(|| watch.explain(launcher, prepared, pid, status));

@@ -92,13 +92,13 @@ grep -q "^JOIN accepted" "$work/services.log"
 if grep -q "^CHANGE" "$work/services.log"; then echo "FAILED: the skin was changed" >&2; exit 1; fi
 
 echo "== a game that reaches only chosen servers still reaches Ferrite"
-run profile edit Kept --no-sandbox-servers
+run profile edit Kept --sandbox-others block
 run profile launch Kept
 check "token.isReal=false"
 check "token.join=204"
 check "token.skin=403"
 check "token.elsewhere=failed"
-run profile edit Kept --any-sandbox-server
+run profile edit Kept --sandbox-others allow
 
 echo "== the profile hands the token over"
 run profile edit Kept --real-token

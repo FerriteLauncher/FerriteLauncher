@@ -323,6 +323,12 @@ impl Layout {
         self.mod_guard_dir().join("taken-out").join(id)
     }
 
+    /// What the sandboxed games of profile `id` tried to reach outside their
+    /// own files. Not in the game directory, which they may write to.
+    pub fn sandbox_log(&self, id: &str) -> PathBuf {
+        self.root.join("sandbox-log").join(format!("{id}.json"))
+    }
+
     /// Directory of the games of profile `id` and how long each took.
     pub fn play_time_dir(&self, id: &str) -> PathBuf {
         self.root.join("play-time").join(id)

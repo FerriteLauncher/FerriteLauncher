@@ -127,6 +127,7 @@ mod overrides;
 mod packs;
 mod server;
 mod token;
+mod trust;
 mod versions;
 pub use crash_cause::{
     Basis as CrashBasis, CauseKind, CrashCause, CrashExplanation, CrashMod, CrashRecord, Fix,
@@ -136,6 +137,7 @@ pub use culprit::{
     AnsweredBy, CulpritError, CulpritOptions, CulpritProblem, CulpritSearch, CulpritStart,
     ModsChange, SearchedJar,
 };
+pub use ferrite_confine::{can_watch as can_watch_games, change_rules as change_network_rules};
 pub use ferrite_migrate::copy::{
     CopyError, Progress as CopyProgress, RESERVE_BYTES, size as size_text,
 };
@@ -163,6 +165,11 @@ pub use ferrite_profile::memory::{Fit, java_decides, most_that_fits};
 pub use ferrite_profile::order::{Order, Spot};
 pub use ferrite_profile::play_time::GameClock;
 pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStore, ProfilesError};
+use ferrite_sandbox::Watch;
+pub use ferrite_sandbox::access;
+pub use ferrite_sandbox::network::{
+    GAME_SERVICES, NetworkRule, NetworkRules, Protocol, Site, Verdict,
+};
 pub use ferrite_sandbox::{FolderRefused, SandboxLevel, SharedFolder};
 pub use ferrite_sources::ModpackQuery;
 pub use ferrite_sources::{PageOf, details, project_page};
@@ -302,9 +309,8 @@ pub struct LauncherConfig {
     /// Folders of the user's that the sandboxed game may use besides its
     /// own.
     pub sandbox_folders: Vec<SharedFolder>,
-    /// The only servers a game in the `filesystem` sandbox may connect to,
-    /// besides its own services; any when `None`.
-    pub sandbox_servers: Option<Vec<String>>,
+    /// What a game in the `filesystem` sandbox may connect to.
+    pub sandbox_network: NetworkRules,
     /// Whether a sandboxed game gets the account's token itself, and not a
     /// stand-in ([`Launcher::launch`]).
     pub real_token: bool,
@@ -347,7 +353,7 @@ impl LauncherConfig {
             shown_versions: ShownVersions::default(),
             sandbox: SandboxLevel::Off,
             sandbox_folders: Vec::new(),
-            sandbox_servers: None,
+            sandbox_network: NetworkRules::default(),
             real_token: false,
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
@@ -386,7 +392,7 @@ impl LauncherConfig {
         self.extra_game_args = profile.game_args.clone();
         self.sandbox = profile.sandbox;
         self.sandbox_folders = profile.sandbox_folders.clone();
-        self.sandbox_servers = profile.sandbox_servers.clone();
+        self.sandbox_network = profile.sandbox_network.clone();
         self.real_token = profile.real_token;
         self.mod_check = profile.mod_check;
         self.dependency_overrides = profile.overrides();
@@ -450,6 +456,11 @@ pub enum LauncherError {
     Args(#[from] ArgsError),
     #[error(transparent)]
     Process(#[from] ProcessError),
+    /// For a rule about the path of an encrypted connection.
+    #[error(
+        "the game cannot be made to trust the sandbox, which a rule about a path on an https address needs: {0}"
+    )]
+    Trust(String),
     #[error("the part of Ferrite that keeps the account's token from the game could not start")]
     Relay(#[source] std::io::Error),
     #[error(transparent)]
@@ -1140,91 +1151,20 @@ impl Launcher {
         }
         let mut policy = ferrite_sandbox::policy(level, &files, &Host::current())
             .expect("an enabled level has a policy");
-        let limited = match (&self.config.sandbox_servers, policy.network) {
-            (Some(servers), true) => Some(self.limit_network(&mut policy, servers, relay_ports)?),
-            _ => None,
-        };
-        let mut sandbox = ferrite_confine::prepare(&policy)?;
-        if let Some((hosts, text, warnings)) = limited {
-            write_fresh(&hosts, text.as_bytes()).map_err(|source| SandboxError::PrivateDir {
-                path: hosts.clone(),
-                source,
-            })?;
-            for w in warnings {
-                sandbox.warn(w);
-            }
+        policy.watch = Some(Watch {
+            rules: self.config.sandbox_network.clone(),
+            direct: (relay_ports.iter())
+                .map(|port| (std::net::Ipv4Addr::LOCALHOST, *port).into())
+                .collect(),
+            folders: files.chosen.clone(),
+            authority: None,
+        });
+        let trusts = trust::prepare(&mut policy, &files.java_executable)?;
+        let sandbox = ferrite_confine::prepare(&policy)?;
+        if let Some(trusts) = trusts {
+            trusts.write()?;
         }
         Ok(Some(sandbox))
-    }
-
-    /// Limit the network of `policy` to `servers`, the game's own services,
-    /// as their names are now, and the relay of its token. Returns the hosts file for Java,
-    /// its text, and the names that could not be looked up.
-    fn limit_network(
-        &self,
-        policy: &mut ferrite_sandbox::Policy,
-        servers: &[String],
-        relay_ports: &[u16],
-    ) -> Result<(PathBuf, String, Vec<String>), LauncherError> {
-        use std::net::ToSocketAddrs as _;
-
-        let mut wanted = Vec::new();
-        for s in servers {
-            let name: ferrite_sandbox::ServerName = s.parse().map_err(|e: String| {
-                LauncherError::Profiles(ProfileError::InvalidSandboxServer(e).into())
-            })?;
-            wanted.push((name, true));
-        }
-        for service in ferrite_sandbox::GAME_SERVICES {
-            let name = ferrite_sandbox::ServerName {
-                host: (*service).to_owned(),
-                port: Some(443),
-            };
-            wanted.push((name, false));
-        }
-        let mut destinations: Vec<_> = relay_ports
-            .iter()
-            .map(|port| ferrite_sandbox::Destination {
-                ip: std::net::Ipv4Addr::LOCALHOST.into(),
-                port: Some(*port),
-            })
-            .collect();
-        let mut names = Vec::new();
-        let mut warnings = Vec::new();
-        for (name, chosen) in wanted {
-            if let Ok(ip) = name.host.parse::<std::net::IpAddr>() {
-                destinations.push(ferrite_sandbox::Destination {
-                    ip,
-                    port: name.port,
-                });
-                continue;
-            }
-            match (name.host.as_str(), name.port.unwrap_or(0)).to_socket_addrs() {
-                Ok(found) => {
-                    for a in found {
-                        let d = ferrite_sandbox::Destination {
-                            ip: a.ip(),
-                            port: name.port,
-                        };
-                        if !destinations.contains(&d) {
-                            destinations.push(d);
-                        }
-                        if !names.contains(&(name.host.clone(), a.ip())) {
-                            names.push((name.host.clone(), a.ip()));
-                        }
-                    }
-                }
-                Err(_) if chosen => warnings.push(format!(
-                    "{name} could not be looked up, so the game cannot reach it"
-                )),
-                Err(_) => {}
-            }
-        }
-        let hosts = ferrite_sandbox::PrivateDirs::new(&policy.game_dir)
-            .root
-            .join("hosts");
-        ferrite_sandbox::limit_network(policy, destinations, &hosts);
-        Ok((hosts, ferrite_sandbox::hosts_file_text(&names), warnings))
     }
 
     /// Start the game, after writing the dependency overrides and
