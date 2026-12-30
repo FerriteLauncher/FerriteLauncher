@@ -344,8 +344,23 @@ pub struct NetworkRules {
     /// [`GAME_SERVICES`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub block_others: bool,
+    /// Whether `https` connections are never opened to see their path. Then
+    /// the game gets no certificate to trust, and rules about such paths are
+    /// kept but do not count ([`Self::counts`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_https_closed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<NetworkRule>,
+}
+
+/// What a rule about a site is good for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counts {
+    Fully,
+    /// It is about a path, and those of `https` are not looked at.
+    OnlyForHttp,
+    /// It is about a path of `https`, which is not looked at.
+    Not,
 }
 
 /// What is known of a connection so far.
@@ -377,12 +392,53 @@ impl NetworkRules {
     /// Whether some rule is about a path that only shows when an encrypted
     /// connection is opened.
     pub fn need_a_look_inside(&self) -> bool {
-        self.rules.iter().any(|r| r.site.needs_a_look_inside())
+        !self.keep_https_closed && self.rules.iter().any(|r| r.site.needs_a_look_inside())
+    }
+
+    /// What a rule about `site` is good for here.
+    pub fn counts(&self, site: &Site) -> Counts {
+        match self.keep_https_closed && site.needs_a_look_inside() {
+            false => Counts::Fully,
+            true if site.protocol.is_none() => Counts::OnlyForHttp,
+            true => Counts::Not,
+        }
+    }
+
+    /// Whether the encrypted connections to the host of `site` are let
+    /// through when nobody looks into them.
+    pub fn allow_closed_https(&self, site: &Site) -> bool {
+        // For a rule about all names below one, what no rule about a single
+        // one of them changes.
+        let host = match site.below {
+            true => format!("*.{}", site.host),
+            false => site.host.clone(),
+        };
+        let connection = Connection {
+            host: &host,
+            port: site.port.or(Protocol::Https.usual_port()),
+            protocol: Some(Protocol::Https),
+            path: None,
+        };
+        self.decide(&connection) == Verdict::Allow
+    }
+
+    /// Whether the path of `connection` stays out of sight.
+    fn is_closed(&self, connection: &Connection<'_>) -> bool {
+        self.keep_https_closed && connection.protocol == Some(Protocol::Https)
     }
 
     /// Of the rules about a connection the narrowest counts, and of two that
     /// are as narrow the one that blocks.
+    ///
+    /// Where `https` stays closed, a site of which only some paths are allowed
+    /// is blocked as a whole: neither does a rule that allows a path open the
+    /// others, nor is one that blocks a path passed over.
     pub fn decide(&self, connection: &Connection<'_>) -> Verdict {
+        let is_closed = self.is_closed(connection);
+        let connection = &Connection {
+            path: connection.path.filter(|_| !is_closed),
+            ..*connection
+        };
         let mut rules: Vec<_> = self.rules.iter().collect();
         rules.sort_by_key(|r| std::cmp::Reverse((r.site.narrowness(), !r.allow)));
         let (mut may, mut may_not) = (false, false);
@@ -404,6 +460,8 @@ impl NetworkRules {
             may_not |= !allowed;
         }
         match (may, may_not) {
+            // Nothing more will be known.
+            (true, true) if is_closed && connection.port.is_some() => Verdict::Block,
             (true, true) => Verdict::Depends,
             (true, false) => Verdict::Allow,
             _ => Verdict::Block,
@@ -419,10 +477,18 @@ impl NetworkRules {
     /// Have `rule`, which is about `connection`, count for it: the narrower
     /// ones that say otherwise go.
     pub fn settle(&mut self, connection: &Connection<'_>, rule: NetworkRule) {
+        let is_closed = self.is_closed(connection);
+        let connection = &Connection {
+            path: connection.path.filter(|_| !is_closed),
+            ..*connection
+        };
         self.rules.retain(|r| {
-            r.allow == rule.allow
-                || r.site.narrowness() < rule.site.narrowness()
-                || r.site.is_about(connection) != Some(true)
+            let is_in_the_way = match r.site.is_about(connection) {
+                Some(about) => about,
+                // A blocked path that is out of sight blocks the whole site.
+                None => is_closed && rule.allow,
+            };
+            r.allow == rule.allow || r.site.narrowness() < rule.site.narrowness() || !is_in_the_way
         });
         self.set(rule);
     }
@@ -454,6 +520,7 @@ mod tests {
         NetworkRules {
             block_others,
             rules,
+            ..NetworkRules::default()
         }
     }
 
@@ -652,5 +719,123 @@ mod tests {
             "+example.com",
         ];
         assert_eq!(left, expected);
+    }
+
+    /// Of `https` nobody sees the path here.
+    fn closed(block_others: bool, list: &[&str]) -> NetworkRules {
+        NetworkRules {
+            keep_https_closed: true,
+            ..rules(block_others, list)
+        }
+    }
+
+    #[test]
+    fn closed_https_is_decided_by_the_whole_site() {
+        let https = Some(Protocol::Https);
+        let http = Some(Protocol::Http);
+        for (block_others, list, whole, sites) in [
+            // An allowed path does not open the others.
+            (
+                true,
+                &["+https://example.com/api"][..],
+                Verdict::Block,
+                false,
+            ),
+            (true, &["+example.com/api"], Verdict::Block, false),
+            // A blocked one is not passed over.
+            (false, &["-https://example.com/api"], Verdict::Block, false),
+            (
+                false,
+                &["-https://example.com/api", "+https://example.com"],
+                Verdict::Block,
+                false,
+            ),
+            // What all rules agree on needs no look.
+            (false, &["+https://example.com/api"], Verdict::Allow, true),
+            (
+                true,
+                &["+https://example.com/api", "+example.com"],
+                Verdict::Allow,
+                true,
+            ),
+            (false, &["-http://example.com/api"], Verdict::Allow, true),
+        ] {
+            let r = closed(block_others, list);
+            assert!(!r.need_a_look_inside());
+            // Also a path that the log has from before is not looked at.
+            for path in [None, Some("/api"), Some("/other")] {
+                assert_eq!(
+                    ask(&r, "example.com:443", https, path),
+                    whole,
+                    "{list:?} {path:?}"
+                );
+            }
+            let site = "https://example.com/x".parse().unwrap();
+            assert_eq!(r.allow_closed_https(&site), sites, "{list:?}");
+        }
+        // A path of http can be seen as before.
+        let r = closed(true, &["+example.com/api"]);
+        assert_eq!(ask(&r, "example.com:80", http, None), Verdict::Depends);
+        let api = Some("/api/x");
+        assert_eq!(ask(&r, "example.com:80", http, api), Verdict::Allow);
+        assert_eq!(ask(&r, "example.com:443", None, None), Verdict::Depends);
+
+        let below = closed(false, &["-https://*.example.com/x", "+a.example.com"]);
+        assert!(!below.allow_closed_https(&"https://*.example.com/x".parse().unwrap()));
+        assert!(below.allow_closed_https(&"https://a.example.com/x".parse().unwrap()));
+    }
+
+    #[test]
+    fn rules_about_paths_of_closed_https_are_kept() {
+        let list = ["+https://example.com/x", "+example.com/x", "+http://a/x"];
+        let counts = |r: &NetworkRules| -> Vec<_> {
+            r.rules.iter().map(|rule| r.counts(&rule.site)).collect()
+        };
+        let mut r = closed(true, &list);
+        assert_eq!(
+            counts(&r),
+            [Counts::Not, Counts::OnlyForHttp, Counts::Fully]
+        );
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains(r#""keep_https_closed":true"#), "{json}");
+        assert_eq!(serde_json::from_str::<NetworkRules>(&json).unwrap(), r);
+        r.keep_https_closed = false;
+        assert_eq!(r, rules(true, &list));
+        assert_eq!(counts(&r), [Counts::Fully; 3]);
+        assert!(r.need_a_look_inside());
+    }
+
+    #[test]
+    fn a_closed_site_can_be_allowed_as_a_whole() {
+        let list = [
+            "-https://example.com/api",
+            "+example.com/ok",
+            "-http://example.com/x",
+        ];
+        let mut r = closed(false, &list);
+        let to = Connection {
+            host: "example.com",
+            port: Some(443),
+            protocol: Some(Protocol::Https),
+            path: Some("/ok"),
+        };
+        assert!(!r.may_allow(&to));
+        let whole = |allow| NetworkRule {
+            allow,
+            site: Site::host("example.com"),
+        };
+        r.settle(&to, whole(true));
+        assert!(r.may_allow(&to));
+        assert_eq!(
+            r.rules,
+            rules(
+                false,
+                &["+example.com/ok", "-http://example.com/x", "+example.com"]
+            )
+            .rules
+        );
+        r.settle(&to, whole(false));
+        assert!(!r.may_allow(&to));
+        assert_eq!(r.rules.len(), 3);
     }
 }

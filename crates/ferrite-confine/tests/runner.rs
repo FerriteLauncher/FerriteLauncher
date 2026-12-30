@@ -451,6 +451,7 @@ mod linux {
         NetworkRules {
             block_others,
             rules: allowed.iter().map(rule).collect(),
+            ..NetworkRules::default()
         }
     }
 

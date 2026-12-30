@@ -585,7 +585,7 @@ fn network_rules<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NetworkRules,
     };
     let mut rules = NetworkRules {
         block_others: true,
-        rules: Vec::new(),
+        ..NetworkRules::default()
     };
     for server in servers {
         let site = server.parse().map_err(serde::de::Error::custom)?;

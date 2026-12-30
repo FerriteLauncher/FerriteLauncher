@@ -1232,7 +1232,7 @@ mod tests {
         p.watch = Some(Watch {
             rules: NetworkRules {
                 block_others: true,
-                rules: Vec::new(),
+                ..NetworkRules::default()
             },
             authority: Some(Authority {
                 certificate: "certificate".into(),

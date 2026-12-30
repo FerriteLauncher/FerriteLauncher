@@ -1031,7 +1031,7 @@ mod tests {
                 sandbox: Some(SandboxLevel::Filesystem),
                 sandbox_network: Some(NetworkRules {
                     block_others: true,
-                    rules: Vec::new(),
+                    ..Default::default()
                 }),
                 ..Default::default()
             };

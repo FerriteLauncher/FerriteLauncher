@@ -5,9 +5,10 @@
 //! hosts of such rules, with certificates that an [`Authority`] signs. It is
 //! made anew for each start of a game, and only that game trusts it: its Java
 //! gets a list of its own of whom to trust, which is Java's usual one and the
-//! authority.
+//! authority. With [`NetworkRules::keep_https_closed`] there is neither.
 //!
 //! [`Authority`]: ferrite_sandbox::Authority
+//! [`NetworkRules::keep_https_closed`]: ferrite_sandbox::network::NetworkRules::keep_https_closed
 
 use std::path::{Path, PathBuf};
 
@@ -57,6 +58,18 @@ pub(crate) fn prepare(policy: &mut Policy, java: &Path) -> Result<Option<Trusts>
         format!("-Djavax.net.ssl.trustStorePassword={PASSWORD}"),
     ]);
     Ok(Some(trusts))
+}
+
+/// Take away the list that an earlier start left for the game at `game_dir`,
+/// whose folders [`ferrite_confine::prepare`] has seen to. That game gets
+/// nothing to trust.
+pub(crate) fn remove(game_dir: &Path) -> Result<(), LauncherError> {
+    match std::fs::remove_file(PrivateDirs::new(game_dir).root.join(LIST)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(LauncherError::Trust(e.to_string()))
+        }
+        _ => Ok(()),
+    }
 }
 
 impl Trusts {

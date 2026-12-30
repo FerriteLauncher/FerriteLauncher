@@ -620,19 +620,22 @@ mod tests {
         (address, asked)
     }
 
+    fn only(rules: &[&str]) -> NetworkRules {
+        let rule = |r: &&str| NetworkRule {
+            allow: true,
+            site: r.parse().unwrap(),
+        };
+        NetworkRules {
+            block_others: true,
+            rules: rules.iter().map(rule).collect(),
+            ..NetworkRules::default()
+        }
+    }
+
     fn network(rules: &[&str], authority: Option<Authority>) -> (Arc<Network>, Arc<Reporter>) {
         let reporter = Reporter::new();
         let watch = Watch {
-            rules: NetworkRules {
-                block_others: true,
-                rules: rules
-                    .iter()
-                    .map(|r| NetworkRule {
-                        allow: true,
-                        site: r.parse().unwrap(),
-                    })
-                    .collect(),
-            },
+            rules: only(rules),
             authority,
             ..Watch::default()
         };
@@ -807,5 +810,18 @@ mod tests {
         // Without a certificate that the game trusts, it stays closed.
         let (closed, _) = network(&[&path], None);
         assert!(ask_with_tls(&closed, to, &ours.certificate).is_err());
+
+        // Nor is it opened once the rules say so, for a game that has trusted
+        // the runner since its start. The whole site is blocked, or allowed.
+        let (network, reporter) = network(&[&path], Some(ours.clone()));
+        let mut rules = only(&[&path]);
+        rules.keep_https_closed = true;
+        network.set_rules(rules.clone());
+        assert!(ask_with_tls(&network, to, &ours.certificate).is_err());
+        rules.rules.extend(only(&[&whole]).rules);
+        network.set_rules(rules);
+        let got = ask_with_tls(&network, to, &theirs.certificate).unwrap();
+        assert!(got.ends_with("the server"), "{got}");
+        assert_eq!(told(&reporter), [(whole.clone(), false), (whole, true)]);
     }
 }

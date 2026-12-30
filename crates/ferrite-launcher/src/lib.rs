@@ -168,7 +168,7 @@ pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStor
 use ferrite_sandbox::Watch;
 pub use ferrite_sandbox::access;
 pub use ferrite_sandbox::network::{
-    GAME_SERVICES, NetworkRule, NetworkRules, Protocol, Site, Verdict,
+    Counts, GAME_SERVICES, NetworkRule, NetworkRules, Protocol, Site, Verdict,
 };
 pub use ferrite_sandbox::{FolderRefused, SandboxLevel, SharedFolder};
 pub use ferrite_sources::ModpackQuery;
@@ -1204,6 +1204,8 @@ impl Launcher {
         let sandbox = ferrite_confine::prepare(&policy)?;
         if let Some(trusts) = trusts {
             trusts.write()?;
+        } else if self.config.sandbox_network.keep_https_closed {
+            trust::remove(&policy.game_dir)?;
         }
         Ok(Some(sandbox))
     }
