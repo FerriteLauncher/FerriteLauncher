@@ -59,7 +59,9 @@ jobs:
         run: cargo +1.85 check --locked --workspace
         env:
           CARGO_TARGET_DIR: target/msrv
-      - run: shellcheck --severity=warning packaging/*/*.sh tests/smoke/*.sh tests/e2e/all.sh
+      - run: shellcheck --severity=warning packaging/*/*.sh tests/smoke/*.sh tests/e2e/all.sh crates/*/java/*.sh
+      - name: The Java agent of the sandbox is what its source compiles to
+        run: PATH="$JAVA_HOME_21_X64/bin:$PATH" crates/ferrite-confine/java/compile.sh --check
 
   # On macOS these run in the job of the app: GitHub has few Macs, and gives
   # a job up when none is free for a quarter of an hour.
@@ -185,9 +187,8 @@ jobs:
           workspaces: |
             .
             ui
-      # Java 25.0.1 stops at once in the sandbox of Windows (see
-      # java_lists_the_folders_above_itself); the escape test checks that
-      # with it and with the runner's own Javas.
+      # Java 25.0.1 starts in the sandbox of Windows only with the sandbox's
+      # agent; the escape test tries that and the runner's own Javas.
       - name: Javas for the sandbox's test
         shell: pwsh
         run: |
@@ -195,7 +196,7 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.1%2B8/OpenJDK25U-jre_x64_windows_hotspot_25.0.1_8.zip" -OutFile $zip
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "317FFCDD88EEC2914506BA8456A6D1717F8EFB9B148D2214AE793CFA9EC7B54D") { throw "java.zip is not the one expected" }
           Expand-Archive $zip "$env:RUNNER_TEMP\java"
-          "FERRITE_TEST_JAVA_HOMES=$env:RUNNER_TEMP\java\jdk-25.0.1+8-jre;$env:JAVA_HOME_25_X64;$env:JAVA_HOME_21_X64" >> $env:GITHUB_ENV
+          "FERRITE_TEST_JAVA_HOMES=$env:RUNNER_TEMP\java\jdk-25.0.1+8-jre;$env:JAVA_HOME_25_X64;$env:JAVA_HOME_21_X64;$env:JAVA_HOME_17_X64;$env:JAVA_HOME_8_X64" >> $env:GITHUB_ENV
       - name: WinDivert for the sandbox's test
         shell: pwsh
         run: |

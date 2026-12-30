@@ -15,7 +15,9 @@
 //!    path of the [`Policy`] that the container cannot use yet, walking
 //!    existing folders itself so that links planted in a folder are never
 //!    followed ([`Prepared::grants`]);
-//! 3. starts the game with `CreateProcessW`, the container's security
+//! 3. puts a small Java agent into the game directory, without which Java
+//!    cannot use some of the files that it may open ([`java`]);
+//! 4. starts the game with `CreateProcessW`, the container's security
 //!    capabilities (none for strict, the three network capabilities
 //!    otherwise), only its own stdio handles inherited, and a job object
 //!    that keeps it away from other processes' windows and from logging
@@ -37,6 +39,7 @@ mod divert;
 pub mod doorway;
 #[cfg(windows)]
 pub mod helper;
+pub mod java;
 pub mod network;
 #[cfg(windows)]
 mod owners;

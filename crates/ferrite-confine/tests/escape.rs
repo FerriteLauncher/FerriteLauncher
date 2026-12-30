@@ -392,68 +392,151 @@ mod desktop {
         assert!(!game.wait().unwrap().success());
     }
 
-    /// Each Java in `FERRITE_TEST_JAVA_HOMES` (a list of folders, as in
-    /// `PATH`) starts in the sandbox and reads its security settings, unless
-    /// it is one that the launcher keeps out of the sandbox. On Windows, Java
-    /// 24 to 25.0.4 stop there with "Could not initialize class
-    /// sun.security.jca.Providers"; the CI gives one of those and newer ones.
-    fn real_javas() {
+    /// The Javas in `FERRITE_TEST_JAVA_HOMES` (a list of folders, as in
+    /// `PATH`).
+    fn javas() -> Vec<PathBuf> {
         let Some(homes) = std::env::var_os("FERRITE_TEST_JAVA_HOMES") else {
             println!("no FERRITE_TEST_JAVA_HOMES, so no real Java is tried");
-            return;
+            return Vec::new();
         };
-        for home in std::env::split_paths(&homes) {
-            let java = home
-                .join("bin")
-                .join(format!("java{}", std::env::consts::EXE_SUFFIX));
-            let mut probe = ferrite_process::command::command(&java);
-            probe.args(["-XshowSettings:properties", "-version"]);
-            let out = probe.stdin(std::process::Stdio::null()).output().unwrap();
-            let text = String::from_utf8_lossy(&out.stderr);
-            let version = text
-                .lines()
-                .find_map(|l| l.trim().strip_prefix("java.version = "))
-                .unwrap_or_else(|| panic!("no version from {}: {text}", java.display()))
-                .to_owned();
-            let refused =
-                cfg!(windows) && ferrite_sandbox::java_lists_the_folders_above_itself(&version);
+        std::env::split_paths(&homes)
+            .map(|home| {
+                home.join("bin")
+                    .join(format!("java{}", std::env::consts::EXE_SUFFIX))
+            })
+            .collect()
+    }
+
+    fn version(java: &Path) -> String {
+        let mut probe = ferrite_process::command::command(java);
+        probe.args(["-XshowSettings:properties", "-version"]);
+        let out = probe.stdin(std::process::Stdio::null()).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix("java.version = "))
+            .unwrap_or_else(|| panic!("no version from {}: {text}", java.display()))
+            .to_owned()
+    }
+
+    impl World {
+        /// Start a real Java as the launcher does. Gives what it said.
+        fn java(&self, java: &Path, args: &[&str]) -> (ExitStatus, String) {
+            let files = GameFiles {
+                java_executable: java.to_owned(),
+                game_dir: self.dir.join("game"),
+                read_only: vec![self.dir.join("libraries")],
+                writable: vec![],
+                chosen: Vec::new(),
+            };
+            let policy = ferrite_sandbox::policy(self.level, &files, &Host::current()).unwrap();
+            let sandbox = ferrite_confine::prepare(&policy).unwrap();
+            let mut spec = LaunchSpec {
+                program: java.to_owned(),
+                args: (sandbox.jvm_args().iter().map(String::as_str))
+                    .chain(args.iter().copied())
+                    .map(str::to_owned)
+                    .collect(),
+                working_dir: self.dir.join("game"),
+                env: vec![],
+                clear_env: false,
+            };
+            sandbox.apply(&mut spec);
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let sink = lines.clone();
+            let on_line = move |_, line: &str| sink.lock().unwrap().push(line.to_owned());
+            let game =
+                ferrite_process::spawn_isolated(&spec, Arc::new(on_line), sandbox.isolation())
+                    .unwrap();
+            let status = game.wait().unwrap();
+            let lines = lines.lock().unwrap().join("\n");
+            (status, lines)
+        }
+    }
+
+    /// Reads the security settings of Java, makes a temporary file, and asks
+    /// about each argument what a mod loader asks about each library: its
+    /// real path, and whether it can be written.
+    const FILES: &str = r#"
+        import java.io.File;
+        import java.nio.file.*;
+
+        public class SandboxedFilesTest {
+            public static void main(String[] args) throws Exception {
+                say(java.security.Security.getProviders().length > 0);
+                File made = File.createTempFile("ferrite", ".dll");
+                say(made.isFile() && made.delete());
+                for (String arg : args) {
+                    Path path = Paths.get(arg);
+                    try {
+                        say(path.toRealPath() + " " + Files.isWritable(path));
+                    } catch (Exception e) {
+                        say(e.getClass().getSimpleName() + " " + Files.isWritable(path));
+                    }
+                }
+            }
+
+            static void say(Object what) {
+                System.out.println("[" + what + "]");
+            }
+        }
+    "#;
+
+    /// Each Java starts in the sandbox, reads its settings, and can use the
+    /// files that the game may use, and only those. Java looks at the folders
+    /// above a file and at its drive for that, which the sandbox of Windows
+    /// does not allow. Java 24 to 25.0.4 do so to start; the CI gives one of
+    /// those, and older and newer ones.
+    fn real_javas() {
+        let javas = javas();
+        // The compiler of Java 8 does not know `--release`.
+        let compiler = |java: &PathBuf| {
+            let compiler = java.with_file_name(format!("javac{}", std::env::consts::EXE_SUFFIX));
+            (compiler.is_file() && !version(java).starts_with("1.")).then_some(compiler)
+        };
+        if javas.is_empty() {
+            return;
+        }
+        let compiler = javas.iter().find_map(compiler).expect("no JDK given");
+        for java in javas {
+            let version = version(&java);
             for level in LEVELS {
                 let world = World::new(level);
-                let files = GameFiles {
-                    java_executable: java.clone(),
-                    game_dir: world.dir.join("game"),
-                    read_only: vec![],
-                    writable: vec![],
-                    chosen: Vec::new(),
+                let source = world.dir.join("game/SandboxedFilesTest.java");
+                std::fs::write(&source, FILES).unwrap();
+                let mut compile = ferrite_process::command::command(&compiler);
+                compile.args(["--release", "8", "-Xlint:-options"]);
+                assert!(compile.arg(&source).status().unwrap().success());
+                let at = |path: &str| {
+                    let path: PathBuf = path.split('/').collect();
+                    world.dir.join(path).display().to_string()
                 };
-                let policy = ferrite_sandbox::policy(level, &files, &Host::current()).unwrap();
-                let sandbox = ferrite_confine::prepare(&policy).unwrap();
-                let mut spec = LaunchSpec {
-                    program: java.clone(),
-                    args: vec![
-                        "-XshowSettings:security:properties".into(),
-                        "-version".into(),
-                    ],
-                    working_dir: world.dir.join("game"),
-                    env: vec![],
-                    clear_env: false,
-                };
-                sandbox.apply(&mut spec);
-                let lines = Arc::new(Mutex::new(Vec::new()));
-                let sink = lines.clone();
-                let on_line = move |_, line: &str| sink.lock().unwrap().push(line.to_owned());
-                let game =
-                    ferrite_process::spawn_isolated(&spec, Arc::new(on_line), sandbox.isolation())
-                        .unwrap();
-                let status = game.wait().unwrap();
-                let lines = lines.lock().unwrap().join("\n");
-                let read = lines.contains("security.provider.1=");
-                println!("Java {version} in {level}: {status}, settings read: {read}");
-                assert_eq!(
-                    status.success() && read,
-                    !refused,
-                    "Java {version} in {level}:\n{lines}"
-                );
+                let asked = [
+                    at("libraries/lib"),
+                    at("game/mods/../../libraries/./lib"),
+                    "mods".to_owned(),
+                    at("libraries/missing"),
+                    at("outside/secret"),
+                    at("outside/missing"),
+                ];
+                // Java does not check its own classes unless told to.
+                let args: Vec<&str> = ["-Xverify:all", "-cp", ".", "SandboxedFilesTest"]
+                    .into_iter()
+                    .chain(asked.iter().map(String::as_str))
+                    .collect();
+                let (status, said) = world.java(&java, &args);
+                println!("Java {version} in {level}: {status}\n{said}");
+                assert!(status.success());
+                let answers: Vec<&str> = said
+                    .lines()
+                    .filter_map(|l| l.strip_prefix('[')?.strip_suffix(']'))
+                    .collect();
+                assert_eq!(answers[..2], ["true", "true"]);
+                let library = format!("{} false", at("libraries/lib"));
+                let mods = format!("{} true", at("game/mods"));
+                assert_eq!(answers[2..5], [&library, &library, &mods]);
+                for (answer, asked) in answers[5..].iter().zip(&asked[3..]) {
+                    assert!(answer.ends_with("Exception false"), "{asked}: {answer}");
+                }
             }
         }
     }

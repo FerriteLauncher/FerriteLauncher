@@ -422,8 +422,6 @@ What was verified and what was not:
     such sites kept closed too. Minecraft 26.3 with Fabric and Mod Menu was
     started once with rules on that runner, up to its title screen: the names
     and paths of its connections were seen, and those without a rule blocked.
-    That build also had a change, not in here yet, without which Fabric stops
-    in the sandbox of Windows at once.
     **Not tried: playing on a server, IPv6, other editions of Windows than
     Server 2025, and next to an antivirus program or a VPN.**
 - **The log of what the game tried** is made by the helper on Linux. It has
@@ -582,6 +580,22 @@ Windows (AppContainer + job object):
   it brings its own Java up to date (Mojang's runtime has 25.0.5 since
   November 2026), passes over such a Java found on the computer, and says
   why when the profile names one. Java 8 to 23, 25.0.5 and 26 work.
+- **A small Java agent runs in the game's Java** (`-javaagent`, the file
+  `.ferrite\sandbox\sandboxed-files.jar` of the game directory). Some of
+  Java's methods look at every folder above a file or at its drive, which is
+  refused as said above, so they failed for the game's own files too. Before
+  December 30, 2026, Fabric, NeoForge and Minecraft 26.4 did not start in
+  the sandbox because of that. The agent changes three methods, and the game
+  can open and see nothing more than without it:
+  - `Path.toRealPath` gives the path as it was written, without `.` and
+    `..`. Links on the way are not followed in that answer, and capital
+    letters are not corrected.
+  - `File.createTempFile` takes the drive to allow names of 255 letters.
+  - `Files.isWritable` does not ask whether the whole drive is read-only.
+
+  `Files.getFileStore` still fails, so the game's log and crash reports do
+  not say how much space is free. A Java without the module
+  `java.instrument` cannot load the agent; a warning says so at the launch.
 - **Readable for every app**: the Windows folder, `Program Files` and
   parts of the registry stay readable, as for any Store app.
 - **Network**: `filesystem` gives the container the internet, internet

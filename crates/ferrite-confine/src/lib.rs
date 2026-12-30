@@ -67,6 +67,9 @@ pub enum SandboxError {
     #[cfg(windows)]
     #[error(transparent)]
     NetworkRuleNotHere(#[from] crate::windows::network::NotHere),
+    #[cfg(windows)]
+    #[error("the file that lets Java use its files in the sandbox could not be written")]
+    Agent(#[source] io::Error),
     #[error("sandbox directory {path} could not be created")]
     PrivateDir {
         path: PathBuf,
@@ -626,6 +629,8 @@ mod imp {
     use super::*;
     use crate::windows;
 
+    const NO_AGENTS: &str = "this Java lacks the module java.instrument, without which it cannot use all of its files in the sandbox; most games will not start with it";
+
     fn missing(level: SandboxLevel) -> Vec<String> {
         let mut m = vec![
             "3D graphics and sound in the Windows sandbox have not been tested with a real graphics card yet"
@@ -679,6 +684,10 @@ mod imp {
             _ => None,
         };
         let prepared = windows::prepare(policy)?;
+        match windows::java::prepare(policy).map_err(SandboxError::Agent)? {
+            Some(argument) => jvm_args.push(argument),
+            None => warnings.push(NO_AGENTS.to_owned()),
+        }
         Ok(Sandbox {
             level: policy.level,
             mechanism: mechanism(policy.level),
