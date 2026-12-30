@@ -104,7 +104,7 @@ pub fn start(container: &str, setup: &Setup) -> io::Result<Started> {
             "the network helper of the sandbox did not answer ({e}); turn it on again in Ferrite's settings"
         ))
     })?;
-    let mut live = Live {
+    let live = Live {
         container: container.to_owned(),
         guard,
         rules: setup.rules.clone(),
@@ -115,20 +115,29 @@ pub fn start(container: &str, setup: &Setup) -> io::Result<Started> {
         tried: HashMap::new(),
         watcher: None,
     };
-    live.apply()?;
     let live = Arc::new(Mutex::new(live));
-    if setup.gated {
-        let watcher = Arc::new(Watcher {
-            rules: RwLock::new(setup.rules.clone()),
-            names: RwLock::new(lock(&live).names.clone()),
-            authority: setup.authority.clone(),
-            client: OnceLock::new(),
-            live: Arc::downgrade(&live),
-        });
-        let (port, key) = watcher.clone().open_gate()?;
+    // The filters for a gate are put in place only with it.
+    let gate = match setup.gated {
+        true => {
+            let watcher = Arc::new(Watcher {
+                rules: RwLock::new(setup.rules.clone()),
+                names: RwLock::default(),
+                authority: setup.authority.clone(),
+                client: OnceLock::new(),
+                live: Arc::downgrade(&live),
+            });
+            let gate = watcher.clone().open_gate()?;
+            lock(&live).watcher = Some(watcher);
+            Some(gate)
+        }
+        false => None,
+    };
+    {
         let mut l = lock(&live);
-        l.guard.gate(port, &key)?;
-        l.watcher = Some(watcher);
+        l.apply()?;
+        if let Some((port, key)) = gate {
+            l.guard.gate(port, &key)?;
+        }
     }
     follow_orders(Arc::downgrade(&live), control_out)?;
     look_again(Arc::downgrade(&live))?;
