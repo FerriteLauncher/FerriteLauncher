@@ -335,7 +335,7 @@ What was verified and what was not:
   use it; remove the entry in the folder's Security settings if that
   matters.
 
-- **Rules for the network** (Linux only) are followed by the sandbox's
+- **Rules for the network** on Linux are followed by the sandbox's
   helper, which looks up the names for the game and sees every connection
   before it is made:
   - A rule about a name is checked with the name that the game asked for and,
@@ -368,6 +368,34 @@ What was verified and what was not:
     socket first.
   - It needs the helper; where `ferrite sandbox` says that it cannot be used,
     a profile with rules that block something does not start.
+- **Rules for the network on Windows** (December 2026) need the setting
+  "Network rules on Windows", which installs a Windows service (`Ferrite
+  sandbox network`, under `Program Files\Ferrite\Sandbox network`). Windows
+  asks for an administrator's permission when it is turned on or off, and at
+  no other time. The service takes requests only from the user who turned it
+  on, and only for Ferrite's own containers; it puts filters of the Windows
+  Filtering Platform in place for a game before it starts, and removes them
+  when the game has ended. Its filters can only take connections away. They
+  are much weaker than the helper of Linux, because Windows looks up names for
+  the game in a service of its own, which Ferrite cannot watch:
+  - Ferrite looks up the names of the rules itself, at the start and every
+    minute, and the filters are about the addresses it found. When
+    everything without a rule is blocked, the game's Java gets a hosts file
+    with only the allowed names (and Mojang's services), so it cannot even
+    find another one. When the rest is allowed, a blocked name whose server
+    gives the game other addresses than it gave Ferrite gets through.
+  - Rules about all names below one (`*.example.com`) and about paths cannot
+    be followed; a profile with such a rule does not start. Rules about a
+    protocol are about the port and TCP or UDP.
+  - The log has the connections that the filters blocked, by address (with
+    the name that Ferrite looked up for it), but not those that were
+    allowed, and no names that the game could not find.
+  - A change of the rules while the game runs reaches the filters at once,
+    but a name that was not in the hosts file at the start is found only
+    after the next start.
+  - The Windows test (on GitHub's runner, as an administrator) installs the
+    service, starts the stand-in with rules and checks that an allowed address
+    is reached and others are refused, also after a change.
 - **The log of what the game tried** is made by the helper on Linux. It has
   the connections with name and port (the protocol is a guess from the port,
   unless a rule made the helper read it), and files and folders outside the
