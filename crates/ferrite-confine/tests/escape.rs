@@ -254,9 +254,11 @@ mod desktop {
             }
             panic!("no answer for {address}");
         };
+        // With a gate, a blocked connection is taken and ended at once.
+        let blocked = |said: String| assert!(said == "blocked" || said == "closed", "{said}");
         assert_eq!(ask(&mut game, "1.1.1.1:443"), "ok");
-        assert_eq!(ask(&mut game, "8.8.8.8:443"), "blocked");
-        assert_eq!(ask(&mut game, "1.0.0.1:443"), "blocked");
+        blocked(ask(&mut game, "8.8.8.8:443"));
+        blocked(ask(&mut game, "1.0.0.1:443"));
         // A change while the game runs.
         let rules =
             r#"{"block_others": true, "rules": [{"allow": "1.1.1.1"}, {"allow": "8.8.8.8"}]}"#;
@@ -265,10 +267,12 @@ mod desktop {
         ferrite_confine::change_rules(&mut control, &rules).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         assert_eq!(ask(&mut game, "8.8.8.8:443"), "ok");
-        assert_eq!(ask(&mut game, "1.0.0.1:443"), "blocked");
+        blocked(ask(&mut game, "1.0.0.1:443"));
         let hosts = std::fs::read_to_string(world.dir.join("game/.ferrite/sandbox/hosts"));
         println!("hosts file: {hosts:?}");
-        assert!(hosts.unwrap().contains("localhost"));
+        // With a gate the game looks up names as it likes.
+        let gated = std::env::var_os("WINDIVERT_DIR").is_some();
+        assert_eq!(hosts.is_ok_and(|h| h.contains("localhost")), !gated);
         drop(control);
         game.kill().unwrap();
         game.wait().unwrap();
@@ -304,12 +308,55 @@ mod desktop {
                 );
             }
         }
+        if gated {
+            names_and_paths(&world);
+        }
         // Outside the sandbox, nothing is blocked.
         let outside =
             TcpStream::connect_timeout(&([1, 0, 0, 1], 443).into(), Duration::from_secs(5));
         assert!(outside.is_ok(), "{outside:?}");
         network_helper::uninstall().unwrap();
         assert!(!network_helper::is_running());
+    }
+
+    /// With a gate, rules about all names below one and about paths are
+    /// followed on Windows too: the gate reads the name and the path in the
+    /// connection.
+    #[cfg(windows)]
+    fn names_and_paths(world: &World) {
+        let mut world = World::new(world.level);
+        let rules = r#"{"block_others": true, "rules": [{"allow": "*.one.one.one"}, {"block": "http://one.one.one.one/blocked"}]}"#;
+        world.rules = Some(serde_json::from_str(rules).unwrap());
+        let (mut game, said) = world.begin(&["connect"], true);
+        let mut ask = |line: &str| -> String {
+            game.send_line(line).unwrap();
+            for _ in 0..1000 {
+                if let Some(answer) = said.lock().unwrap().get(line) {
+                    return answer.clone();
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no answer for {line}");
+        };
+        let allowed = ask("1.0.0.1:80 one.one.one.one /");
+        assert!(
+            allowed.starts_with("HTTP/1.1 ") && !allowed.contains("403"),
+            "{allowed}"
+        );
+        let other = ask("1.0.0.1:80 example.com /");
+        assert!(other.contains("403") || other == "closed", "{other}");
+        let path = ask("1.0.0.1:80 one.one.one.one /blocked");
+        assert!(path.contains("403"), "{path}");
+        game.kill().unwrap();
+        game.wait().unwrap();
+        let tried = said
+            .lock()
+            .unwrap()
+            .get("tried")
+            .cloned()
+            .unwrap_or_default();
+        println!("told by the sandbox:\n{tried}");
+        assert!(tried.contains("one.one.one.one"), "{tried}");
     }
 
     /// A file keeps its access list on Windows when it is moved.
@@ -475,23 +522,55 @@ mod desktop {
                     println!("line={}", line.unwrap());
                 }
             }
+            // Each line: an address, or an address, a host and a path to ask
+            // for over HTTP.
             "connect" => {
                 for line in std::io::stdin().lines() {
                     let line = line.unwrap();
-                    let address: std::net::SocketAddr = line.parse().unwrap();
-                    let result = TcpStream::connect_timeout(&address, Duration::from_secs(5));
-                    let said = match result {
-                        Ok(_) => "ok".to_owned(),
-                        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                            "blocked".to_owned()
-                        }
-                        Err(e) => format!("{e}"),
-                    };
-                    println!("{line}={said}");
+                    println!("{line}={}", connect_as_asked(&line));
                 }
             }
             "nothing" => {}
             _ => panic!("unknown part {part}"),
+        }
+    }
+
+    /// `ok` for a connection that stays open, `blocked` for one that Windows
+    /// refused, `closed` for one that was ended at once (by the gate), or the
+    /// first line of the answer over HTTP.
+    fn connect_as_asked(line: &str) -> String {
+        use std::io::{Read, Write};
+        let mut parts = line.split(' ');
+        let address: std::net::SocketAddr = parts.next().unwrap().parse().unwrap();
+        let mut stream = match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return "blocked".into(),
+            Err(e) => return e.to_string(),
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        if let (Some(host), Some(path)) = (parts.next(), parts.next()) {
+            let ask = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(ask.as_bytes());
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+            let answer = String::from_utf8_lossy(&answer);
+            return answer.lines().next().unwrap_or("closed").to_owned();
+        }
+        let mut byte = [0u8; 1];
+        match stream.read(&mut byte) {
+            Ok(0) => "closed".into(),
+            Ok(_) => "ok".into(),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                "ok".into()
+            }
+            Err(_) => "closed".into(),
         }
     }
 

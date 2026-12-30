@@ -41,6 +41,8 @@ pub mod network;
 #[cfg(windows)]
 pub mod rules;
 #[cfg(windows)]
+mod stack;
+#[cfg(windows)]
 mod sys;
 #[cfg(windows)]
 pub mod wfp;

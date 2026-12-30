@@ -120,7 +120,7 @@ fn connect(to: SocketAddr) -> io::Result<TcpStream> {
 }
 
 /// Pass everything on, in both directions, until both sides are done.
-fn tunnel(game: TcpStream, to: SocketAddr, said: &[u8]) -> io::Result<()> {
+pub(crate) fn tunnel(game: TcpStream, to: SocketAddr, said: &[u8]) -> io::Result<()> {
     let mut server = connect(to)?;
     game.set_read_timeout(None)?;
     server.write_all(said)?;

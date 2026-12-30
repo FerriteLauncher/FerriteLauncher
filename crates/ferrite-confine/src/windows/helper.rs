@@ -63,7 +63,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
-use super::network::Filter;
+use super::network::{Filter, TCP};
+use super::stack::{Gate, Gates, Owners};
 use super::wfp::{Direction, Engine, Match};
 
 /// The name of the service.
@@ -92,6 +93,15 @@ pub enum Request {
     /// Tell each connection that the game in `package` starts, on this
     /// connection, until the game has ended.
     Tell { package: String },
+    /// Send the TCP connections of `package` to the gate on `port` of this
+    /// computer, which takes them after the line `key`.
+    Gate {
+        package: String,
+        port: u16,
+        key: String,
+    },
+    /// What this helper can do.
+    Abilities,
 }
 
 /// What the helper answers.
@@ -104,6 +114,10 @@ pub enum Answer {
         port: u16,
         protocol: u8,
         allowed: bool,
+    },
+    Abilities {
+        /// Whether connections can go to a gate.
+        gate: bool,
     },
 }
 
@@ -187,6 +201,14 @@ impl Guard {
         self.ask(&Request::Set { package, filters })
     }
 
+    /// Send the game's TCP connections to the gate on `port` of this
+    /// computer.
+    pub fn gate(&mut self, port: u16, key: &str) -> io::Result<()> {
+        let package = self.package.clone();
+        let key = key.to_owned();
+        self.ask(&Request::Gate { package, port, key })
+    }
+
     /// Keep the filters until the game, the process `pid`, has ended.
     pub fn watch(&mut self, pid: u32) -> io::Result<()> {
         let package = self.package.clone();
@@ -202,7 +224,7 @@ impl Guard {
         match serde_json::from_str(&answer)? {
             Answer::Done => Ok(()),
             Answer::Failed(why) => Err(io::Error::other(why)),
-            Answer::Tried { .. } => Err(io::Error::other("the helper answered something else")),
+            _ => Err(io::Error::other("the helper answered something else")),
         }
     }
 }
@@ -214,6 +236,7 @@ impl Guard {
 pub fn watch_tried(
     package: &str,
     mut told: impl FnMut(IpAddr, u16, u8, bool) + Send + 'static,
+    gone: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
     let mut pipe = open_pipe()?;
     let mut line = serde_json::to_string(&Request::Tell {
@@ -225,7 +248,7 @@ pub fn watch_tried(
         .name("connections".into())
         .spawn(move || {
             for line in BufReader::new(pipe).lines() {
-                let Ok(line) = line else { return };
+                let Ok(line) = line else { break };
                 if let Ok(Answer::Tried {
                     remote,
                     port,
@@ -236,8 +259,27 @@ pub fn watch_tried(
                     told(remote, port, protocol, allowed);
                 }
             }
+            gone();
         })?;
     Ok(())
+}
+
+/// Whether the helper can send a game's connections to a gate: where
+/// WinDivert was installed with it.
+pub fn can_gate() -> bool {
+    let ask = || -> io::Result<bool> {
+        let mut pipe = BufReader::new(open_pipe()?);
+        let mut line = serde_json::to_string(&Request::Abilities)?;
+        line.push('\n');
+        pipe.get_mut().write_all(line.as_bytes())?;
+        let mut answer = String::new();
+        pipe.read_line(&mut answer)?;
+        Ok(matches!(
+            serde_json::from_str(&answer)?,
+            Answer::Abilities { gate: true }
+        ))
+    };
+    ask().unwrap_or(false)
 }
 
 /// Install the helper, which asks Windows for an administrator's yes.
@@ -642,17 +684,33 @@ struct Helper {
     kept: AllKept,
     requests: AtomicU64,
     listeners: Listeners,
+    /// WinDivert, where it was installed with the helper.
+    divert: Option<Arc<super::divert::Library>>,
+    owners: Owners,
+    gates: Gates,
+    stack: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Helper {
     fn start() -> io::Result<Self> {
         let engine = Arc::new(Engine::open(true)?);
         engine.add_sublayer()?;
+        let divert = match super::divert::Library::load(&helper_dir()) {
+            Ok(library) => Some(Arc::new(library)),
+            Err(e) => {
+                eprintln!("no WinDivert: {e}");
+                None
+            }
+        };
         let helper = Helper {
             engine,
             kept: AllKept::default(),
             requests: AtomicU64::new(0),
             listeners: Listeners::default(),
+            divert,
+            owners: Owners::default(),
+            gates: Gates::default(),
+            stack: Mutex::new(None),
         };
         helper.watch_connections();
         Ok(helper)
@@ -662,18 +720,39 @@ impl Helper {
     /// when it is there. Without it the rules still hold, but nothing is
     /// told.
     fn watch_connections(&self) {
+        let Some(divert) = self.divert.clone() else {
+            return;
+        };
         let kept = self.kept.clone();
         let listeners = self.listeners.clone();
-        let watch = move || -> io::Result<()> {
-            let divert = super::divert::Library::load(&helper_dir())?;
+        let owners = self.owners.clone();
+        let gates = self.gates.clone();
+        let watch = move || {
             divert.watch_connections(|c| {
+                let gated = !gates
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty();
                 let mut listeners = listeners.lock().unwrap_or_else(PoisonError::into_inner);
-                if listeners.is_empty() {
+                if listeners.is_empty() && !gated {
                     return;
                 }
-                let Some(package) = container_of(c.pid) else {
+                let package = container_of(c.pid);
+                if gated && c.protocol == TCP {
+                    let mut owners = owners.lock().unwrap_or_else(PoisonError::into_inner);
+                    owners.insert(c.local_port, package.clone());
+                }
+                let Some(package) = package else {
                     return;
                 };
+                // The gate tells the connections that go through it.
+                let has_gate = gates
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains_key(&package);
+                if has_gate && c.protocol == TCP {
+                    return;
+                }
                 let allowed = {
                     let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
                     let Some(k) = kept.get(&package) else { return };
@@ -695,6 +774,42 @@ impl Helper {
                     eprintln!("the games' connections are not told: {e}");
                 }
             });
+    }
+
+    /// Send the TCP connections of the container `package` to the launcher's
+    /// gate, through the stack, which runs while there are gates.
+    fn gate(self: &Arc<Self>, package: &str, gate: Gate) -> io::Result<()> {
+        let Some(divert) = self.divert.clone() else {
+            return Err(io::Error::other(
+                "WinDivert is missing, so connections cannot go to the gate",
+            ));
+        };
+        let mut gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
+        gates.insert(package.to_owned(), gate);
+        drop(gates);
+        let mut running = self.stack.lock().unwrap_or_else(PoisonError::into_inner);
+        if running.as_ref().is_none_or(|t| t.is_finished()) {
+            let (owners, gates) = (self.owners.clone(), self.gates.clone());
+            let helper = self.clone();
+            let thread = std::thread::Builder::new()
+                .name("stack".into())
+                .spawn(move || {
+                    if let Err(e) = super::stack::run(divert, owners, gates.clone()) {
+                        eprintln!("the stack stopped: {e}");
+                        // Rather nothing than connections that nobody looks at.
+                        let gated: Vec<String> = (gates.lock())
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .keys()
+                            .cloned()
+                            .collect();
+                        for sid in gated {
+                            helper.block_all(&sid);
+                        }
+                    }
+                })?;
+            *running = Some(thread);
+        }
+        Ok(())
     }
 
     fn set(&self, package: &str, filters: &[Filter]) -> io::Result<u64> {
@@ -761,10 +876,39 @@ impl Helper {
         Ok(number)
     }
 
+    /// Block everything of `package`, in the place of its filters.
+    fn block_all(&self, package: &str) {
+        let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(k) = all.get_mut(package) else {
+            return;
+        };
+        for id in k.ids.drain(..) {
+            let _ = self.engine.remove(id);
+        }
+        let all_of_it = Match {
+            direction: Direction::Out,
+            remote: None,
+            port: None,
+            protocol: None,
+        };
+        k.ids = self
+            .engine
+            .add(package, &all_of_it, false, 15)
+            .unwrap_or_default();
+        k.filters = vec![Filter {
+            weight: 15,
+            permit: false,
+            remote: None,
+            port: None,
+            protocol: None,
+        }];
+    }
+
     /// Remove the filters of `package`, unless a later request put them.
     fn clear(&self, package: &str, number: u64) {
         let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if all.get(package).is_some_and(|k| k.number == number) {
+            (self.gates.lock().unwrap_or_else(PoisonError::into_inner)).remove(package);
             if let Some(k) = all.remove(package) {
                 for id in k.ids {
                     let _ = self.engine.remove(id);
@@ -888,7 +1032,7 @@ fn instance(sd: usize, first: bool) -> io::Result<OwnedHandle> {
 }
 
 /// Answer the requests of one connection until it ends.
-fn answer(helper: &Helper, pipe: File) {
+fn answer(helper: &Arc<Helper>, pipe: File) {
     let Ok(mut out) = pipe.try_clone() else {
         return;
     };
@@ -915,6 +1059,20 @@ fn answer(helper: &Helper, pipe: File) {
                     Answer::Done
                 }
                 _ => Answer::Failed("no filters of this container to keep".into()),
+            },
+            Ok(Request::Gate { package, port, key }) => {
+                match (ferrite_container(&package), &mine) {
+                    (Ok(sid), Some((p, _))) if *p == sid => {
+                        match helper.gate(&sid, Gate { port, key }) {
+                            Ok(()) => Answer::Done,
+                            Err(e) => Answer::Failed(e.to_string()),
+                        }
+                    }
+                    _ => Answer::Failed("no filters of this container for a gate".into()),
+                }
+            }
+            Ok(Request::Abilities) => Answer::Abilities {
+                gate: helper.divert.is_some(),
             },
             Ok(Request::Tell { package }) => match ferrite_container(&package) {
                 Ok(sid) => {

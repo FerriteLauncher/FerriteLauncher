@@ -181,6 +181,36 @@ pub fn plan(rules: &NetworkRules, resolve: &dyn Fn(&str) -> Vec<IpAddr>) -> Resu
     Ok(out)
 }
 
+/// Weight of the filter that lets every TCP connection of a game with a gate
+/// through to the gate, which decides.
+const TO_THE_GATE: u8 = 14;
+
+/// The filters for `rules` when the game's TCP connections go to the gate
+/// ([`super::stack`]): those decide TCP, and the filters decide the rest
+/// (UDP), as far as addresses can. Rules about all names below one or about
+/// paths count only for TCP then. No hosts file: the game looks up names
+/// as it likes, and the gate sees them in the connections.
+pub fn plan_gated(rules: &NetworkRules, resolve: &dyn Fn(&str) -> Vec<IpAddr>) -> Plan {
+    let by_address = NetworkRules {
+        rules: (rules.rules.iter())
+            .filter(|r| r.site.path.is_none() && !r.site.below)
+            .cloned()
+            .collect(),
+        ..rules.clone()
+    };
+    let mut plan = plan(&by_address, resolve).unwrap_or_default();
+    plan.hosts = None;
+    plan.filters.push(Filter {
+        weight: TO_THE_GATE,
+        permit: true,
+        remote: None,
+        port: None,
+        protocol: Some(TCP),
+    });
+    plan.filters.sort();
+    plan
+}
+
 /// The narrower a rule, the heavier its filter; of two as narrow, the one
 /// that blocks. As [`NetworkRules::decide`] does it, for rules about one
 /// address.
@@ -245,6 +275,31 @@ mod tests {
         plan.filters
             .iter()
             .any(|f| f.permit == permit && f.remote == ip.parse().ok() && f.port == port)
+    }
+
+    #[test]
+    fn with_a_gate_tcp_is_for_the_gate() {
+        let r = rules(
+            true,
+            &[
+                (true, "*.example.com"),
+                (true, "https://mc.example.com/a"),
+                (false, "ads.example.com"),
+            ],
+        );
+        assert!(plan(&r, &resolve).is_err());
+        let plan = plan_gated(&r, &resolve);
+        assert_eq!(plan.hosts, None);
+        let through = |ip: &str, port, protocol| {
+            lets_through(&plan.filters, ip.parse().unwrap(), port, protocol)
+        };
+        // TCP goes to the gate, also where a rule blocks the address.
+        assert!(through("203.0.113.9", 443, TCP));
+        assert!(through("192.0.2.20", 443, TCP));
+        // UDP is still decided by address.
+        assert!(!through("203.0.113.9", 443, UDP));
+        assert!(!through("192.0.2.20", 53, UDP));
+        assert!(through("198.51.100.1", 53, UDP));
     }
 
     #[test]

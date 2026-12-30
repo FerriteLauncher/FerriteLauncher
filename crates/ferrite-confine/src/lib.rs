@@ -229,10 +229,20 @@ pub fn run_if_asked() {
 /// What a watched game gets to trust when a rule is about the path of an
 /// encrypted connection. `None` where games cannot be watched.
 pub fn new_authority() -> io::Result<Option<Authority>> {
-    #[cfg(target_os = "linux")]
-    return crate::linux::new_authority().map(Some);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows))]
+    return crate::gate::authority().map(Some);
+    #[cfg(not(any(target_os = "linux", windows)))]
     Ok(None)
+}
+
+/// Whether the sandbox can open a game's encrypted connections to see their
+/// path, for a rule about one: where games are watched, and on Windows
+/// where the network helper sends them to the gate.
+pub fn can_look_inside() -> bool {
+    #[cfg(windows)]
+    return crate::windows::helper::can_gate();
+    #[cfg(not(windows))]
+    can_watch()
 }
 
 /// Whether rules about single addresses can be enforced here, and what the
@@ -654,12 +664,16 @@ mod imp {
                     return Err(SandboxError::NoNetworkHelper);
                 }
                 let root = ferrite_sandbox::PrivateDirs::new(&policy.game_dir).root;
-                let (setup, args) = windows::rules::setup(&watch.rules, root)?;
+                let gated = windows::helper::can_gate();
+                let authority = watch.authority.clone();
+                let (setup, args) = windows::rules::setup(&watch.rules, root, gated, authority)?;
                 jvm_args.extend(args);
-                warnings.push(
-                    "the game's connections that the rules allow are not told on Windows, only those they block"
-                        .to_owned(),
-                );
+                if !gated {
+                    warnings.push(
+                        "without WinDivert, rules on Windows are only about addresses, and the game's connections are not told"
+                            .to_owned(),
+                    );
+                }
                 Some(setup)
             }
             _ => None,

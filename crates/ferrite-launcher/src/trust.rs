@@ -32,7 +32,7 @@ const LIST: &str = "trusted";
 /// Have the game of `policy` trust a new authority, if a rule needs one.
 pub(crate) fn prepare(policy: &mut Policy, java: &Path) -> Result<Option<Trusts>, LauncherError> {
     let is_needed = policy.network
-        && ferrite_confine::can_watch()
+        && ferrite_confine::can_look_inside()
         && (policy.watch.as_ref()).is_some_and(|w| w.rules.need_a_look_inside());
     if !is_needed {
         return Ok(None);
@@ -94,7 +94,8 @@ impl Trusts {
         let bytes = std::fs::read(&usual).map_err(error("Java's list"))?;
         std::fs::write(&list, bytes).map_err(error("the list"))?;
         std::fs::write(&certificate, &self.certificate).map_err(error("the certificate"))?;
-        let tool = self.java_home.join("bin/keytool");
+        let tool =
+            (self.java_home.join("bin")).join(format!("keytool{}", std::env::consts::EXE_SUFFIX));
         let done = ferrite_process::command::command(&tool)
             .args(["-importcert", "-noprompt", "-alias", "ferrite-sandbox"])
             .args(["-storepass", PASSWORD, "-file"])

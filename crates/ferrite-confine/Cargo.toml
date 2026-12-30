@@ -26,6 +26,8 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 
 [target.'cfg(windows)'.dependencies]
 sha2 = "0.10"
+# The TCP stack into which the games' connections go (as in mitmproxy).
+smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
 windows-sys.workspace = true
 
 [dev-dependencies]

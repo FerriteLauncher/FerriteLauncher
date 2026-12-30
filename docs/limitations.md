@@ -370,37 +370,41 @@ What was verified and what was not:
     a profile with rules that block something does not start.
 - **Rules for the network on Windows** (December 2026) need the setting
   "Network rules on Windows", which installs a Windows service (`Ferrite
-  sandbox network`, under `Program Files\Ferrite\Sandbox network`). Windows
-  asks for an administrator's permission when it is turned on or off, and at
-  no other time. The service takes requests only from the user who turned it
-  on, and only for Ferrite's own containers; it puts filters of the Windows
-  Filtering Platform in place for a game before it starts, and removes them
-  when the game has ended. Its filters can only take connections away. They
-  are much weaker than the helper of Linux, because Windows looks up names for
-  the game in a service of its own, which Ferrite cannot watch:
-  - Ferrite looks up the names of the rules itself, at the start and every
-    minute, and the filters are about the addresses it found. When
-    everything without a rule is blocked, the game's Java gets a hosts file
-    with only the allowed names (and Mojang's services), so it cannot even
-    find another one. When the rest is allowed, a blocked name whose server
-    gives the game other addresses than it gave Ferrite gets through.
-  - Rules about all names below one (`*.example.com`) and about paths cannot
-    be followed; a profile with such a rule does not start. Rules about a
-    protocol are about the port and TCP or UDP.
-  - The log has the connections that the game starts, allowed or blocked, by
-    address (with the name that Ferrite looked up for it), and no names that
-    the game could not find. The service sees them through WinDivert 2.2.2
-    (a signed driver, LGPLv3 or GPLv2), which Ferrite ships next to its
-    programs and the service copies to its folder after checking that they
-    are those files. Some antivirus programs warn of WinDivert. Without its
-    files the rules still hold, but nothing is told. The events of the
-    Windows Filtering Platform itself did not come, even with auditing on.
-  - A change of the rules while the game runs reaches the filters at once,
-    but a name that was not in the hosts file at the start is found only
-    after the next start.
+  sandbox network`, under `Program Files\Ferrite\Sandbox network`) and, with
+  it, WinDivert 2.2.2 (a signed driver, LGPLv3 or GPLv2, which Ferrite ships
+  next to its programs; the service copies it after checking that the files
+  are those). Windows asks for an administrator's permission when the setting
+  is turned on or off, and at no other time. Some antivirus programs warn of
+  WinDivert. The service takes requests only from the user who turned it on,
+  and only for Ferrite's own containers:
+  - Filters of the Windows Filtering Platform are in place for the game before
+    it starts, and go when it has ended. They decide UDP, by address.
+  - The game's TCP connections go into a TCP stack of the service's own
+    (smoltcp), as in mitmproxy: the stack answers in the server's place and
+    hands each connection to the gate in Ferrite, the same as on Linux, which
+    reads the name and the path in it and makes the real connection. No port
+    is opened to the network and the firewall is not changed. In the test, a
+    connection through the stack carried 22 MB a second (a build without
+    optimizations).
+  - Windows looks up names for the game in a service of its own, which
+    Ferrite cannot watch, so the names come from the connection (TLS and
+    HTTP) or from Ferrite's own look-ups of the names in the rules, every
+    minute. A connection of another protocol to an address that no rule names
+    is decided by the address alone.
+  - When the service or its stack stops while a game runs, the game's
+    connections are blocked, and Ferrite ends the game.
+  - Without WinDivert's files, the filters alone follow the rules, by
+    address: when everything without a rule is blocked, the game's Java gets
+    a hosts file with only the allowed names; rules about all names below one
+    and about paths cannot be followed then (such a profile does not start),
+    and nothing is told.
+  - The log has the game's TCP connections as the gate tells them, and its
+    UDP ones by address. The events of the Windows Filtering Platform itself
+    did not come, even with auditing on.
   - The Windows test (on GitHub's runner, as an administrator) installs the
-    service, starts the stand-in with rules and checks that an allowed address
-    is reached and others are refused, also after a change, and what is told.
+    service, starts the stand-in with rules and checks addresses, a change
+    while it runs, a rule about all names below one and one about a path over
+    HTTP, and what is told.
 - **The log of what the game tried** is made by the helper on Linux. It has
   the connections with name and port (the protocol is a guess from the port,
   unless a rule made the helper read it), and files and folders outside the

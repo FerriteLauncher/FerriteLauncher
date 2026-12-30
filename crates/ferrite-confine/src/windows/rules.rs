@@ -5,17 +5,19 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
+use ferrite_sandbox::Authority;
 use ferrite_sandbox::access::{Attempt, Target};
-use ferrite_sandbox::network::{NetworkRules, Protocol};
+use ferrite_sandbox::network::{Connection, NetworkRules, Protocol, Verdict};
 
 use super::helper::{self, Guard};
 use super::network::{self, Filter, NotHere, UDP};
+use crate::gate::{Expected, Judge};
 
 /// How often the names of the rules are looked up again while the game runs.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
@@ -27,27 +29,41 @@ const TELL_AGAIN: Duration = Duration::from_secs(5);
 pub struct Setup {
     pub rules: NetworkRules,
     /// The hosts file that the game's Java reads instead of asking Windows,
-    /// when what no rule is about is blocked.
+    /// when what no rule is about is blocked and there is no gate.
     pub hosts: Option<PathBuf>,
+    /// Whether the game's TCP connections go to the gate, which sees their
+    /// names and paths ([`super::stack`]).
+    pub gated: bool,
+    /// What the game trusts, when a rule is about a path of `https`.
+    pub authority: Option<Authority>,
 }
 
 /// Check that the rules can be followed here and give what the game needs:
-/// the JVM argument for the hosts file, if there is one.
-pub fn setup(rules: &NetworkRules, private_root: PathBuf) -> Result<(Setup, Vec<String>), NotHere> {
-    // Without looking anything up: only whether the rules can be followed.
-    let plan = network::plan(rules, &|_| Vec::new())?;
-    let hosts = plan.hosts.map(|_| private_root.join("hosts"));
+/// the JVM argument for the hosts file, if there is one. With `gated`,
+/// every rule can.
+pub fn setup(
+    rules: &NetworkRules,
+    private_root: PathBuf,
+    gated: bool,
+    authority: Option<Authority>,
+) -> Result<(Setup, Vec<String>), NotHere> {
+    let hosts = match gated {
+        true => None,
+        // Without looking anything up: only whether the rules can be followed.
+        false => network::plan(rules, &|_| Vec::new())?.hosts,
+    };
+    let hosts = hosts.map(|_| private_root.join("hosts"));
     let args = hosts
         .iter()
         .map(|p| format!("-Djdk.net.hosts.file={}", p.display()))
         .collect();
-    Ok((
-        Setup {
-            rules: rules.clone(),
-            hosts,
-        },
-        args,
-    ))
+    let setup = Setup {
+        rules: rules.clone(),
+        hosts,
+        gated,
+        authority,
+    };
+    Ok((setup, args))
 }
 
 /// The rules of one running game.
@@ -60,6 +76,8 @@ pub struct Live {
     names: BTreeMap<IpAddr, Vec<String>>,
     reports: Option<File>,
     tried: HashMap<Target, Tried>,
+    /// What the gate goes by, for a game with one.
+    watcher: Option<Arc<Watcher>>,
 }
 
 struct Tried {
@@ -95,9 +113,23 @@ pub fn start(container: &str, setup: &Setup) -> io::Result<Started> {
         names: BTreeMap::new(),
         reports: Some(reports_in),
         tried: HashMap::new(),
+        watcher: None,
     };
     live.apply()?;
     let live = Arc::new(Mutex::new(live));
+    if setup.gated {
+        let watcher = Arc::new(Watcher {
+            rules: RwLock::new(setup.rules.clone()),
+            names: RwLock::new(lock(&live).names.clone()),
+            authority: setup.authority.clone(),
+            client: OnceLock::new(),
+            live: Arc::downgrade(&live),
+        });
+        let (port, key) = watcher.clone().open_gate()?;
+        let mut l = lock(&live);
+        l.guard.gate(port, &key)?;
+        l.watcher = Some(watcher);
+    }
     follow_orders(Arc::downgrade(&live), control_out)?;
     look_again(Arc::downgrade(&live))?;
     Ok(Started {
@@ -117,11 +149,15 @@ impl Live {
             live.container.clone()
         };
         let weak = Arc::downgrade(this);
-        helper::watch_tried(&container, move |remote, port, protocol, allowed| {
+        let told = move |remote, port, protocol, allowed| {
             if let Some(live) = weak.upgrade() {
                 lock(&live).tried(remote, port, protocol, allowed);
             }
-        })
+        };
+        // The helper is gone, and with it what looks at the game's
+        // connections: the game goes too.
+        let gone = move || stop_if_running(pid);
+        helper::watch_tried(&container, told, gone)
     }
 
     /// The game has ended: tell the last counts and close the reports.
@@ -138,13 +174,20 @@ impl Live {
 
     /// Look the names up again and put the filters that follow in place.
     fn apply(&mut self) -> io::Result<()> {
-        let plan = match network::plan(&self.rules, &look_up) {
-            Ok(plan) => plan,
-            Err(e) => {
-                self.tell(&format!("the new rules are not followed: {e}"));
-                return Ok(());
-            }
+        let plan = match self.watcher.is_some() {
+            true => network::plan_gated(&self.rules, &look_up),
+            false => match network::plan(&self.rules, &look_up) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    self.tell(&format!("the new rules are not followed: {e}"));
+                    return Ok(());
+                }
+            },
         };
+        if let Some(watcher) = &self.watcher {
+            *write(&watcher.rules) = self.rules.clone();
+            *write(&watcher.names) = plan.names.clone();
+        }
         if let (Some(path), Some(hosts)) = (&self.hosts, &plan.hosts) {
             let mut text = network::hosts_file(hosts);
             // Java looks up the computer's own name now and then.
@@ -166,11 +209,9 @@ impl Live {
     }
 
     fn tried(&mut self, remote: IpAddr, port: u16, protocol: u8, allowed: bool) {
-        let protocol = match (protocol, port) {
-            (UDP, _) => Protocol::Udp,
-            (_, 443) => Protocol::Https,
-            (_, 80) => Protocol::Http,
-            _ => Protocol::Tcp,
+        let protocol = match protocol {
+            UDP => Protocol::Udp,
+            _ => Protocol::usual_for(port),
         };
         let host = (self.names.get(&remote))
             .and_then(|n| n.first().cloned())
@@ -181,6 +222,11 @@ impl Live {
             port,
             path: None,
         };
+        self.told(target, allowed);
+    }
+
+    /// Tell that the game tried `target`, but not each time.
+    fn told(&mut self, target: Target, allowed: bool) {
         let now = Instant::now();
         let tried = self.tried.entry(target.clone()).or_insert(Tried {
             times: 0,
@@ -280,4 +326,201 @@ fn pipe() -> io::Result<(File, File)> {
 
 fn lock(live: &Mutex<Live>) -> std::sync::MutexGuard<'_, Live> {
     live.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// End the process `pid` if it still runs.
+fn stop_if_running(pid: u32) {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    };
+    // SAFETY: plain calls; the handle is closed.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid);
+        if process.is_null() {
+            return;
+        }
+        if WaitForSingleObject(process, 0) == WAIT_TIMEOUT {
+            TerminateProcess(process, 1);
+        }
+        CloseHandle(process);
+    }
+}
+
+/// What the gate of a game goes by: the rules, the names that Ferrite found
+/// for addresses, and where to tell what the game tried.
+struct Watcher {
+    rules: RwLock<NetworkRules>,
+    names: RwLock<BTreeMap<IpAddr, Vec<String>>>,
+    authority: Option<Authority>,
+    client: OnceLock<Arc<rustls::ClientConfig>>,
+    live: Weak<Mutex<Live>>,
+}
+
+/// How long the helper may take to say where a connection was meant to go.
+const HEADER_WITHIN: Duration = Duration::from_secs(5);
+
+impl Watcher {
+    /// Take the game's connections from the helper on a port of this
+    /// computer: each starts with a line of the key, and the address that
+    /// the game meant.
+    fn open_gate(self: Arc<Self>) -> io::Result<(u16, String)> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let key = new_key()?;
+        let expected = key.clone();
+        let weak = Arc::downgrade(&self);
+        drop(self);
+        std::thread::Builder::new()
+            .name("gate".into())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    let Some(watcher) = weak.upgrade() else {
+                        return;
+                    };
+                    let Ok(stream) = stream else { continue };
+                    let key = expected.clone();
+                    let _ = std::thread::Builder::new().spawn(move || {
+                        let _ = watcher.take(stream, &key);
+                    });
+                }
+            })?;
+        Ok((port, key))
+    }
+
+    fn take(&self, mut stream: TcpStream, key: &str) -> io::Result<()> {
+        stream.set_read_timeout(Some(HEADER_WITHIN))?;
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while line.len() < 200 {
+            if stream.read(&mut byte)? == 0 {
+                return Ok(());
+            }
+            if byte[0] == b'\n' {
+                break;
+            }
+            line.push(byte[0]);
+        }
+        let line = String::from_utf8_lossy(&line);
+        let mut parts = line.split(' ');
+        if parts.next() != Some(key) {
+            return Ok(());
+        }
+        let (Some(Ok(ip)), Some(Ok(port))) = (
+            parts.next().map(str::parse::<IpAddr>),
+            parts.next().map(str::parse::<u16>),
+        ) else {
+            return Ok(());
+        };
+        stream.set_read_timeout(None)?;
+        self.route(stream, SocketAddr::new(ip, port))
+    }
+
+    /// Let the connection through, end it, or look at it first, as on Linux.
+    fn route(&self, game: TcpStream, to: SocketAddr) -> io::Result<()> {
+        let known = read(&self.names).get(&to.ip()).cloned();
+        let names = known.clone().unwrap_or_else(|| vec![to.ip().to_string()]);
+        let host = names.last().cloned().unwrap_or_default();
+        let mut verdicts = names.iter().map(|n| self.decide(n, to.port(), None, None));
+        let first = verdicts.next().unwrap_or(Verdict::Block);
+        let mut verdict = match verdicts.all(|v| v == first) {
+            true => first,
+            false => Verdict::Depends,
+        };
+        // A name that Ferrite did not look up may still be in the connection.
+        let about_names =
+            (read(&self.rules).rules.iter()).any(|r| r.site.host.parse::<IpAddr>().is_err());
+        if known.is_none() && about_names {
+            verdict = Verdict::Depends;
+        }
+        let protocol = Protocol::usual_for(to.port());
+        match verdict {
+            Verdict::Depends => crate::gate::pass(self, game, &Expected { to, names }),
+            Verdict::Allow => {
+                self.tell(protocol, &host, to.port(), None, true);
+                crate::gate::tunnel(game, to, &[])
+            }
+            Verdict::Block => {
+                self.tell(protocol, &host, to.port(), None, false);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Judge for Watcher {
+    fn decide(
+        &self,
+        host: &str,
+        port: u16,
+        protocol: Option<Protocol>,
+        path: Option<&str>,
+    ) -> Verdict {
+        read(&self.rules).decide(&Connection {
+            host,
+            port: Some(port),
+            protocol,
+            path,
+        })
+    }
+
+    fn tell(&self, protocol: Protocol, host: &str, port: u16, path: Option<&str>, allowed: bool) {
+        let target = Target::Network {
+            protocol,
+            host: host.to_owned(),
+            port,
+            path: path.map(str::to_owned),
+        };
+        if let Some(live) = self.live.upgrade() {
+            lock(&live).told(target, allowed);
+        }
+    }
+
+    fn leads_to(&self, name: &str, ip: IpAddr) -> bool {
+        let anything = Connection {
+            host: name,
+            port: None,
+            protocol: None,
+            path: None,
+        };
+        read(&self.rules).decide(&anything) != Verdict::Block && look_up(name).contains(&ip)
+    }
+
+    fn authority(&self) -> Option<&Authority> {
+        self.authority.as_ref()
+    }
+
+    fn client_config(&self) -> io::Result<Arc<rustls::ClientConfig>> {
+        if let Some(config) = self.client.get() {
+            return Ok(config.clone());
+        }
+        let config = Arc::new(crate::gate::client_config()?);
+        Ok(self.client.get_or_init(|| config).clone())
+    }
+}
+
+/// A key that only the helper learns.
+fn new_key() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    // SAFETY: a buffer of the length given.
+    let ok = unsafe {
+        windows_sys::Win32::Security::Cryptography::BCryptGenRandom(
+            std::ptr::null_mut(),
+            bytes.as_mut_ptr(),
+            bytes.len() as u32,
+            windows_sys::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if ok != 0 {
+        return Err(io::Error::other("no random numbers"));
+    }
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }

@@ -10,6 +10,7 @@ use std::ffi::{CString, c_void};
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
+use std::sync::Arc;
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::LibraryLoader::{
@@ -28,6 +29,7 @@ pub const FILES: [(&str, &str); 2] = [
     ),
 ];
 
+const LAYER_NETWORK: u32 = 0;
 const LAYER_SOCKET: u32 = 3;
 const FLAG_SNIFF: u64 = 0x1;
 const FLAG_RECV_ONLY: u64 = 0x4;
@@ -36,7 +38,7 @@ const EVENT_CONNECT: u32 = 4;
 /// `WINDIVERT_ADDRESS`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Address {
+pub struct Address {
     timestamp: i64,
     /// Layer (8 bits), event (8), sniffed, outbound, loopback, impostor,
     /// IPv6, and checksum flags.
@@ -48,12 +50,18 @@ struct Address {
 type Open = unsafe extern "C" fn(*const u8, u32, i16, u64) -> HANDLE;
 type Recv = unsafe extern "C" fn(HANDLE, *mut c_void, u32, *mut u32, *mut Address) -> i32;
 type Close = unsafe extern "C" fn(HANDLE) -> i32;
+type SendFn = unsafe extern "C" fn(HANDLE, *const c_void, u32, *mut u32, *const Address) -> i32;
+type Sums = unsafe extern "C" fn(*mut c_void, u32, *mut Address, u64) -> i32;
+type Shutdown = unsafe extern "C" fn(HANDLE, u32) -> i32;
 
 /// The library, loaded from one folder.
 pub struct Library {
     open: Open,
     recv: Recv,
     close: Close,
+    send: SendFn,
+    sums: Sums,
+    shutdown: Shutdown,
 }
 
 impl Library {
@@ -94,8 +102,32 @@ impl Library {
                 close: std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(get(
                     "WinDivertClose",
                 )?),
+                send: std::mem::transmute::<unsafe extern "system" fn() -> isize, SendFn>(get(
+                    "WinDivertSend",
+                )?),
+                sums: std::mem::transmute::<unsafe extern "system" fn() -> isize, Sums>(get(
+                    "WinDivertHelperCalcChecksums",
+                )?),
+                shutdown: std::mem::transmute::<unsafe extern "system" fn() -> isize, Shutdown>(
+                    get("WinDivertShutdown")?,
+                ),
             })
         }
+    }
+
+    /// A handle that takes the packets that `filter` matches at the network
+    /// layer: they are held back until they are sent again.
+    pub fn open(self: &Arc<Self>, filter: &str, priority: i16, flags: u64) -> io::Result<Handle> {
+        let c = CString::new(filter).map_err(io::Error::other)?;
+        // SAFETY: a NUL-terminated filter.
+        let handle = unsafe { (self.open)(c.as_ptr().cast(), LAYER_NETWORK, priority, flags) };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Handle {
+            library: self.clone(),
+            handle: handle as usize,
+        })
     }
 
     /// Call `told` for every connection that a program on this computer
@@ -135,10 +167,98 @@ impl Library {
     }
 }
 
+/// An open handle at the network layer.
+pub struct Handle {
+    library: Arc<Library>,
+    handle: usize,
+}
+
+impl Handle {
+    fn raw(&self) -> HANDLE {
+        self.handle as HANDLE
+    }
+
+    /// The next packet, into `buf`.
+    pub fn recv(&self, buf: &mut [u8]) -> io::Result<(usize, Address)> {
+        // SAFETY: plain C struct.
+        let mut addr: Address = unsafe { std::mem::zeroed() };
+        let mut len = 0u32;
+        // SAFETY: a valid handle, buffer and out pointers.
+        let ok = unsafe {
+            (self.library.recv)(
+                self.raw(),
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut len,
+                &mut addr,
+            )
+        };
+        match ok {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok((len as usize, addr)),
+        }
+    }
+
+    /// Send a packet on its way, as it was taken.
+    pub fn send(&self, packet: &[u8], addr: &Address) -> io::Result<()> {
+        let mut sent = 0;
+        // SAFETY: a valid handle, packet and address.
+        let ok = unsafe {
+            (self.library.send)(
+                self.raw(),
+                packet.as_ptr().cast(),
+                packet.len() as u32,
+                &mut sent,
+                addr,
+            )
+        };
+        match ok {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Send `packet` in, to the program that sent the packet of `taken`, as
+    /// if it came from the network; its checksums are made here.
+    pub fn send_in(&self, mut packet: Vec<u8>, taken: &Address) -> io::Result<()> {
+        let mut addr = *taken;
+        // Not outbound.
+        addr.bits &= !(1 << 17);
+        // SAFETY: a packet of its own length and a valid address.
+        unsafe {
+            (self.library.sums)(
+                packet.as_mut_ptr().cast(),
+                packet.len() as u32,
+                &mut addr,
+                0,
+            )
+        };
+        self.send(&packet, &addr)
+    }
+
+    /// Have `recv` fail once what is queued is read.
+    pub fn shutdown(&self) {
+        // SAFETY: a valid handle; WINDIVERT_SHUTDOWN_BOTH.
+        unsafe { (self.library.shutdown)(self.raw(), 3) };
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: our handle, closed once.
+        unsafe { (self.library.close)(self.raw()) };
+    }
+}
+
+// SAFETY: WinDivert's handles may be used from any thread.
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+
 /// A connection that a program starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Connect {
     pub pid: u32,
+    pub local_port: u16,
     pub remote: IpAddr,
     pub port: u16,
     pub protocol: u8,
@@ -153,6 +273,7 @@ impl From<&Address> for Connect {
         let words = [u32_at(36), u32_at(40), u32_at(44), u32_at(48)];
         Connect {
             pid: u32_at(16),
+            local_port: u16::from_le_bytes([d[52], d[53]]),
             remote: remote(words),
             port: u16::from_le_bytes([d[54], d[55]]),
             protocol: d[56],

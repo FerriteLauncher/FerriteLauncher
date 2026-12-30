@@ -32,8 +32,6 @@ pub(crate) mod network;
 pub(crate) mod report;
 pub mod runner;
 
-pub use crate::gate::authority as new_authority;
-
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
