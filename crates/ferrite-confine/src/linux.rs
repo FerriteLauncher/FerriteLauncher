@@ -26,14 +26,13 @@ pub mod bubblewrap;
 mod connect;
 mod fds;
 mod files;
-mod gate;
 mod inside;
 mod names;
-mod network;
-mod report;
+pub(crate) mod network;
+pub(crate) mod report;
 pub mod runner;
 
-pub use gate::authority as new_authority;
+pub use crate::gate::authority as new_authority;
 
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};

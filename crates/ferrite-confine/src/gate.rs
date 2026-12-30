@@ -2,7 +2,8 @@
 //! protocol, and its path where a rule is about one.
 //!
 //! The game believes to be connected to its server, but is connected to the
-//! runner ([`super::network`]), which reads what the game sends first:
+//! sandbox (the runner on Linux, the network helper on Windows), which reads
+//! what the game sends first:
 //!
 //! * **TLS** names the server in the clear. That is enough for a rule without
 //!   a path, and the connection then goes on unopened. For a rule about a
@@ -30,7 +31,23 @@ use rustls::server::{Accepted, Acceptor};
 use rustls::{ClientConfig, ClientConnection, ServerConfig, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt as _;
 
-use super::network::Network;
+/// What the gate asks of the sandbox's view of the network.
+pub trait Judge: Send + Sync {
+    fn decide(
+        &self,
+        host: &str,
+        port: u16,
+        protocol: Option<Protocol>,
+        path: Option<&str>,
+    ) -> Verdict;
+    fn tell(&self, protocol: Protocol, host: &str, port: u16, path: Option<&str>, allowed: bool);
+    /// Whether `name` leads to `ip`. A name that is blocked is not looked up.
+    fn leads_to(&self, name: &str, ip: std::net::IpAddr) -> bool;
+    fn authority(&self) -> Option<&Authority>;
+    fn client_config(&self) -> io::Result<Arc<ClientConfig>>;
+}
+
+type Network = dyn Judge;
 
 /// How long the game may take to say something, before it counts as a
 /// protocol in which the server speaks first.
@@ -591,7 +608,7 @@ fn refuse(game: &mut impl Write, status: &str) -> io::Result<()> {
     game.flush()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::net::{Ipv4Addr, TcpListener};
     use std::thread::JoinHandle;
@@ -603,6 +620,7 @@ mod tests {
     use rustls::pki_types::pem::PemObject as _;
 
     use super::*;
+    use crate::linux::network::Network;
     use crate::linux::report::Reporter;
 
     /// A server for one connection. Returns what it was sent until the
@@ -652,7 +670,7 @@ mod tests {
             to,
             names: vec!["localhost".into()],
         };
-        let passing = std::thread::spawn(move || drop(pass(&network, gate, &expected)));
+        let passing = std::thread::spawn(move || drop(pass(&*network, gate, &expected)));
         game.write_all(said).unwrap();
         let mut got = Vec::new();
         let _ = game.read_to_end(&mut got);
@@ -750,7 +768,7 @@ mod tests {
         let (gate, _) = listener.accept().unwrap();
         let network = network.clone();
         let names = vec!["localhost".into()];
-        std::thread::spawn(move || drop(pass(&network, gate, &Expected { to, names })));
+        std::thread::spawn(move || drop(pass(&*network, gate, &Expected { to, names })));
         let name = ServerName::try_from("localhost").unwrap();
         let tls = ClientConnection::new(Arc::new(game_config(trusted)), name).unwrap();
         let mut game = StreamOwned::new(tls, game);

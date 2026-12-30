@@ -16,9 +16,9 @@ use ferrite_sandbox::access::Target;
 use ferrite_sandbox::network::{Connection, NetworkRules, Protocol, Verdict};
 use ferrite_sandbox::{Authority, Watch};
 
-use super::gate::{self, Expected};
 use super::names::Names;
 use super::report::Reporter;
+use crate::gate::{self, Expected, Judge};
 
 /// The port on which names are looked up.
 const NAMES_PORT: u16 = 53;
@@ -283,4 +283,32 @@ fn answer(
         }
     })?;
     Ok(())
+}
+
+impl Judge for Network {
+    fn decide(
+        &self,
+        host: &str,
+        port: u16,
+        protocol: Option<Protocol>,
+        path: Option<&str>,
+    ) -> Verdict {
+        Network::decide(self, host, port, protocol, path)
+    }
+
+    fn tell(&self, protocol: Protocol, host: &str, port: u16, path: Option<&str>, allowed: bool) {
+        Network::tell(self, protocol, host, port, path, allowed);
+    }
+
+    fn leads_to(&self, name: &str, ip: IpAddr) -> bool {
+        Network::leads_to(self, name, ip)
+    }
+
+    fn authority(&self) -> Option<&Authority> {
+        Network::authority(self)
+    }
+
+    fn client_config(&self) -> io::Result<Arc<rustls::ClientConfig>> {
+        Network::client_config(self)
+    }
 }

@@ -14,6 +14,8 @@
 
 // What a backend would do is plain data, so it is tested on every OS; only
 // the backend of the running OS is in the program.
+#[cfg(any(target_os = "linux", windows))]
+mod gate;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(target_os = "macos", test))]

@@ -16,6 +16,9 @@ thiserror.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 landlock.workspace = true
+
+# For the gate, which watches the game's connections on Linux and Windows.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
 # The same as in ureq, which ferrite-net uses.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
