@@ -2297,6 +2297,11 @@ pub const SANDBOX_WAS_CONNECTED: &str = "connected";
 pub const SANDBOX_WAS_NOT_CONNECTED: &str = "refused";
 pub const SANDBOX_CANNOT_ALLOW: &str = "Cannot be allowed";
 pub const SANDBOX_RULE_PLACEHOLDER: &str = "example.com or https://example.com/path";
+pub const SANDBOX_RULE_PLACEHOLDER_CLOSED: &str = "example.com or https://example.com";
+pub const SANDBOX_KEEP_HTTPS_CLOSED: &str = "Never open encrypted connections";
+pub const SANDBOX_HTTPS_OPENED_HELP: &str = "A rule about a path, such as https://example.com/api, needs a look into the encryption of that site. Ferrite does that on this computer, with a certificate that only this game trusts.";
+pub const SANDBOX_HTTPS_CLOSED_HELP: &str = "The game gets no certificate of Ferrite's, and rules about a path of an https site are off. A game that is started like this needs a restart before such rules work again.";
+pub const SANDBOX_RULE_NOT_SEEN: &str = "The path of an https site is not seen while encrypted connections are never opened. Allow or block the whole site, or write http:// for unencrypted connections only.";
 pub const SANDBOX_ALLOW: &str = "Allow";
 pub const SANDBOX_BLOCK: &str = "Block";
 pub const SANDBOX_READ: &str = "Read";
@@ -2332,6 +2337,25 @@ pub fn sandbox_no_longer(folder: &std::path::Path) -> String {
 
 pub fn sandbox_allow_site(site: &str) -> String {
     format!("Allow {site}")
+}
+
+/// What becomes of the encrypted connections to `site`, of which a rule about
+/// a path does not count.
+pub fn sandbox_rule_off(site: &str, only_for_http: bool, allowed: bool) -> String {
+    let rule = match only_for_http {
+        true => "Counts for http only.",
+        false => "Off, because the path is not seen.",
+    };
+    let whole = match allowed {
+        true => "allowed",
+        false => "blocked",
+    };
+    format!("{rule} All of {site} is {whole}.")
+}
+
+/// Allows a site that a rule about a path keeps blocked, which goes with it.
+pub fn sandbox_allow_with_paths(site: &str) -> String {
+    format!("Allow {site} and its blocked paths")
 }
 
 pub fn sandbox_block_site(site: &str) -> String {

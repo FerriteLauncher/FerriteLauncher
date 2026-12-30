@@ -14,8 +14,8 @@ use ferrite_app::flows::access::{self, FolderAccess, folder_access};
 use ferrite_app::flows::profile;
 use ferrite_launcher::access::{Entry, Log, Target};
 use ferrite_launcher::{
-    NetworkRules, Profile, ProfileEdit, SandboxLevel, SandboxSupport, SharedFolder, Site,
-    TOKEN_CAN_STAY_HERE, can_watch_games, sandbox_support,
+    Counts, NetworkRule, NetworkRules, Profile, ProfileEdit, Protocol, SandboxLevel,
+    SandboxSupport, SharedFolder, Site, TOKEN_CAN_STAY_HERE, can_watch_games, sandbox_support,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
@@ -27,7 +27,8 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
+    StyledExt as _, h_flex, v_flex,
 };
 
 use super::problem::problem_panel;
@@ -80,8 +81,8 @@ static EDITING: Mutex<()> = Mutex::new(());
 
 impl SandboxTab {
     pub fn new(profile: &Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let rule =
-            cx.new(|cx| InputState::new(window, cx).placeholder(s::SANDBOX_RULE_PLACEHOLDER));
+        let example = example(profile.sandbox_network.keep_https_closed);
+        let rule = cx.new(|cx| InputState::new(window, cx).placeholder(example));
         on_enter(&rule, window, cx, |this, window, cx| {
             let block_others = this.rules(cx).is_some_and(|r| r.block_others);
             this.add_rule(block_others, window, cx);
@@ -222,6 +223,10 @@ impl SandboxTab {
             return;
         }
         match text.parse::<Site>() {
+            Ok(site) if (self.rules(cx)).is_some_and(|r| r.counts(&site) != Counts::Fully) => {
+                self.rule_error = Some(s::SANDBOX_RULE_NOT_SEEN.to_owned());
+                cx.notify();
+            }
             Ok(site) => {
                 self.rule_error = None;
                 self.rule.update(cx, |i, cx| i.set_value("", window, cx));
@@ -232,6 +237,15 @@ impl SandboxTab {
                 cx.notify();
             }
         }
+    }
+
+    /// Open encrypted connections for rules about a path, or never.
+    fn keep_https_closed(&mut self, closed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.rule_error = None;
+        self.rule.update(cx, |i, cx| {
+            i.set_placeholder(example(closed), window, cx);
+        });
+        self.change_rules(move |r| r.keep_https_closed = closed, cx);
     }
 
     /// Ask for folders that the game may read.
@@ -586,7 +600,7 @@ impl SandboxTab {
             div().child(self.render_rules(rules, cx))
         } else {
             div().child(help(s::SANDBOX_NETWORK_ONLY_LINUX, cx)).when(
-                *rules != NetworkRules::default(),
+                rules.block_others || !rules.rules.is_empty(),
                 |d| {
                     d.child(help(s::SANDBOX_RULES_NOT_HERE, cx)).child(
                         h_flex().pt_1().child(
@@ -595,7 +609,11 @@ impl SandboxTab {
                                 .outline()
                                 .label(s::SANDBOX_REMOVE_RULES)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.change_rules(|r| *r = NetworkRules::default(), cx)
+                                    let remove = |r: &mut NetworkRules| {
+                                        r.block_others = false;
+                                        r.rules.clear();
+                                    };
+                                    this.change_rules(remove, cx)
                                 })),
                         ),
                     )
@@ -625,9 +643,35 @@ impl SandboxTab {
                         choose,
                     }
                 });
+                let counts = rules.counts(&site);
+                // What the rule leaves open is said where it does not count.
+                let off = (counts != Counts::Fully).then(|| {
+                    let whole = Site {
+                        protocol: Some(Protocol::Https),
+                        path: None,
+                        ..site.clone()
+                    };
+                    let only_for_http = counts == Counts::OnlyForHttp;
+                    let allowed = rules.allow_closed_https(&site);
+                    s::sandbox_rule_off(&whole.to_string(), only_for_http, allowed)
+                });
+                let id = format!("rule-{i}");
+                let choice = match counts {
+                    Counts::Not => setting_off(&id, buttons, cx),
+                    Counts::Fully | Counts::OnlyForHttp => setting(&id, buttons, cx),
+                };
+                let text = name(site.to_string());
+                let muted = theme.muted_foreground;
                 row()
-                    .child(setting(&format!("rule-{i}"), buttons, cx))
-                    .child(name(site.to_string()))
+                    .child(choice)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(h_flex().child(text))
+                            .when(counts == Counts::Not, |d| d.text_color(muted))
+                            .when_some(off, |d, off| d.child(help(off, cx))),
+                    )
                     .child(
                         Button::new(SharedString::from(format!("rule-remove-{i}")))
                             .xsmall()
@@ -683,14 +727,41 @@ impl SandboxTab {
                         div()
                             .flex_1()
                             .max_w(px(420.))
+                            .debug_selector(|| "rule-field".to_owned())
                             .child(Input::new(&self.rule).small()),
                     )
                     .child(add(true, "rule-allow", cx))
                     .child(add(false, "rule-block", cx)),
             )
             .when_some(self.rule_error.clone(), |d, e| {
-                d.child(div().text_xs().text_color(theme.danger).child(e))
+                let error = div().debug_selector(|| "rule-error".to_owned());
+                d.child(error.text_xs().text_color(theme.danger).child(e))
             })
+            .child(
+                v_flex()
+                    .gap_1()
+                    .pt_2()
+                    .child(
+                        div()
+                            .debug_selector(|| "keep-https-closed".to_owned())
+                            .child(
+                                Switch::new("keep-https-closed")
+                                    .small()
+                                    .checked(rules.keep_https_closed)
+                                    .label(s::SANDBOX_KEEP_HTTPS_CLOSED)
+                                    .on_click(cx.listener(|this, on: &bool, window, cx| {
+                                        this.keep_https_closed(*on, window, cx)
+                                    })),
+                            ),
+                    )
+                    .child(help(
+                        match rules.keep_https_closed {
+                            true => s::SANDBOX_HTTPS_CLOSED_HELP,
+                            false => s::SANDBOX_HTTPS_OPENED_HELP,
+                        },
+                        cx,
+                    )),
+            )
     }
 
     fn render_connection(&self, i: usize, profile: &Profile, cx: &mut Context<Self>) -> AnyElement {
@@ -698,7 +769,27 @@ impl SandboxTab {
         let is_whole = profile.sandbox.blocks_network();
         let connection = entry.target.connection();
         let may = connection.is_some_and(|c| profile.sandbox_network.may_allow(&c));
-        let sites = entry.target.sites();
+        // None can be made about a path that is not seen.
+        let sites: Vec<_> = (entry.target.sites().into_iter())
+            .map(|site| (profile.sandbox_network.counts(&site), site))
+            .collect();
+        // Allowing the site also takes away what blocks a path of it.
+        let removes = connection.zip(sites.last()).is_some_and(|(c, (_, host))| {
+            let without_effect = |rules: &NetworkRules| {
+                let rules_of = rules.rules.iter();
+                rules_of
+                    .filter(|r| rules.counts(&r.site) != Counts::Fully)
+                    .count()
+            };
+            let mut after = profile.sandbox_network.clone();
+            let site = host.clone();
+            after.settle(&c, NetworkRule { allow: true, site });
+            without_effect(&after) < without_effect(&profile.sandbox_network)
+        });
+        let sentence = move |site: &Site, allow: bool| match allow && removes {
+            true if site.path.is_none() => s::sandbox_allow_with_paths(&site.to_string()),
+            _ => sentence(site, allow),
+        };
         let this = cx.weak_entity();
         let target = entry.target.clone();
         let set = move |site: &Site, allow: bool| {
@@ -710,7 +801,7 @@ impl SandboxTab {
             })
         };
         // Of the rules that could be made the widest: the whole host.
-        let host = sites.last().filter(|_| !is_whole);
+        let host = sites.last().map(|(_, site)| site).filter(|_| !is_whole);
         let choice = host.map(|host| {
             let buttons = [true, false].map(|allow| {
                 let tip = sentence(host, allow);
@@ -731,9 +822,11 @@ impl SandboxTab {
                 .icon(IconName::Ellipsis)
                 .tooltip(s::SANDBOX_OTHER_RULES)
                 .dropdown_menu(move |menu, _, _| {
-                    let of = |allow: bool| sites.iter().map(move |site| (site, allow));
-                    of(!may).chain(of(may)).fold(menu, |menu, (site, allow)| {
-                        let item = PopupMenuItem::new(sentence(site, allow));
+                    let of = |allow: bool| sites.iter().map(move |(c, site)| (c, site, allow));
+                    let all = of(!may).chain(of(may));
+                    all.fold(menu, |menu, (counts, site, allow)| {
+                        let item = PopupMenuItem::new(sentence(site, allow))
+                            .disabled(*counts != Counts::Fully);
                         menu.item(item.on_click(set(site, allow)))
                     })
                 })
@@ -802,6 +895,14 @@ fn act<F: Fn(&mut SandboxTab, &mut Context<SandboxTab>) + 'static>(
     move |_, _, cx| {
         // Gone with the page.
         let _ = tab.update(cx, |this, cx| act(this, cx));
+    }
+}
+
+/// What the field for a rule shows while it is empty.
+fn example(https_stays_closed: bool) -> &'static str {
+    match https_stays_closed {
+        true => s::SANDBOX_RULE_PLACEHOLDER_CLOSED,
+        false => s::SANDBOX_RULE_PLACEHOLDER,
     }
 }
 
@@ -879,6 +980,25 @@ where
         // Selected, it looks the same under the mouse: a click changes nothing.
         let (ground, text) = theme::decided(way.allows, cx.theme());
         (button.selected(true).bg(ground).text_color(text)).border_color(gpui::transparent_black())
+    });
+    h_flex().flex_none().gap_0p5().children(buttons)
+}
+
+/// A [`setting`] that does not count now: what is chosen is a gray tag, and
+/// cannot be changed.
+fn setting_off<const N: usize, F>(id: &str, ways: [Way<F>; N], cx: &App) -> gpui::Div {
+    let buttons = ways.into_iter().enumerate().map(|(i, way)| {
+        let button = Button::new(SharedString::from(format!("{id}-{i}")))
+            .xsmall()
+            .label(way.label)
+            .toggled(way.chosen)
+            .disabled(true);
+        if !way.chosen {
+            return button.ghost();
+        }
+        let theme = cx.theme();
+        let tag = button.bg(theme.muted).text_color(theme.muted_foreground);
+        tag.border_color(gpui::transparent_black())
     });
     h_flex().flex_none().gap_0p5().children(buttons)
 }
@@ -991,8 +1111,10 @@ impl Render for SandboxTab {
 
 #[cfg(test)]
 mod tests {
+    use std::slice::from_ref;
+
+    use ferrite_launcher::ProfileTab;
     use ferrite_launcher::access::Attempt;
-    use ferrite_launcher::{ProfileTab, Protocol};
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
@@ -1099,6 +1221,84 @@ mod tests {
         wait_for(cx, |cx| rules(cx) == [(true, "example.com".to_owned())]);
         click("decide-https://example.com", 0.8, cx);
         wait_for(cx, |cx| rules(cx) == [(false, "example.com".to_owned())]);
+        drop(dir);
+    }
+
+    #[gpui::test]
+    fn rules_about_paths_are_off_while_https_stays_closed(cx: &mut TestAppContext) {
+        let (dir, shell, mut cx) = window_with(&["P"], cx, |window, cx| {
+            let edit = ProfileEdit {
+                sandbox: Some(SandboxLevel::Filesystem),
+                sandbox_network: Some(NetworkRules {
+                    rules: vec![NetworkRule {
+                        allow: false,
+                        site: "https://example.com/private".parse().unwrap(),
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let services = AppState::services(cx);
+            services.profiles().update("p", &edit).unwrap();
+            let mut log = Log::default();
+            let attempt = Attempt {
+                target: Target::Network {
+                    protocol: Protocol::Https,
+                    host: "example.com".into(),
+                    port: 443,
+                    path: None,
+                },
+                allowed: false,
+                times: 1,
+            };
+            log.add(attempt, 0, 0);
+            let file = services.launcher().layout().sandbox_log("p");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, serde_json::to_vec(&log).unwrap()).unwrap();
+            Shell::new(Route::Home, window, cx)
+        });
+        let cx = &mut cx;
+        cx.update(|window, cx| {
+            cx.global_mut::<AppState>().shell = Some(shell.downgrade());
+            AppState::reload_from_disk(cx);
+            AppState::show_tab("p", ProfileTab::Sandbox, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(1400.)));
+        let rules = |cx: &App| {
+            let profiles = AppState::get(cx).profiles.read(cx);
+            profiles.get("p").unwrap().sandbox_network.clone()
+        };
+        let sites = |cx: &App| -> Vec<(bool, String)> {
+            let rules = rules(cx).rules;
+            (rules.iter().map(|r| (r.allow, r.site.to_string()))).collect()
+        };
+        let private = (false, "https://example.com/private".to_owned());
+
+        click("keep-https-closed", 0.05, cx);
+        wait_for(cx, |cx| rules(cx).keep_https_closed);
+        assert_eq!(cx.read(sites), from_ref(&private), "the rule is kept");
+
+        // None is added, and a rule about a whole site is.
+        click("rule-field", 0.5, cx);
+        cx.simulate_input("https://example.com/other");
+        cx.simulate_keystrokes("enter");
+        wait_to_see("rule-error", cx);
+        assert_eq!(cx.read(sites), from_ref(&private));
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("a.example.com");
+        cx.simulate_keystrokes("enter");
+        let other = (false, "a.example.com".to_owned());
+        wait_for(cx, |cx| sites(cx) == [private.clone(), other.clone()]);
+
+        // The rule that is off blocks the site, until the site is allowed.
+        click("sandbox-part-true", 0.5, cx);
+        click("decide-https://example.com", 0.2, cx);
+        let whole = (true, "example.com".to_owned());
+        wait_for(cx, |cx| sites(cx) == [other.clone(), whole.clone()]);
+
+        click("sandbox-part-false", 0.5, cx);
+        click("keep-https-closed", 0.05, cx);
+        wait_for(cx, |cx| !rules(cx).keep_https_closed);
         drop(dir);
     }
 }
