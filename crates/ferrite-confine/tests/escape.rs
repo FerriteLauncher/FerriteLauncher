@@ -321,6 +321,8 @@ mod desktop {
         assert!(outside.is_ok(), "{outside:?}");
         network_helper::uninstall().unwrap();
         assert!(!network_helper::is_running());
+        let programs = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
+        assert!(!programs.join(r"Ferrite\Sandbox network").exists());
     }
 
     /// With a gate, rules about all names below one and about paths are

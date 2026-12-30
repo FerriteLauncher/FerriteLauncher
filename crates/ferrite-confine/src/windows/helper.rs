@@ -43,7 +43,8 @@ use windows_sys::Win32::Security::{
     TOKEN_USER, TokenAppContainerSid, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+    CreateFileW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
@@ -51,10 +52,11 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Services::{
     ChangeServiceConfigW, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
-    OpenSCManagerW, OpenServiceW, QueryServiceStatus, RegisterServiceCtrlHandlerExW, SC_HANDLE,
-    SC_MANAGER_ALL_ACCESS, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
-    SERVICE_CONTROL_STOP, SERVICE_ERROR_NORMAL, SERVICE_RUNNING, SERVICE_START_PENDING,
-    SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
+    OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW, QueryServiceStatusEx,
+    RegisterServiceCtrlHandlerExW, SC_HANDLE, SC_MANAGER_ALL_ACCESS, SC_STATUS_PROCESS_INFO,
+    SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONTROL_STOP,
+    SERVICE_ERROR_NORMAL, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS,
+    SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
     SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW, StartServiceW,
 };
 use windows_sys::Win32::System::Threading::{
@@ -524,8 +526,67 @@ fn uninstall_here() -> io::Result<()> {
         Err(e) if e.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32) => {}
         Err(e) => return Err(e),
     }
-    let _ = std::fs::remove_dir_all(helper_dir());
+    let dir = helper_dir();
+    stop_driver(&manager, &dir);
+    // Windows may take a moment to let go of the driver's file.
+    for _ in 0..50 {
+        if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Another program may use the driver. It goes with the next start.
+    for (name, _) in super::divert::FILES {
+        delete_at_next_start(&dir.join(name));
+    }
+    delete_at_next_start(&dir);
     Ok(())
+}
+
+/// Unload WinDivert's driver, which stays loaded after its last handle, if it
+/// is the one in `dir` and not one that another program brought.
+fn stop_driver(manager: &Handle, dir: &Path) {
+    let name = wide("WinDivert");
+    // SAFETY: a valid manager handle and name.
+    let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_ALL_ACCESS) };
+    if service.is_null() {
+        return;
+    }
+    let service = Handle(service);
+    let mut config = vec![0u64; 1024];
+    let mut needed = 0;
+    // SAFETY: a valid handle and a buffer of the size given.
+    let ok = unsafe {
+        QueryServiceConfigW(
+            service.0,
+            config.as_mut_ptr().cast(),
+            (config.len() * 8) as u32,
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return;
+    }
+    // SAFETY: it starts with a QUERY_SERVICE_CONFIGW, whose strings end with
+    // NUL and are in the buffer.
+    let path = unsafe {
+        let path = (*config.as_ptr().cast::<QUERY_SERVICE_CONFIGW>()).lpBinaryPathName;
+        let len = (0..).take_while(|i| *path.add(*i) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(path, len))
+    };
+    let dir = dir.to_string_lossy().to_lowercase();
+    if path.to_lowercase().contains(&dir) {
+        // SAFETY: plain C struct.
+        let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid service handle and out pointer.
+        unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) };
+    }
+}
+
+fn delete_at_next_start(path: &Path) {
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a NUL-terminated path; no new one means to delete it.
+    unsafe { MoveFileExW(path.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
 }
 
 /// A handle of the service manager or of a service.
@@ -551,20 +612,37 @@ impl Handle {
         Ok(Handle(h))
     }
 
-    /// Stop the service and wait a little for it.
+    /// Stop the service and wait a little for its process, which has its
+    /// files open until it ends, a moment after the service says it stopped.
     fn stop(&self) {
+        // SAFETY: plain C struct.
+        let mut process: SERVICE_STATUS_PROCESS = unsafe { std::mem::zeroed() };
+        let mut len = 0u32;
+        // SAFETY: a valid service handle, and a buffer of the size given.
+        let ok = unsafe {
+            QueryServiceStatusEx(
+                self.0,
+                SC_STATUS_PROCESS_INFO,
+                (&raw mut process).cast(),
+                size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                &mut len,
+            )
+        };
+        if ok == 0 || process.dwProcessId == 0 {
+            return;
+        }
+        // SAFETY: a plain call; a handle that comes back is closed.
+        let running = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, process.dwProcessId) };
         // SAFETY: plain C struct.
         let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
         // SAFETY: a valid service handle and out pointer.
         unsafe { ControlService(self.0, SERVICE_CONTROL_STOP, &mut status) };
-        for _ in 0..50 {
-            // SAFETY: as above.
-            if unsafe { QueryServiceStatus(self.0, &mut status) } == 0
-                || status.dwCurrentState == SERVICE_STOPPED
-            {
-                return;
+        if !running.is_null() {
+            // SAFETY: a valid handle.
+            unsafe {
+                WaitForSingleObject(running, 10_000);
+                CloseHandle(running);
             }
-            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
