@@ -74,8 +74,8 @@ without a network.
 
 `tests/e2e/sandbox_rules.sh` has the fake game open files and web addresses
 of `fake_sites.py` on this computer, encrypted and not, with rules by
-protocol, name and path, also ones that change while it runs, and checks
-what reached the site and what is in the log.
+protocol, name and path, also ones that change while it runs, and with
+`https` kept closed, and checks what reached the site and what is in the log.
 
 `tests/e2e/run.sh` does the same for mod loaders: a fake Fabric meta service and a fake
 NeoForge maven repository serve a Fabric profile and a NeoForge installer

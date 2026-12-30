@@ -3,7 +3,7 @@
 # protocol, name and path, and of the log of what it tried.
 #
 # Runs in a D-Bus session of its own with a throwaway keyring (see
-# owner.sh). Needs what run.sh needs, and openssl.
+# owner.sh). Needs what run.sh needs, openssl and keytool.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -11,7 +11,7 @@ repo="$(cd "$here/../.." && pwd)"
 source "$here/common.sh"
 
 if [ -z "${FERRITE_E2E_IN_DBUS:-}" ]; then
-    for tool in dbus-run-session gnome-keyring-daemon secret-tool javac jar openssl; do
+    for tool in dbus-run-session gnome-keyring-daemon secret-tool javac jar openssl keytool; do
         command -v "$tool" >/dev/null || { echo "sandbox_rules.sh needs $tool" >&2; exit 1; }
     done
     echo "== building ferrite"
@@ -70,10 +70,11 @@ lacks() {
         exit 1
     fi
 }
-# Start the game, which opens the addresses $1.
+# Start the game, which opens the addresses $1, with more JVM arguments.
 fetch() {
-    run profile edit Rules --clear-jvm-args
-    run profile edit Rules --jvm-arg "-Dferrite.e2e.fetch=$1"
+    local args=(--jvm-arg "-Dferrite.e2e.fetch=$1") arg
+    for arg in "${@:2}"; do args+=(--jvm-arg "$arg"); done
+    run profile edit Rules "${args[@]}"
     run profile launch Rules --offline Steve
     check "FAKE-GAME started"
 }
@@ -132,23 +133,79 @@ if grep -q "^https GET /a " "$work/sites.log"; then
     echo "FAILED: a refused request reached the server" >&2
     exit 1
 fi
+check "/.ferrite/sandbox/trusted"
 run profile sandbox-log Rules
 check "$https/a"
 
+# Start the game, which opens the addresses $1, and edit its profile with the
+# other arguments once it has opened the first one.
+edit_while_it_runs() {
+    run profile edit Rules --jvm-arg "-Dferrite.e2e.fetch=$1"
+    "$ferrite" profile launch Rules --offline Steve >"$work/live.log" 2>&1 &
+    live=$!
+    for _ in $(seq 200); do
+        if grep -q "^fetch\." "$work/live.log"; then break; fi
+        sleep 0.1
+    done
+    run profile edit Rules "${@:2}"
+    wait "$live"
+    out="$(cat "$work/live.log")"
+    echo "$out"
+}
+
+echo "== https is no longer opened, also for a game that runs"
+edit_while_it_runs "$https/api,$https/api?until=failed" --sandbox-https-paths off
+check "fetch.$https/api=200"
+check "fetch.$https/api=failed"
+
+echo "== without a certificate, and with rules about paths that do not count"
+run profile show Rules
+check "allowed: $https/api (off; site blocked as a whole); blocked: $https; https is never opened"
+instance="$work/root/instances/rules"
+[ -f "$instance/.ferrite/sandbox/trusted" ] || { echo "FAILED: the list is elsewhere" >&2; exit 1; }
+# The game trusts the site itself, as it would one of the web.
+mkdir "$work/trust"
+keytool -importcert -noprompt -alias site -file "$work/site.pem" \
+    -keystore "$work/trust/site" -storepass changeit 2>/dev/null
+trust=("-Djavax.net.ssl.trustStore=$work/trust/site" "-Djavax.net.ssl.trustStorePassword=changeit")
+run profile edit Rules --sandbox-folder "$work/trust"
+asked="$(grep -c "^https GET" "$work/sites.log")"
+fetch "$https/api,$https/a,$http/a" "${trust[@]}"
+check "fetch trusts $work/trust/site"
+lacks "/.ferrite/sandbox/trusted"
+check "fetch.$https/api=failed"
+check "fetch.$https/a=failed"
+check "fetch.$http/a=200"
+check "Sandbox: refused a connection to $https"
+if [ -e "$instance/.ferrite/sandbox/trusted" ]; then
+    echo "FAILED: the list of an earlier start was left" >&2
+    exit 1
+fi
+if [ "$(grep -c "^https GET" "$work/sites.log")" != "$asked" ]; then
+    echo "FAILED: a refused request reached the server" >&2
+    exit 1
+fi
+for site in "$https/new" "localhost:$secure/new"; do
+    if out="$("$ferrite" profile edit Rules --sandbox-allow "$site" 2>&1)"; then
+        echo "FAILED: a rule about a path of https was taken" >&2
+        exit 1
+    fi
+    check "the rule $site is about a path of https"
+done
+# A site that is allowed as a whole shows its own certificate.
+run profile edit Rules --sandbox-others block --sandbox-allow "$https" --sandbox-allow "$http/api"
+fetch "$https/api,$http/api,$http/a" "${trust[@]}"
+check "fetch.$https/api=200"
+check "fetch.$http/api=200"
+check "fetch.$http/a=403"
+run profile edit Rules --sandbox-others allow --sandbox-https-paths on --clear-sandbox-folders
+run profile show Rules
+lacks "never opened"
+
 echo "== rules that change while the game runs"
 run profile edit Rules --clear-sandbox-rules
-run profile edit Rules --sandbox-block localhost --clear-jvm-args
-run profile edit Rules --jvm-arg "-Dferrite.e2e.fetch=$http/a,$http/b?until=200"
-"$ferrite" profile launch Rules --offline Steve >"$work/live.log" 2>&1 &
-live=$!
-for _ in $(seq 200); do
-    if grep -q "^fetch\." "$work/live.log"; then break; fi
-    sleep 0.1
-done
-run profile edit Rules --sandbox-allow localhost
-wait "$live"
-out="$(cat "$work/live.log")"
-echo "$out"
+run profile edit Rules --sandbox-block localhost
+edit_while_it_runs "$http/a,$http/b?until=200" --sandbox-allow localhost
 check "fetch.$http/a=failed"
 check "fetch.$http/b=200"
 

@@ -457,11 +457,31 @@ part of Ferrite that keeps the account's token.
 
 Rules that change count within a second for a game that runs, for its new
 connections. The one exception is the first rule about a path of an `https`
-site: until the next start that site is blocked. With `--sandbox-others
-block` only TCP goes through, so mods with voice chat over UDP stop working,
-and so does all else that no rule allows, such as update checks. How the
-rules are followed, and what they cannot see, is in the
-[limits](limitations.md#stage-1d-game-sandbox). On Windows and macOS, a
+site: until the next start that site is blocked.
+
+To follow a rule about a path of an `https` site, Ferrite opens the
+encryption of that site, with a certificate that only this game trusts. With
+`--sandbox-https-paths off`, or **Never open encrypted connections** in the
+Sandbox tab, it never does:
+
+```sh
+target/release/ferrite profile edit "Untrusted pack" --sandbox-https-paths off
+```
+
+The game then gets no certificate, and Ferrite sees only the names of the
+sites. Rules about a path of an `https` site stay in the list but are off, and
+no new ones can be added; a rule such as `example.com/api` counts for `http`
+only. A site with such a rule is blocked as a whole over `https`, unless all
+the rules about it allow it: allowing one path does not open the rest, and a
+path that was blocked does not become reachable. This counts within a second
+for a game that runs. After `--sandbox-https-paths on` such rules count again,
+but a game that was started without the certificate has to be started again to
+reach these sites.
+
+With `--sandbox-others block` only TCP goes through, so mods with voice chat
+over UDP stop working, and so does all else that no rule allows, such as
+update checks. How the rules are followed, and what they cannot see, is in
+the [limits](limitations.md#stage-1d-game-sandbox). On Windows and macOS, a
 profile with rules that block something does not start yet.
 
 What a sandboxed game of a profile tried to reach outside its own folder is

@@ -353,6 +353,14 @@ What was verified and what was not:
     this game's Java trusts; it checks the certificate of the real site
     itself. A mod that brings its own list of whom to trust cannot reach
     such a site at all.
+  - With `--sandbox-https-paths off` there is no such certificate and nothing
+    is opened; sites with rules about paths are then blocked as a whole
+    unless all of them allow it. A game that was started before has the
+    certificate in its list of whom to trust until it ends, but the helper no
+    longer uses it. The part of Ferrite that keeps the account's token is
+    something else: what the game asks Mojang with the token goes to Ferrite
+    on this computer without encryption, with or without this setting, and
+    Ferrite asks Mojang over `https`. It needs no certificate for that.
   - Such connections, and all `http` ones that a rule about a path concerns,
     carry one request each. WebSockets do not work there.
   - UDP is refused when everything without a rule is blocked. Otherwise it is

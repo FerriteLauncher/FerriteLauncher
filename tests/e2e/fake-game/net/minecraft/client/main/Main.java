@@ -127,6 +127,7 @@ public class Main {
     // One that is given with "?until=RESULT" is opened again until that is
     // its result.
     static void fetch(String addresses) throws Exception {
+        System.out.println("fetch trusts " + System.getProperty("javax.net.ssl.trustStore", "Java's usual list"));
         for (String address : addresses.split(",")) {
             String[] parts = address.split("[?]until=");
             String result = fetchOnce(parts[0]);

@@ -9,10 +9,10 @@ use ferrite_app::flows::play::PlayTarget;
 use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::access::{Entry, Log};
 use ferrite_launcher::{
-    Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher, LauncherConfig,
-    ModCheck, ModLoader, NetworkRule, NetworkRules, PlayTime, Profile, ProfileEdit, ProfileIcon,
-    ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel, SharedFolder, Site,
-    VersionCheck, group_key, grouped_in, java_decides, most_that_fits,
+    Counts, Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher,
+    LauncherConfig, ModCheck, ModLoader, NetworkRule, NetworkRules, PlayTime, Profile, ProfileEdit,
+    ProfileIcon, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel, SharedFolder,
+    Site, VersionCheck, group_key, grouped_in, java_decides, most_that_fits,
 };
 use ferrite_net::download::CancelToken;
 use serde::Serialize;
@@ -255,6 +255,14 @@ pub struct SettingArgs {
     /// servers, skins).
     #[arg(long, value_name = "ALLOW|BLOCK", value_parser = ["allow", "block"])]
     sandbox_others: Option<String>,
+    /// Whether rules can be about a path of an https site: `on` (default),
+    /// for which Ferrite opens the encryption of the sites with such a rule,
+    /// with a certificate that the game gets to trust; or `off`, where the
+    /// game gets no certificate and nothing is opened. Such rules are then
+    /// kept without an effect, no new ones can be added, and a site of which
+    /// only some paths are allowed is blocked as a whole.
+    #[arg(long, value_name = "ON|OFF", value_parser = ["on", "off"])]
+    sandbox_https_paths: Option<String>,
     /// Give a sandboxed game the account's access token itself. Some mods
     /// that change the skin from inside the game need it; any mod can take
     /// it.
@@ -441,7 +449,7 @@ impl SettingArgs {
         let is_list_given = self.clear_sandbox_rules
             || !self.sandbox_allow.is_empty()
             || !self.sandbox_block.is_empty();
-        if !is_list_given && self.sandbox_others.is_none() {
+        if !is_list_given && self.sandbox_others.is_none() && self.sandbox_https_paths.is_none() {
             return None;
         }
         let mut rules = before
@@ -449,6 +457,9 @@ impl SettingArgs {
             .unwrap_or_default();
         if let Some(others) = &self.sandbox_others {
             rules.block_others = others == "block";
+        }
+        if let Some(paths) = &self.sandbox_https_paths {
+            rules.keep_https_closed = paths == "off";
         }
         if is_list_given {
             rules.rules.clear();
@@ -1208,9 +1219,20 @@ fn sandbox_network(rules: &NetworkRules) -> String {
         true => "only the game's own services",
         false => "everything",
     };
+    let one = |site: &Site| {
+        let whole = match rules.allow_closed_https(site) {
+            true => "allowed",
+            false => "blocked",
+        };
+        match rules.counts(site) {
+            Counts::Fully => site.to_string(),
+            Counts::OnlyForHttp => format!("{site} (http only; https {whole} as a whole)"),
+            Counts::Not => format!("{site} (off; site {whole} as a whole)"),
+        }
+    };
     let list = |allow| {
         let sites = rules.rules.iter().filter(|r| r.allow == allow);
-        let sites: Vec<_> = sites.map(|r| r.site.to_string()).collect();
+        let sites: Vec<_> = sites.map(|r| one(&r.site)).collect();
         (!sites.is_empty()).then(|| sites.join(", "))
     };
     let mut text = others.to_owned();
@@ -1219,6 +1241,9 @@ fn sandbox_network(rules: &NetworkRules) -> String {
     }
     if let Some(blocked) = list(false) {
         text.push_str(&format!("; blocked: {blocked}"));
+    }
+    if rules.keep_https_closed {
+        text.push_str("; https is never opened");
     }
     text
 }

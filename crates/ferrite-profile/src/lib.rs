@@ -34,7 +34,7 @@ pub mod store;
 
 pub use dep_override::{DependencyOverride, OverrideError, Overrides};
 use ferrite_paths::Layout;
-pub use ferrite_sandbox::network::{NetworkRule, NetworkRules, Site};
+pub use ferrite_sandbox::network::{Counts, NetworkRule, NetworkRules, Site};
 pub use ferrite_sandbox::{SandboxLevel, SharedFolder};
 pub use folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
 pub use icon::{IconColor, ProfileIcon};
@@ -98,6 +98,10 @@ pub enum ProfileError {
     TooManySandboxFolders,
     #[error("a profile can have at most {MAX_NETWORK_RULES} rules for the network")]
     TooManyNetworkRules,
+    #[error(
+        "the rule {0} is about a path of https, which nobody sees while https connections stay closed (write http:// for unencrypted ones only)"
+    )]
+    PathOfClosedHttps(Site),
     #[error("Java path must not be empty")]
     EmptyJavaPath,
     #[error("Java version must be between {min} and {max}, not {0}", min = JAVA_MAJOR_RANGE.0, max = JAVA_MAJOR_RANGE.1)]
@@ -1183,6 +1187,14 @@ impl ProfileEdit {
             p.sandbox_folders = folders.clone();
         }
         if let Some(rules) = &self.sandbox_network {
+            // Those that were there are kept for when they count again.
+            let new = |site: &Site| !p.sandbox_network.rules.iter().any(|r| r.site == *site);
+            let without_use = (rules.rules.iter())
+                .map(|r| &r.site)
+                .find(|site| rules.counts(site) != Counts::Fully && new(site));
+            if let Some(site) = without_use {
+                return Err(ProfileError::PathOfClosedHttps(site.clone()));
+            }
             p.sandbox_network = rules.clone();
         }
         if let Some(b) = self.real_token {
@@ -1620,6 +1632,38 @@ mod tests {
             p.validate(),
             Err(ProfileError::TooManyNetworkRules)
         ));
+    }
+
+    #[test]
+    fn no_rule_about_a_path_of_closed_https_is_added() {
+        let mut p = sample();
+        let mut set = |closed: bool, sites: &[&str]| {
+            let rule = |site: &&str| NetworkRule {
+                allow: true,
+                site: site.parse().unwrap(),
+            };
+            let rules = NetworkRules {
+                keep_https_closed: closed,
+                rules: sites.iter().map(rule).collect(),
+                ..NetworkRules::default()
+            };
+            let edit = ProfileEdit {
+                sandbox_network: Some(rules),
+                ..Default::default()
+            };
+            edit.apply(&mut p).map(|()| p.sandbox_network.rules.len())
+        };
+        let (https, either) = ("https://example.com/x", "example.com/x");
+        let no = |site: &str| Err(ProfileError::PathOfClosedHttps(site.parse().unwrap()));
+        assert_eq!(set(true, &[https]), no(https));
+        assert_eq!(set(true, &["https://example.com", either]), no(either));
+        assert_eq!(set(true, &["http://example.com/x", "example.com"]), Ok(2));
+        assert_eq!(set(false, &[https]), Ok(1));
+        // It stays, beside others.
+        assert_eq!(set(true, &[https, "a.example.com"]), Ok(2));
+        assert_eq!(set(true, &[https, either]), no(either));
+        assert_eq!(set(true, &["a.example.com"]), Ok(1));
+        assert_eq!(set(true, &["a.example.com", https]), no(https));
     }
 
     #[test]
