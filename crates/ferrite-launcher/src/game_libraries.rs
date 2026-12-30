@@ -10,10 +10,11 @@
 //! goes wrong under Xwayland.
 //!
 //! * The Nix package lists folders of such libraries in
-//!   [`LIBRARY_PATH_VARIABLE`]. A folder that holds a library the game would
-//!   not find otherwise goes in front of the game's `LD_LIBRARY_PATH`.
-//!   Folders whose libraries the system already has are left out, so that
-//!   the system's own libraries, made for its own glibc, stay in use.
+//!   [`LIBRARY_PATH_VARIABLE`]. A folder that holds one of [`OPENED`] that
+//!   the game would not find otherwise goes in front of the game's
+//!   `LD_LIBRARY_PATH`. Folders whose libraries the system already has are
+//!   left out, so that the system's own libraries, made for its own glibc,
+//!   stay in use.
 //! * When the game would still miss libXcursor or libXi, the launch log
 //!   says so ([`GameLibraries::warnings`]).
 
@@ -33,6 +34,41 @@ pub struct GameLibraries {
     /// One line for the launch log about each library the game will miss.
     pub warnings: Vec<String>,
 }
+
+/// Libraries that the game, its libraries and common mods open by name.
+const OPENED: &[&str] = &[
+    // GLFW on X11
+    "libX11.so.6",
+    "libX11-xcb.so.1",
+    "libXcursor.so.1",
+    "libXext.so.6",
+    "libXi.so.6",
+    "libXinerama.so.1",
+    "libXrandr.so.2",
+    "libXxf86vm.so.1",
+    // OpenGL
+    "libGL.so.1",
+    "libGLX.so.0",
+    "libEGL.so.1",
+    // GLFW on Wayland
+    "libwayland-client.so.0",
+    "libwayland-cursor.so.0",
+    "libwayland-egl.so.1",
+    "libxkbcommon.so.0",
+    "libdecor-0.so.0",
+    // OpenAL
+    "libasound.so.2",
+    "libjack.so.0",
+    "libpulse.so.0",
+    "libpipewire-0.3.so.0",
+    // OSHI, Vulkan and the narrator
+    "libudev.so.1",
+    "libvulkan.so.1",
+    "libflite.so.1",
+    // natives of mods
+    "libstdc++.so.6",
+    "libgcc_s.so.1",
+];
 
 /// Libraries that GLFW does without in silence, and what goes wrong then.
 const SILENT: &[(&str, &str, &str)] = &[
@@ -82,7 +118,8 @@ fn plan(var: &dyn Fn(&str) -> Option<OsString>, cache: Option<&[u8]>) -> GameLib
         if !folder.is_absolute() || added.contains(&folder) {
             continue;
         }
-        if sonames(&folder).iter().any(|name| !search.finds(name)) {
+        let lacks = |name: &String| OPENED.contains(&name.as_str()) && !search.finds(name);
+        if sonames(&folder).iter().any(lacks) {
             added.push(folder);
         }
     }
@@ -236,6 +273,21 @@ mod tests {
         );
         let want = std::env::join_paths([&nix_x, &system]).unwrap();
         assert_eq!(got.library_path.as_deref(), want.to_str());
+    }
+
+    #[test]
+    fn libraries_the_game_does_not_open_are_not_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let gcc = dir.path().join("gcc");
+        let system = dir.path().join("system");
+        library(&gcc, "libstdc++.so.6");
+        library(&gcc, "libasan.so.8");
+        library(&system, "libstdc++.so.6");
+        let got = plan(
+            &env(&[(LIBRARY_PATH_VARIABLE, &gcc), ("LD_LIBRARY_PATH", &system)]),
+            None,
+        );
+        assert_eq!(got.library_path, None);
     }
 
     #[test]
