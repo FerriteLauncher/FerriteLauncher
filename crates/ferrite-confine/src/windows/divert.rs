@@ -4,7 +4,7 @@
 //! version 2.2.2 next to its programs; the helper copies them to its own
 //! folder, which only administrators can change, after checking that they
 //! are those files, and loads them only from there. The driver is loaded by
-//! the first handle and goes when the last one closes.
+//! the first handle, and stays until the helper is removed or Windows ends.
 
 use std::ffi::{CString, c_void};
 use std::io;
