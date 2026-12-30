@@ -285,7 +285,11 @@ impl Launcher {
         if let Some(sandbox) = &sandbox {
             sandbox.apply(&mut spec);
         }
-        Ok(GameCommand { spec, sandbox })
+        Ok(GameCommand {
+            spec,
+            sandbox,
+            warnings: Vec::new(),
+        })
     }
 
     /// What `profile` should know about the sandbox of its server before it

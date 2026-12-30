@@ -692,6 +692,9 @@ fn start(
 ) -> Result<()> {
     if dry_run {
         let command = launcher.command(prepared, session)?;
+        for w in &command.warnings {
+            eprintln!("Warning: {w}");
+        }
         if let Some(sandbox) = &command.sandbox {
             eprintln!("Sandbox: {}", sandbox.summary());
         }

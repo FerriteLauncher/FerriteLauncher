@@ -110,6 +110,8 @@ pub use ferrite_profile::{
 mod crash_cause;
 mod culprit;
 mod files;
+#[cfg(target_os = "linux")]
+pub mod game_libraries;
 mod going_back;
 mod history;
 mod jars;
@@ -660,12 +662,17 @@ fn write_fresh(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub struct GameCommand {
     pub spec: LaunchSpec,
     pub sandbox: Option<Sandbox>,
+    /// What will not work in the game, for the launch log.
+    pub warnings: Vec<String>,
 }
 
 impl GameCommand {
-    /// How the process must be started, after telling what the sandbox does
-    /// and what it cannot do.
+    /// How the process must be started, after telling what will not work in
+    /// the game, what the sandbox does and what it cannot do.
     pub fn isolation(&self, on_event: &(dyn Fn(LaunchEvent) + Sync)) -> ferrite_process::Isolation {
+        for w in &self.warnings {
+            on_event(LaunchEvent::Warning(w.clone()));
+        }
         let Some(sandbox) = &self.sandbox else {
             return ferrite_process::Isolation::None;
         };
@@ -1089,10 +1096,24 @@ impl Launcher {
             env: Vec::new(),
             clear_env: false,
         };
+        #[cfg(target_os = "linux")]
+        let warnings = {
+            let libraries = game_libraries::for_java(&prepared.java.executable);
+            if let Some(path) = libraries.library_path {
+                spec.env.push(("LD_LIBRARY_PATH".into(), path));
+            }
+            libraries.warnings
+        };
+        #[cfg(not(target_os = "linux"))]
+        let warnings = Vec::new();
         if let Some(sandbox) = &sandbox {
             sandbox.apply(&mut spec);
         }
-        Ok(GameCommand { spec, sandbox })
+        Ok(GameCommand {
+            spec,
+            sandbox,
+            warnings,
+        })
     }
 
     /// Refuse to join a server from a sandbox without network, and to open
