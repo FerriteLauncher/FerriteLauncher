@@ -33,6 +33,64 @@ The workflow only reads the repository: its token has no other permission
 and it uses no secrets, so pull requests from forks run the same way.
 Every action, GitHub's own included, is pinned to a commit.
 
+## The binary cache
+
+[`.github/workflows/cachix.yml`](../.github/workflows/cachix.yml) builds the
+flake's `default` and `portable` packages for each push to `main` and
+uploads them, with what they need, to the Cachix cache
+[`ferritelauncher`](https://ferritelauncher.cachix.org). People who use the
+flake then download Ferrite instead of compiling it (see
+[Using the cache](#using-the-cache)).
+
+| System | Runner |
+| --- | --- |
+| `x86_64-linux` | `ubuntu-24.04` |
+| `aarch64-linux` | `ubuntu-24.04-arm` |
+| `aarch64-darwin` | `macos-26`; as in CI, a job that gets no Mac within a quarter of an hour shows as cancelled |
+
+Only `main` is uploaded: the workflow starts for no other branch and no
+pull request, and started by hand on another branch it does nothing. The
+token is the repository secret `CACHIX_AUTH_TOKEN`, and only the step that
+uploads has it; the build before it runs without. Without the secret the
+jobs end at once with a notice, and nothing fails. GitHub gives secrets to
+no pull request from a fork, but anyone who can push to a branch here could
+change a workflow there to read it; a GitHub environment that only `main`
+may use would close that.
+
+The jobs read from the cache too, so a commit that changes nothing in the
+build, such as one to the docs, is downloaded and not built again. Cachix
+leaves out what `cache.nixos.org` already has, which is everything but
+Ferrite's own programs. Its free plan holds 5 GB for open source projects
+and removes what was used least recently once it is full, so old commits of
+`main` go first.
+
+### Using the cache
+
+Nix uses the cache only when it is told to, and only trusts what the
+cache's key signed. On NixOS or with nix-darwin:
+
+```nix
+nix.settings = {
+  extra-substituters = [ "https://ferritelauncher.cachix.org" ];
+  extra-trusted-public-keys = [
+    "ferritelauncher.cachix.org-1:kgSx+qXR2xTAelCQG1cq9fB0d8R7TDcOEOs6q+9Ohmc="
+  ];
+};
+```
+
+With Nix on another system, add the same two settings to
+`/etc/nix/nix.conf` and restart `nix-daemon`:
+
+```
+extra-substituters = https://ferritelauncher.cachix.org
+extra-trusted-public-keys = ferritelauncher.cachix.org-1:kgSx+qXR2xTAelCQG1cq9fB0d8R7TDcOEOs6q+9Ohmc=
+```
+
+`cachix use ferritelauncher` does the same where the `cachix` command is
+installed. Then `nix run github:FerriteLauncher/FerriteLauncher` and
+`nix run github:FerriteLauncher/FerriteLauncher#portable` download the
+newest `main`. A clone at another commit, or with changes, still builds.
+
 ## Trying a build
 
 Each run keeps the app and the pictures of its window for three days under

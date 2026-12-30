@@ -1,0 +1,78 @@
+# Builds the flake's packages for each commit of main and uploads them to
+# the Cachix cache ferritelauncher, so that people who use the flake
+# download Ferrite instead of compiling it. See docs/ci.md.
+name: Cachix
+
+on:
+  push:
+    branches: [main]
+  # For uploading again by hand, for example after the token was changed.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A run that has started finishes, as its builds are still worth keeping;
+# of the pushes that come meanwhile, only the newest waits for its turn.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  upload:
+    name: Upload (${{ matrix.system }})
+    # Only main is uploaded: started by hand on another branch, nothing runs.
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86_64-linux, os: ubuntu-24.04 }
+          - { system: aarch64-linux, os: ubuntu-24.04-arm }
+          - { system: aarch64-darwin, os: macos-26 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      # Whether the secret is set, never its value.
+      HAS_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN != '' }}
+    steps:
+      - name: Without a token there is nothing to do
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::notice::CACHIX_AUTH_TOKEN is not among the repository's secrets, so nothing was built or uploaded."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_TOKEN == 'true'
+        with:
+          persist-credentials: false
+      # Reading from the cache too: what has not changed since the last
+      # upload is downloaded instead of built again.
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        if: env.HAS_TOKEN == 'true'
+        with:
+          extra_nix_config: |
+            extra-substituters = https://ferritelauncher.cachix.org
+            extra-trusted-public-keys = ferritelauncher.cachix.org-1:kgSx+qXR2xTAelCQG1cq9fB0d8R7TDcOEOs6q+9Ohmc=
+      # What `nix run github:FerriteLauncher/FerriteLauncher` starts, and the
+      # copy for Nix on other Linux systems than NixOS.
+      - name: Build
+        if: env.HAS_TOKEN == 'true'
+        run: nix build --print-build-logs --no-link --print-out-paths .#default .#portable | tee paths
+      # Only this step has the token. Cachix leaves out what cache.nixos.org
+      # already has, and what the cache has from an earlier upload.
+      - name: Upload
+        if: env.HAS_TOKEN == 'true'
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          # cachix from the nixpkgs in flake.lock; it pushes each path with
+          # everything it needs.
+          mapfile -t built <paths
+          nix run --inputs-from . nixpkgs#cachix -- push ferritelauncher "${built[@]}"
+          {
+            echo "Uploaded to https://ferritelauncher.cachix.org for ${{ matrix.system }}:"
+            echo
+            sed 's/^/    /' paths
+          } >>"$GITHUB_STEP_SUMMARY"

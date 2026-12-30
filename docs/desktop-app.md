@@ -280,7 +280,9 @@ tried.
 ### With Nix
 
 On Linux and on Macs with Apple silicon, the flake builds everything,
-Rust included (Nix needs the `nix-command` and `flakes` features):
+Rust included (Nix needs the `nix-command` and `flakes` features). With
+[the binary cache](ci.md#using-the-cache) turned on, `main` is downloaded
+instead:
 
 ```sh
 nix run github:FerriteLauncher/FerriteLauncher   # start it without installing
