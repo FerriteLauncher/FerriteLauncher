@@ -419,9 +419,13 @@ What was verified and what was not:
     while it runs, a rule about all names below one and one about a path over
     HTTP, and what is told. Another one does it with the packaged command, Java
     21 and 25 and the fake game: rules about a path of an `https` site, with
-    such sites kept closed too. **Not tried: the real game, IPv6, other
-    editions of Windows than Server 2025, and next to an antivirus program
-    or a VPN.**
+    such sites kept closed too. Minecraft 26.3 with Fabric and Mod Menu was
+    started once with rules on that runner, up to its title screen: the names
+    and paths of its connections were seen, and those without a rule blocked.
+    That build also had a change, not in here yet, without which Fabric stops
+    in the sandbox of Windows at once.
+    **Not tried: playing on a server, IPv6, other editions of Windows than
+    Server 2025, and next to an antivirus program or a VPN.**
 - **The log of what the game tried** is made by the helper on Linux. It has
   the connections with name and port (the protocol is a guess from the port,
   unless a rule made the helper read it), and files and folders outside the
