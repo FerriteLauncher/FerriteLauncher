@@ -64,7 +64,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
 use super::network::{Filter, TCP};
-use super::stack::{Gate, Gates, Owners};
+use super::stack::{Gate, Gates};
 use super::wfp::{Direction, Engine, Match};
 
 /// The name of the service.
@@ -686,7 +686,6 @@ struct Helper {
     listeners: Listeners,
     /// WinDivert, where it was installed with the helper.
     divert: Option<Arc<super::divert::Library>>,
-    owners: Owners,
     gates: Gates,
     stack: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -708,7 +707,6 @@ impl Helper {
             requests: AtomicU64::new(0),
             listeners: Listeners::default(),
             divert,
-            owners: Owners::default(),
             gates: Gates::default(),
             stack: Mutex::new(None),
         };
@@ -725,24 +723,14 @@ impl Helper {
         };
         let kept = self.kept.clone();
         let listeners = self.listeners.clone();
-        let owners = self.owners.clone();
         let gates = self.gates.clone();
         let watch = move || {
             divert.watch_connections(|c| {
-                let gated = !gates
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .is_empty();
                 let mut listeners = listeners.lock().unwrap_or_else(PoisonError::into_inner);
-                if listeners.is_empty() && !gated {
+                if listeners.is_empty() {
                     return;
                 }
-                let package = container_of(c.pid);
-                if gated && c.protocol == TCP {
-                    let mut owners = owners.lock().unwrap_or_else(PoisonError::into_inner);
-                    owners.insert(c.local_port, package.clone());
-                }
-                let Some(package) = package else {
+                let Ok(Some(package)) = container_of(c.pid) else {
                     return;
                 };
                 // The gate tells the connections that go through it.
@@ -789,12 +777,12 @@ impl Helper {
         drop(gates);
         let mut running = self.stack.lock().unwrap_or_else(PoisonError::into_inner);
         if running.as_ref().is_none_or(|t| t.is_finished()) {
-            let (owners, gates) = (self.owners.clone(), self.gates.clone());
+            let gates = self.gates.clone();
             let helper = self.clone();
             let thread = std::thread::Builder::new()
                 .name("stack".into())
                 .spawn(move || {
-                    if let Err(e) = super::stack::run(divert, owners, gates.clone()) {
+                    if let Err(e) = super::stack::run(divert, gates.clone()) {
                         eprintln!("the stack stopped: {e}");
                         // Rather nothing than connections that nobody looks at.
                         let gated: Vec<String> = (gates.lock())
@@ -919,18 +907,18 @@ impl Helper {
 }
 
 /// The SID of the AppContainer that the process `pid` runs in, if any.
-fn container_of(pid: u32) -> Option<String> {
+pub(super) fn container_of(pid: u32) -> io::Result<Option<String>> {
     // SAFETY: a plain call; the handle is owned below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
-        return None;
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: a new handle we own.
     let process = unsafe { OwnedHandle::from_raw_handle(process) };
     let mut token: HANDLE = null_mut();
     // SAFETY: a valid process handle and out pointer.
     if unsafe { OpenProcessToken(raw(&process), TOKEN_QUERY, &mut token) } == 0 {
-        return None;
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: a new handle we own.
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
@@ -947,14 +935,16 @@ fn container_of(pid: u32) -> Option<String> {
         )
     };
     if ok == 0 {
-        return None;
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: GetTokenInformation wrote a TOKEN_APPCONTAINER_INFORMATION.
     let info = unsafe { &*(buf.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION) };
     if info.TokenAppContainer.is_null() {
-        return None;
+        return Ok(None);
     }
     super::wfp::sid_text(info.TokenAppContainer)
+        .map(Some)
+        .ok_or_else(io::Error::last_os_error)
 }
 
 /// Take requests on the pipe, which only the system and `user` may open.

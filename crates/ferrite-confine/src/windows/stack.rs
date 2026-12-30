@@ -20,9 +20,11 @@ use smoltcp::socket::tcp;
 use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, IpListenEndpoint};
 
 use super::divert::{Address, Handle, Library};
+use super::owners::{self, Owner};
 
-/// How long a new connection waits for WinDivert to say whose it is.
-const OWNER_WITHIN: Duration = Duration::from_millis(50);
+/// How long the first packet of a connection waits for Windows to know whose
+/// it is.
+const OWNER_WITHIN: Duration = Duration::from_millis(20);
 /// How much of a connection is held in each direction.
 const BUFFER: usize = 256 * 1024;
 
@@ -34,15 +36,12 @@ pub struct Gate {
     pub key: String,
 }
 
-/// Which program each local TCP port is of, as far as WinDivert said:
-/// the SID of its AppContainer, or `None` for any other program.
-pub type Owners = Arc<Mutex<HashMap<u16, Option<String>>>>;
 /// The gates, by the SID of their game's container.
 pub type Gates = Arc<Mutex<HashMap<String, Gate>>>;
 
 /// Run the stack while there is a gate: start it with [`run`] in a thread of
 /// its own when the first one comes.
-pub fn run(library: Arc<Library>, owners: Owners, gates: Gates) -> io::Result<()> {
+pub fn run(library: Arc<Library>, gates: Gates) -> io::Result<()> {
     let handle = Arc::new(library.open("outbound and tcp and not loopback", 0, 0)?);
     let (to_stack, packets) = channel::<Packet>();
     let taking = {
@@ -50,7 +49,7 @@ pub fn run(library: Arc<Library>, owners: Owners, gates: Gates) -> io::Result<()
         let gates = gates.clone();
         std::thread::Builder::new()
             .name("game packets".into())
-            .spawn(move || take(&handle, &owners, &gates, &to_stack))?
+            .spawn(move || take(&handle, &gates, &to_stack))?
     };
     let result = Stack::new(&handle, gates).run(&packets);
     handle.shutdown();
@@ -63,18 +62,29 @@ type Packet = (Vec<u8>, Address, String);
 
 /// Hand the packets of the games with a gate to the stack, and put back the
 /// rest.
-fn take(handle: &Handle, owners: &Owners, gates: &Gates, to_stack: &Sender<Packet>) {
+fn take(handle: &Handle, gates: &Gates, to_stack: &Sender<Packet>) {
     let mut buf = vec![0u8; 65535];
+    // The games' connections, with the game's container.
+    let mut games: HashMap<(SocketAddr, SocketAddr), String> = HashMap::new();
     while let Ok((len, addr)) = handle.recv(&mut buf) {
         let packet = &buf[..len];
-        let game = local_port(packet).and_then(|(port, syn)| {
-            let owner = owner_of(owners, port, syn)?;
-            let gates = gates.lock().unwrap_or_else(PoisonError::into_inner);
-            gates.contains_key(&owner).then_some(owner)
-        });
-        match game {
+        // WinDivert found TCP in it. What cannot be read goes nowhere.
+        let Some(p) = Tcp::read(packet) else {
+            continue;
+        };
+        let ends = (p.from, p.to);
+        if p.opens {
+            match owner_of(p.from, p.to) {
+                Owner::Container(sid) if has_gate(gates, &sid) => drop(games.insert(ends, sid)),
+                Owner::Container(_) | Owner::Other => drop(games.remove(&ends)),
+                // It would go around the rules if it is a game's. If it is
+                // not, its program sends it again in a moment.
+                Owner::Unknown => continue,
+            }
+        }
+        match games.get(&ends) {
             Some(sid) => {
-                if to_stack.send((packet.to_vec(), addr, sid)).is_err() {
+                if to_stack.send((packet.to_vec(), addr, sid.clone())).is_err() {
                     return;
                 }
             }
@@ -84,54 +94,84 @@ fn take(handle: &Handle, owners: &Owners, gates: &Gates, to_stack: &Sender<Packe
     }
 }
 
-fn owner_of(owners: &Owners, port: u16, syn: bool) -> Option<String> {
+fn has_gate(gates: &Gates, sid: &str) -> bool {
+    let gates = gates.lock().unwrap_or_else(PoisonError::into_inner);
+    gates.contains_key(sid)
+}
+
+fn owner_of(local: SocketAddr, remote: SocketAddr) -> Owner {
     let deadline = Instant::now() + OWNER_WITHIN;
     loop {
-        if let Some(owner) = owners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&port)
-        {
-            return owner.clone();
+        match owners::of(local, remote) {
+            Owner::Unknown if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            owner => return owner,
         }
-        // WinDivert tells of a connection before its first packet, but on
-        // another handle; a moment may pass.
-        if !syn || Instant::now() > deadline {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
-/// The local port of a TCP packet, and whether it opens a connection.
-fn local_port(packet: &[u8]) -> Option<(u16, bool)> {
-    let tcp = tcp_part(packet)?;
-    let port = u16::from_be_bytes([tcp[0], tcp[1]]);
-    let syn = tcp[13] & 0x12 == 0x02;
-    Some((port, syn))
+/// What the headers of a TCP packet say.
+#[derive(Debug, PartialEq, Eq)]
+struct Tcp {
+    from: SocketAddr,
+    to: SocketAddr,
+    /// It is the first one of a connection.
+    opens: bool,
 }
 
-/// The TCP header of an IPv4 or IPv6 packet (without extension headers).
-fn tcp_part(packet: &[u8]) -> Option<&[u8]> {
-    let tcp = match packet.first()? >> 4 {
-        4 => packet.get(usize::from(packet[0] & 0xf) * 4..)?,
-        6 if packet.get(6) == Some(&6) => packet.get(40..)?,
-        _ => return None,
-    };
-    (tcp.len() >= 20).then_some(tcp)
+impl Tcp {
+    fn read(packet: &[u8]) -> Option<Self> {
+        fn ip<const N: usize>(packet: &[u8], at: usize) -> Option<IpAddr>
+        where
+            IpAddr: From<[u8; N]>,
+        {
+            let bytes: [u8; N] = packet.get(at..at + N)?.try_into().ok()?;
+            Some(bytes.into())
+        }
+        let (from, to, tcp) = match packet.first()? >> 4 {
+            4 => (
+                ip::<4>(packet, 12)?,
+                ip::<4>(packet, 16)?,
+                packet.get(usize::from(packet[0] & 0xf) * 4..)?,
+            ),
+            6 => (
+                ip::<16>(packet, 8)?,
+                ip::<16>(packet, 24)?,
+                packet.get(after_the_extensions(packet)?..)?,
+            ),
+            _ => return None,
+        };
+        if tcp.len() < 20 {
+            return None;
+        }
+        let port = |at: usize| u16::from_be_bytes([tcp[at], tcp[at + 1]]);
+        Some(Tcp {
+            from: SocketAddr::new(from, port(0)),
+            to: SocketAddr::new(to, port(2)),
+            // SYN without ACK.
+            opens: tcp[13] & 0x12 == 0x02,
+        })
+    }
 }
 
-/// Where a packet goes and from which port: `(destination, source port,
-/// destination port)`.
-fn ends(packet: &[u8]) -> Option<(IpAddr, u16, u16)> {
-    let tcp = tcp_part(packet)?;
-    let to = match packet[0] >> 4 {
-        4 => IpAddr::from(<[u8; 4]>::try_from(&packet[16..20]).ok()?),
-        _ => IpAddr::from(<[u8; 16]>::try_from(&packet[24..40]).ok()?),
-    };
-    let from_port = u16::from_be_bytes([tcp[0], tcp[1]]);
-    let to_port = u16::from_be_bytes([tcp[2], tcp[3]]);
-    Some((to, from_port, to_port))
+/// Where TCP begins in a packet of IPv6, after the headers that a program can
+/// have put before it.
+fn after_the_extensions(packet: &[u8]) -> Option<usize> {
+    let (mut next, mut at) = (*packet.get(6)?, 40);
+    loop {
+        let length = usize::from(*packet.get(at + 1)?);
+        let skip = match next {
+            6 => return Some(at),
+            // Options for each hop and for the end, and routing.
+            0 | 43 | 60 => (length + 1) * 8,
+            // The first fragment.
+            44 => 8,
+            _ => return None,
+        };
+        next = packet[at];
+        at += skip;
+    }
 }
 
 /// One connection of a game.
@@ -234,41 +274,56 @@ impl<'a> Stack<'a> {
 
     /// A packet of a game.
     fn arrived(&mut self, (packet, addr, sid): Packet) {
-        let Some((to, port, to_port)) = ends(&packet) else {
+        let Some(tcp) = Tcp::read(&packet) else {
             return;
         };
-        let syn = local_port(&packet).is_some_and(|(_, syn)| syn);
-        let known = self.conns.get_mut(&port).is_some_and(|c| {
-            c.addr = addr;
-            true
-        });
-        if syn && !known {
-            let mut socket = tcp::Socket::new(
-                tcp::SocketBuffer::new(vec![0; BUFFER]),
-                tcp::SocketBuffer::new(vec![0; BUFFER]),
-            );
-            let listen = IpListenEndpoint {
-                addr: Some(to.into()),
-                port: to_port,
-            };
-            if socket.listen(listen).is_err() {
+        let port = tcp.from.port();
+        if tcp.opens {
+            // The same packet again, or a new connection from a port that an
+            // ended one had?
+            let waits = self.conns.get(&port).is_some_and(|c| {
+                let state = self.sockets.get::<tcp::Socket>(c.socket).state();
+                c.to == tcp.to && matches!(state, tcp::State::Listen | tcp::State::SynReceived)
+            });
+            if !waits && !self.listen(tcp.to, port, addr, sid) {
                 return;
             }
-            let socket = self.sockets.add(socket);
-            let conn = Conn {
-                socket,
-                addr,
-                sid,
-                since: Instant::now(),
-                to: SocketAddr::new(to, to_port),
-                relay: None,
-                to_gate: Vec::new(),
-                gate_closed: false,
-                game_closed: false,
-            };
-            self.conns.insert(port, conn);
+        }
+        if let Some(c) = self.conns.get_mut(&port) {
+            c.addr = addr;
         }
         self.device.rx.push_back(packet);
+    }
+
+    /// Be the server `to` for the connection from `port`.
+    fn listen(&mut self, to: SocketAddr, port: u16, addr: Address, sid: String) -> bool {
+        if let Some(old) = self.conns.remove(&port) {
+            self.sockets.remove(old.socket);
+        }
+        let mut socket = tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0; BUFFER]),
+            tcp::SocketBuffer::new(vec![0; BUFFER]),
+        );
+        let listen = IpListenEndpoint {
+            addr: Some(to.ip().into()),
+            port: to.port(),
+        };
+        if socket.listen(listen).is_err() {
+            return false;
+        }
+        let conn = Conn {
+            socket: self.sockets.add(socket),
+            addr,
+            sid,
+            since: Instant::now(),
+            to,
+            relay: None,
+            to_gate: Vec::new(),
+            gate_closed: false,
+            game_closed: false,
+        };
+        self.conns.insert(port, conn);
+        true
     }
 
     /// Pass what was said on, both ways, and open the way to the gate for new
@@ -304,10 +359,10 @@ impl<'a> Stack<'a> {
     /// Put what the stack says into the game's connections.
     fn answer(&mut self) {
         while let Some(packet) = self.device.tx.pop_front() {
-            let Some((_, _, to_port)) = ends(&packet) else {
+            let Some(tcp) = Tcp::read(&packet) else {
                 continue;
             };
-            let Some(c) = self.conns.get(&to_port) else {
+            let Some(c) = self.conns.get(&tcp.to.port()) else {
                 continue;
             };
             let _ = self.handle.send_in(packet, &c.addr);
@@ -421,5 +476,56 @@ impl Device for Queues {
         c.checksum.ipv4 = Checksum::None;
         c.checksum.tcp = Checksum::None;
         c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A TCP header from port 5 to port 443 with `flags`.
+    fn tcp(flags: u8) -> Vec<u8> {
+        let mut tcp = vec![0u8; 20];
+        tcp[1] = 5;
+        tcp[2..4].copy_from_slice(&443u16.to_be_bytes());
+        tcp[13] = flags;
+        tcp
+    }
+
+    #[test]
+    fn the_ends_of_a_connection_are_read() {
+        let mut packet = vec![0u8; 24];
+        packet[0] = 0x46;
+        packet[12..16].copy_from_slice(&[10, 0, 0, 1]);
+        packet[16..20].copy_from_slice(&[1, 1, 1, 1]);
+        packet.extend(tcp(0x02));
+        let expected = Tcp {
+            from: "10.0.0.1:5".parse().unwrap(),
+            to: "1.1.1.1:443".parse().unwrap(),
+            opens: true,
+        };
+        assert_eq!(Tcp::read(&packet), Some(expected));
+        assert_eq!(Tcp::read(&packet[..30]), None);
+    }
+
+    #[test]
+    fn headers_before_tcp_do_not_hide_it() {
+        let mut packet = vec![0u8; 40];
+        packet[0] = 0x60;
+        // Options for the end, 16 bytes, then TCP.
+        packet[6] = 60;
+        packet[23] = 1;
+        packet[39] = 2;
+        packet.extend([6, 1]);
+        packet.extend([0; 14]);
+        packet.extend(tcp(0x12));
+        let expected = Tcp {
+            from: "[::1]:5".parse().unwrap(),
+            to: "[::2]:443".parse().unwrap(),
+            opens: false,
+        };
+        assert_eq!(Tcp::read(&packet), Some(expected));
+        packet[40] = 17;
+        assert_eq!(Tcp::read(&packet), None);
     }
 }

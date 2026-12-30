@@ -268,6 +268,10 @@ mod desktop {
         std::thread::sleep(Duration::from_secs(2));
         assert_eq!(ask(&mut game, "8.8.8.8:443"), "ok");
         blocked(ask(&mut game, "1.0.0.1:443"));
+        // None of many finds a gap, such as before it is known whose it is.
+        for _ in 0..100 {
+            blocked(ask(&mut game, "1.0.0.1:443"));
+        }
         let hosts = std::fs::read_to_string(world.dir.join("game/.ferrite/sandbox/hosts"));
         println!("hosts file: {hosts:?}");
         // With a gate the game looks up names as it likes.

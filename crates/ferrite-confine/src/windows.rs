@@ -39,6 +39,8 @@ pub mod doorway;
 pub mod helper;
 pub mod network;
 #[cfg(windows)]
+mod owners;
+#[cfg(windows)]
 pub mod rules;
 #[cfg(windows)]
 mod stack;
