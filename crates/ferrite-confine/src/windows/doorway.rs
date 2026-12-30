@@ -514,7 +514,7 @@ impl Drop for Descriptor {
 }
 
 /// The SID of the container `name` as text (`S-1-15-2-...`).
-fn container_sid_string(name: &str) -> io::Result<String> {
+pub(crate) fn container_sid_string(name: &str) -> io::Result<String> {
     let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
     let mut sid: PSID = null_mut();
     // SAFETY: a NUL-terminated name and a valid out pointer.

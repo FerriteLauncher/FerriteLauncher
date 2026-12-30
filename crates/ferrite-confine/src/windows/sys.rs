@@ -293,7 +293,7 @@ fn job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
+pub(crate) fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     let mut read: HANDLE = null_mut();
     let mut write: HANDLE = null_mut();
     // SAFETY: valid out pointers; default (not inheritable) security.

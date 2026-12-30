@@ -197,6 +197,9 @@ jobs:
           Expand-Archive $zip "$env:RUNNER_TEMP\java"
           "FERRITE_TEST_JAVA_HOMES=$env:RUNNER_TEMP\java\jdk-25.0.1+8-jre;$env:JAVA_HOME_25_X64;$env:JAVA_HOME_21_X64" >> $env:GITHUB_ENV
       - run: cargo test --locked --workspace --no-fail-fast
+        env:
+          # The runner is an administrator, and goes away after the job.
+          FERRITE_TEST_NETWORK_HELPER: "1"
       # Building the dependencies optimized would take longer than the tests.
       - run: cargo test --locked --manifest-path ui/Cargo.toml --config "profile.dev.package.'*'.opt-level=0"
         if: ${{ !cancelled() }}

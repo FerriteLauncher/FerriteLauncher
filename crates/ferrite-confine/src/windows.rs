@@ -34,7 +34,14 @@ use ferrite_sandbox::{Access, Policy};
 #[cfg(windows)]
 pub mod doorway;
 #[cfg(windows)]
+pub mod helper;
+pub mod network;
+#[cfg(windows)]
+pub mod rules;
+#[cfg(windows)]
 mod sys;
+#[cfg(windows)]
+pub mod wfp;
 
 #[cfg(windows)]
 pub use sys::{Process, spawn};

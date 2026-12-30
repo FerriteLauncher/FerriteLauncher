@@ -137,7 +137,10 @@ pub use culprit::{
     AnsweredBy, CulpritError, CulpritOptions, CulpritProblem, CulpritSearch, CulpritStart,
     ModsChange, SearchedJar,
 };
-pub use ferrite_confine::{can_watch as can_watch_games, change_rules as change_network_rules};
+pub use ferrite_confine::{
+    can_follow_network_rules, can_watch as can_watch_games, change_rules as change_network_rules,
+    network_helper,
+};
 pub use ferrite_migrate::copy::{
     CopyError, Progress as CopyProgress, RESERVE_BYTES, size as size_text,
 };

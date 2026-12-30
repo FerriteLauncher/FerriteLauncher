@@ -43,6 +43,8 @@ mod desktop {
         ];
         #[cfg(windows)]
         tests.push(("the_doorway", the_doorway));
+        #[cfg(windows)]
+        tests.push(("network_rules", network_rules));
         if args.iter().any(|a| a == "--list") {
             for (name, _) in tests {
                 println!("{name}: test");
@@ -70,6 +72,7 @@ mod desktop {
     struct World {
         dir: PathBuf,
         level: SandboxLevel,
+        rules: Option<ferrite_sandbox::network::NetworkRules>,
     }
 
     impl World {
@@ -86,7 +89,11 @@ mod desktop {
             }
             std::fs::write(dir.join("outside/secret"), "secret").unwrap();
             std::fs::write(dir.join("libraries/lib"), "lib").unwrap();
-            let world = World { dir, level };
+            let world = World {
+                dir,
+                level,
+                rules: None,
+            };
             std::fs::copy(std::env::current_exe().unwrap(), world.program()).unwrap();
             world
         }
@@ -104,7 +111,15 @@ mod desktop {
                 writable: vec![],
                 chosen: Vec::new(),
             };
-            let policy = ferrite_sandbox::policy(self.level, &files, &Host::current()).unwrap();
+            let mut policy = ferrite_sandbox::policy(self.level, &files, &Host::current()).unwrap();
+            if let Some(rules) = &self.rules {
+                policy.watch = Some(ferrite_sandbox::Watch {
+                    rules: rules.clone(),
+                    direct: Vec::new(),
+                    folders: Vec::new(),
+                    authority: None,
+                });
+            }
             let sandbox = ferrite_confine::prepare(&policy).unwrap();
             let mut spec = LaunchSpec {
                 program: self.program(),
@@ -119,9 +134,19 @@ mod desktop {
             sandbox.apply(&mut spec);
             let said = Arc::new(Mutex::new(Said::new()));
             let sink = said.clone();
-            let on_line = move |_, line: &str| match line.split_once('=') {
-                Some((k, v)) => drop(sink.lock().unwrap().insert(k.into(), v.into())),
-                None => println!("the game says: {line}"),
+            let on_line = move |_, line: &str| {
+                // What the sandbox tells of the game.
+                if line.starts_with("tried ") {
+                    let mut said = sink.lock().unwrap();
+                    let tried = said.entry("tried".into()).or_default();
+                    tried.push_str(line);
+                    tried.push('\n');
+                    return;
+                }
+                match line.split_once('=') {
+                    Some((k, v)) => drop(sink.lock().unwrap().insert(k.into(), v.into())),
+                    None => println!("the game says: {line}"),
+                }
             };
             let spawn = match input {
                 true => ferrite_process::spawn_isolated_with_input,
@@ -192,6 +217,67 @@ mod desktop {
             // not come, and without it the system refuses to ask.
             assert_eq!(said["elsewhere"] == "refused", !open, "{level}: {said:?}");
         }
+    }
+
+    /// Rules for single addresses, through the network helper. Installing it
+    /// changes the computer, so only where `FERRITE_TEST_NETWORK_HELPER` is
+    /// set, as on the CI, which runs as an administrator.
+    #[cfg(windows)]
+    fn network_rules() {
+        use ferrite_confine::network_helper;
+        if std::env::var_os("FERRITE_TEST_NETWORK_HELPER").is_none() {
+            println!("no FERRITE_TEST_NETWORK_HELPER, so the network helper is not installed");
+            return;
+        }
+        network_helper::install().unwrap();
+        assert!(network_helper::is_running());
+        let mut world = World::new(SandboxLevel::Filesystem);
+        let rules = r#"{"block_others": true, "rules": [{"allow": "1.1.1.1"}]}"#;
+        world.rules = Some(serde_json::from_str(rules).unwrap());
+        let (mut game, said) = world.begin(&["connect"], true);
+        let ask = |game: &mut GameProcess, address: &str| -> String {
+            said.lock().unwrap().remove(address);
+            game.send_line(address).unwrap();
+            for _ in 0..500 {
+                if let Some(answer) = said.lock().unwrap().get(address) {
+                    return answer.clone();
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no answer for {address}");
+        };
+        assert_eq!(ask(&mut game, "1.1.1.1:443"), "ok");
+        assert_eq!(ask(&mut game, "8.8.8.8:443"), "blocked");
+        assert_eq!(ask(&mut game, "1.0.0.1:443"), "blocked");
+        // A change while the game runs.
+        let rules =
+            r#"{"block_others": true, "rules": [{"allow": "1.1.1.1"}, {"allow": "8.8.8.8"}]}"#;
+        let rules = serde_json::from_str(rules).unwrap();
+        let mut control = game.take_control().expect("a way to change the rules");
+        ferrite_confine::change_rules(&mut control, &rules).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(ask(&mut game, "8.8.8.8:443"), "ok");
+        assert_eq!(ask(&mut game, "1.0.0.1:443"), "blocked");
+        let hosts = std::fs::read_to_string(world.dir.join("game/.ferrite/sandbox/hosts"));
+        println!("hosts file: {hosts:?}");
+        assert!(hosts.unwrap().contains("localhost"));
+        drop(control);
+        game.kill().unwrap();
+        game.wait().unwrap();
+        // What was blocked is told; Windows may need auditing for it.
+        let tried = said
+            .lock()
+            .unwrap()
+            .get("tried")
+            .cloned()
+            .unwrap_or_default();
+        println!("told by the sandbox:\n{tried}");
+        // Outside the sandbox, nothing is blocked.
+        let outside =
+            TcpStream::connect_timeout(&([1, 0, 0, 1], 443).into(), Duration::from_secs(5));
+        assert!(outside.is_ok(), "{outside:?}");
+        network_helper::uninstall().unwrap();
+        assert!(!network_helper::is_running());
     }
 
     /// A file keeps its access list on Windows when it is moved.
@@ -355,6 +441,21 @@ mod desktop {
             "echo" => {
                 for line in std::io::stdin().lines() {
                     println!("line={}", line.unwrap());
+                }
+            }
+            "connect" => {
+                for line in std::io::stdin().lines() {
+                    let line = line.unwrap();
+                    let address: std::net::SocketAddr = line.parse().unwrap();
+                    let result = TcpStream::connect_timeout(&address, Duration::from_secs(5));
+                    let said = match result {
+                        Ok(_) => "ok".to_owned(),
+                        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                            "blocked".to_owned()
+                        }
+                        Err(e) => format!("{e}"),
+                    };
+                    println!("{line}={said}");
                 }
             }
             "nothing" => {}

@@ -28,7 +28,7 @@ mod windows;
 
 /// How a sandboxed game on Windows reaches the launcher.
 #[cfg(windows)]
-pub use windows::doorway;
+pub use windows::{doorway, helper, wfp};
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,14 @@ pub enum SandboxError {
         "the sandbox on {0} cannot allow or block single addresses yet; allow the whole network in the profile's sandbox settings, or use the strict level"
     )]
     NetworkRules(&'static str),
+    #[cfg(windows)]
+    #[error(
+        "the sandbox on Windows follows rules for single addresses only with its network helper; turn on \"Network rules on Windows\" in Ferrite's settings, or allow the whole network in the profile's sandbox settings"
+    )]
+    NoNetworkHelper,
+    #[cfg(windows)]
+    #[error(transparent)]
+    NetworkRuleNotHere(#[from] crate::windows::network::NotHere),
     #[error("sandbox directory {path} could not be created")]
     PrivateDir {
         path: PathBuf,
@@ -210,7 +218,10 @@ pub fn run_if_asked() {
     #[cfg(target_os = "linux")]
     crate::linux::runner::run_if_asked();
     #[cfg(windows)]
-    crate::windows::doorway::run_if_asked();
+    {
+        crate::windows::doorway::run_if_asked();
+        crate::windows::helper::run_if_asked();
+    }
 }
 
 /// What a watched game gets to trust when a rule is about the path of an
@@ -229,6 +240,53 @@ pub fn can_watch() -> bool {
     return crate::linux::runner::usable();
     #[cfg(not(target_os = "linux"))]
     false
+}
+
+/// The network helper of the Windows sandbox, which an administrator
+/// installs once so that games can be given rules for single addresses.
+/// Elsewhere there is none to install.
+pub mod network_helper {
+    use std::io;
+
+    /// Whether this system can have the helper at all.
+    pub const EXISTS: bool = cfg!(windows);
+
+    /// Whether the helper is installed and answers.
+    pub fn is_running() -> bool {
+        #[cfg(windows)]
+        return crate::windows::helper::is_running();
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// Install it; Windows asks for an administrator's permission.
+    pub fn install() -> io::Result<()> {
+        #[cfg(windows)]
+        return crate::windows::helper::install();
+        #[cfg(not(windows))]
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only Windows has a network helper",
+        ))
+    }
+
+    /// Remove it; Windows asks for an administrator's permission.
+    pub fn uninstall() -> io::Result<()> {
+        #[cfg(windows)]
+        return crate::windows::helper::uninstall();
+        #[cfg(not(windows))]
+        Ok(())
+    }
+}
+
+/// Whether rules for the network (other than all or nothing) can be
+/// followed here, and what they block can be told: where games can be
+/// watched, and on Windows while the sandbox's network helper runs.
+pub fn can_follow_network_rules() -> bool {
+    #[cfg(windows)]
+    return crate::windows::helper::is_running();
+    #[cfg(not(windows))]
+    can_watch()
 }
 
 /// Have a running game use other rules for the network. `control` is what
@@ -455,9 +513,13 @@ mod imp {
     const MECHANISM: &str = "Seatbelt (sandbox-exec)";
 }
 
-/// Starts the game inside its AppContainer.
+/// Starts the game inside its AppContainer, with the filters of its rules
+/// for the network if it has any.
 #[cfg(windows)]
-struct AppContainer(crate::windows::Prepared);
+struct AppContainer(
+    crate::windows::Prepared,
+    Option<crate::windows::rules::Setup>,
+);
 
 #[cfg(windows)]
 impl ferrite_process::Spawner for AppContainer {
@@ -468,6 +530,12 @@ impl ferrite_process::Spawner for AppContainer {
                 "a sandboxed launch must not inherit the launcher's environment",
             ));
         }
+        use crate::windows::rules;
+        // The filters are in place before the game can connect anywhere.
+        let started = match &self.1 {
+            Some(setup) => Some(rules::start(&self.0.name, setup)?),
+            None => None,
+        };
         let child = crate::windows::spawn(
             &self.0,
             &spec.program,
@@ -476,19 +544,45 @@ impl ferrite_process::Spawner for AppContainer {
             &spec.env,
             input,
         )?;
+        let (live, reports, control) = match started {
+            Some(s) => {
+                rules::Live::watch(&s.live, child.process.id())?;
+                (
+                    Some(s.live),
+                    Some(Box::new(s.reports) as _),
+                    Some(Box::new(s.control) as _),
+                )
+            }
+            None => (None, None, None),
+        };
         Ok(ferrite_process::Spawned {
             stdin: child.stdin.map(|s| Box::new(s) as _),
-            process: Box::new(WindowsProcess(child.process)),
+            process: Box::new(WindowsProcess(child.process, live)),
             stdout: Box::new(child.stdout),
             stderr: Box::new(child.stderr),
-            reports: None,
-            control: None,
+            reports,
+            control,
         })
     }
 }
 
 #[cfg(windows)]
-struct WindowsProcess(crate::windows::Process);
+struct WindowsProcess(
+    crate::windows::Process,
+    Option<Arc<std::sync::Mutex<crate::windows::rules::Live>>>,
+);
+
+#[cfg(windows)]
+impl WindowsProcess {
+    /// The game has ended: the reports of its rules end too.
+    fn ended(&mut self) {
+        if let Some(live) = self.1.take() {
+            live.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .end();
+        }
+    }
+}
 
 #[cfg(windows)]
 impl ferrite_process::Process for WindowsProcess {
@@ -497,11 +591,17 @@ impl ferrite_process::Process for WindowsProcess {
     }
 
     fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
-        self.0.try_wait()
+        let status = self.0.try_wait()?;
+        if status.is_some() {
+            self.ended();
+        }
+        Ok(status)
     }
 
     fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
-        self.0.wait()
+        let status = self.0.wait()?;
+        self.ended();
+        Ok(status)
     }
 
     fn kill(&mut self) -> io::Result<()> {
@@ -544,17 +644,32 @@ mod imp {
     }
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
-        if policy.has_network_rules() {
-            return Err(SandboxError::NetworkRules("Windows"));
-        }
+        let mut jvm_args = policy.jvm_args.clone();
+        let mut warnings = missing(policy.level);
+        let rules = match &policy.watch {
+            Some(watch) if policy.has_network_rules() => {
+                if !windows::helper::is_running() {
+                    return Err(SandboxError::NoNetworkHelper);
+                }
+                let root = ferrite_sandbox::PrivateDirs::new(&policy.game_dir).root;
+                let (setup, args) = windows::rules::setup(&watch.rules, root)?;
+                jvm_args.extend(args);
+                warnings.push(
+                    "the game's connections that the rules allow are not told on Windows, only those they block"
+                        .to_owned(),
+                );
+                Some(setup)
+            }
+            _ => None,
+        };
         let prepared = windows::prepare(policy)?;
         Ok(Sandbox {
             level: policy.level,
             mechanism: mechanism(policy.level),
-            warnings: missing(policy.level),
+            warnings,
             env: policy.env.clone(),
-            jvm_args: policy.jvm_args.clone(),
-            kind: Kind::AppContainer(Arc::new(AppContainer(prepared))),
+            jvm_args,
+            kind: Kind::AppContainer(Arc::new(AppContainer(prepared, rules))),
         })
     }
 }
