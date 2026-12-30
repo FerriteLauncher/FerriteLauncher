@@ -273,7 +273,7 @@ pub const ON_CLOSE_STAY: &str = if cfg!(target_os = "macos") {
 pub const ON_CLOSE_HELP: &str = "A profile runs while its game or its server does. Downloads and installs go on while Ferrite stays.";
 pub const WINDOWS_NETWORK_RULES: &str = "Network rules on Windows";
 pub const WINDOWS_NETWORK_RULES_SWITCH: &str = "Let sandboxed games have rules for single sites";
-pub const WINDOWS_NETWORK_RULES_HELP: &str = "This installs a small Windows service that puts each game's rules in place. Windows asks for an administrator's permission when you turn it on or off, and at no other time.";
+pub const WINDOWS_NETWORK_RULES_HELP: &str = "This installs a small Windows service that puts each game's rules in place. Windows asks for an administrator's permission when you turn it on or off, and at no other time. The service uses the driver WinDivert, which some antivirus programs warn of.";
 pub const WINDOWS_NETWORK_RULES_STOPPED: &str =
     "The service does not answer. Turn this off and on again to install it again.";
 pub const WINDOWS_NETWORK_RULES_DONE: &str = "Sandboxed games can now have rules for single sites.";
@@ -2280,7 +2280,7 @@ pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
 pub const SANDBOX_NETWORK: &str = "Network";
 pub const SANDBOX_NETWORK_HELP: &str = "The narrowest rule about an address counts. Rules apply right away, also while the game runs. Joining servers with the account and loading skins always works, unless a rule blocks it.";
 pub const SANDBOX_NETWORK_BLOCKED: &str = "The level \"Files and network\" blocks the whole network. Choose \"Files\" to allow some addresses.";
-pub const SANDBOX_NETWORK_ONLY_LINUX: &str = "On this computer the network can only be allowed or blocked as a whole. Rules for single addresses need a recent Linux for now.";
+pub const SANDBOX_NETWORK_ONLY_LINUX: &str = "On this computer the network can only be allowed or blocked as a whole. Rules for single addresses need Windows or a recent Linux for now.";
 pub const SANDBOX_NETWORK_NEEDS_SETTING: &str = "The network can only be allowed or blocked as a whole until \"Network rules on Windows\" is turned on in Ferrite's settings.";
 pub const SANDBOX_RULES_NOT_HERE: &str = "The game does not start with these rules on this computer. Remove them, or block the network with the level.";
 pub const SANDBOX_REMOVE_RULES: &str = "Remove all rules";

@@ -397,8 +397,8 @@ such as mods that show the game in Discord ([limits](limitations.md#stage-1d-gam
   directories and its Java runtime, and use the system files, devices and
   display, audio and GPU connections a game needs. Your home directory,
   other profiles, `accounts.json` and other programs' data are out of
-  reach. It does not get the account's access token either, on Linux and
-  macOS and from Minecraft 1.16 on (see
+  reach. It does not get the account's access token either, from
+  Minecraft 1.16 on (see
   [The token and the game](accounts.md#the-token-and-the-game);
   `--real-token` hands it over). It gets a clean environment (no tokens or keys from your shell)
   and private `HOME`, temp and native-library directories under
@@ -422,7 +422,9 @@ holds Ferrite's data (with the accounts and the other profiles) or is in it
 are refused. A folder of the list that is not there stops the launch. The
 server of a profile does not get them.
 
-On Linux, rules say what the game may connect to at the level `filesystem`:
+On Linux, and on Windows once a setting is on
+([below](#rules-for-the-network-on-windows)), rules say what the game may
+connect to at the level `filesystem`:
 
 ```sh
 # Everything but some addresses
@@ -478,11 +480,32 @@ for a game that runs. After `--sandbox-https-paths on` such rules count again,
 but a game that was started without the certificate has to be started again to
 reach these sites.
 
-With `--sandbox-others block` only TCP goes through, so mods with voice chat
-over UDP stop working, and so does all else that no rule allows, such as
-update checks. How the rules are followed, and what they cannot see, is in
-the [limits](limitations.md#stage-1d-game-sandbox). On Windows and macOS, a
-profile with rules that block something does not start yet.
+With `--sandbox-others block` only TCP goes through on Linux, so mods with
+voice chat over UDP stop working, and so does all else that no rule allows,
+such as update checks. How the rules are followed, and what they cannot see,
+is in the [limits](limitations.md#stage-1d-game-sandbox). On macOS, a profile
+with rules that block something does not start yet.
+
+#### Rules for the network on Windows
+
+Windows lets only an administrator put such rules in place. Turn on
+**Settings > Network rules on Windows** in the window. Windows then asks for
+an administrator's permission, and Ferrite installs a small service. Windows
+asks once more when you turn the setting off, which removes the service.
+Without it, a profile with rules that block something does not start, and
+everything else works as before.
+
+All rules above work then, also about all names below one and about a path of
+an `https` site, and the log has the game's connections. Two things differ:
+
+- UDP goes by address only: a rule about a name counts for the addresses that
+  Ferrite finds for it, and rules with `*.` or a path do not count for UDP.
+- The game can look up any name, also of a site that is blocked. The
+  connection to it is what gets blocked.
+
+The service uses [WinDivert](https://reqrypt.org/windivert.html), a signed
+driver that comes with Ferrite. Some antivirus programs warn of it, because
+other programs use it for harm. It is loaded while the setting is on.
 
 What a sandboxed game of a profile tried to reach outside its own folder is
 kept, the latest first, with how often and whether it was let through:
@@ -496,7 +519,8 @@ target/release/ferrite profile sandbox-log "Untrusted pack" --clear
 The first time that something is refused also shows in the output and on the
 Log tab, in a line that starts with `Sandbox: refused`. On Windows and macOS
 the log has only the files that the game itself says it could not open, from
-the messages of Java.
+the messages of Java, and on Windows also the connections of a game with rules
+for the network.
 
 The Sandbox tab of the window has all of this: the level, the folders and
 the rules under Settings, and under Access log what the game tried, with the

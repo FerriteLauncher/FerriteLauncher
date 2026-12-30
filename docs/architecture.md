@@ -89,12 +89,15 @@ have nothing else in common need it:
 | `ferrite_confine::seccomp` | Build and install a seccomp BPF filter that refuses sockets the policy does not allow and holds `connect` calls for the helper | Process (Linux) |
 | `ferrite_confine::linux` | Turn a policy into a Landlock ruleset (plus the seccomp filter) that the child applies to itself | Process (Linux) |
 | `ferrite_confine::linux::runner` | The helper that a sandboxed game runs under: the launcher's own program started again (`run_if_asked` in `main`), which starts the game, answers its `connect` calls and ends with it | Process (Linux) |
-| `ferrite_confine::linux::{names, network, gate}` | In the helper: look up names for the game, decide about each connection, and read the start of those whose protocol or path matters | Network (Linux) |
+| `ferrite_confine::linux::{names, network}` | In the helper: look up names for the game and decide about each connection | Network (Linux) |
+| `ferrite_confine::gate` | Read the start of a connection whose protocol, name or path matters, and pass it on or end it | Network (Linux, Windows) |
 | `ferrite_confine::linux::{files, report}` | In the helper: tell the launcher what the game tried to open and to reach | Process (Linux) |
 | `ferrite_confine::linux::bubblewrap` | Turn a policy into the options of `bwrap`, which gives the game a file system and process ids of its own, and try whether it works | Disk, process (Linux) |
 | `ferrite_confine::linux::inside` | Confine a child and make it the game; with bubblewrap, the launcher's program started once more, as the first process inside | Process (Linux) |
 | `ferrite_confine::macos` | Turn a policy into a Seatbelt profile and wrap the command in `sandbox-exec` | No |
 | `ferrite_confine::windows` | Give an AppContainer access to the policy's paths and start the game in it with a job object | Disk, process (Windows) |
+| `ferrite_confine::windows::{doorway, rules}` | In the launcher: bring a sandboxed game to the launcher through a pipe, and keep a game's rules for the network in place while it runs, with the gate | Network, process (Windows) |
+| `ferrite_confine::windows::{helper, wfp, divert, owners, stack}` | The network helper, a Windows service that an administrator installs: block addresses for a game's container, and hand its TCP connections to the launcher's gate through a TCP stack of its own | Network, disk (Windows) |
 | `ferrite-token-relay` | Keep the account's access token out of the game: a stand-in for it, and a small HTTP server on this computer that puts the token into the game's own requests to Mojang | Network |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
 | `ferrite_mods::model` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |

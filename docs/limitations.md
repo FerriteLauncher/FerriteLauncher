@@ -390,9 +390,22 @@ What was verified and what was not:
     Ferrite cannot watch, so the names come from the connection (TLS and
     HTTP) or from Ferrite's own look-ups of the names in the rules, every
     minute. A connection of another protocol to an address that no rule names
-    is decided by the address alone.
-  - When the service or its stack stops while a game runs, the game's
-    connections are blocked, and Ferrite ends the game.
+    is decided by the address alone. The look-ups themselves are not blocked,
+    so a mod could still tell somebody something in the names it asks for.
+  - Whose a connection is, the service asks Windows while it holds back the
+    first packet. While a game with rules runs, it does so for the
+    connections of every program, and puts the others' back. One for which
+    Windows gives no program is not let through.
+  - A path of an `https` site is seen as on Linux, with a certificate that
+    only this game's Java trusts, and `--sandbox-https-paths off` counts here
+    too. What asks Windows itself for an `https` site, and not Java, does not
+    trust that certificate and cannot reach such a site.
+  - When the stack stops while a game runs, the game's connections are
+    blocked. When the service stops, Windows takes the filters away, and
+    Ferrite ends the game; without Ferrite the game would go on without
+    rules. Only an administrator can stop the service.
+  - The service is a copy of the Ferrite that installed it. After an update
+    of Ferrite it stays the older one until the setting is turned off and on.
   - Without WinDivert's files, the filters alone follow the rules, by
     address: when everything without a rule is blocked, the game's Java gets
     a hosts file with only the allowed names; rules about all names below one
@@ -404,15 +417,20 @@ What was verified and what was not:
   - The Windows test (on GitHub's runner, as an administrator) installs the
     service, starts the stand-in with rules and checks addresses, a change
     while it runs, a rule about all names below one and one about a path over
-    HTTP, and what is told.
+    HTTP, and what is told. Another one does it with the packaged command, Java
+    21 and 25 and the fake game: rules about a path of an `https` site, with
+    such sites kept closed too. **Not tried: the real game, IPv6, other
+    editions of Windows than Server 2025, and next to an antivirus program
+    or a VPN.**
 - **The log of what the game tried** is made by the helper on Linux. It has
   the connections with name and port (the protocol is a guess from the port,
   unless a rule made the helper read it), and files and folders outside the
   game's own and the system's that are there. Files that do not exist are left
   out, and so is what a mod opens with `io_uring`, which the sandbox refuses.
   In `strict` the network cannot even be opened, so that is not in the log. On
-  Windows and macOS nobody tells what was refused: the log has the files that
-  the game's own Java messages name. A profile keeps the last 300 things.
+  Windows and macOS nobody tells which files were refused: the log has those
+  that the game's own Java messages name. The connections are there on Windows
+  for a game with rules, as above, and not on macOS. A profile keeps the last 300 things.
 - **Mods changed during a sandboxed game** are found only directly in
   `mods`, not in folders below it or in `config`. Each file is kept once
   more under `mod-guard/copies`, so the mods of sandboxed profiles take
