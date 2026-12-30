@@ -20,6 +20,7 @@ public class Main {
         Path index = Paths.get(a.get("--assetsDir"), "indexes", a.get("--assetIndex") + ".json");
         System.out.println("assetIndex.present=" + Files.exists(index));
         System.out.println("cwd=" + Paths.get("").toAbsolutePath());
+        System.out.println("env.LD_LIBRARY_PATH=" + System.getenv("LD_LIBRARY_PATH"));
         if (System.getProperty("ferrite.probe.secret") != null) probe(a);
         if (System.getProperty("ferrite.e2e.fetch") != null) fetch(System.getProperty("ferrite.e2e.fetch"));
         if (System.getProperty("ferrite.e2e.services") != null) {

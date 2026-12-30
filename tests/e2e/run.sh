@@ -225,6 +225,16 @@ rm -r "$pmods" "$work/root/instances/e2e-fabric/config"
 echo "== launching sandboxed profiles"
 echo "do not read" > "$work/secret.txt"
 export FERRITE_E2E_SECRET=leaked
+# A library folder of the Nix package is given to the game only when the
+# system lacks a library in it that the game opens.
+mkdir "$work/game-libs"
+touch "$work/game-libs/libpipewire-0.3.so.0"
+export FERRITE_GAME_LIBRARY_PATH="$work/game-libs" LD_LIBRARY_PATH="$work/inherited"
+if ldconfig -p 2>/dev/null | grep -q "libpipewire-0\.3\.so\.0 "; then
+    game_libs="env.LD_LIBRARY_PATH=$work/inherited$"
+else
+    game_libs="env.LD_LIBRARY_PATH=$work/game-libs:$work/inherited$"
+fi
 probe_args=(--jvm-arg "-Dferrite.probe.secret=$work/secret.txt" --jvm-arg "-Dferrite.probe.outside=$work/outside.txt"
     --jvm-arg "-Dferrite.probe.libs=$work/root/libraries" --jvm-arg "-Dferrite.probe.port=$port"
     --jvm-arg "-Dferrite.probe.bus=$DBUS_SESSION_BUS_ADDRESS" --jvm-arg "-Dferrite.probe.secretName=$owner_uuid/access-token")
@@ -235,6 +245,7 @@ for level in off filesystem strict; do
     check "FAKE-GAME started"
     check "probe.gameWrite=ok"
     check "probe.tmpWrite=ok"
+    check "$game_libs"
     check "Game exited with exit status: 0"
     if [ "$level" = off ]; then
         check "probe.secretRead=ok"
@@ -261,7 +272,7 @@ for level in off filesystem strict; do
         exit 1
     fi
 done
-unset FERRITE_E2E_SECRET
+unset FERRITE_E2E_SECRET FERRITE_GAME_LIBRARY_PATH LD_LIBRARY_PATH
 
 echo "== a sandboxed game uses the folders chosen for it, and only as chosen"
 mkdir -p "$work/schematics" "$work/screenshots"
