@@ -298,3 +298,10 @@ there, which has the same programs made to load the system's libraries
 (`nix run .#portable`; see [Continuous integration](ci.md#trying-a-build)
 for what it needs). Java downloaded by Ferrite does not start on NixOS
 without `nix-ld`; choose an installed Java there.
+
+The game opens some libraries by name while it runs, such as libXcursor
+and libXi for its window on X11: without them the pointer stays visible in
+the game and turning the view goes wrong under Xwayland. Ferrite from the
+flake gives the game those that the system lacks, from `/nix/store`. Other
+builds of Ferrite use the system's, and the Log tab says when one of these
+two is missing.

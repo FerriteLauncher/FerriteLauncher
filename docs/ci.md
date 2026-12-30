@@ -100,7 +100,7 @@ them to anyone who can see the repository and is signed in.
 
 | File | Runs on | First start |
 | --- | --- | --- |
-| `ferrite-linux-x86_64.tar.xz` | glibc 2.34 or later (Ubuntu 22.04, Debian 12, Fedora 35), a Wayland session, and the system's FreeType, libxkbcommon and Vulkan driver. Not NixOS; use the flake there | `tar -xf` it and run `ferrite/ferrite-ui` |
+| `ferrite-linux-x86_64.tar.xz` | glibc 2.34 or later (Ubuntu 22.04, Debian 12, Fedora 35), a Wayland session, and the system's libxkbcommon and Vulkan driver; the game also needs libXcursor and libXi, or the pointer stays visible in it (the Log tab says so). Not NixOS; use the flake there | `tar -xf` it and run `ferrite/ferrite-ui` |
 | `ferrite-macos-arm64.zip` | macOS 14 or later on Apple silicon | macOS blocks it as it is not notarized: `xattr -dr com.apple.quarantine Ferrite.app` allows it |
 | `ferrite-windows-x86_64.zip` | 64-bit Windows 10 or later | SmartScreen warns: **More info**, then **Run anyway** |
 
