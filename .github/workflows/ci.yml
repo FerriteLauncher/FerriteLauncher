@@ -266,3 +266,46 @@ jobs:
           path: window-*.png
           archive: false
           retention-days: 3
+
+  loaders:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-26]
+        what: ["26.3;fabric", "1.21.1;neoforge", "26.4.1;"]
+        exclude:
+          - { os: macos-26, what: "26.3;fabric" }
+          - { os: macos-26, what: "26.4.1;" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - run: cargo build --locked -p ferrite-launcher --example real_loaders
+      - name: Start
+        env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$APPDATA\\ferrite probe"
+            mkdir -p mesa
+            GH_TOKEN="${{ github.token }}" gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa
+            sha256sum mesa/*.7z
+            7z x -y -omesa/x mesa/*.7z x64 >/dev/null
+            ls mesa/x/x64
+            export FERRITE_PROBE_GL="$PWD/mesa/x/x64"
+          else root="$HOME/Library/Application Support/ferrite probe"; fi
+          # Real mods, from Modrinth.
+          case "$WHAT" in
+            *fabric) mods="fabric-api sodium modmenu lithium iris" ;;
+            *neoforge) mods="sodium" ;;
+            *) mods="" ;;
+          esac
+          mkdir -p mods
+          for m in $mods; do
+            u=$(curl -sSfG "https://api.modrinth.com/v2/project/$m/version" --data-urlencode "loaders=[\"${WHAT#*;}\"]" --data-urlencode "game_versions=[\"${WHAT%%;*}\"]" | jq -r '[.[]|select(.version_type=="release")][0].files[0].url // empty' | tr -d '\r')
+            if [ -n "$u" ]; then echo "$u"; (cd mods && curl -sSfO "$u"); fi
+          done
+          FERRITE_PROBE_MODS="$PWD/mods" target/debug/examples/real_loaders "$root" "$WHAT"
