@@ -27,6 +27,21 @@
   darwin,
   git,
   bubblewrap,
+  makeWrapper,
+  libx11,
+  libxcursor,
+  libxext,
+  libxi,
+  libxinerama,
+  libxrandr,
+  libxxf86vm,
+  libdecor,
+  alsa-lib,
+  libjack2,
+  libpulseaudio,
+  pipewire,
+  udev,
+  flite,
 }:
 
 let
@@ -53,6 +68,37 @@ let
   ];
 
   inherit (stdenv.hostPlatform) isLinux isDarwin;
+
+  # Libraries that the game opens by name while it runs, so that a Java
+  # from /nix/store finds them: GLFW's for its window on X11 and Wayland
+  # (without libXcursor and libXi the pointer is not hidden and turning
+  # the view goes wrong under Xwayland), OpenAL's for sound, udev for
+  # OSHI, Vulkan for mods that draw with it, flite for the narrator, and
+  # libstdc++ for mods with natives. Ferrite puts a folder in front of the
+  # game's LD_LIBRARY_PATH only when the system lacks one of its libraries
+  # that the game opens (OPENED in crates/ferrite-launcher/src/
+  # game_libraries.rs); Ferrite's own programs do not load them.
+  gameLibraries = [
+    libx11
+    libxcursor
+    libxext
+    libxi
+    libxinerama
+    libxrandr
+    libxxf86vm
+    libGL
+    wayland
+    libxkbcommon
+    libdecor
+    alsa-lib
+    libjack2
+    libpulseaudio
+    pipewire
+    udev
+    vulkan-loader
+    flite
+    (lib.getLib stdenv.cc.cc)
+  ];
 
   # Nixpkgs asks for its own AWS-LC and OpenSSL. The versions in Cargo.lock
   # are built from source and linked in instead, as outside Nix, so the
@@ -109,7 +155,9 @@ let
     cargoLock.lockFile = root + "/ui/Cargo.lock";
     strictDeps = true;
     nativeBuildInputs = [ perl ] ++ lib.optional isLinux pkg-config;
-    preBuild = bundledCrypto;
+    # FreeType is built from source by its crate and linked in, so that the
+    # portable copy starts where the system has none (NixOS with nix-ld).
+    preBuild = bundledCrypto + lib.optionalString isLinux "export FREETYPE2_NO_PKG_CONFIG=1\n";
     preCheck = bundledCrypto;
     buildInputs = lib.optionals isLinux [
       fontconfig
@@ -187,7 +235,12 @@ rec {
       ui
       cli
     ];
+    nativeBuildInputs = lib.optional isLinux makeWrapper;
     postBuild = lib.optionalString isLinux ''
+      for program in ferrite ferrite-ui; do
+        wrapProgram $out/bin/$program \
+          --prefix FERRITE_GAME_LIBRARY_PATH : ${lib.makeLibraryPath gameLibraries}
+      done
       install -Dm644 ${root + "/ui/linux/ferrite.desktop"} $out/share/applications/ferrite.desktop
       mkdir -p $out/share/icons
       cp -r ${root + "/assets/icons/linux/hicolor"} $out/share/icons/hicolor
