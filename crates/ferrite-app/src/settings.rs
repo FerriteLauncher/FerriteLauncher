@@ -263,6 +263,11 @@ pub struct AppSettings {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub folded_groups: Vec<String>,
     pub mirrors: Mirrors,
+    /// Whether the network helper of the Windows sandbox was turned on
+    /// here, so that games can have rules for single addresses. Turning it
+    /// on installs the helper, which Windows asks an administrator for.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub windows_network_rules: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -400,6 +405,7 @@ mod tests {
                 modrinth_url: Some("http://127.0.0.1:1/".into()),
                 ..Default::default()
             },
+            windows_network_rules: true,
         };
         s.save(dir.path()).unwrap();
         assert_eq!(AppSettings::load(dir.path()).unwrap(), s);

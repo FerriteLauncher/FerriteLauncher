@@ -12,6 +12,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::notification::Notification;
+use gpui_component::switch::Switch;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _,
     WindowExt as _, h_flex, v_flex,
@@ -70,6 +71,10 @@ pub struct SettingsView {
     mirrors_open: bool,
     error: Option<SharedString>,
     saving: bool,
+    /// The network helper of the Windows sandbox answers.
+    helper_running: bool,
+    /// It is being installed or removed.
+    helper_busy: bool,
 }
 
 impl SettingsView {
@@ -157,7 +162,52 @@ impl SettingsView {
             mirrors_open: settings.mirrors != Default::default(),
             error: None,
             saving: false,
+            helper_running: ferrite_launcher::network_helper::is_running(),
+            helper_busy: false,
         }
+    }
+
+    /// Install or remove the network helper of the Windows sandbox, which
+    /// Windows asks an administrator for, and keep the choice.
+    fn turn_network_rules(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use ferrite_launcher::network_helper;
+        self.helper_busy = true;
+        cx.notify();
+        let state = AppState::get(cx);
+        let root = state.root.clone();
+        let mut settings = state.settings.clone();
+        let work = background::run(move || -> Result<AppSettings, String> {
+            let done = match on {
+                true => network_helper::install(),
+                false => network_helper::uninstall(),
+            };
+            done.map_err(|e| e.to_string())?;
+            settings.windows_network_rules = on;
+            (settings.save(&root)).map_err(|e| ferrite_app::Problem::from_error(&e).full_text())?;
+            Ok(settings)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await.and_then(|r| r);
+            this.update_in(cx, |this, window, cx| {
+                this.helper_busy = false;
+                this.helper_running = network_helper::is_running();
+                match result {
+                    Ok(saved) => {
+                        let services = AppState::services(cx);
+                        AppState::set_settings(saved, services, cx);
+                        let done = match on {
+                            true => s::WINDOWS_NETWORK_RULES_DONE,
+                            false => s::WINDOWS_NETWORK_RULES_REMOVED,
+                        };
+                        window.push_notification(Notification::success(done), cx);
+                    }
+                    Err(e) => window.push_notification(Notification::error(e), cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Show a default memory that was set with the `ferrite` command. An
@@ -316,6 +366,38 @@ fn field(
         })
 }
 
+impl SettingsView {
+    fn render_network_rules(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = AppState::get(cx).settings.windows_network_rules;
+        let is_stopped = on && !self.helper_running && !self.helper_busy;
+        field(
+            s::WINDOWS_NETWORK_RULES,
+            Some(s::WINDOWS_NETWORK_RULES_HELP),
+            v_flex()
+                .gap_1p5()
+                .child(
+                    Switch::new("windows-network-rules")
+                        .small()
+                        .checked(on)
+                        .disabled(self.helper_busy)
+                        .label(s::WINDOWS_NETWORK_RULES_SWITCH)
+                        .on_click(cx.listener(|this, on: &bool, window, cx| {
+                            this.turn_network_rules(*on, window, cx);
+                        })),
+                )
+                .when(is_stopped, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().warning)
+                            .child(s::WINDOWS_NETWORK_RULES_STOPPED),
+                    )
+                }),
+            cx,
+        )
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -438,6 +520,9 @@ impl Render for SettingsView {
                             }),
                         cx,
                     ))
+                    .when(ferrite_launcher::network_helper::EXISTS, |d| {
+                        d.child(self.render_network_rules(cx))
+                    })
                     .child(field(
                         s::CLIENT_ID,
                         Some(s::CLIENT_ID_HELP),

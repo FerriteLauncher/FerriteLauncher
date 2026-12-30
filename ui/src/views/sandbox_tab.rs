@@ -15,7 +15,7 @@ use ferrite_app::flows::profile;
 use ferrite_launcher::access::{Entry, Log, Target};
 use ferrite_launcher::{
     Counts, NetworkRule, NetworkRules, Profile, ProfileEdit, Protocol, SandboxLevel,
-    SandboxSupport, SharedFolder, Site, can_watch_games, sandbox_support,
+    SandboxSupport, SharedFolder, Site, can_follow_network_rules, can_watch_games, sandbox_support,
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
@@ -65,8 +65,10 @@ pub struct SandboxTab {
     /// Whether the log shows, and not the settings.
     shows_log: bool,
     support: SandboxSupport,
-    /// Whether there can be rules for single addresses here.
+    /// Whether the game can be watched here (on Linux).
     can_watch: bool,
+    /// Whether there can be rules for single addresses here.
+    follows_rules: bool,
     tried: Tried,
     /// When the log that `tried` is from was written.
     written: Option<SystemTime>,
@@ -98,6 +100,7 @@ impl SandboxTab {
             shows_log: false,
             support: sandbox_support(profile.sandbox),
             can_watch: cfg!(test) || can_watch_games(),
+            follows_rules: cfg!(test) || can_follow_network_rules(),
             tried: Tried::default(),
             written: None,
             rule,
@@ -452,7 +455,7 @@ impl SandboxTab {
                 |this, i, cx| this.render_file(i, profile, cx),
                 cx,
             ))
-            .when(self.can_watch, |d| {
+            .when(self.follows_rules, |d| {
                 d.child(self.render_tried(
                     false,
                     s::SANDBOX_NETWORK,
@@ -596,12 +599,16 @@ impl SandboxTab {
         let is_whole = profile.sandbox.blocks_network();
         let body = if is_whole {
             div().child(help(s::SANDBOX_NETWORK_BLOCKED, cx))
-        } else if self.can_watch {
+        } else if self.follows_rules {
             div().child(self.render_rules(rules, cx))
         } else {
-            div().child(help(s::SANDBOX_NETWORK_ONLY_LINUX, cx)).when(
-                rules.block_others || !rules.rules.is_empty(),
-                |d| {
+            let why = match cfg!(windows) {
+                true => s::SANDBOX_NETWORK_NEEDS_SETTING,
+                false => s::SANDBOX_NETWORK_ONLY_LINUX,
+            };
+            div()
+                .child(help(why, cx))
+                .when(rules.block_others || !rules.rules.is_empty(), |d| {
                     d.child(help(s::SANDBOX_RULES_NOT_HERE, cx)).child(
                         h_flex().pt_1().child(
                             Button::new("remove-rules")
@@ -617,8 +624,7 @@ impl SandboxTab {
                                 })),
                         ),
                     )
-                },
-            )
+                })
         };
         section(s::SANDBOX_NETWORK, "", cx).child(body)
     }
