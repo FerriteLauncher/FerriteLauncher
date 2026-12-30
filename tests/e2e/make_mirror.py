@@ -6,6 +6,9 @@ base = sys.argv[3]
 www = sys.argv[2]
 real_java = sys.argv[1]
 jars = sys.argv[4]
+# As Mojang names this system, and another one.
+system = {"win32": "windows", "darwin": "osx"}.get(sys.platform, "linux")
+elsewhere = "linux" if system == "windows" else "windows"
 def put(rel, data):
     p = os.path.join(www, rel); os.makedirs(os.path.dirname(p), exist_ok=True)
     open(p, "wb").write(data)
@@ -13,7 +16,7 @@ def put(rel, data):
 rd = lambda p: open(p, "rb").read()
 client = put("objects/client.jar", rd(os.path.join(jars, "client.jar")))
 lib = put("maven/com/example/lib/1.0/lib-1.0.jar", rd(os.path.join(jars, "lib.jar")))
-nat = put("maven/com/example/natives/1.0/natives-1.0-natives-linux.jar", rd(os.path.join(jars, "natives.jar")))
+nat = put(f"maven/com/example/natives/1.0/natives-1.0-natives-{system}.jar", rd(os.path.join(jars, "natives.jar")))
 log = put("objects/client-1.12.xml", b"<Configuration/>")
 obj = b"{\"menu.singleplayer\": \"Singleplayer\"}"
 h = hashlib.sha1(obj).hexdigest()
@@ -37,9 +40,9 @@ version = {
             "-Djava.library.path=${natives_directory}", "-Dminecraft.launcher.brand=${launcher_name}", "-cp", "${classpath}"]},
   "libraries": [
     {"name": "com.example:lib:1.0", "downloads": {"artifact": {"path": "com/example/lib/1.0/lib-1.0.jar", **lib}}},
-    {"name": "com.example:natives:1.0", "downloads": {"classifiers": {"natives-linux": {"path": "com/example/natives/1.0/natives-1.0-natives-linux.jar", **nat}}},
-     "natives": {"linux": "natives-linux"}, "extract": {"exclude": ["META-INF/"]}},
-    {"name": "com.example:windows-only:1.0", "rules": [{"action": "allow", "os": {"name": "windows"}}],
+    {"name": "com.example:natives:1.0", "downloads": {"classifiers": {f"natives-{system}": {"path": f"com/example/natives/1.0/natives-1.0-natives-{system}.jar", **nat}}},
+     "natives": {system: f"natives-{system}"}, "extract": {"exclude": ["META-INF/"]}},
+    {"name": f"com.example:{elsewhere}-only:1.0", "rules": [{"action": "allow", "os": {"name": elsewhere}}],
      "downloads": {"artifact": {"path": "x.jar", "url": f"{base}/does-not-exist.jar", "sha1": "0"*40, "size": 1}}}
   ]
 }

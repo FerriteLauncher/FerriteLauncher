@@ -254,6 +254,11 @@ jobs:
       - name: The window opens
         shell: pwsh
         run: tests\smoke\window.ps1 "$env:RUNNER_TEMP\Ferrite\ferrite-ui.exe" window-Windows.png
+      # The runner is an administrator, and goes away after the job.
+      - name: End-to-end test of the sandbox
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: tests\e2e\windows.ps1 "$env:RUNNER_TEMP\Ferrite\ferrite.exe" $env:JAVA_HOME_21_X64 $env:JAVA_HOME_25_X64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && hashFiles('window-*.png') != '' }}
         with:

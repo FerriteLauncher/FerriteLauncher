@@ -77,6 +77,14 @@ of `fake_sites.py` on this computer, encrypted and not, with rules by
 protocol, name and path, also ones that change while it runs, and with
 `https` kept closed, and checks what reached the site and what is in the log.
 
+`tests/e2e/windows.ps1` does some of both on Windows, with the packaged
+command: the token stays with Ferrite, a profile with rules does not start
+without the network helper, and with it, with Java 21 and 25, a rule about a
+path of `https` is followed, one about all names below one too, and `https`
+stays closed when it should, also for a game that runs. It installs the helper
+as an administrator, puts a password into the Credential Manager and asks
+`one.one.one.one` and `example.com`: it is for the CI, not for your computer.
+
 `tests/e2e/run.sh` does the same for mod loaders: a fake Fabric meta service and a fake
 NeoForge maven repository serve a Fabric profile and a NeoForge installer
 whose client processor patches a jar (with a server-only processor that
