@@ -188,6 +188,18 @@ fn weight(rule: &NetworkRule, port: bool, protocol: bool) -> u8 {
     2 + 4 * u8::from(port) + 2 * u8::from(protocol) + u8::from(!rule.allow)
 }
 
+/// Whether `filters` let a connection through, as the filtering engine
+/// decides: the heaviest filter that is about it. No filter: through.
+pub fn lets_through(filters: &[Filter], remote: IpAddr, port: u16, protocol: u8) -> bool {
+    filters
+        .iter()
+        .filter(|f| f.remote.is_none_or(|r| r == remote))
+        .filter(|f| f.port.is_none_or(|p| p == port))
+        .filter(|f| f.protocol.is_none_or(|p| p == protocol))
+        .max_by_key(|f| (f.weight, !f.permit))
+        .is_none_or(|f| f.permit)
+}
+
 /// The hosts file for Java: one line for each address of each name.
 pub fn hosts_file(hosts: &BTreeMap<String, Vec<IpAddr>>) -> String {
     let mut text = String::from("127.0.0.1 localhost\n::1 localhost\n");
@@ -233,6 +245,25 @@ mod tests {
         plan.filters
             .iter()
             .any(|f| f.permit == permit && f.remote == ip.parse().ok() && f.port == port)
+    }
+
+    #[test]
+    fn what_the_filters_let_through() {
+        let r = rules(
+            true,
+            &[(true, "mc.example.com"), (false, "mc.example.com:25566")],
+        );
+        let plan = plan(&r, &resolve).unwrap();
+        let through = |ip: &str, port, protocol| {
+            lets_through(&plan.filters, ip.parse().unwrap(), port, protocol)
+        };
+        assert!(through("192.0.2.10", 25565, TCP));
+        assert!(!through("192.0.2.10", 25566, TCP));
+        assert!(through("198.51.100.1", 443, TCP));
+        assert!(!through("203.0.113.9", 443, TCP));
+        assert!(!through("203.0.113.9", 53, UDP));
+        assert!(through("127.0.0.1", 8080, TCP));
+        assert!(lets_through(&[], "203.0.113.9".parse().unwrap(), 1, TCP));
     }
 
     #[test]

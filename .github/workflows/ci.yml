@@ -196,6 +196,14 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "317FFCDD88EEC2914506BA8456A6D1717F8EFB9B148D2214AE793CFA9EC7B54D") { throw "java.zip is not the one expected" }
           Expand-Archive $zip "$env:RUNNER_TEMP\java"
           "FERRITE_TEST_JAVA_HOMES=$env:RUNNER_TEMP\java\jdk-25.0.1+8-jre;$env:JAVA_HOME_25_X64;$env:JAVA_HOME_21_X64" >> $env:GITHUB_ENV
+      - name: WinDivert for the sandbox's test
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\windivert.zip"
+          Invoke-WebRequest "https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "63CB41763BB4B20F600B6DE04E991A9C2BE73279E317D4D82F237B150C5F3F15") { throw "windivert.zip is not the one expected" }
+          Expand-Archive $zip "$env:RUNNER_TEMP\windivert"
+          "WINDIVERT_DIR=$env:RUNNER_TEMP\windivert\WinDivert-2.2.2-A\x64" >> $env:GITHUB_ENV
       - run: cargo test --locked --workspace --no-fail-fast
         env:
           # The runner is an administrator, and goes away after the job.

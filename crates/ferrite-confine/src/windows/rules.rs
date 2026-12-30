@@ -1,7 +1,7 @@
 //! The player's rules for the network, kept for one running game through
 //! the network helper ([`super::helper`]): the filters before the game
 //! starts, a new set when the rules change or the addresses of a name do,
-//! and a line for each connection the filters block.
+//! and a line for each connection the game starts, allowed or not.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -19,7 +19,7 @@ use super::network::{self, Filter, NotHere, UDP};
 
 /// How often the names of the rules are looked up again while the game runs.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
-/// A blocked connection that the game tries again is told at most this often.
+/// A connection that the game makes again is told at most this often.
 const TELL_AGAIN: Duration = Duration::from_secs(5);
 
 /// What a game's rules need before it starts.
@@ -64,6 +64,7 @@ pub struct Live {
 
 struct Tried {
     times: u64,
+    allowed: bool,
     told: Option<(u64, Instant)>,
 }
 
@@ -116,9 +117,9 @@ impl Live {
             live.container.clone()
         };
         let weak = Arc::downgrade(this);
-        helper::watch_blocked(&container, move |remote, port, protocol| {
+        helper::watch_tried(&container, move |remote, port, protocol, allowed| {
             if let Some(live) = weak.upgrade() {
-                lock(&live).blocked(remote, port, protocol);
+                lock(&live).tried(remote, port, protocol, allowed);
             }
         })
     }
@@ -127,7 +128,7 @@ impl Live {
     pub fn end(&mut self) {
         let lines: Vec<String> = (self.tried.iter())
             .filter(|(_, t)| t.told.is_none_or(|(n, _)| n != t.times))
-            .map(|(target, t)| line(target, t.times))
+            .map(|(target, t)| line(target, t.times, t.allowed))
             .collect();
         for l in lines {
             self.tell(&l);
@@ -164,7 +165,7 @@ impl Live {
         Ok(())
     }
 
-    fn blocked(&mut self, remote: IpAddr, port: u16, protocol: u8) {
+    fn tried(&mut self, remote: IpAddr, port: u16, protocol: u8, allowed: bool) {
         let protocol = match (protocol, port) {
             (UDP, _) => Protocol::Udp,
             (_, 443) => Protocol::Https,
@@ -183,8 +184,14 @@ impl Live {
         let now = Instant::now();
         let tried = self.tried.entry(target.clone()).or_insert(Tried {
             times: 0,
+            allowed,
             told: None,
         });
+        // The rules may have changed since.
+        if tried.allowed != allowed {
+            tried.allowed = allowed;
+            tried.told = None;
+        }
         tried.times += 1;
         if tried
             .told
@@ -193,7 +200,7 @@ impl Live {
             return;
         }
         tried.told = Some((tried.times, now));
-        let l = line(&target, tried.times);
+        let l = line(&target, tried.times, allowed);
         self.tell(&l);
     }
 
@@ -206,10 +213,10 @@ impl Live {
     }
 }
 
-fn line(target: &Target, times: u64) -> String {
+fn line(target: &Target, times: u64, allowed: bool) -> String {
     Attempt {
         target: target.clone(),
-        allowed: false,
+        allowed,
         times,
     }
     .to_line()

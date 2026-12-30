@@ -229,6 +229,14 @@ mod desktop {
             println!("no FERRITE_TEST_NETWORK_HELPER, so the network helper is not installed");
             return;
         }
+        // WinDivert, which tells the connections, is taken from next to the
+        // program, as from next to Ferrite's.
+        if let Some(dir) = std::env::var_os("WINDIVERT_DIR") {
+            let here = std::env::current_exe().unwrap();
+            for name in ["WinDivert.dll", "WinDivert64.sys"] {
+                std::fs::copy(Path::new(&dir).join(name), here.with_file_name(name)).unwrap();
+            }
+        }
         network_helper::install().unwrap();
         assert!(network_helper::is_running());
         let mut world = World::new(SandboxLevel::Filesystem);
@@ -264,7 +272,7 @@ mod desktop {
         drop(control);
         game.kill().unwrap();
         game.wait().unwrap();
-        // What was blocked is told; Windows may need auditing for it.
+        // What the game tried is told, through WinDivert.
         let tried = said
             .lock()
             .unwrap()
@@ -272,6 +280,30 @@ mod desktop {
             .cloned()
             .unwrap_or_default();
         println!("told by the sandbox:\n{tried}");
+        if std::env::var_os("WINDIVERT_DIR").is_some() {
+            let told: Vec<(String, bool)> = tried
+                .lines()
+                .filter_map(ferrite_sandbox::access::Attempt::in_line)
+                .filter_map(|a| match a.target {
+                    ferrite_sandbox::access::Target::Network { host, .. } => {
+                        Some((host, a.allowed))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for expected in [
+                ("1.1.1.1", true),
+                ("8.8.8.8", false),
+                ("8.8.8.8", true),
+                ("1.0.0.1", false),
+            ] {
+                assert!(
+                    told.iter()
+                        .any(|(h, a)| h == expected.0 && *a == expected.1),
+                    "{expected:?} in {told:?}"
+                );
+            }
+        }
         // Outside the sandbox, nothing is blocked.
         let outside =
             TcpStream::connect_timeout(&([1, 0, 0, 1], 443).into(), Duration::from_secs(5));

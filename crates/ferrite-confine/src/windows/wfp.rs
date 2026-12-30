@@ -14,18 +14,13 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_ARRAY16, FWP_BYTE_ARRAY16_TYPE,
-    FWP_CONDITION_VALUE0, FWP_IP_VERSION_V4, FWP_IP_VERSION_V6, FWP_MATCH_EQUAL, FWP_SID,
-    FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_VALUE0, FWPM_CONDITION_ALE_PACKAGE_ID,
-    FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT,
-    FWPM_ENGINE_COLLECT_NET_EVENTS, FWPM_FILTER_CONDITION0, FWPM_FILTER0,
+    FWP_CONDITION_VALUE0, FWP_MATCH_EQUAL, FWP_SID, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_VALUE0,
+    FWPM_CONDITION_ALE_PACKAGE_ID, FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS,
+    FWPM_CONDITION_IP_REMOTE_PORT, FWPM_FILTER_CONDITION0, FWPM_FILTER0,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
-    FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET, FWPM_NET_EVENT_FLAG_IP_VERSION_SET,
-    FWPM_NET_EVENT_FLAG_PACKAGE_ID_SET, FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET,
-    FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET, FWPM_NET_EVENT_SUBSCRIPTION0,
-    FWPM_NET_EVENT_TYPE_CLASSIFY_DROP, FWPM_NET_EVENT3, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0,
-    FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0, FwpmEngineSetOption0, FwpmFilterAdd0,
-    FwpmFilterDeleteById0, FwpmNetEventSubscribe2, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0,
+    FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0,
+    FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmSubLayerAdd0,
 };
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows_sys::Win32::Security::PSID;
@@ -198,119 +193,6 @@ impl Engine {
         // SAFETY: a plain call with an id.
         check(unsafe { FwpmFilterDeleteById0(self.handle(), id) })
     }
-
-    /// Call `told` for each connection that a filter blocked, until the
-    /// [`Subscription`] is dropped. Has the engine keep such events.
-    pub fn subscribe_blocked(
-        self: &std::sync::Arc<Self>,
-        told: Box<dyn Fn(Blocked) + Send + Sync>,
-    ) -> io::Result<Subscription> {
-        let mut on = FWP_VALUE0 {
-            r#type: FWP_UINT32,
-            // SAFETY: plain C union.
-            Anonymous: unsafe { std::mem::zeroed() },
-        };
-        on.Anonymous.uint32 = 1;
-        // SAFETY: a valid value for the option.
-        check(unsafe { FwpmEngineSetOption0(self.handle(), FWPM_ENGINE_COLLECT_NET_EVENTS, &on) })?;
-        let context = Box::into_raw(Box::new(told));
-        // SAFETY: plain C struct; no template: every event.
-        let subscription: FWPM_NET_EVENT_SUBSCRIPTION0 = unsafe { std::mem::zeroed() };
-        let mut handle: HANDLE = null_mut();
-        // SAFETY: `context` lives until the subscription is gone (see Drop).
-        let code = unsafe {
-            FwpmNetEventSubscribe2(
-                self.handle(),
-                &subscription,
-                Some(on_event),
-                context.cast(),
-                &mut handle,
-            )
-        };
-        if let Err(e) = check(code) {
-            // SAFETY: made above and not handed out.
-            drop(unsafe { Box::from_raw(context) });
-            return Err(e);
-        }
-        Ok(Subscription {
-            engine: self.clone(),
-            handle,
-            context,
-        })
-    }
-}
-
-/// A connection of a game's container that a filter blocked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Blocked {
-    /// The container's SID as text.
-    pub package: String,
-    pub remote: IpAddr,
-    pub port: u16,
-    pub protocol: u8,
-}
-
-type Told = Box<dyn Fn(Blocked) + Send + Sync>;
-
-/// Events of blocked connections, until it is dropped.
-pub struct Subscription {
-    engine: std::sync::Arc<Engine>,
-    handle: HANDLE,
-    context: *mut Told,
-}
-
-// SAFETY: the handle and the context are only used by the engine and Drop.
-unsafe impl Send for Subscription {}
-unsafe impl Sync for Subscription {}
-
-impl Drop for Subscription {
-    fn drop(&mut self) {
-        // SAFETY: the subscription is ours; after this call no callback runs.
-        unsafe { FwpmNetEventUnsubscribe0(self.engine.handle(), self.handle) };
-        // SAFETY: made in `subscribe_blocked`, no longer used.
-        drop(unsafe { Box::from_raw(self.context) });
-    }
-}
-
-unsafe extern "system" fn on_event(context: *mut core::ffi::c_void, event: *const FWPM_NET_EVENT3) {
-    // SAFETY: the engine gives a valid event, and `context` is the Told
-    // given with the subscription.
-    let (event, told) = unsafe { (&*event, &*(context as *const Told)) };
-    if event.r#type != FWPM_NET_EVENT_TYPE_CLASSIFY_DROP {
-        return;
-    }
-    let h = &event.header;
-    let needed = FWPM_NET_EVENT_FLAG_PACKAGE_ID_SET
-        | FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET
-        | FWPM_NET_EVENT_FLAG_IP_VERSION_SET;
-    if h.flags & needed != needed || h.packageSid.is_null() {
-        return;
-    }
-    // SAFETY: the union member that the IP version says.
-    let remote = unsafe {
-        match h.ipVersion {
-            FWP_IP_VERSION_V4 => IpAddr::from(std::net::Ipv4Addr::from(h.Anonymous2.remoteAddrV4)),
-            FWP_IP_VERSION_V6 => IpAddr::from(h.Anonymous2.remoteAddrV6.byteArray16),
-            _ => return,
-        }
-    };
-    let Some(package) = sid_text(h.packageSid.cast()) else {
-        return;
-    };
-    let port = match h.flags & FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET {
-        0 => 0,
-        _ => h.remotePort,
-    };
-    let protocol = match h.flags & FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET {
-        0 => 0,
-        _ => h.ipProtocol,
-    };
-    told(Blocked {
-        package,
-        remote,
-        port,
-        protocol,
-    });
 }
 
 /// A SID as text, such as `S-1-15-2-...`.

@@ -32,13 +32,15 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_PIPE_CONNECTED, ERROR_SERVICE_DOES_NOT_EXIST, GENERIC_READ, GENERIC_WRITE,
     HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_APPCONTAINER_INFORMATION, TOKEN_QUERY,
+    TOKEN_USER, TokenAppContainerSid, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
@@ -57,12 +59,12 @@ use windows_sys::Win32::System::Services::{
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcess, OpenProcessToken,
-    PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
 use super::network::Filter;
-use super::wfp::{Blocked, Direction, Engine, Match, Subscription};
+use super::wfp::{Direction, Engine, Match};
 
 /// The name of the service.
 pub const SERVICE: &str = "FerriteSandboxNetwork";
@@ -87,9 +89,9 @@ pub enum Request {
     /// Keep the filters of `package` until the process `pid` has ended,
     /// also when this connection ends first.
     Watch { package: String, pid: u32 },
-    /// Tell each connection of `package` that a filter blocks, on this
-    /// connection, until it ends.
-    Blocked { package: String },
+    /// Tell each connection that the game in `package` starts, on this
+    /// connection, until the game has ended.
+    Tell { package: String },
 }
 
 /// What the helper answers.
@@ -97,10 +99,11 @@ pub enum Request {
 pub enum Answer {
     Done,
     Failed(String),
-    Blocked {
+    Tried {
         remote: IpAddr,
         port: u16,
         protocol: u8,
+        allowed: bool,
     },
 }
 
@@ -199,35 +202,38 @@ impl Guard {
         match serde_json::from_str(&answer)? {
             Answer::Done => Ok(()),
             Answer::Failed(why) => Err(io::Error::other(why)),
-            Answer::Blocked { .. } => Err(io::Error::other("the helper answered something else")),
+            Answer::Tried { .. } => Err(io::Error::other("the helper answered something else")),
         }
     }
 }
 
-/// Call `told` for each connection of `package` that the filters block,
-/// from a thread of its own, until the helper ends the connection.
-pub fn watch_blocked(
+/// Call `told` for each connection that the game in the container named
+/// `package` starts, with whether its filters let it through, from a thread
+/// of its own, until the game has ended. Nothing is told where WinDivert is
+/// missing.
+pub fn watch_tried(
     package: &str,
-    mut told: impl FnMut(IpAddr, u16, u8) + Send + 'static,
+    mut told: impl FnMut(IpAddr, u16, u8, bool) + Send + 'static,
 ) -> io::Result<()> {
     let mut pipe = open_pipe()?;
-    let mut line = serde_json::to_string(&Request::Blocked {
+    let mut line = serde_json::to_string(&Request::Tell {
         package: package.to_owned(),
     })?;
     line.push('\n');
     pipe.write_all(line.as_bytes())?;
     std::thread::Builder::new()
-        .name("blocked connections".into())
+        .name("connections".into())
         .spawn(move || {
             for line in BufReader::new(pipe).lines() {
                 let Ok(line) = line else { return };
-                if let Ok(Answer::Blocked {
+                if let Ok(Answer::Tried {
                     remote,
                     port,
                     protocol,
+                    allowed,
                 }) = serde_json::from_str(&line)
                 {
-                    told(remote, port, protocol);
+                    told(remote, port, protocol, allowed);
                 }
             }
         })?;
@@ -359,7 +365,9 @@ fn install_here(user: &str) -> io::Result<()> {
     let dir = helper_dir();
     std::fs::create_dir_all(&dir)?;
     let exe = dir.join("ferrite-sandbox-network.exe");
-    copy_replacing(&program_to_copy()?, &exe)?;
+    let program = program_to_copy()?;
+    copy_replacing(&program, &exe)?;
+    copy_windivert(program.parent().unwrap_or(Path::new(".")), &dir);
     let command = format!("\"{}\" {RUN} {user}", exe.display());
     let command = wide(&command);
     let name = wide(SERVICE);
@@ -413,6 +421,40 @@ fn install_here(user: &str) -> io::Result<()> {
     // SAFETY: a valid service handle; no arguments.
     check(unsafe { StartServiceW(service.0, 0, null()) })?;
     Ok(())
+}
+
+/// Copy WinDivert from Ferrite's folder, if its files are there and are the
+/// ones expected. Without them the rules hold all the same, but the
+/// connections are not told.
+fn copy_windivert(from: &Path, to: &Path) {
+    for (name, expected) in super::divert::FILES {
+        let source = from.join(name);
+        let Ok(bytes) = std::fs::read(&source) else {
+            eprintln!(
+                "no {}, so the games' connections are not told",
+                source.display()
+            );
+            return;
+        };
+        let sum: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if sum != expected {
+            eprintln!(
+                "{} is not the file expected, so it is not used",
+                source.display()
+            );
+            return;
+        }
+    }
+    for (name, _) in super::divert::FILES {
+        let target = to.join(name);
+        // A driver that is still loaded keeps its file; it is the same one.
+        if let Err(e) = copy_replacing(&from.join(name), &target) {
+            eprintln!("{}: {e}", target.display());
+        }
+    }
 }
 
 /// Copy `from` to `to`, also when an older `to` is still loaded somewhere:
@@ -572,47 +614,94 @@ fn report(state: u32) {
     unsafe { SetServiceStatus(handle, &status) };
 }
 
-/// Who is told of the blocked connections of which container.
-type Listeners = Arc<Mutex<Vec<(String, Sender<Blocked>)>>>;
+/// A connection that a game started, and whether its filters let it through.
+#[derive(Debug, Clone, Copy)]
+struct Tried {
+    remote: IpAddr,
+    port: u16,
+    protocol: u8,
+    allowed: bool,
+}
+
+/// Who is told of the connections of which container.
+type Listeners = Arc<Mutex<Vec<(String, Sender<Tried>)>>>;
+
+/// The filters of one container.
+struct Kept {
+    /// The request that put them there.
+    number: u64,
+    ids: Vec<u64>,
+    filters: Vec<Filter>,
+}
+
+type AllKept = Arc<Mutex<HashMap<String, Kept>>>;
 
 /// What the helper keeps.
 struct Helper {
     engine: Arc<Engine>,
-    /// The filters of each container, and the request that put them there.
-    filters: Mutex<HashMap<String, (u64, Vec<u64>)>>,
+    kept: AllKept,
     requests: AtomicU64,
     listeners: Listeners,
-    _events: Option<Subscription>,
 }
 
 impl Helper {
     fn start() -> io::Result<Self> {
         let engine = Arc::new(Engine::open(true)?);
         engine.add_sublayer()?;
-        let listeners: Listeners = Arc::default();
-        let telling = listeners.clone();
-        let events = engine
-            .subscribe_blocked(Box::new(move |blocked| {
-                let mut listeners = telling.lock().unwrap_or_else(PoisonError::into_inner);
-                listeners.retain(|(package, to)| {
-                    *package != blocked.package || to.send(blocked.clone()).is_ok()
-                });
-            }))
-            .ok();
-        Ok(Helper {
+        let helper = Helper {
             engine,
-            filters: Mutex::default(),
+            kept: AllKept::default(),
             requests: AtomicU64::new(0),
-            listeners,
-            _events: events,
-        })
+            listeners: Listeners::default(),
+        };
+        helper.watch_connections();
+        Ok(helper)
+    }
+
+    /// Tell the connections of the games with filters, through WinDivert,
+    /// when it is there. Without it the rules still hold, but nothing is
+    /// told.
+    fn watch_connections(&self) {
+        let kept = self.kept.clone();
+        let listeners = self.listeners.clone();
+        let watch = move || -> io::Result<()> {
+            let divert = super::divert::Library::load(&helper_dir())?;
+            divert.watch_connections(|c| {
+                let mut listeners = listeners.lock().unwrap_or_else(PoisonError::into_inner);
+                if listeners.is_empty() {
+                    return;
+                }
+                let Some(package) = container_of(c.pid) else {
+                    return;
+                };
+                let allowed = {
+                    let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                    let Some(k) = kept.get(&package) else { return };
+                    super::network::lets_through(&k.filters, c.remote, c.port, c.protocol)
+                };
+                let tried = Tried {
+                    remote: c.remote,
+                    port: c.port,
+                    protocol: c.protocol,
+                    allowed,
+                };
+                listeners.retain(|(p, to)| *p != package || to.send(tried).is_ok());
+            })
+        };
+        let _ = std::thread::Builder::new()
+            .name("connections".into())
+            .spawn(move || {
+                if let Err(e) = watch() {
+                    eprintln!("the games' connections are not told: {e}");
+                }
+            });
     }
 
     fn set(&self, package: &str, filters: &[Filter]) -> io::Result<u64> {
         let number = self.requests.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut all = self.filters.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, old)) = all.remove(package) {
-            for id in old {
+        let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(old) = all.remove(package) {
+            for id in old.ids {
                 let _ = self.engine.remove(id);
             }
         }
@@ -631,36 +720,97 @@ impl Helper {
                     for id in ids {
                         let _ = self.engine.remove(id);
                     }
+                    let nothing = Filter {
+                        weight: 15,
+                        permit: false,
+                        remote: None,
+                        port: None,
+                        protocol: None,
+                    };
                     let all_of_it = Match {
                         direction: Direction::Out,
                         remote: None,
                         port: None,
                         protocol: None,
                     };
-                    let ids = self
-                        .engine
-                        .add(package, &all_of_it, false, 15)
+                    let ids = (self.engine)
+                        .add(package, &all_of_it, false, nothing.weight)
                         .unwrap_or_default();
-                    all.insert(package.to_owned(), (number, ids));
+                    let filters = vec![nothing];
+                    all.insert(
+                        package.to_owned(),
+                        Kept {
+                            number,
+                            ids,
+                            filters,
+                        },
+                    );
                     return Err(e);
                 }
             }
         }
-        all.insert(package.to_owned(), (number, ids));
+        let filters = filters.to_vec();
+        all.insert(
+            package.to_owned(),
+            Kept {
+                number,
+                ids,
+                filters,
+            },
+        );
         Ok(number)
     }
 
     /// Remove the filters of `package`, unless a later request put them.
     fn clear(&self, package: &str, number: u64) {
-        let mut all = self.filters.lock().unwrap_or_else(PoisonError::into_inner);
-        if all.get(package).is_some_and(|(n, _)| *n == number) {
-            if let Some((_, ids)) = all.remove(package) {
-                for id in ids {
+        let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if all.get(package).is_some_and(|k| k.number == number) {
+            if let Some(k) = all.remove(package) {
+                for id in k.ids {
                     let _ = self.engine.remove(id);
                 }
             }
         }
     }
+}
+
+/// The SID of the AppContainer that the process `pid` runs in, if any.
+fn container_of(pid: u32) -> Option<String> {
+    // SAFETY: a plain call; the handle is owned below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    // SAFETY: a new handle we own.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut token: HANDLE = null_mut();
+    // SAFETY: a valid process handle and out pointer.
+    if unsafe { OpenProcessToken(raw(&process), TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    // SAFETY: a new handle we own.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut buf = [0u64; 16];
+    let mut len = 0u32;
+    // SAFETY: the buffer has the size given.
+    let ok = unsafe {
+        GetTokenInformation(
+            raw(&token),
+            TokenAppContainerSid,
+            buf.as_mut_ptr().cast(),
+            size_of_val(&buf) as u32,
+            &mut len,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: GetTokenInformation wrote a TOKEN_APPCONTAINER_INFORMATION.
+    let info = unsafe { &*(buf.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION) };
+    if info.TokenAppContainer.is_null() {
+        return None;
+    }
+    super::wfp::sid_text(info.TokenAppContainer)
 }
 
 /// Take requests on the pipe, which only the system and `user` may open.
@@ -766,9 +916,9 @@ fn answer(helper: &Helper, pipe: File) {
                 }
                 _ => Answer::Failed("no filters of this container to keep".into()),
             },
-            Ok(Request::Blocked { package }) => match ferrite_container(&package) {
+            Ok(Request::Tell { package }) => match ferrite_container(&package) {
                 Ok(sid) => {
-                    tell_blocked(helper, sid, &mut out);
+                    tell_tried(helper, sid, &mut out);
                     return;
                 }
                 Err(e) => Answer::Failed(e.to_string()),
@@ -800,7 +950,7 @@ fn answer(helper: &Helper, pipe: File) {
     helper.clear(&package, number);
 }
 
-fn tell_blocked(helper: &Helper, package: String, out: &mut File) {
+fn tell_tried(helper: &Helper, package: String, out: &mut File) {
     let (to, from) = channel();
     helper
         .listeners
@@ -808,14 +958,11 @@ fn tell_blocked(helper: &Helper, package: String, out: &mut File) {
         .unwrap_or_else(PoisonError::into_inner)
         .push((package.clone(), to));
     loop {
-        let blocked = match from.recv_timeout(Duration::from_secs(1)) {
-            Ok(b) => b,
+        let tried = match from.recv_timeout(Duration::from_secs(1)) {
+            Ok(t) => t,
             // The game has ended once its filters are gone.
             Err(RecvTimeoutError::Timeout) => {
-                let all = helper
-                    .filters
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
+                let all = helper.kept.lock().unwrap_or_else(PoisonError::into_inner);
                 if !all.contains_key(&package) {
                     return;
                 }
@@ -823,10 +970,11 @@ fn tell_blocked(helper: &Helper, package: String, out: &mut File) {
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let answer = Answer::Blocked {
-            remote: blocked.remote,
-            port: blocked.port,
-            protocol: blocked.protocol,
+        let answer = Answer::Tried {
+            remote: tried.remote,
+            port: tried.port,
+            protocol: tried.protocol,
+            allowed: tried.allowed,
         };
         let Ok(mut text) = serde_json::to_string(&answer) else {
             return;

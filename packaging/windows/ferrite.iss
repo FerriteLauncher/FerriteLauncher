@@ -42,6 +42,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#BinDir}\ferrite-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\ferrite.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\WinDivert.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\WinDivert64.sys"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\WinDivert-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Ferrite"; Filename: "{app}\ferrite-ui.exe"

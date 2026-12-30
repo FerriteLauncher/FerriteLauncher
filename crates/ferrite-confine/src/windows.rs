@@ -32,6 +32,8 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use ferrite_sandbox::{Access, Policy};
 
 #[cfg(windows)]
+mod divert;
+#[cfg(windows)]
 pub mod doorway;
 #[cfg(windows)]
 pub mod helper;

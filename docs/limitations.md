@@ -387,15 +387,20 @@ What was verified and what was not:
   - Rules about all names below one (`*.example.com`) and about paths cannot
     be followed; a profile with such a rule does not start. Rules about a
     protocol are about the port and TCP or UDP.
-  - The log has the connections that the filters blocked, by address (with
-    the name that Ferrite looked up for it), but not those that were
-    allowed, and no names that the game could not find.
+  - The log has the connections that the game starts, allowed or blocked, by
+    address (with the name that Ferrite looked up for it), and no names that
+    the game could not find. The service sees them through WinDivert 2.2.2
+    (a signed driver, LGPLv3 or GPLv2), which Ferrite ships next to its
+    programs and the service copies to its folder after checking that they
+    are those files. Some antivirus programs warn of WinDivert. Without its
+    files the rules still hold, but nothing is told. The events of the
+    Windows Filtering Platform itself did not come, even with auditing on.
   - A change of the rules while the game runs reaches the filters at once,
     but a name that was not in the hosts file at the start is found only
     after the next start.
   - The Windows test (on GitHub's runner, as an administrator) installs the
     service, starts the stand-in with rules and checks that an allowed address
-    is reached and others are refused, also after a change.
+    is reached and others are refused, also after a change, and what is told.
 - **The log of what the game tried** is made by the helper on Linux. It has
   the connections with name and port (the protocol is a guess from the port,
   unless a rule made the helper read it), and files and folders outside the
