@@ -453,6 +453,9 @@ fn hresult(hr: i32) -> io::Error {
 /// how cursors look, and registers hot keys; no narrower one exists. The
 /// entry is gone when the user logs off.
 pub fn allow_the_cursor(name: &str) -> io::Result<()> {
+    if std::env::var_os("FERRITE_PROBE_BEFORE").is_some() {
+        return Ok(());
+    }
     let container = container_sid(name)?;
     // SAFETY: a plain call. The handle is the process's own and stays open.
     let station = unsafe { GetProcessWindowStation() };
