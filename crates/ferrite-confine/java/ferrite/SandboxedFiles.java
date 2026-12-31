@@ -28,6 +28,11 @@ public final class SandboxedFiles implements ClassFileTransformer {
 
     public static void premain(String argument, Instrumentation java) {
         SandboxedFiles agent = new SandboxedFiles();
+        try {
+            Drives.open(java);
+        } catch (Throwable e) {
+            System.err.println(FAILED + "the drive: " + e);
+        }
         java.addTransformer(agent, true);
         for (Change change : Change.ALL) {
             try {
@@ -43,24 +48,27 @@ public final class SandboxedFiles implements ClassFileTransformer {
     @Override
     public byte[] transform(
             ClassLoader loader, String name, Class<?> old, ProtectionDomain domain, byte[] bytes) {
+        byte[] changed = null;
         for (Change change : Change.ALL) {
             if (change.type.equals(name)) {
                 try {
-                    return new Changer(bytes).with(change);
+                    byte[] with = new Changer(changed == null ? bytes : changed).with(change);
+                    changed = with == null ? changed : with;
                 } catch (IOException | RuntimeException e) {
                     // Nobody hears of what is thrown here.
                     failed(change, e);
                 }
             }
         }
-        return null;
+        return changed;
     }
 
     /** The game may still start. */
     private static void failed(Change change, Throwable why) {
-        System.err.println("Ferrite could not prepare this Java for the sandbox: "
-                + change.type + "." + change.method + ": " + why);
+        System.err.println(FAILED + change.type + "." + change.method + ": " + why);
     }
+
+    private static final String FAILED = "Ferrite could not prepare this Java for the sandbox: ";
 }
 
 /** A {@code catch} for a method. */
@@ -159,6 +167,46 @@ abstract class Change {
                 to.writeByte(0xb1); // return
             }
         },
+        // Files.getFileStore: asks the root of the drive what kind of drive it
+        // is. Drives asks about the file's folder instead:
+        //
+        //     catch (AccessDeniedException refused) {
+        //         try {
+        //             Class<?> drives = ClassLoader.getSystemClassLoader()
+        //                     .loadClass("ferrite.Drives");
+        //             return (FileStore) ((Function) drives.newInstance()).apply(path);
+        //         } catch (Throwable e) {
+        //             throw refused;
+        //         }
+        //     }
+        new Change(PROVIDER, "getFileStore",
+                "(Ljava/nio/file/Path;)Ljava/nio/file/FileStore;", REFUSED,
+                PROVIDER, "java/nio/file/Path") {
+            @Override
+            void write(Handler to) throws IOException {
+                to.writeByte(0x4d); // astore_2: refused
+                int from = to.size();
+                to.call(0xb8, "java/lang/ClassLoader", "getSystemClassLoader",
+                        "()Ljava/lang/ClassLoader;");
+                to.writeByte(0x13); // ldc_w
+                to.writeShort(to.constants.string("ferrite.Drives"));
+                to.call(0xb6, "java/lang/ClassLoader", "loadClass",
+                        "(Ljava/lang/String;)Ljava/lang/Class;");
+                to.call(0xb6, "java/lang/Class", "newInstance", "()Ljava/lang/Object;");
+                to.writeByte(0x2b); // aload_1: path
+                to.call(0xb9, "java/util/function/Function", "apply",
+                        "(Ljava/lang/Object;)Ljava/lang/Object;");
+                to.writeByte(2); // the function and what it is given
+                to.writeByte(0);
+                to.writeByte(0xc0); // checkcast
+                to.writeShort(to.constants.type("java/nio/file/FileStore"));
+                to.writeByte(0xb0); // areturn
+                to.catchAll(from, PROVIDER, "java/nio/file/Path", REFUSED);
+                to.writeByte(0x57); // pop
+                to.writeByte(0x2c); // aload_2
+                to.writeByte(0xbf); // athrow
+            }
+        },
     };
 
     final String type;
@@ -217,7 +265,8 @@ final class Handler extends Bytes {
     /** One of the calls, by its instruction. */
     void call(int instruction, String type, String name, String arguments) throws IOException {
         writeByte(instruction);
-        writeShort(constants.method(type, name, arguments));
+        boolean ofInterface = instruction == 0xb9;
+        writeShort(constants.method(ofInterface, type, name, arguments));
     }
 
     /** Go on here after anything thrown since {@code from}. */
@@ -269,20 +318,29 @@ final class Constants extends Bytes {
     }
 
     int type(String name) throws IOException {
-        int text = text(name);
-        writeByte(7);
+        return ofText(7, name);
+    }
+
+    int string(String value) throws IOException {
+        return ofText(8, value);
+    }
+
+    private int ofText(int kind, String value) throws IOException {
+        int text = text(value);
+        writeByte(kind);
         writeShort(text);
         return next++;
     }
 
-    int method(String type, String name, String arguments) throws IOException {
+    int method(boolean ofInterface, String type, String name, String arguments)
+            throws IOException {
         int owner = type(type);
         int texts = text(name);
         text(arguments);
         writeByte(12);
         writeShort(texts);
         writeShort(texts + 1);
-        writeByte(10);
+        writeByte(ofInterface ? 11 : 10);
         writeShort(owner);
         writeShort(next);
         next += 2;

@@ -603,7 +603,8 @@ mod desktop {
 
     /// Reads the security settings of Java, makes a temporary file, and asks
     /// about each argument what a mod loader asks about each library: its
-    /// real path, and whether it can be written.
+    /// real path, and whether it can be written; and, as Minecraft and JGit
+    /// do, how much room is left on its drive.
     const FILES: &str = r#"
         import java.io.File;
         import java.nio.file.*;
@@ -615,11 +616,28 @@ mod desktop {
                 say(made.isFile() && made.delete());
                 for (String arg : args) {
                     Path path = Paths.get(arg);
+                    String real;
                     try {
-                        say(path.toRealPath() + " " + Files.isWritable(path));
+                        real = path.toRealPath().toString();
                     } catch (Exception e) {
-                        say(e.getClass().getSimpleName() + " " + Files.isWritable(path));
+                        real = e.getClass().getSimpleName();
                     }
+                    say(real + " " + Files.isWritable(path) + " " + drive(path));
+                }
+            }
+
+            static Object drive(Path path) {
+                try {
+                    FileStore drive = Files.getFileStore(path);
+                    long free = drive.getUsableSpace();
+                    System.out.println(drive + ": " + free + " of " + drive.getTotalSpace());
+                    return free > 0 && free < drive.getTotalSpace()
+                            && (Long) drive.getAttribute("usableSpace") > 0
+                            && drive.equals(Files.getFileStore(path.toAbsolutePath()))
+                            && !drive.isReadOnly()
+                            && drive.supportsFileAttributeView("basic");
+                } catch (Exception e) {
+                    return e.getClass().getSimpleName();
                 }
             }
 
@@ -679,11 +697,16 @@ mod desktop {
                     .filter_map(|l| l.strip_prefix('[')?.strip_suffix(']'))
                     .collect();
                 assert_eq!(answers[..2], ["true", "true"]);
-                let library = format!("{} false", at("libraries/lib"));
-                let mods = format!("{} true", at("game/mods"));
+                let library = format!("{} false true", at("libraries/lib"));
+                let mods = format!("{} true true", at("game/mods"));
                 assert_eq!(answers[2..5], [&library, &library, &mods]);
                 for (answer, asked) in answers[5..].iter().zip(&asked[3..]) {
-                    assert!(answer.ends_with("Exception false"), "{asked}: {answer}");
+                    let [real, may_write, drive] = answer.split(' ').collect::<Vec<_>>()[..] else {
+                        panic!("{asked}: {answer}");
+                    };
+                    assert!(real.ends_with("Exception"), "{asked}: {answer}");
+                    assert_eq!(may_write, "false", "{asked}");
+                    assert!(drive.ends_with("Exception"), "{asked}: {answer}");
                 }
             }
         }
