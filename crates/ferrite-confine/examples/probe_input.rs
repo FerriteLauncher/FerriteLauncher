@@ -119,6 +119,7 @@ mod w {
 
     unsafe fn outside() {
         unsafe {
+            if std::env::var_os("FERRITE_PROBE_AGAIN").is_none() {
             // As a program that the user starts.
             let mut token = null_mut();
             println!("token {:?}", b(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token)));
@@ -126,6 +127,9 @@ mod w {
             ConvertStringSidToSidW(wide("S-1-16-8192").as_ptr(), &mut sid);
             let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0x20 } };
             println!("medium {:?}", b(SetTokenInformation(token, TokenIntegrityLevel, (&label as *const TOKEN_MANDATORY_LABEL).cast(), size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(sid))));
+            println!("{:?}", std::process::Command::new(std::env::current_exe().unwrap()).env("FERRITE_PROBE_AGAIN", "1").status());
+            return;
+            }
             let sta = GetProcessWindowStation();
             let desk = GetThreadDesktop(GetCurrentThreadId());
             println!("station {} {}", name(sta), sddl(sta));
