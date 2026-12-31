@@ -107,6 +107,28 @@ impl OnClose {
     pub const ALL: [OnClose; 3] = [OnClose::Quit, OnClose::StayWhileRunning, OnClose::Stay];
 }
 
+/// What Discord shows on the player's profile while a game is played
+/// (Ferrite's Rich Presence, see [`crate::presence`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscordPresence {
+    /// Nothing; Ferrite does not talk to Discord.
+    Off,
+    /// That Minecraft is played, its version and mod loader.
+    Game,
+    /// The same, and the name of the profile.
+    #[default]
+    GameAndProfile,
+}
+
+impl DiscordPresence {
+    pub const ALL: [DiscordPresence; 3] = [
+        DiscordPresence::Off,
+        DiscordPresence::Game,
+        DiscordPresence::GameAndProfile,
+    ];
+}
+
 /// Endpoint URLs that replace the official services (mirrors, proxies,
 /// tests). `None` keeps the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +273,8 @@ pub struct AppSettings {
     pub window: Option<WindowSize>,
     /// What closing the window does.
     pub on_close: OnClose,
+    /// What Discord shows while a game is played.
+    pub discord_presence: DiscordPresence,
     /// Whether the user was told where Ferrite is after its window closed
     /// for the first time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -395,6 +419,7 @@ mod tests {
                 height: 720,
             }),
             on_close: OnClose::StayWhileRunning,
+            discord_presence: DiscordPresence::Off,
             tray_explained: true,
             shown_versions: ShownVersions {
                 channel: Channel::Alpha,
@@ -410,6 +435,22 @@ mod tests {
         s.save(dir.path()).unwrap();
         assert_eq!(AppSettings::load(dir.path()).unwrap(), s);
         assert!(!dir.path().join("settings.json.tmp").exists());
+    }
+
+    /// Files from before the setting show the game and the profile.
+    #[test]
+    fn discord_shows_the_profile_unless_told_otherwise() {
+        let old: AppSettings = serde_json::from_str(r#"{"on_close": "quit"}"#).unwrap();
+        assert_eq!(old.discord_presence, DiscordPresence::GameAndProfile);
+        for shows in DiscordPresence::ALL {
+            let s = AppSettings {
+                discord_presence: shows,
+                ..Default::default()
+            };
+            let back: AppSettings =
+                serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+            assert_eq!(back, s);
+        }
     }
 
     #[test]
