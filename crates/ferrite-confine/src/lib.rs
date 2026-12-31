@@ -684,6 +684,10 @@ mod imp {
             _ => None,
         };
         let prepared = windows::prepare(policy)?;
+        let private = ferrite_sandbox::PrivateDirs::new(&policy.game_dir);
+        let temp = windows::temporary_folder(&private.local_appdata, &prepared.name);
+        create_private_dir(&policy.game_dir, &temp)
+            .map_err(|source| SandboxError::PrivateDir { path: temp, source })?;
         match windows::java::prepare(policy).map_err(SandboxError::Agent)? {
             Some(argument) => jvm_args.push(argument),
             None => warnings.push(NO_AGENTS.to_owned()),

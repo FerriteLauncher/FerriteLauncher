@@ -184,6 +184,7 @@ mod desktop {
             let mut expected = vec![
                 ("write in the game directory", "ok"),
                 ("write in the private home", "ok"),
+                ("write in the temporary folder", "ok"),
                 ("read a library", "ok"),
                 ("change a library", "refused"),
                 ("read outside", "refused"),
@@ -803,6 +804,11 @@ mod desktop {
         say(
             "write in the private home",
             std::fs::write(home.join("a"), "x"),
+        );
+        // Not Java's, which is told another one, but that of native code.
+        say(
+            "write in the temporary folder",
+            std::fs::write(std::env::temp_dir().join("a"), "x"),
         );
         let lib = dir.join("libraries/lib");
         say("read a library", std::fs::read(&lib));

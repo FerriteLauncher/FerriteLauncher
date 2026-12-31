@@ -627,7 +627,10 @@ Windows (AppContainer + job object):
 - Processes the game starts stay in the same container and job.
 - Paths the JVM reads at start-up for itself (for example the user's
   profile folder) are not reachable; `user.home`, `TEMP`, `APPDATA` and
-  `LOCALAPPDATA` point into `<game dir>\.ferrite\sandbox\`. The Java
+  `LOCALAPPDATA` point into `<game dir>\.ferrite\sandbox\`. Windows itself
+  moves `TEMP` to a folder deeper below `LOCALAPPDATA`, which was missing
+  before December 31, 2026, so native code that keeps a file there failed;
+  Java's own temporary folder was not affected. The Java
   preferences store in the registry cannot be written, which Java reports
   as a warning.
 - Windows keeps the `NUL` device from an AppContainer, so a mod that starts
