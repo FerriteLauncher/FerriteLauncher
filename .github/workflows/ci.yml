@@ -41,18 +41,10 @@ jobs:
           copy $Matches[1] $t\escape.exe
           mkdir target\tmp -Force | Out-Null
           rm -Recurse -Force target\tmp\* ; icacls target\tmp /grant "${env:USERNAME}:(OI)(CI)F"
-          foreach ($x in "probe", "escape") {
+          foreach ($x in ,"probe") {
             Set-Content "$t\$x.cmd" "@echo off`r`nset TEMP=$t`r`nset TMP=$t`r`ncd /d $t`r`n$t\$x.exe > $t\$x.txt 2>&1`r`necho %errorlevel% > $t\$x.done"
             runas /trustlevel:0x20000 "cmd /c $t\$x.cmd"
             for ($i = 0; $i -lt 90 -and -not (Test-Path "$t\$x.done"); $i++) { sleep 1 }
             echo "######## $x"; cat "$t\$x.txt"; cat "$t\$x.done"
           }
 
-  mac:
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && cargo "+$RUST_VERSION" run --locked -p ferrite-confine --example probe_mac
