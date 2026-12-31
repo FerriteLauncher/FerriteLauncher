@@ -19,7 +19,10 @@ use std::fmt;
 use std::str::FromStr;
 
 use ferrite_mods::model::{Channel, ModSource};
-use ferrite_profile::{ModCheck, ModLoader, Profile, ProfileEdit, ProfileError, SandboxLevel};
+use ferrite_profile::{
+    ModCheck, ModLoader, NetworkAccess, Profile, ProfileEdit, ProfileError, SandboxChoice,
+    SandboxSettings,
+};
 use serde::{Deserialize, Serialize};
 
 pub use store::{TemplateList, TemplateStore, TemplatesError};
@@ -241,8 +244,8 @@ pub struct Settings {
     pub jvm_args: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub game_args: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox: Option<SandboxLevel>,
+    #[serde(flatten)]
+    pub sandbox: SandboxChoice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mod_check: Option<ModCheck>,
 }
@@ -260,9 +263,26 @@ impl Settings {
             min_memory_mb: profile.min_memory_mb,
             jvm_args: profile.jvm_args.clone(),
             game_args: profile.game_args.clone(),
-            sandbox: (profile.sandbox != fresh.sandbox).then_some(profile.sandbox),
+            sandbox: sandbox_of(&profile.sandbox),
             mod_check: (profile.mod_check != fresh.mod_check).then_some(profile.mod_check),
         }
+    }
+}
+
+/// What a template says of the sandbox of a profile. A profile that keeps
+/// nothing from its games leaves it to the new one. A template holds no
+/// rules for the network, so it does not say to follow them.
+fn sandbox_of(sandbox: &SandboxSettings) -> SandboxChoice {
+    if !sandbox.protection().is_any() && sandbox.real_token {
+        return SandboxChoice::default();
+    }
+    SandboxChoice {
+        files: Some(sandbox.files),
+        network: Some(match sandbox.network.access {
+            NetworkAccess::Rules => NetworkAccess::Free,
+            access => access,
+        }),
+        real_token: Some(sandbox.real_token),
     }
 }
 

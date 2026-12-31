@@ -1,12 +1,13 @@
 //! The network helper of the Windows sandbox: a Windows service, installed
 //! once by an administrator, that puts the filters of [`super::network`]
-//! in place for the game containers of the user who installed it, and tells
-//! what they blocked.
+//! in place for the games of the user who installed it, and tells what they
+//! blocked.
 //!
 //! Only the system may add such filters, so the launcher asks the helper
 //! through a named pipe that only that user (and the system) may open. The
-//! helper takes nothing but filters for Ferrite's own AppContainers, by
-//! their names (`Ferrite.Sandbox.`), in a sublayer of the lowest weight,
+//! helper takes nothing but filters for Ferrite's own games, by the names of
+//! their AppContainers (`Ferrite.Sandbox.`) or, for those outside of one, of
+//! their marks (`Ferrite.Open.`, [`super::mark`]), in a sublayer of the lowest weight,
 //! which can only take connections away from a game: it cannot open what
 //! Windows or another program blocks.
 //!
@@ -39,8 +40,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_APPCONTAINER_INFORMATION, TOKEN_QUERY,
-    TOKEN_USER, TokenAppContainerSid, TokenUser,
+    GetTokenInformation, IsTokenRestricted, SECURITY_ATTRIBUTES, TOKEN_APPCONTAINER_INFORMATION,
+    TOKEN_QUERY, TOKEN_USER, TokenAppContainerSid, TokenRestrictedSids, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
@@ -815,7 +816,7 @@ impl Helper {
                 if listeners.is_empty() {
                     return;
                 }
-                let Ok(Some(package)) = container_of(c.pid) else {
+                let Ok(Some(package)) = game_of(c.pid) else {
                     return;
                 };
                 // The gate tells the connections that go through it.
@@ -962,8 +963,10 @@ impl Helper {
     }
 }
 
-/// The SID of the AppContainer that the process `pid` runs in, if any.
-pub(super) fn container_of(pid: u32) -> io::Result<Option<String>> {
+/// The SID that tells whose game the process `pid` belongs to: that of the
+/// AppContainer that it runs in, or the mark in its token. `None` for any
+/// other program.
+pub(super) fn game_of(pid: u32) -> io::Result<Option<String>> {
     // SAFETY: a plain call; the handle is owned below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
@@ -996,11 +999,23 @@ pub(super) fn container_of(pid: u32) -> io::Result<Option<String>> {
     // SAFETY: GetTokenInformation wrote a TOKEN_APPCONTAINER_INFORMATION.
     let info = unsafe { &*(buf.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION) };
     if info.TokenAppContainer.is_null() {
-        return Ok(None);
+        return mark_in(&token);
     }
     super::wfp::sid_text(info.TokenAppContainer)
         .map(Some)
         .ok_or_else(io::Error::last_os_error)
+}
+
+/// The mark of a game's among the SIDs that `token` is restricted to.
+fn mark_in(token: &OwnedHandle) -> io::Result<Option<String>> {
+    // SAFETY: a plain call on a valid handle.
+    if unsafe { IsTokenRestricted(raw(token)) } == 0 {
+        return Ok(None);
+    }
+    let sids = super::sys::token_groups(raw(token), TokenRestrictedSids)?;
+    Ok((sids.sids())
+        .filter_map(|s| super::wfp::sid_text(s.Sid))
+        .find(|s| s.starts_with(super::MARKS)))
 }
 
 /// Take requests on the pipe, which only the system and `user` may open.
@@ -1089,7 +1104,7 @@ fn answer(helper: &Arc<Helper>, pipe: File) {
         let Ok(line) = line else { break };
         let answer = match serde_json::from_str::<Request>(&line) {
             Err(e) => Answer::Failed(e.to_string()),
-            Ok(Request::Set { package, filters }) => match ferrite_container(&package) {
+            Ok(Request::Set { package, filters }) => match ferrite_game(&package) {
                 Err(e) => Answer::Failed(e.to_string()),
                 Ok(package) => match helper.set(&package, &filters) {
                     Ok(number) => {
@@ -1099,28 +1114,26 @@ fn answer(helper: &Arc<Helper>, pipe: File) {
                     Err(e) => Answer::Failed(e.to_string()),
                 },
             },
-            Ok(Request::Watch { package, pid }) => match (ferrite_container(&package), &mine) {
+            Ok(Request::Watch { package, pid }) => match (ferrite_game(&package), &mine) {
                 (Ok(sid), Some((p, _))) if *p == sid => {
                     game = Some(pid);
                     Answer::Done
                 }
                 _ => Answer::Failed("no filters of this container to keep".into()),
             },
-            Ok(Request::Gate { package, port, key }) => {
-                match (ferrite_container(&package), &mine) {
-                    (Ok(sid), Some((p, _))) if *p == sid => {
-                        match helper.gate(&sid, Gate { port, key }) {
-                            Ok(()) => Answer::Done,
-                            Err(e) => Answer::Failed(e.to_string()),
-                        }
+            Ok(Request::Gate { package, port, key }) => match (ferrite_game(&package), &mine) {
+                (Ok(sid), Some((p, _))) if *p == sid => {
+                    match helper.gate(&sid, Gate { port, key }) {
+                        Ok(()) => Answer::Done,
+                        Err(e) => Answer::Failed(e.to_string()),
                     }
-                    _ => Answer::Failed("no filters of this container for a gate".into()),
                 }
-            }
+                _ => Answer::Failed("no filters of this container for a gate".into()),
+            },
             Ok(Request::Abilities) => Answer::Abilities {
                 gate: helper.divert.is_some(),
             },
-            Ok(Request::Tell { package }) => match ferrite_container(&package) {
+            Ok(Request::Tell { package }) => match ferrite_game(&package) {
                 Ok(sid) => {
                     tell_tried(helper, sid, &mut out);
                     return;
@@ -1190,8 +1203,11 @@ fn tell_tried(helper: &Helper, package: String, out: &mut File) {
     }
 }
 
-/// The SID of the container named `name`, which must be one of Ferrite's.
-fn ferrite_container(name: &str) -> io::Result<String> {
+/// The SID that tells the game named `name`, which must be one of Ferrite's.
+fn ferrite_game(name: &str) -> io::Result<String> {
+    if let Some(mark) = super::mark(name) {
+        return Ok(mark);
+    }
     let rest = name.strip_prefix("Ferrite.Sandbox.").unwrap_or_default();
     if rest.is_empty() || rest.len() > 32 || !rest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(io::Error::other(format!(

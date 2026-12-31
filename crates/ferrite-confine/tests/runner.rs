@@ -12,7 +12,7 @@ fn main() {
 mod linux {
     use std::collections::BTreeMap;
     use std::io::{Read as _, Write as _};
-    use std::net::{TcpListener, TcpStream, ToSocketAddrs as _, UdpSocket};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream, ToSocketAddrs as _, UdpSocket};
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     use std::os::linux::net::SocketAddrExt as _;
     use std::os::unix::ffi::OsStrExt as _;
@@ -26,8 +26,13 @@ mod linux {
 
     use ferrite_process::{GameProcess, LaunchSpec, ProcessError};
     use ferrite_sandbox::access::Attempt;
-    use ferrite_sandbox::network::{NetworkRule, NetworkRules};
-    use ferrite_sandbox::{Access, PathRule, Policy, SandboxLevel, SharedFolder, Watch};
+    use ferrite_sandbox::network::{NetworkAccess, NetworkRule, NetworkRules, NetworkSettings};
+    use ferrite_sandbox::{Access, PathRule, Policy, Protection, SharedFolder, Watch};
+
+    const BLOCKED: Protection = Protection {
+        files: true,
+        network: NetworkAccess::Blocked,
+    };
 
     const PLAY: &str = "--play";
     const TESTS: &[(&str, fn())] = &[
@@ -43,7 +48,7 @@ mod linux {
             "the_network_works_when_allowed",
             the_network_works_when_allowed,
         ),
-        ("strict_has_no_network", strict_has_no_network),
+        ("a_blocked_network_is_none", a_blocked_network_is_none),
         (
             "a_watched_game_plays_as_any_other",
             a_watched_game_plays_as_any_other,
@@ -51,6 +56,10 @@ mod linux {
         (
             "rules_decide_where_a_game_connects",
             rules_decide_where_a_game_connects,
+        ),
+        (
+            "open_files_leave_the_network_limited",
+            open_files_leave_the_network_limited,
         ),
         ("what_a_game_tries_is_told", what_a_game_tries_is_told),
         ("the_kernel_offers_less", the_kernel_offers_less),
@@ -83,7 +92,7 @@ mod linux {
             }
             return;
         }
-        if !ferrite_confine::support(SandboxLevel::Filesystem)
+        if !ferrite_confine::support(Protection::FILES)
             .mechanism
             .contains("watched connections")
         {
@@ -104,7 +113,7 @@ mod linux {
             println!("with bubblewrap");
             tests();
         } else if std::env::var_os("FERRITE_TEST_BWRAP").is_some() {
-            panic!("{:?}", ferrite_confine::support(SandboxLevel::Filesystem));
+            panic!("{:?}", ferrite_confine::support(Protection::FILES));
         } else {
             println!("no bubblewrap that works, testing without it only");
         }
@@ -117,7 +126,7 @@ mod linux {
 
     /// Whether games get a file system and processes of their own now.
     fn with_bubblewrap() -> bool {
-        ferrite_confine::support(SandboxLevel::Filesystem)
+        ferrite_confine::support(Protection::FILES)
             .mechanism
             .contains("bubblewrap")
     }
@@ -126,7 +135,7 @@ mod linux {
     struct World {
         _dir: tempfile::TempDir,
         base: PathBuf,
-        level: SandboxLevel,
+        protects: Protection,
         abstract_sockets: Vec<String>,
         watch: Option<Watch>,
     }
@@ -134,7 +143,7 @@ mod linux {
     type Said = BTreeMap<String, String>;
 
     impl World {
-        fn new(level: SandboxLevel) -> World {
+        fn new(protects: Protection) -> World {
             let dir = tempfile::tempdir().unwrap();
             for d in ["game", "run/pulse", "shared/cache"] {
                 std::fs::create_dir_all(dir.path().join(d)).unwrap();
@@ -142,7 +151,7 @@ mod linux {
             World {
                 base: dir.path().to_owned(),
                 _dir: dir,
-                level,
+                protects,
                 abstract_sockets: Vec::new(),
                 watch: None,
             }
@@ -154,7 +163,7 @@ mod linux {
 
         /// The same directories by a path that goes over a link.
         fn over_a_link() -> World {
-            let mut world = World::new(SandboxLevel::Filesystem);
+            let mut world = World::new(Protection::FILES);
             std::fs::create_dir(world.path("real")).unwrap();
             for d in ["game", "run", "shared"] {
                 std::fs::rename(world.path(d), world.path("real").join(d)).unwrap();
@@ -183,11 +192,17 @@ mod linux {
             for system in ["/usr", "/bin", "/lib", "/lib64", "/nix/store"] {
                 rules.push(rule(system.into(), Access::ReadExec));
             }
+            if !self.protects.files {
+                rules = vec![rule("/".into(), Access::Everything)];
+            }
+            let mut protects = self.protects;
+            if let Some(watch) = &self.watch {
+                protects.network = watch.network.access;
+            }
             Policy {
-                level: self.level,
+                protects,
                 game_dir: self.path("game"),
                 rules,
-                network: !self.level.blocks_network(),
                 env: vec![("SAID".into(), "in the sandbox".into())],
                 jvm_args: vec![],
                 private_dirs: vec![],
@@ -207,7 +222,7 @@ mod linux {
             let sandbox = ferrite_confine::prepare(&self.policy()).unwrap();
             assert_eq!(
                 sandbox.mechanism().contains("bubblewrap"),
-                with_bubblewrap()
+                with_bubblewrap() && self.protects.files
             );
             let mut spec = LaunchSpec {
                 program: program.to_owned(),
@@ -286,8 +301,8 @@ mod linux {
     }
 
     fn sockets_outside_the_policy_are_out_of_reach() {
-        for level in [SandboxLevel::Filesystem, SandboxLevel::Strict] {
-            let mut world = World::new(level);
+        for protects in [Protection::FILES, BLOCKED] {
+            let mut world = World::new(protects);
             let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
             let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
             let _journal = UnixDatagram::bind(world.path("run/journal")).unwrap();
@@ -296,8 +311,8 @@ mod linux {
                 count(UnixListener::bind_addr(&address).unwrap())
             };
             let (x11, other) = (
-                unused_name(&format!("x11-{level}")),
-                unused_name(&format!("other-{level}")),
+                unused_name(&format!("x11-{}", protects.network)),
+                unused_name(&format!("other-{}", protects.network)),
             );
             let display = abstract_socket(&x11);
             let service = abstract_socket(&other);
@@ -345,7 +360,7 @@ mod linux {
     }
 
     fn an_address_that_changes_during_the_call_is_no_way_out() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
         let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
         let run = world.path("run");
@@ -389,7 +404,7 @@ mod linux {
     }
 
     fn the_network_works_when_allowed() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let (open, closed) = greeter();
         world.expect(
             &["network", &open.to_string(), &closed.to_string()],
@@ -405,8 +420,8 @@ mod linux {
         );
     }
 
-    fn strict_has_no_network() {
-        let world = World::new(SandboxLevel::Strict);
+    fn a_blocked_network_is_none() {
+        let world = World::new(BLOCKED);
         let (open, closed) = greeter();
         world.expect(
             &["network", &open.to_string(), &closed.to_string()],
@@ -423,7 +438,7 @@ mod linux {
     }
 
     fn a_watched_game_plays_as_any_other() {
-        let mut world = World::new(SandboxLevel::Filesystem);
+        let mut world = World::new(Protection::FILES);
         world.watch = Some(Watch::default());
         let (open, closed) = greeter();
         let (status, mut said) = world.run(&["network", &open.to_string(), &closed.to_string()]);
@@ -443,23 +458,23 @@ mod linux {
         assert_eq!(said.len(), 7);
     }
 
-    fn rules(block_others: bool, allowed: &[&str]) -> NetworkRules {
+    fn rules(block_others: bool, allowed: &[&str]) -> NetworkSettings {
         let rule = |site: &&str| NetworkRule {
             allow: true,
             site: site.parse().unwrap(),
         };
-        NetworkRules {
+        NetworkSettings::following(NetworkRules {
             block_others,
             rules: allowed.iter().map(rule).collect(),
             ..NetworkRules::default()
-        }
+        })
     }
 
     fn rules_decide_where_a_game_connects() {
-        let mut world = World::new(SandboxLevel::Filesystem);
+        let mut world = World::new(Protection::FILES);
         let (open, other) = greeter();
         world.watch = Some(Watch {
-            rules: rules(true, &[&format!("localhost:{open}")]),
+            network: rules(true, &[&format!("localhost:{open}")]),
             ..Watch::default()
         });
         let (mut game, said) = world.begin(&["ask", &open.to_string(), &other.to_string()]);
@@ -479,14 +494,67 @@ mod linux {
             format!("tcp://localhost:{open}"),
         ];
         let now = rules(true, &now.each_ref().map(|r| r.as_str()));
-        ferrite_confine::change_rules(&mut control, &now).unwrap();
+        ferrite_confine::change_network(&mut control, &now).unwrap();
         assert_eq!(wait_for(&said, "the port in the end"), "ECONNREFUSED");
         assert_eq!(wait_for(&said, "by its protocol"), "hi");
         assert_eq!(game.wait().unwrap().code(), Some(0));
     }
 
+    /// The network is limited all the same when the files are open, and the
+    /// other programs are open with them.
+    fn open_files_leave_the_network_limited() {
+        for network in [NetworkAccess::Rules, NetworkAccess::Blocked] {
+            let mut world = World::new(Protection {
+                files: false,
+                network,
+            });
+            let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
+            let service = unused_name("open");
+            let address = SocketAddr::from_abstract_name(&service).unwrap();
+            let named = count(UnixListener::bind_addr(&address).unwrap());
+            let private = world.path("private");
+            std::fs::create_dir(&private).unwrap();
+            let (open, other) = greeter();
+            let blocks = network == NetworkAccess::Blocked;
+            world.watch = Some(Watch {
+                network: match blocks {
+                    true => NetworkSettings {
+                        access: network,
+                        ..Default::default()
+                    },
+                    false => rules(true, &[&format!("localhost:{open}")]),
+                },
+                ..Watch::default()
+            });
+            let (status, said) = world.run(&[
+                "open",
+                world.path("run").to_str().unwrap(),
+                &service,
+                private.to_str().unwrap(),
+                &open.to_string(),
+                &other.to_string(),
+            ]);
+            assert!(status.success(), "{said:?}");
+            for what in ["bus", "abstract", "datagrams", "written", "of a child"] {
+                assert_eq!(said[what], "ok", "{what}, {said:?}");
+            }
+            let (allowed, refused) = match blocks {
+                true => ("EAFNOSUPPORT", "EAFNOSUPPORT"),
+                false => ("hi", "EACCES"),
+            };
+            assert_eq!(said["allowed"], allowed);
+            assert_eq!(said["refused"], refused);
+            assert_eq!(
+                (bus.load(Ordering::SeqCst), named.load(Ordering::SeqCst)),
+                (1, 1)
+            );
+            assert!(private.join("new").exists());
+            assert!(!said.keys().any(|k| k.starts_with("tried reading")));
+        }
+    }
+
     fn what_a_game_tries_is_told() {
-        let mut world = World::new(SandboxLevel::Filesystem);
+        let mut world = World::new(Protection::FILES);
         for d in ["home/schematics", "home/private"] {
             std::fs::create_dir_all(world.path(d)).unwrap();
         }
@@ -521,8 +589,8 @@ mod linux {
     }
 
     fn the_kernel_offers_less() {
-        for level in [SandboxLevel::Filesystem, SandboxLevel::Strict] {
-            World::new(level).expect(
+        for protects in [Protection::FILES, BLOCKED] {
+            World::new(protects).expect(
                 &["kernel"],
                 &[
                     ("user namespace", "EPERM"),
@@ -534,7 +602,7 @@ mod linux {
     }
 
     fn what_the_game_starts_is_watched_too() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let bus = count(UnixListener::bind(world.path("run/bus")).unwrap());
         let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
         let no = if with_bubblewrap() {
@@ -552,7 +620,7 @@ mod linux {
     }
 
     fn the_game_ends_as_it_would_alone() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         assert_eq!(world.run(&["exit", "0"]).0.code(), Some(0));
         assert_eq!(world.run(&["exit", "7"]).0.code(), Some(7));
         assert_eq!(world.run(&["abort"]).0.signal(), Some(libc::SIGABRT));
@@ -590,7 +658,7 @@ mod linux {
     }
 
     fn stopping_the_game() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let mark = unused_name("sleeper");
 
         // It asks the kernel not to end it with its helper.
@@ -632,7 +700,7 @@ mod linux {
 
     /// With bubblewrap, what the game may not use is not there for it.
     fn what_the_game_can_see() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         std::fs::write(world.path("secret"), "secret").unwrap();
         std::fs::create_dir(world.path("game/home")).unwrap();
         let shared = Path::new("/dev/shm").join(unused_name("shared"));
@@ -667,7 +735,7 @@ mod linux {
     }
 
     fn what_the_game_shares() {
-        for world in [World::new(SandboxLevel::Filesystem), World::over_a_link()] {
+        for world in [World::new(Protection::FILES), World::over_a_link()] {
             let sound = count(UnixListener::bind(world.path("run/pulse/native")).unwrap());
             let base = world.path("");
             world.expect(
@@ -698,7 +766,7 @@ mod linux {
             .map(|dir| dir.join("bwrap"))
             .find(|p| p.is_file())
             .unwrap();
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let stand_in = world.path("bwrap");
         let script = format!(
             "#!/bin/sh\ncase \"$*\" in *' -1 '*) exec {} \"$@\";; esac\nexit 1\n",
@@ -742,7 +810,7 @@ mod linux {
     }
 
     fn lines_reach_its_input() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let script = "while read l; do echo said=$l; [ $l = stop ] && exit 3; done; echo end=yes";
         let sh = Path::new("/bin/sh");
         let (mut server, said) = world.start(sh, &["-c", script], true).unwrap();
@@ -759,7 +827,7 @@ mod linux {
 
     /// Over before the runner has looked at it.
     fn a_game_that_ends_at_once() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let sh = Path::new("/bin/sh");
         for i in 0..200 {
             let (game, _) = world
@@ -770,7 +838,7 @@ mod linux {
     }
 
     fn a_game_that_does_not_start() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let missing = world.path("game/missing");
         let Err(ProcessError::Spawn { program, source }) = world.start(&missing, &[], false) else {
             panic!("a missing program was started");
@@ -795,6 +863,16 @@ mod linux {
             "network" => play_network(args[0].parse().unwrap(), args[1].parse().unwrap()),
             "ask" => play_ask(args[0].parse().unwrap(), args[1].parse().unwrap()),
             "files" => play_files(Path::new(&args[0])),
+            "open" => play_open(
+                Path::new(&args[0]),
+                &args[1],
+                Path::new(&args[2]),
+                &args[3..],
+            ),
+            "connect" => {
+                let to = (Ipv4Addr::LOCALHOST, args[0].parse::<u16>().unwrap());
+                std::process::exit(i32::from(TcpStream::connect(to).is_ok()));
+            }
             "kernel" => play_kernel(),
             "children" => play_children(Path::new(&args[0])),
             "exit" => std::process::exit(args[0].parse().unwrap()),
@@ -811,6 +889,31 @@ mod linux {
             }
             _ => panic!("unknown part {part}"),
         }
+    }
+
+    fn play_open(run: &Path, service: &str, private: &Path, ports: &[String]) {
+        let ok = |is: bool| if is { "ok" } else { "no" };
+        println!("bus={}", ok(UnixStream::connect(run.join("bus")).is_ok()));
+        let service = SocketAddr::from_abstract_name(service).unwrap();
+        let service = UnixStream::connect_addr(&service);
+        println!("abstract={}", ok(service.is_ok()));
+        println!("datagrams={}", ok(UnixDatagram::unbound().is_ok()));
+        let written = std::fs::write(private.join("new"), "");
+        println!("written={}", ok(written.is_ok()));
+        for (what, port) in ["allowed", "refused"].iter().zip(ports) {
+            let port: u16 = port.parse().unwrap();
+            println!(
+                "{what}={}",
+                greeting(TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
+            );
+        }
+        let child = ferrite_process::command::command("/proc/self/exe")
+            .args([PLAY, "connect", &ports[1]])
+            .status();
+        println!(
+            "of a child={}",
+            ok(child.is_ok_and(|s| s.code() == Some(0)))
+        );
     }
 
     fn error(e: std::io::Error) -> String {

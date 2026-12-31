@@ -13,7 +13,7 @@ use ferrite_mods::{ModManager, ModSource, ServerSupport};
 use ferrite_net::download::{CancelToken, Downloader, Progress};
 use ferrite_process::Stream;
 use ferrite_profile::{ModLoader, Profile, ServerSetting};
-use ferrite_sandbox::{GameFiles, Host, SandboxLevel};
+use ferrite_sandbox::{GameFiles, Host, Protection};
 use ferrite_server::mods::{SharedMod, SyncReport};
 use ferrite_server::properties::Properties;
 use ferrite_server::{
@@ -21,7 +21,9 @@ use ferrite_server::{
 };
 use ferrite_sources::modrinth::Modrinth;
 
-use crate::{GameCommand, JavaChoice, LaunchEvent, Launcher, LauncherError, Sandbox};
+use crate::{
+    GameCommand, JavaChoice, LaunchEvent, Launcher, LauncherError, NetworkAccess, Sandbox,
+};
 
 /// A step of a server install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,15 +297,13 @@ impl Launcher {
     /// What `profile` should know about the sandbox of its server before it
     /// starts.
     pub fn server_sandbox_note(&self, profile: &Profile) -> Option<&'static str> {
-        if !profile.sandbox.is_enabled() {
-            None
-        } else if cfg!(windows) {
+        if profile.sandbox.files && cfg!(windows) {
             Some(
                 "the server runs without a sandbox: Windows would not let the game on this computer join it",
             )
-        } else if profile.sandbox.blocks_network() {
+        } else if profile.sandbox.network.access != NetworkAccess::Free {
             Some(
-                "the server has the network, because nobody could join it otherwise; its files are limited as with filesystem",
+                "the setting for the network is about the game only: nobody could join a server without the network",
             )
         } else {
             None
@@ -318,7 +318,7 @@ impl Launcher {
         java: &JavaInstall,
     ) -> Result<Option<Sandbox>, LauncherError> {
         // Programs in an AppContainer cannot be reached from this computer.
-        if !profile.sandbox.is_enabled() || cfg!(windows) {
+        if !profile.sandbox.files || cfg!(windows) {
             return Ok(None);
         }
         let read_only = match &record.launch {
@@ -334,8 +334,8 @@ impl Launcher {
             chosen: Vec::new(),
         };
         let host = Host::current().without_a_window();
-        let policy = ferrite_sandbox::policy(SandboxLevel::Filesystem, &files, &host)
-            .expect("an enabled level has a policy");
+        let policy = ferrite_sandbox::policy(Protection::FILES, &files, &host)
+            .expect("something to enforce has a policy");
         Ok(Some(ferrite_confine::prepare(&policy)?))
     }
 

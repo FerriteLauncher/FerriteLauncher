@@ -1,6 +1,6 @@
 //! Launch profiles: a named set of launch settings (Minecraft version,
 //! mod loader, game directory, Java, memory, window size, extra
-//! arguments, account, sandbox level, mods check before launch, changes
+//! arguments, account, sandbox, mods check before launch, changes
 //! to the version's libraries, git history of the game directory).
 //!
 //! The types here are the data model, its validation and the rules for
@@ -34,8 +34,11 @@ pub mod store;
 
 pub use dep_override::{DependencyOverride, OverrideError, Overrides};
 use ferrite_paths::Layout;
-pub use ferrite_sandbox::network::{Counts, NetworkRule, NetworkRules, Site};
-pub use ferrite_sandbox::{SandboxLevel, SharedFolder};
+pub use ferrite_sandbox::SharedFolder;
+pub use ferrite_sandbox::network::{
+    Counts, NetworkAccess, NetworkRule, NetworkRules, NetworkSettings, Site,
+};
+pub use ferrite_sandbox::settings::{SandboxChoice, SandboxSettings};
 pub use folder::{Folder, FolderCandidate, FolderProblem, FolderProblemKind};
 pub use icon::{IconColor, ProfileIcon};
 pub use library_override::{
@@ -569,39 +572,6 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
-}
-
-/// The rules for the network, or the list of the only servers that was there
-/// before them.
-fn network_rules<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NetworkRules, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Written {
-        Servers(Option<Vec<String>>),
-        Rules(NetworkRules),
-    }
-    let servers = match Written::deserialize(d)? {
-        Written::Rules(rules) => return Ok(rules),
-        Written::Servers(None) => return Ok(NetworkRules::default()),
-        Written::Servers(Some(servers)) => servers,
-    };
-    let mut rules = NetworkRules {
-        block_others: true,
-        ..NetworkRules::default()
-    };
-    for server in servers {
-        let site = server.parse().map_err(serde::de::Error::custom)?;
-        rules.set(NetworkRule { allow: true, site });
-    }
-    Ok(rules)
-}
-
-fn is_off(l: &SandboxLevel) -> bool {
-    !l.is_enabled()
-}
-
 /// Where a profile was moved from, to notice when the same is about to be
 /// moved again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -663,27 +633,10 @@ pub struct Profile {
     /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// How strongly the game is isolated from the rest of the system.
-    #[serde(default, skip_serializing_if = "is_off")]
-    pub sandbox: SandboxLevel,
-    /// Folders of the user's that a sandboxed game may use besides its
-    /// own, such as one with schematics. Nothing without the sandbox.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sandbox_folders: Vec<SharedFolder>,
-    /// What a game in the `filesystem` sandbox may connect to. Linux only
-    /// for now. Files of the first versions have a list of the only servers.
-    #[serde(
-        default,
-        alias = "sandbox_servers",
-        deserialize_with = "network_rules",
-        skip_serializing_if = "is_default"
-    )]
-    pub sandbox_network: NetworkRules,
-    /// Whether a sandboxed game gets the account's Minecraft access token
-    /// itself. Otherwise it gets a stand-in, and the launcher keeps the
+    /// What the game is kept from: the files, the network, the account's
     /// token.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub real_token: bool,
+    #[serde(flatten)]
+    pub sandbox: SandboxSettings,
     /// Whether the mods are checked before a launch.
     #[serde(default, skip_serializing_if = "is_strict")]
     pub mod_check: ModCheck,
@@ -757,10 +710,7 @@ impl Profile {
             jvm_args: Vec::new(),
             game_args: Vec::new(),
             account: None,
-            sandbox: SandboxLevel::Off,
-            sandbox_folders: Vec::new(),
-            sandbox_network: NetworkRules::default(),
-            real_token: false,
+            sandbox: SandboxSettings::default(),
             mod_check: ModCheck::Strict,
             open_tab: None,
             log_on_play: true,
@@ -830,17 +780,17 @@ impl Profile {
                 return Err(ProfileError::RelativeGameDir(path.clone()));
             }
         }
-        if self.sandbox_folders.len() > MAX_SANDBOX_FOLDERS {
+        if self.sandbox.folders.len() > MAX_SANDBOX_FOLDERS {
             return Err(ProfileError::TooManySandboxFolders);
         }
-        if self.sandbox_network.rules.len() > MAX_NETWORK_RULES {
+        if self.sandbox.network.rules.rules.len() > MAX_NETWORK_RULES {
             return Err(ProfileError::TooManyNetworkRules);
         }
-        for (i, folder) in self.sandbox_folders.iter().enumerate() {
+        for (i, folder) in self.sandbox.folders.iter().enumerate() {
             if !folder.path.is_absolute() {
                 return Err(ProfileError::RelativeSandboxFolder(folder.path.clone()));
             }
-            if self.sandbox_folders[..i]
+            if self.sandbox.folders[..i]
                 .iter()
                 .any(|f| f.path == folder.path)
             {
@@ -1092,10 +1042,10 @@ pub struct ProfileEdit {
     pub jvm_args: Option<Vec<String>>,
     pub game_args: Option<Vec<String>>,
     pub account: Option<Option<String>>,
-    pub sandbox: Option<SandboxLevel>,
+    pub sandbox: SandboxChoice,
     pub sandbox_folders: Option<Vec<SharedFolder>>,
-    pub sandbox_network: Option<NetworkRules>,
-    pub real_token: Option<bool>,
+    /// The rules for the network. They count with [`NetworkAccess::Rules`].
+    pub sandbox_rules: Option<NetworkRules>,
     pub mod_check: Option<ModCheck>,
     /// `Some(None)` opens the tab that was left last.
     pub open_tab: Option<Option<ProfileTab>>,
@@ -1180,25 +1130,27 @@ impl ProfileEdit {
         if let Some(a) = &self.account {
             p.account = a.clone();
         }
-        if let Some(level) = self.sandbox {
-            p.sandbox = level;
-        }
+        self.sandbox.apply(&mut p.sandbox);
         if let Some(folders) = &self.sandbox_folders {
-            p.sandbox_folders = folders.clone();
+            p.sandbox.folders = folders.clone();
         }
-        if let Some(rules) = &self.sandbox_network {
+        if let Some(rules) = &self.sandbox_rules {
             // Those that were there are kept for when they count again.
-            let new = |site: &Site| !p.sandbox_network.rules.iter().any(|r| r.site == *site);
+            let new = |site: &Site| {
+                !p.sandbox
+                    .network
+                    .rules
+                    .rules
+                    .iter()
+                    .any(|r| r.site == *site)
+            };
             let without_use = (rules.rules.iter())
                 .map(|r| &r.site)
                 .find(|site| rules.counts(site) != Counts::Fully && new(site));
             if let Some(site) = without_use {
                 return Err(ProfileError::PathOfClosedHttps(site.clone()));
             }
-            p.sandbox_network = rules.clone();
-        }
-        if let Some(b) = self.real_token {
-            p.real_token = b;
+            p.sandbox.network.rules = rules.clone();
         }
         if let Some(m) = self.mod_check {
             p.mod_check = m;
@@ -1524,19 +1476,33 @@ mod tests {
     fn sandbox_setting() {
         let mut p = sample();
         let json = serde_json::to_string(&p).unwrap();
-        assert!(!json.contains("sandbox"), "off is not written");
-        ProfileEdit {
-            sandbox: Some(SandboxLevel::Strict),
-            ..Default::default()
-        }
-        .apply(&mut p)
-        .unwrap();
-        assert_eq!(p.sandbox, SandboxLevel::Strict);
-        let json = serde_json::to_string(&p).unwrap();
-        assert!(json.contains(r#""sandbox":"strict""#));
-        let back: Profile = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.sandbox, SandboxLevel::Strict);
+        assert!(!json.contains("sandbox"), "nothing kept is not written");
+        let mut set = |sandbox: SandboxChoice| {
+            let edit = ProfileEdit {
+                sandbox,
+                ..Default::default()
+            };
+            edit.apply(&mut p).unwrap();
+            let json = serde_json::to_string(&p).unwrap();
+            let back: Profile = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, p);
+            assert!(back.extra.is_empty(), "{:?}", back.extra);
+            json
+        };
+        let json = set(SandboxChoice {
+            files: Some(true),
+            network: Some(NetworkAccess::Blocked),
+            real_token: Some(false),
+        });
+        assert!(json.contains(r#""sandbox":"strict""#), "{json}");
         assert!(serde_json::from_str::<Profile>(&json.replace("strict", "maximum")).is_err());
+        // One part does not change another.
+        let json = set(SandboxChoice {
+            files: Some(false),
+            ..Default::default()
+        });
+        assert!(json.contains(r#""files":false"#), "{json}");
+        assert!(p.sandbox.blocks_network() && !p.sandbox.real_token);
     }
 
     #[cfg(unix)]
@@ -1555,23 +1521,24 @@ mod tests {
         .unwrap();
         let json = serde_json::to_string(&p).unwrap();
         let back: Profile = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.sandbox_folders, folders);
+        assert_eq!(back.sandbox.folders, folders);
         let mut twice = p.clone();
         twice
-            .sandbox_folders
+            .sandbox
+            .folders
             .push(SharedFolder::writable("/home/u/schematics"));
         assert!(matches!(
             twice.validate(),
             Err(ProfileError::DuplicateSandboxFolder(_))
         ));
         let mut relative = p.clone();
-        relative.sandbox_folders = vec![SharedFolder::read_only("schematics")];
+        relative.sandbox.folders = vec![SharedFolder::read_only("schematics")];
         assert!(matches!(
             relative.validate(),
             Err(ProfileError::RelativeSandboxFolder(_))
         ));
         let mut many = p.clone();
-        many.sandbox_folders = (0..=MAX_SANDBOX_FOLDERS)
+        many.sandbox.folders = (0..=MAX_SANDBOX_FOLDERS)
             .map(|i| SharedFolder::read_only(format!("/f/{i}")))
             .collect();
         assert!(matches!(
@@ -1592,7 +1559,7 @@ mod tests {
             site: "https://example.com/x".parse().unwrap(),
         });
         ProfileEdit {
-            sandbox_network: Some(rules.clone()),
+            sandbox_rules: Some(rules.clone()),
             ..Default::default()
         }
         .apply(&mut p)
@@ -1602,32 +1569,15 @@ mod tests {
             json.contains(r#""sandbox_network":{"rules":[{"block":"https://example.com/x"}]}"#)
         );
         let back: Profile = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.sandbox_network, rules);
+        assert_eq!(back.sandbox.network.rules, rules);
 
-        // As the list of servers was written before.
-        let old = json.replace(
-            r#""sandbox_network":{"rules":[{"block":"https://example.com/x"}]}"#,
-            r#""sandbox_servers":["mc.example.com","203.0.113.7:25566"]"#,
-        );
-        let old: Profile = serde_json::from_str(&old).unwrap();
-        assert!(old.sandbox_network.block_others);
-        let sites: Vec<_> = (old.sandbox_network.rules.iter())
-            .map(|r| (r.allow, r.site.to_string()))
-            .collect();
-        assert_eq!(
-            sites,
-            [
-                (true, "mc.example.com".to_owned()),
-                (true, "203.0.113.7:25566".to_owned())
-            ]
-        );
         for i in 0..=MAX_NETWORK_RULES {
             rules.set(NetworkRule {
                 allow: true,
                 site: format!("s{i}.example.com").parse().unwrap(),
             });
         }
-        p.sandbox_network = rules;
+        p.sandbox.network.rules = rules;
         assert!(matches!(
             p.validate(),
             Err(ProfileError::TooManyNetworkRules)
@@ -1648,10 +1598,11 @@ mod tests {
                 ..NetworkRules::default()
             };
             let edit = ProfileEdit {
-                sandbox_network: Some(rules),
+                sandbox_rules: Some(rules),
                 ..Default::default()
             };
-            edit.apply(&mut p).map(|()| p.sandbox_network.rules.len())
+            edit.apply(&mut p)
+                .map(|()| p.sandbox.network.rules.rules.len())
         };
         let (https, either) = ("https://example.com/x", "example.com/x");
         let no = |site: &str| Err(ProfileError::PathOfClosedHttps(site.parse().unwrap()));
@@ -1710,20 +1661,6 @@ mod tests {
                 _
             )))
         ));
-    }
-
-    #[test]
-    fn real_token_setting() {
-        let mut p = Profile::new("a", "A", "1.21.1");
-        assert!(!serde_json::to_string(&p).unwrap().contains("real_token"));
-        let edit = ProfileEdit {
-            real_token: Some(true),
-            ..Default::default()
-        };
-        edit.apply(&mut p).unwrap();
-        let json = serde_json::to_string(&p).unwrap();
-        assert!(json.contains(r#""real_token":true"#));
-        assert!(serde_json::from_str::<Profile>(&json).unwrap().real_token);
     }
 
     #[test]

@@ -19,6 +19,7 @@ mod overrides;
 mod packs;
 mod profile;
 mod progress;
+mod sandbox;
 mod server;
 mod skins;
 mod templates;
@@ -40,9 +41,11 @@ use ferrite_app::settings::client_id_or_default;
 use ferrite_install::{ManifestSource, VersionType};
 use ferrite_launcher::{
     JavaChoice, JavaSetting, Launcher, LauncherConfig, LoaderKind, LoaderRequest, ModCheck,
-    Prepared, QuickPlay, SandboxLevel,
+    Prepared, QuickPlay,
 };
 use ferrite_net::download::CancelToken;
+
+use crate::sandbox::SandboxArgs;
 
 #[derive(Parser)]
 #[command(name = "ferrite", version, about = "Minecraft: Java Edition launcher")]
@@ -208,7 +211,7 @@ enum Command {
     },
     /// List Java runtimes found on this machine.
     Java,
-    /// Show which sandbox levels this machine can enforce.
+    /// Show what this machine can keep from a game.
     Sandbox,
 }
 
@@ -318,14 +321,8 @@ struct LaunchArgs {
     /// Extra JVM argument (repeatable).
     #[arg(long = "jvm-arg", allow_hyphen_values = true)]
     jvm_args: Vec<String>,
-    /// Isolate the game: `off` (default), `filesystem` (only its own
-    /// files, network allowed) or `strict` (filesystem, and no network).
-    #[arg(long, default_value_t = SandboxLevel::Off)]
-    sandbox: SandboxLevel,
-    /// Give a sandboxed game the account's access token itself, instead of
-    /// keeping it here.
-    #[arg(long)]
-    real_token: bool,
+    #[command(flatten)]
+    sandbox: SandboxArgs,
     /// Do not check the mods before starting (a version with a mod loader
     /// is checked, and not started when the check finds errors).
     #[arg(long)]
@@ -487,7 +484,7 @@ fn run() -> Result<()> {
         Command::Migrate { action } => migrate::run(cfg, action),
         Command::Modpack { action } => modpacks::run(cfg, action),
         Command::Sandbox => {
-            sandbox_report();
+            sandbox::report();
             Ok(())
         }
         Command::Java => {
@@ -621,8 +618,7 @@ fn apply_launch_args(cfg: &mut LauncherConfig, a: &LaunchArgs) -> Result<()> {
     };
     cfg.extra_jvm_args = a.jvm_args.clone();
     cfg.extra_game_args = a.game_args.clone();
-    cfg.sandbox = a.sandbox;
-    cfg.real_token = a.real_token;
+    a.sandbox.choice(&cfg.sandbox).apply(&mut cfg.sandbox);
     if a.skip_mod_check {
         cfg.mod_check = ModCheck::Off;
     }
@@ -714,6 +710,7 @@ fn start(
             pid,
             version,
             player,
+            ..
         } => output::note!("Started {version} as {player} (pid {pid})"),
         PlayEvent::LookPutBack(done) => output::note!(
             "Put back the kept {}",
@@ -760,24 +757,6 @@ fn start(
         std::process::exit(exit.code().unwrap_or(1));
     }
     Ok(())
-}
-
-fn sandbox_report() {
-    for level in SandboxLevel::ALL {
-        let s = ferrite_launcher::sandbox_support(level);
-        let state = if s.available {
-            "available"
-        } else {
-            "not available"
-        };
-        println!("{:<11} {state}: {}", level.key(), s.mechanism);
-        if level.is_enabled() {
-            println!("            {}", level.description());
-        }
-        for m in &s.missing {
-            println!("            not protected: {m}");
-        }
-    }
 }
 
 fn login(launcher: &Launcher, client_id: &str) -> Result<()> {

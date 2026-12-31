@@ -1,4 +1,9 @@
-//! Sandbox levels and the access policy of a sandboxed game.
+//! What the player lets a game do, and the access policy that follows.
+//!
+//! The player chooses in parts that do not depend on each other
+//! ([`settings::SandboxSettings`]): whether the game is kept from the files
+//! and the other programs, how far it gets the network, and whether it gets
+//! the account's token.
 //!
 //! This crate decides *what* a sandboxed game may touch: which paths it
 //! may read, execute or write, which devices and UNIX sockets it needs,
@@ -13,14 +18,14 @@
 
 pub mod access;
 pub mod network;
+pub mod settings;
 
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use ferrite_paths::NOTES_DIR;
-use network::NetworkRules;
+use network::{NetworkAccess, NetworkSettings};
 use serde::{Deserialize, Serialize};
 
 /// Name of the directory inside [`NOTES_DIR`] of the game directory that
@@ -28,82 +33,50 @@ use serde::{Deserialize, Serialize};
 /// directories.
 pub const PRIVATE_DIR: &str = "sandbox";
 
-/// How strongly a game is isolated from the rest of the system.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SandboxLevel {
-    /// No isolation: the game runs like any other program of the user.
-    #[default]
-    Off,
-    /// The game may only read what it needs to run and only write to its
-    /// own game directory. The network stays available, so multiplayer
-    /// and skins work.
-    Filesystem,
-    /// Like [`Filesystem`](Self::Filesystem), and the game may not open
-    /// IP network connections at all.
-    Strict,
+/// What the operating system enforces for a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Protection {
+    /// Whether the game may only read what it needs to run, only write to
+    /// its own game directory, and not reach other programs. The two go
+    /// together: a program outside can be made to open any file, and on
+    /// Windows one mechanism does both.
+    pub files: bool,
+    pub network: NetworkAccess,
 }
 
-impl SandboxLevel {
-    pub const ALL: [SandboxLevel; 3] = [
-        SandboxLevel::Off,
-        SandboxLevel::Filesystem,
-        SandboxLevel::Strict,
-    ];
+impl Protection {
+    /// The files and the other programs, with the network free.
+    pub const FILES: Protection = Protection {
+        files: true,
+        network: NetworkAccess::Free,
+    };
 
-    /// The lowercase key used in files and on the command line.
-    pub fn key(self) -> &'static str {
-        match self {
-            SandboxLevel::Off => "off",
-            SandboxLevel::Filesystem => "filesystem",
-            SandboxLevel::Strict => "strict",
-        }
+    /// Whether anything is enforced at all.
+    pub fn is_any(self) -> bool {
+        self.files || self.network != NetworkAccess::Free
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            SandboxLevel::Off => "Off",
-            SandboxLevel::Filesystem => "Filesystem",
-            SandboxLevel::Strict => "Strict",
-        }
-    }
-
-    /// One line describing the level, for help texts and settings pages.
-    pub fn description(self) -> &'static str {
-        match self {
-            SandboxLevel::Off => "no isolation",
-            SandboxLevel::Filesystem => {
-                "files limited to the game directory and what the game needs; network allowed"
-            }
-            SandboxLevel::Strict => "files limited like filesystem, and no network",
-        }
-    }
-
-    pub fn is_enabled(self) -> bool {
-        self != SandboxLevel::Off
-    }
-
+    /// Whether the game may not open IP connections at all.
     pub fn blocks_network(self) -> bool {
-        self == SandboxLevel::Strict
+        self.network == NetworkAccess::Blocked
     }
-}
 
-impl fmt::Display for SandboxLevel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.key())
-    }
-}
-
-impl FromStr for SandboxLevel {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        SandboxLevel::ALL
-            .into_iter()
-            .find(|l| l.key().eq_ignore_ascii_case(s))
-            .ok_or_else(|| {
-                format!("unknown sandbox level {s:?} (expected off, filesystem or strict)")
-            })
+    /// One line, for the launch log and help texts.
+    pub fn description(self) -> &'static str {
+        match (self.files, self.network) {
+            (false, NetworkAccess::Free) => "nothing is kept from the game",
+            (false, NetworkAccess::Rules) => "the network follows the rules",
+            (false, NetworkAccess::Blocked) => "no network",
+            (true, NetworkAccess::Free) => {
+                "files limited to the game directory and what the game needs"
+            }
+            (true, NetworkAccess::Rules) => {
+                "files limited to the game directory and what the game needs; the network follows the rules"
+            }
+            (true, NetworkAccess::Blocked) => {
+                "files limited to the game directory and what the game needs; no network"
+            }
+        }
     }
 }
 
@@ -145,6 +118,8 @@ pub enum Access {
     Device,
     /// Connect to UNIX domain sockets.
     UnixSocket,
+    /// Everything that the user may do.
+    Everything,
 }
 
 /// One entry of a policy.
@@ -161,13 +136,11 @@ pub struct PathRule {
 /// Everything a sandboxed game may access.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
-    pub level: SandboxLevel,
+    pub protects: Protection,
     /// The game directory; backends that keep per-game state (the
     /// Windows AppContainer) derive their name from it.
     pub game_dir: PathBuf,
     pub rules: Vec<PathRule>,
-    /// Whether IP networking stays available.
-    pub network: bool,
     /// The complete environment of the game. The launcher's own
     /// environment is not inherited.
     pub env: Vec<(String, String)>,
@@ -188,9 +161,8 @@ pub struct Policy {
     /// What does not work, or is not protected, because of how this system
     /// is set up.
     pub notes: Vec<String>,
-    /// Whether the launcher wants to know what the game tries to reach, and
-    /// has rules about it ([`Watch`]). Only the sandbox's helper on Linux can
-    /// do that.
+    /// Whether the launcher wants to know what the game tries to reach
+    /// ([`Watch`]). Always there with [`NetworkAccess::Rules`].
     #[serde(default)]
     pub watch: Option<Watch>,
 }
@@ -198,7 +170,7 @@ pub struct Policy {
 /// What a watched game may connect to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watch {
-    pub rules: NetworkRules,
+    pub network: NetworkSettings,
     /// Addresses of the launcher's own that the game always gets, and that
     /// are not told.
     pub direct: Vec<SocketAddr>,
@@ -236,15 +208,21 @@ impl Policy {
         });
     }
 
-    /// Whether the game may reach only what the rules allow.
-    pub fn is_limited(&self) -> bool {
-        self.network && self.watch.as_ref().is_some_and(|w| w.rules.block_others)
+    /// Whether the game may open IP connections, all of them or some.
+    pub fn has_network(&self) -> bool {
+        !self.protects.blocks_network()
     }
 
-    /// Whether some address is blocked and others are not, which only the
-    /// sandbox's helper on Linux can do.
+    /// Whether the game may reach only what the rules allow.
+    pub fn is_limited(&self) -> bool {
+        self.has_network_rules()
+            && (self.watch.as_ref()).is_some_and(|w| w.network.rules.block_others)
+    }
+
+    /// Whether the network follows rules, for which something has to look at
+    /// each connection.
     pub fn has_network_rules(&self) -> bool {
-        self.network && (self.watch.as_ref()).is_some_and(|w| !w.rules.allow_all())
+        self.protects.network == NetworkAccess::Rules
     }
 
     /// Rules with the given access.
@@ -738,11 +716,13 @@ const LINUX_GAME_DEVICES: &[&str] = &["/dev/dri", "/dev/snd"];
 
 const INPUT_NOTE: &str = "you can open keyboards and mice directly (for example because you are in the group \"input\"), so the game gets only the controllers that are connected when it starts";
 
-/// Build the policy for `level`. `None` when the level is
-/// [`SandboxLevel::Off`].
-pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Policy> {
-    if !level.is_enabled() {
+/// Build the policy that enforces `protects`. `None` when that is nothing.
+pub fn policy(protects: Protection, files: &GameFiles, host: &Host) -> Option<Policy> {
+    if !protects.is_any() {
         return None;
+    }
+    if !protects.files {
+        return Some(with_open_files(protects, files, host));
     }
     let private = PrivateDirs::new(&files.game_dir);
     let mut b = Builder { rules: Vec::new() };
@@ -778,7 +758,7 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
                 linux_game_devices(&mut b, host, &mut notes);
             }
             b.add("/dev/shm", Access::ReadWrite, false);
-            linux_sockets(&mut b, host, !level.blocks_network());
+            linux_sockets(&mut b, host, !protects.blocks_network());
         }
         HostOs::MacOs | HostOs::Windows | HostOs::Other => {}
     }
@@ -834,10 +814,9 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
     }
 
     Some(Policy {
-        level,
+        protects,
         game_dir: files.game_dir.clone(),
         rules: b.rules,
-        network: !level.blocks_network(),
         env,
         jvm_args,
         private_dirs,
@@ -849,6 +828,32 @@ pub fn policy(level: SandboxLevel, files: &GameFiles, host: &Host) -> Option<Pol
         notes,
         watch: None,
     })
+}
+
+/// The policy of a game that may use the files and the other programs as it
+/// likes, and whose network is limited: it keeps its environment and its
+/// folders.
+fn with_open_files(protects: Protection, files: &GameFiles, host: &Host) -> Policy {
+    Policy {
+        protects,
+        game_dir: files.game_dir.clone(),
+        rules: match host.os {
+            HostOs::Linux => vec![PathRule {
+                path: PathBuf::from("/"),
+                access: Access::Everything,
+                required: true,
+            }],
+            HostOs::MacOs | HostOs::Windows | HostOs::Other => Vec::new(),
+        },
+        env: host.env.clone(),
+        jvm_args: Vec::new(),
+        // For what the game is to trust ([`Authority`]).
+        private_dirs: vec![PrivateDirs::new(&files.game_dir).root],
+        home: host.home.clone(),
+        abstract_sockets: Vec::new(),
+        notes: Vec::new(),
+        watch: None,
+    }
 }
 
 /// The devices of a game with a window: graphics, sound and controllers.
@@ -886,9 +891,9 @@ fn x11_socket(host: &Host) -> Option<String> {
     Some(format!("/tmp/.X11-unix/X{number}"))
 }
 
-/// Services that look up names for programs that have the network. In
-/// `strict` a lookup would carry data out.
-const LINUX_RESOLVERS: &[&str] = &[
+/// Services that look up names for programs that have the network. Without
+/// it, a lookup would carry data out.
+pub const LINUX_RESOLVERS: &[&str] = &[
     "/run/systemd/resolve/io.systemd.Resolve",
     "/run/nscd/socket",
     "/var/run/nscd/socket",
@@ -1015,24 +1020,38 @@ mod tests {
             .any(|r| r.path == Path::new(path) && r.access == access)
     }
 
+    const BLOCKED: Protection = Protection {
+        files: true,
+        network: NetworkAccess::Blocked,
+    };
+
     #[test]
-    fn levels_parse_and_print() {
-        for l in SandboxLevel::ALL {
-            assert_eq!(l.key().parse::<SandboxLevel>().unwrap(), l);
-            assert_eq!(
-                serde_json::to_string(&l).unwrap(),
-                format!("\"{}\"", l.key())
-            );
-        }
-        assert_eq!("STRICT".parse::<SandboxLevel>(), Ok(SandboxLevel::Strict));
-        assert!("full".parse::<SandboxLevel>().is_err());
-        assert!(!SandboxLevel::Filesystem.blocks_network());
-        assert!(SandboxLevel::Strict.blocks_network());
+    fn nothing_to_enforce_has_no_policy() {
+        let open = Protection {
+            files: false,
+            network: NetworkAccess::Free,
+        };
+        assert!(policy(open, &files(), &host(HostOs::Linux)).is_none());
     }
 
     #[test]
-    fn off_has_no_policy() {
-        assert!(policy(SandboxLevel::Off, &files(), &host(HostOs::Linux)).is_none());
+    fn open_files_leave_the_game_its_surroundings() {
+        for os in [HostOs::Linux, HostOs::MacOs, HostOs::Windows] {
+            for network in [NetworkAccess::Rules, NetworkAccess::Blocked] {
+                let files_open = Protection {
+                    files: false,
+                    network,
+                };
+                let h = host(os);
+                let p = policy(files_open, &files(), &h).unwrap();
+                assert_eq!(p.env, h.env);
+                assert!(p.jvm_args.is_empty());
+                assert_eq!(p.has_network(), network != NetworkAccess::Blocked);
+                let open = |r: &PathRule| r.access == Access::Everything;
+                assert!(p.rules.iter().all(open));
+                assert_eq!(p.rules.len(), usize::from(os == HostOs::Linux));
+            }
+        }
     }
 
     // Paths of a UNIX system are not absolute on Windows, which never
@@ -1040,8 +1059,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linux_policy_covers_the_game_and_the_system() {
-        let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
-        assert!(p.network);
+        let p = policy(Protection::FILES, &files(), &host(HostOs::Linux)).unwrap();
+        assert!(p.has_network());
         assert!(has(&p, "/data/instances/p", Access::ReadWrite));
         assert!(has(&p, "/data/assets/skins", Access::ReadWrite));
         assert!(has(&p, "/data/versions", Access::Read));
@@ -1068,7 +1087,7 @@ mod tests {
         // Lookups go with the network.
         let resolver = "/run/systemd/resolve/io.systemd.Resolve";
         assert!(has(&p, resolver, Access::UnixSocket));
-        let strict = policy(SandboxLevel::Strict, &files(), &host(HostOs::Linux)).unwrap();
+        let strict = policy(BLOCKED, &files(), &host(HostOs::Linux)).unwrap();
         assert!(!has(&strict, resolver, Access::UnixSocket));
         for p in [&p, &strict] {
             let bus = Path::new("/run/user/1000/bus");
@@ -1089,7 +1108,7 @@ mod tests {
             SharedFolder::writable("/home/u/screenshots"),
         ];
         for os in [HostOs::Linux, HostOs::MacOs] {
-            let p = policy(SandboxLevel::Strict, &f, &host(os)).unwrap();
+            let p = policy(BLOCKED, &f, &host(os)).unwrap();
             assert!(has(&p, "/home/u/schematics", Access::Read));
             assert!(!has(&p, "/home/u/schematics", Access::ReadWrite));
             assert!(has(&p, "/home/u/screenshots", Access::ReadWrite));
@@ -1158,11 +1177,11 @@ mod tests {
     #[test]
     fn a_keyboard_that_can_be_opened_stays_out_of_reach() {
         let mut h = host(HostOs::Linux);
-        let p = policy(SandboxLevel::Filesystem, &files(), &h).unwrap();
+        let p = policy(Protection::FILES, &files(), &h).unwrap();
         assert!(has(&p, "/dev/input", Access::Device));
         assert!(p.notes.is_empty());
         h.controllers = Some(vec!["/dev/input/event7".into()]);
-        let p = policy(SandboxLevel::Filesystem, &files(), &h).unwrap();
+        let p = policy(Protection::FILES, &files(), &h).unwrap();
         assert!(!has(&p, "/dev/input", Access::Device));
         assert!(has(&p, "/dev/input", Access::List));
         assert!(has(&p, "/dev/input/event7", Access::Device));
@@ -1174,8 +1193,8 @@ mod tests {
         let mut h = host(HostOs::Linux);
         h.env.push(("DISPLAY".into(), ":0".into()));
         h.controllers = Some(vec!["/dev/input/event7".into()]);
-        let p = policy(SandboxLevel::Filesystem, &files(), &h.without_a_window()).unwrap();
-        assert!(p.network && p.abstract_sockets.is_empty() && p.notes.is_empty());
+        let p = policy(Protection::FILES, &files(), &h.without_a_window()).unwrap();
+        assert!(p.has_network() && p.abstract_sockets.is_empty() && p.notes.is_empty());
         for r in &p.rules {
             for no in [
                 "/run/user",
@@ -1204,7 +1223,7 @@ mod tests {
         let x11 = |os, display: &str| {
             let mut h = host(os);
             h.env.push(("DISPLAY".into(), display.into()));
-            let p = policy(SandboxLevel::Strict, &files(), &h).unwrap();
+            let p = policy(BLOCKED, &files(), &h).unwrap();
             assert!(p.env.iter().any(|(k, v)| k == "DISPLAY" && v == display));
             for name in &p.abstract_sockets {
                 let file = |r: &PathRule| r.path == Path::new(name);
@@ -1225,15 +1244,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_watched_game_looks_names_up_in_sight() {
-        let mut p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
+        let mut p = policy(Protection::FILES, &files(), &host(HostOs::Linux)).unwrap();
         let resolver = "/run/systemd/resolve/io.systemd.Resolve";
         assert!(has(&p, resolver, Access::UnixSocket));
         assert!(!p.is_limited());
+        p.protects.network = NetworkAccess::Rules;
         p.watch = Some(Watch {
-            rules: NetworkRules {
+            network: NetworkSettings::following(network::NetworkRules {
                 block_others: true,
-                ..NetworkRules::default()
-            },
+                ..Default::default()
+            }),
             authority: Some(Authority {
                 certificate: "certificate".into(),
                 key: "the key".into(),
@@ -1250,15 +1270,15 @@ mod tests {
     }
 
     #[test]
-    fn strict_blocks_network() {
-        let p = policy(SandboxLevel::Strict, &files(), &host(HostOs::Linux)).unwrap();
-        assert!(!p.network);
+    fn a_blocked_network_is_none() {
+        let p = policy(BLOCKED, &files(), &host(HostOs::Linux)).unwrap();
+        assert!(!p.has_network());
     }
 
     #[cfg(unix)]
     #[test]
     fn environment_is_filtered() {
-        let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
+        let p = policy(Protection::FILES, &files(), &host(HostOs::Linux)).unwrap();
         let get = |k: &str| p.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("PATH"), Some("/usr/bin"));
         assert_eq!(get("LC_ALL"), Some("C"));
@@ -1278,7 +1298,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn scratch_files_move_into_the_game_dir() {
-        let p = policy(SandboxLevel::Filesystem, &files(), &host(HostOs::Linux)).unwrap();
+        let p = policy(Protection::FILES, &files(), &host(HostOs::Linux)).unwrap();
         assert!(
             p.jvm_args
                 .contains(&"-Djava.io.tmpdir=/data/instances/p/.ferrite/sandbox/tmp".to_owned())
@@ -1295,7 +1315,7 @@ mod tests {
 
     #[test]
     fn macos_policy_has_no_linux_paths() {
-        let p = policy(SandboxLevel::Strict, &files(), &host(HostOs::MacOs)).unwrap();
+        let p = policy(BLOCKED, &files(), &host(HostOs::MacOs)).unwrap();
         assert!(!p.rules.iter().any(|r| r.path.starts_with("/dev")));
         assert!(!p.rules.iter().any(|r| r.path == Path::new("/usr")));
         assert_eq!(p.home.as_deref(), Some(Path::new("/home/u")));
@@ -1314,7 +1334,7 @@ mod tests {
             ("OneDrive".into(), "C:\\Users\\u\\OneDrive".into()),
         ];
         h.xauthority = None;
-        let p = policy(SandboxLevel::Filesystem, &files(), &h).unwrap();
+        let p = policy(Protection::FILES, &files(), &h).unwrap();
         let get = |k: &str| p.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("Path"), Some("C:\\Windows"));
         assert_eq!(get("SystemRoot"), Some("C:\\Windows"));

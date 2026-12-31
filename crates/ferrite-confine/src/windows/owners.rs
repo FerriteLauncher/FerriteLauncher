@@ -17,7 +17,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
-use super::helper::container_of;
+use super::helper::game_of;
 
 /// The process of Windows itself, and the idle one, which own connections
 /// too (file shares), but have no token to look at.
@@ -25,8 +25,9 @@ const SYSTEM: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Owner {
-    /// A program in the AppContainer of this SID.
-    Container(String),
+    /// A game, or a program that it started: the SID of its AppContainer or
+    /// its mark.
+    Game(String),
     /// Any other program.
     Other,
     /// Nobody has such a connection (any more), or Windows does not say
@@ -38,8 +39,8 @@ pub enum Owner {
 pub fn of(local: SocketAddr, remote: SocketAddr) -> Owner {
     match process_of(local, remote) {
         Ok(Some(pid)) if pid <= SYSTEM => Owner::Other,
-        Ok(Some(pid)) => match container_of(pid) {
-            Ok(Some(sid)) => Owner::Container(sid),
+        Ok(Some(pid)) => match game_of(pid) {
+            Ok(Some(sid)) => Owner::Game(sid),
             Ok(None) => Owner::Other,
             Err(_) => Owner::Unknown,
         },
@@ -150,7 +151,7 @@ mod tests {
     /// test.
     #[test]
     fn it_is_known_of_what_can_be_looked_at() {
-        assert_eq!(container_of(std::process::id()).unwrap(), None);
-        assert!(container_of(u32::MAX).is_err());
+        assert_eq!(game_of(std::process::id()).unwrap(), None);
+        assert!(game_of(u32::MAX).is_err());
     }
 }

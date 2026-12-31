@@ -1,15 +1,16 @@
 //! What a game gets for the account's Minecraft access token.
 //!
-//! A game without a sandbox gets the token: its mods could read it from the
-//! keychain just as well. A sandboxed one gets a stand-in, and the token
-//! stays with the launcher, which a [`Relay`] puts into the game's requests
-//! to Mojang. Where that cannot be done, the game gets the token and a
-//! warning says so.
+//! That is for the player to choose, apart from the rest of the sandbox: the
+//! token itself, or a stand-in. Then the token stays with the launcher, which
+//! a [`Relay`] puts into the game's requests to Mojang. Where that cannot be
+//! done, the game gets the token and a warning says so. When the files are
+//! open to the game, a mod can still read the token where the system keeps
+//! it.
 //!
-//! On Windows the game cannot reach a port of the launcher, so the relay
-//! does not listen itself: a doorway of the launcher's in the game's
-//! sandbox listens for it and brings the requests through named pipes
-//! (`ferrite_confine::doorway`).
+//! In an AppContainer of Windows the game cannot reach a port of the
+//! launcher, so the relay does not listen itself: a doorway of the launcher's
+//! in the game's container listens for it and brings the requests through
+//! named pipes (`ferrite_confine::doorway`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -52,11 +53,10 @@ enum Plan {
 
 /// Decide for a launch with `config` of a version with `libraries`.
 fn plan(config: &LauncherConfig, session: &Session, libraries: &[PathBuf]) -> Plan {
-    let level = config.sandbox;
-    if !level.is_enabled() || config.real_token || session.user_type == UserType::Legacy {
+    if config.sandbox.real_token || session.user_type == UserType::Legacy {
         return Plan::HandOver(None);
     }
-    if level.blocks_network() {
+    if config.sandbox.blocks_network() {
         return Plan::StandIn;
     }
     let sets_addresses = |a: &String| PROPERTIES.iter().any(|p| a.starts_with(p));
@@ -132,7 +132,12 @@ impl Launcher {
             on_event: Arc::new(move |event| on_line(Stream::Stdout, &log_line(&event))),
         };
         #[cfg(windows)]
-        let started = match self.relay_through_doorway(options) {
+        let through_doorway = match self.config.sandbox.files {
+            true => self.relay_through_doorway(options),
+            false => listening_relay(options),
+        };
+        #[cfg(windows)]
+        let started = match through_doorway {
             Ok(started) => started,
             Err(e) => {
                 warn(&format!(
@@ -146,11 +151,7 @@ impl Launcher {
             }
         };
         #[cfg(not(windows))]
-        let started = {
-            let relay = Relay::start(options).map_err(LauncherError::Relay)?;
-            let kept: Box<dyn std::any::Any + Send> = Box::new(());
-            (relay, kept)
-        };
+        let started = listening_relay(options)?;
         let (relay, kept) = started;
         if !relay.has_realms() {
             warn("Realms does not work in this game: another program uses port 8080");
@@ -213,6 +214,15 @@ impl Launcher {
     }
 }
 
+/// A relay that the game reaches on a port of this computer, and what has to
+/// be kept for that: nothing.
+fn listening_relay(
+    options: Options,
+) -> Result<(Relay, Box<dyn std::any::Any + Send>), LauncherError> {
+    let relay = Relay::start(options).map_err(LauncherError::Relay)?;
+    Ok((relay, Box::new(())))
+}
+
 /// The port that the game asks for Realms with `-Drealms.environment=local`.
 #[cfg(windows)]
 const REALMS_PORT: u16 = 8080;
@@ -228,7 +238,8 @@ fn log_line(event: &Event) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ferrite_sandbox::SandboxLevel;
+    use ferrite_sandbox::network::NetworkAccess;
+    use ferrite_sandbox::settings::SandboxSettings;
 
     use super::*;
 
@@ -239,7 +250,13 @@ mod tests {
         }
     }
 
-    fn config(sandbox: SandboxLevel) -> LauncherConfig {
+    fn config(files: bool, access: NetworkAccess) -> LauncherConfig {
+        let mut sandbox = SandboxSettings {
+            files,
+            real_token: false,
+            ..SandboxSettings::default()
+        };
+        sandbox.network.access = access;
         LauncherConfig {
             sandbox,
             ..LauncherConfig::new("root")
@@ -249,23 +266,27 @@ mod tests {
     #[test]
     fn who_gets_the_token() {
         let given = Plan::HandOver(None);
-        let files = config(SandboxLevel::Filesystem);
-        assert_eq!(plan(&config(SandboxLevel::Off), &session(), &[]), given);
-        let asked = LauncherConfig {
-            real_token: true,
-            ..files.clone()
-        };
-        assert_eq!(plan(&asked, &session(), &[]), given);
-        // An offline session has none.
-        let steve = ferrite_accounts::auth::offline("Steve").unwrap();
-        assert_eq!(plan(&files, &steve, &[]), given);
-        let strict = config(SandboxLevel::Strict);
-        assert_eq!(plan(&strict, &session(), &[]), Plan::StandIn);
+        assert_eq!(plan(&LauncherConfig::new("root"), &session(), &[]), given);
+        // The files have no say in it.
+        for files in [false, true] {
+            let free = config(files, NetworkAccess::Free);
+            // Handed over only for want of a library that takes addresses.
+            let kept = plan(&free, &session(), &[]);
+            assert!(matches!(kept, Plan::HandOver(Some(_))), "{kept:?}");
+            let mut asked = free.clone();
+            asked.sandbox.real_token = true;
+            assert_eq!(plan(&asked, &session(), &[]), given);
+            // An offline session has none.
+            let steve = ferrite_accounts::auth::offline("Steve").unwrap();
+            assert_eq!(plan(&free, &steve, &[]), given);
+            let blocked = config(files, NetworkAccess::Blocked);
+            assert_eq!(plan(&blocked, &session(), &[]), Plan::StandIn);
+        }
     }
 
     #[test]
     fn a_game_that_cannot_do_without_it_gets_it_with_a_warning() {
-        let files = config(SandboxLevel::Filesystem);
+        let files = config(true, NetworkAccess::Free);
         let warned = |config: &LauncherConfig| match plan(config, &session(), &[]) {
             Plan::HandOver(Some(reason)) => reason,
             other => panic!("{other:?}"),

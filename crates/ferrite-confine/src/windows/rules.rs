@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use ferrite_sandbox::Authority;
 use ferrite_sandbox::access::{Attempt, Target};
-use ferrite_sandbox::network::{Connection, NetworkRules, Protocol, Verdict};
+use ferrite_sandbox::network::{Connection, NetworkAccess, NetworkSettings, Protocol, Verdict};
 
 use super::helper::{self, Guard};
 use super::network::{self, Filter, NotHere, UDP};
@@ -30,7 +30,7 @@ const TELL_AGAIN: Duration = Duration::from_secs(5);
 /// What a game's rules need before it starts.
 #[derive(Debug, Clone)]
 pub struct Setup {
-    pub rules: NetworkRules,
+    pub settings: NetworkSettings,
     /// The hosts file that the game's Java reads instead of asking Windows,
     /// when what no rule is about is blocked and there is no gate.
     pub hosts: Option<PathBuf>,
@@ -45,7 +45,7 @@ pub struct Setup {
 /// the JVM argument for the hosts file, if there is one. With `gated`,
 /// every rule can.
 pub fn setup(
-    rules: &NetworkRules,
+    settings: &NetworkSettings,
     private_root: PathBuf,
     gated: bool,
     authority: Option<Authority>,
@@ -53,7 +53,7 @@ pub fn setup(
     let hosts = match gated {
         true => None,
         // Without looking anything up: only whether the rules can be followed.
-        false => network::plan(rules, &|_| Vec::new())?.hosts,
+        false => network::plan_for(settings, false, &|_| Vec::new())?.hosts,
     };
     let hosts = hosts.map(|_| private_root.join("hosts"));
     let args = hosts
@@ -61,7 +61,7 @@ pub fn setup(
         .map(|p| format!("-Djdk.net.hosts.file={}", p.display()))
         .collect();
     let setup = Setup {
-        rules: rules.clone(),
+        settings: settings.clone(),
         hosts,
         gated,
         authority,
@@ -73,7 +73,7 @@ pub fn setup(
 pub struct Live {
     container: String,
     guard: Guard,
-    rules: NetworkRules,
+    settings: NetworkSettings,
     hosts: Option<PathBuf>,
     filters: Vec<Filter>,
     found: Found,
@@ -106,13 +106,13 @@ pub fn start(container: &str, setup: &Setup) -> io::Result<Started> {
     let (control_out, control) = pipe()?;
     let guard = Guard::new(container, Vec::new()).map_err(|e| {
         io::Error::other(format!(
-            "the network helper of the sandbox did not answer ({e}); turn it on again in Ferrite's settings"
+            "the network helper of the sandbox did not take the game ({e}); turn \"Network rules on Windows\" off and on again in Ferrite's settings"
         ))
     })?;
     let live = Live {
         container: container.to_owned(),
         guard,
-        rules: setup.rules.clone(),
+        settings: setup.settings.clone(),
         hosts: setup.hosts.clone(),
         filters: Vec::new(),
         found: Found::default(),
@@ -127,7 +127,7 @@ pub fn start(container: &str, setup: &Setup) -> io::Result<Started> {
     let gate = match setup.gated {
         true => {
             let watcher = Arc::new(Watcher {
-                rules: RwLock::new(setup.rules.clone()),
+                settings: RwLock::new(setup.settings.clone()),
                 names: RwLock::default(),
                 authority: setup.authority.clone(),
                 client: OnceLock::new(),
@@ -188,7 +188,7 @@ impl Live {
     /// Look the names of the rules up and put the filters that follow in
     /// place. The game's connections do not wait for the names.
     fn look_up(this: &Mutex<Live>) -> io::Result<()> {
-        let rules = lock(this).rules.clone();
+        let rules = network::rules_in(&lock(this).settings).unwrap_or_default();
         let names = network::names_in(&rules);
         let fresh: Vec<_> = names.map(|name| (name, look_up(name))).collect();
         let mut live = lock(this);
@@ -203,18 +203,15 @@ impl Live {
     /// found for their names.
     fn apply(&mut self) -> io::Result<()> {
         let found = |name: &str| self.found.of(name);
-        let plan = match self.watcher.is_some() {
-            true => network::plan_gated(&self.rules, &found),
-            false => match network::plan(&self.rules, &found) {
-                Ok(plan) => plan,
-                Err(e) => {
-                    self.tell(&format!("the new rules are not followed: {e}"));
-                    return Ok(());
-                }
-            },
+        let plan = match network::plan_for(&self.settings, self.watcher.is_some(), &found) {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.tell(&format!("the new rules are not followed: {e}"));
+                return Ok(());
+            }
         };
         if let Some(watcher) = &self.watcher {
-            *write(&watcher.rules) = self.rules.clone();
+            *write(&watcher.settings) = self.settings.clone();
             *write(&watcher.names) = plan.names.clone();
         }
         if let (Some(path), Some(hosts)) = (&self.hosts, &plan.hosts) {
@@ -224,7 +221,7 @@ impl Live {
                 text.push_str(&format!("127.0.0.1 {}\n", me.to_string_lossy()));
             }
             std::fs::write(path, text)?;
-        } else if self.hosts.is_some() {
+        } else if self.hosts.is_some() && self.settings.access != NetworkAccess::Blocked {
             self.tell(
                 "the game keeps looking up only the names that the rules allow until it is started again",
             );
@@ -338,16 +335,16 @@ fn follow_orders(live: Weak<Mutex<Live>>, orders: File) -> io::Result<()> {
             for line in BufReader::new(orders).lines() {
                 let Ok(line) = line else { return };
                 let Some(live) = live.upgrade() else { return };
-                match serde_json::from_str::<NetworkRules>(&line) {
-                    Ok(rules) => {
+                match serde_json::from_str::<NetworkSettings>(&line) {
+                    Ok(settings) => {
                         {
                             let mut live = lock(&live);
                             // For the gate they count before the names are
                             // looked up.
                             if let Some(watcher) = &live.watcher {
-                                *write(&watcher.rules) = rules.clone();
+                                *write(&watcher.settings) = settings.clone();
                             }
-                            live.rules = rules;
+                            live.settings = settings;
                         }
                         if let Err(e) = Live::look_up(&live) {
                             lock(&live).tell(&format!("the new rules are not followed: {e}"));
@@ -416,7 +413,7 @@ fn stop_if_running(pid: u32) {
 /// What the gate of a game goes by: the rules, the names that Ferrite found
 /// for addresses, and where to tell what the game tried.
 struct Watcher {
-    rules: RwLock<NetworkRules>,
+    settings: RwLock<NetworkSettings>,
     names: RwLock<BTreeMap<IpAddr, Vec<String>>>,
     authority: Option<Authority>,
     client: OnceLock<Arc<rustls::ClientConfig>>,
@@ -494,8 +491,11 @@ impl Watcher {
             false => Verdict::Depends,
         };
         // A name that Ferrite did not look up may still be in the connection.
-        let about_names =
-            (read(&self.rules).rules.iter()).any(|r| r.site.host.parse::<IpAddr>().is_err());
+        let about_names = {
+            let settings = read(&self.settings);
+            settings.access == NetworkAccess::Rules
+                && (settings.rules.rules.iter()).any(|r| r.site.host.parse::<IpAddr>().is_err())
+        };
         if known.is_none() && about_names {
             verdict = Verdict::Depends;
         }
@@ -545,7 +545,7 @@ impl Judge for Watcher {
         protocol: Option<Protocol>,
         path: Option<&str>,
     ) -> Verdict {
-        read(&self.rules).decide(&Connection {
+        read(&self.settings).decide(&Connection {
             host,
             port: Some(port),
             protocol,
@@ -572,7 +572,7 @@ impl Judge for Watcher {
             protocol: None,
             path: None,
         };
-        read(&self.rules).decide(&anything) != Verdict::Block && look_up(name).contains(&ip)
+        read(&self.settings).decide(&anything) != Verdict::Block && look_up(name).contains(&ip)
     }
 
     fn authority(&self) -> Option<&Authority> {

@@ -38,12 +38,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ferrite_process::{Isolation, LaunchSpec};
-use ferrite_sandbox::network::NetworkRules;
-use ferrite_sandbox::{Authority, Policy, SandboxLevel};
+use ferrite_sandbox::network::{NetworkAccess, NetworkSettings};
+use ferrite_sandbox::{Authority, Policy, Protection};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
-    #[error("the game sandbox is not available on {0} yet; set the sandbox to off to play")]
+    #[error(
+        "the game sandbox is not available on {0} yet; open the files and the network to the game in the profile's sandbox settings to play"
+    )]
     UnsupportedOs(&'static str),
     #[cfg(target_os = "linux")]
     #[error(transparent)]
@@ -56,12 +58,12 @@ pub enum SandboxError {
     #[error("Ferrite runs in a sandbox itself, where macOS allows no other")]
     Nested,
     #[error(
-        "the sandbox on {0} cannot allow or block single addresses yet; allow the whole network in the profile's sandbox settings, or use the strict level"
+        "the sandbox on {0} cannot allow or block single addresses yet; let the network be free in the profile's sandbox settings, or block all of it"
     )]
     NetworkRules(&'static str),
     #[cfg(windows)]
     #[error(
-        "the sandbox on Windows follows rules for single addresses only with its network helper; turn on \"Network rules on Windows\" in Ferrite's settings, or allow the whole network in the profile's sandbox settings"
+        "the sandbox on Windows follows rules for single addresses, and limits the network of a game whose files are open, only with its network helper; turn on \"Network rules on Windows\" in Ferrite's settings, or let the network be free in the profile's sandbox settings"
     )]
     NoNetworkHelper,
     #[cfg(windows)]
@@ -82,7 +84,7 @@ pub enum SandboxError {
 /// sandbox check`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Support {
-    /// Whether [`prepare`] can succeed for this level.
+    /// Whether [`prepare`] can succeed for this.
     pub available: bool,
     /// The mechanism that would be used, or why there is none.
     pub mechanism: String,
@@ -90,16 +92,16 @@ pub struct Support {
     pub missing: Vec<String>,
 }
 
-/// Report what `level` would get on this machine.
-pub fn support(level: SandboxLevel) -> Support {
-    if !level.is_enabled() {
+/// Report what enforces `protects` on this machine.
+pub fn support(protects: Protection) -> Support {
+    if !protects.is_any() {
         return Support {
             available: true,
-            mechanism: "none (sandbox off)".to_owned(),
+            mechanism: "none needed".to_owned(),
             missing: Vec::new(),
         };
     }
-    imp::support(level)
+    imp::support(protects)
 }
 
 enum Kind {
@@ -110,7 +112,7 @@ enum Kind {
     #[cfg(target_os = "macos")]
     Seatbelt(String),
     #[cfg(windows)]
-    AppContainer(Arc<AppContainer>),
+    Windows(Arc<WindowsGame>),
     /// No backend on this OS; never constructed.
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     #[allow(dead_code)]
@@ -119,7 +121,7 @@ enum Kind {
 
 /// A prepared sandbox for one launch.
 pub struct Sandbox {
-    level: SandboxLevel,
+    protects: Protection,
     mechanism: String,
     warnings: Vec<String>,
     env: Vec<(String, String)>,
@@ -130,7 +132,7 @@ pub struct Sandbox {
 impl std::fmt::Debug for Sandbox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Sandbox")
-            .field("level", &self.level)
+            .field("protects", &self.protects)
             .field("mechanism", &self.mechanism)
             .field("warnings", &self.warnings)
             .finish_non_exhaustive()
@@ -138,8 +140,8 @@ impl std::fmt::Debug for Sandbox {
 }
 
 impl Sandbox {
-    pub fn level(&self) -> SandboxLevel {
-        self.level
+    pub fn protects(&self) -> Protection {
+        self.protects
     }
 
     /// The kernel or OS feature doing the work, e.g. `Landlock ABI 7`.
@@ -149,12 +151,7 @@ impl Sandbox {
 
     /// One line for the launch log.
     pub fn summary(&self) -> String {
-        format!(
-            "{} sandbox ({}): {}",
-            self.level,
-            self.mechanism,
-            self.level.description()
-        )
+        format!("{} ({})", self.protects.description(), self.mechanism)
     }
 
     /// Protections this OS does not provide for this launch.
@@ -189,7 +186,7 @@ impl Sandbox {
                 spec.args = args;
             }
             #[cfg(windows)]
-            Kind::AppContainer(_) => {}
+            Kind::Windows(_) => {}
             #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
             Kind::Never(never) => match *never {},
         }
@@ -205,7 +202,7 @@ impl Sandbox {
             #[cfg(target_os = "macos")]
             Kind::Seatbelt(_) => Isolation::None,
             #[cfg(windows)]
-            Kind::AppContainer(c) => Isolation::Spawner(c.clone()),
+            Kind::Windows(c) => Isolation::Spawner(c.clone()),
             #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
             Kind::Never(never) => match *never {},
         }
@@ -304,10 +301,65 @@ pub fn can_follow_network_rules() -> bool {
     can_watch()
 }
 
-/// Have a running game use other rules for the network. `control` is what
+/// What becomes of a game that runs when the network of its profile is set to
+/// something else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkChange {
+    /// It goes by the new setting.
+    Now,
+    /// New connections go by the new setting. Those that are open stay, and
+    /// so do ways out that nothing watches in a game that started without
+    /// rules (UDP).
+    NewConnections,
+    /// Its network is free, but each connection still goes through what
+    /// looked at it, which takes time.
+    StillWatched,
+    /// It stays as it is until it is started again.
+    NextStart,
+}
+
+/// What a game that was started with `from` makes of `to`
+/// ([`change_network`]).
+pub fn network_change(from: Protection, to: NetworkAccess) -> NetworkChange {
+    use NetworkAccess::{Blocked, Free, Rules};
+
+    if from.network == to {
+        return NetworkChange::Now;
+    }
+    if cfg!(target_os = "linux") && can_watch() {
+        return match (from.network, to) {
+            // Without the files there is nothing around a game with a free
+            // network, and a blocked one has no sockets.
+            (Free, _) if from.files => NetworkChange::NewConnections,
+            (Free | Blocked, _) => NetworkChange::NextStart,
+            (Rules, Blocked) => NetworkChange::NewConnections,
+            (Rules, _) => NetworkChange::Now,
+        };
+    }
+    match (from.network, to) {
+        (Rules, Blocked) if cfg!(windows) => NetworkChange::Now,
+        (Rules, Free) if cfg!(windows) => NetworkChange::StillWatched,
+        _ => NetworkChange::NextStart,
+    }
+}
+
+/// Whether the connections of a game that is kept in like this can be told.
+/// Nothing that could see them is in between where the network is free, but
+/// for the one that answers the `connect` calls of a Linux game whose files
+/// are kept from it; and with a blocked network there are none.
+pub fn tells_connections(protects: Protection) -> bool {
+    match protects.network {
+        NetworkAccess::Free => protects.files && can_watch(),
+        NetworkAccess::Rules => can_follow_network_rules(),
+        NetworkAccess::Blocked => false,
+    }
+}
+
+/// Have a running game go by other settings for the network, as far as
+/// [`network_change`] says. `control` is what
 /// [`ferrite_process::GameProcess::take_control`] gave.
-pub fn change_rules(control: &mut dyn io::Write, rules: &NetworkRules) -> io::Result<()> {
-    let mut line = serde_json::to_vec(rules)?;
+pub fn change_network(control: &mut dyn io::Write, to: &NetworkSettings) -> io::Result<()> {
+    let mut line = serde_json::to_vec(to)?;
     line.push(b'\n');
     control.write_all(&line)
 }
@@ -373,7 +425,7 @@ mod imp {
 
     const WITH_BUBBLEWRAP: &str = " + bubblewrap";
 
-    pub fn support(level: SandboxLevel) -> Support {
+    pub fn support(protects: Protection) -> Support {
         let s = linux::support();
         match s.landlock_abi {
             None => Support {
@@ -383,11 +435,21 @@ mod imp {
                         .to_owned(),
                 missing: Vec::new(),
             },
-            Some(_) if level.blocks_network() && !s.seccomp => Support {
+            Some(_) if protects.blocks_network() && !s.seccomp => Support {
                 available: false,
                 mechanism: "none: this kernel has no seccomp filters".to_owned(),
                 missing: Vec::new(),
             },
+            Some(_)
+                if protects.network == NetworkAccess::Rules
+                    && connections() == Connections::Kernel =>
+            {
+                Support {
+                    available: false,
+                    mechanism: format!("none: {}", linux::LinuxSandboxError::NoNetworkRules),
+                    missing: Vec::new(),
+                }
+            }
             Some(abi) => {
                 let supervised = connections() == Connections::Runner;
                 let mut support = Support {
@@ -399,12 +461,12 @@ mod imp {
                     ),
                     missing: linux::missing_features(
                         abi,
-                        !level.blocks_network(),
+                        protects,
                         std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()),
                         supervised,
                     ),
                 };
-                match supervised.then(Bubblewrap::support) {
+                match (supervised && protects.files).then(Bubblewrap::support) {
                     Some(Ok(())) => support.mechanism.push_str(WITH_BUBBLEWRAP),
                     Some(Err(why)) => support.missing.push(linux::visible(&why)),
                     None => {}
@@ -442,14 +504,14 @@ mod imp {
         // Many systems have none, or forbid what it needs. That is no reason
         // to say so at every launch.
         let bubblewrap = match connections {
-            Connections::Runner => Bubblewrap::new(policy).ok(),
-            Connections::Kernel => None,
+            Connections::Runner if policy.protects.files => Bubblewrap::new(policy).ok(),
+            Connections::Runner | Connections::Kernel => None,
         };
         if bubblewrap.is_some() {
             mechanism.push_str(WITH_BUBBLEWRAP);
         }
         Ok(Sandbox {
-            level: policy.level,
+            protects: policy.protects,
             mechanism,
             warnings: prepared.missing,
             env: policy.env.clone(),
@@ -470,7 +532,10 @@ mod imp {
     use super::*;
     use crate::macos;
 
-    fn missing() -> Vec<String> {
+    fn missing(protects: Protection) -> Vec<String> {
+        if !protects.files {
+            return Vec::new();
+        }
         let mut out = vec![
             "macOS has no complete sandbox for games: your files are out of reach, but system services stay reachable"
                 .to_owned(),
@@ -494,12 +559,16 @@ mod imp {
         Ok(())
     }
 
-    pub fn support(_level: SandboxLevel) -> Support {
-        match check() {
+    pub fn support(protects: Protection) -> Support {
+        let usable = match protects.network {
+            NetworkAccess::Rules => Err(SandboxError::NetworkRules("macOS")),
+            NetworkAccess::Free | NetworkAccess::Blocked => check(),
+        };
+        match usable {
             Ok(()) => Support {
                 available: true,
                 mechanism: MECHANISM.to_owned(),
-                missing: missing(),
+                missing: missing(protects),
             },
             Err(why) => Support {
                 available: false,
@@ -516,9 +585,9 @@ mod imp {
         }
         let profile = macos::profile(&macos::resolve(policy), &macos::extras().0);
         Ok(Sandbox {
-            level: policy.level,
+            protects: policy.protects,
             mechanism: MECHANISM.to_owned(),
-            warnings: missing(),
+            warnings: missing(policy.protects),
             env: policy.env.clone(),
             jvm_args: policy.jvm_args.clone(),
             kind: Kind::Seatbelt(profile),
@@ -528,16 +597,16 @@ mod imp {
     const MECHANISM: &str = "Seatbelt (sandbox-exec)";
 }
 
-/// Starts the game inside its AppContainer, with the filters of its rules
-/// for the network if it has any.
+/// Starts the game inside its AppContainer or with its mark, with the filters
+/// of its rules for the network if it has any.
 #[cfg(windows)]
-struct AppContainer(
+struct WindowsGame(
     crate::windows::Prepared,
     Option<crate::windows::rules::Setup>,
 );
 
 #[cfg(windows)]
-impl ferrite_process::Spawner for AppContainer {
+impl ferrite_process::Spawner for WindowsGame {
     fn spawn(&self, spec: &LaunchSpec, input: bool) -> io::Result<ferrite_process::Spawned> {
         if !spec.clear_env {
             return Err(io::Error::new(
@@ -626,54 +695,82 @@ impl ferrite_process::Process for WindowsProcess {
 
 #[cfg(windows)]
 mod imp {
+    use ferrite_sandbox::Watch;
+
     use super::*;
     use crate::windows;
 
     const NO_AGENTS: &str = "this Java lacks the module java.instrument, without which it cannot use all of its files in the sandbox; most games will not start with it";
 
-    fn missing(level: SandboxLevel) -> Vec<String> {
+    fn missing(protects: Protection) -> Vec<String> {
+        if !protects.files {
+            return match protects.blocks_network() {
+                true => vec!["connections within this computer stay open".to_owned()],
+                false => Vec::new(),
+            };
+        }
         let mut m = vec![
             "3D graphics and sound in the Windows sandbox have not been tested with a real graphics card yet"
                 .to_owned(),
             "folders Windows lets every app read (the Windows folder, Program Files) stay readable"
                 .to_owned(),
         ];
-        if !level.blocks_network() {
+        if !protects.blocks_network() {
             m.push("the game cannot connect to servers on this computer (localhost)".to_owned());
         }
         m
     }
 
-    fn mechanism(level: SandboxLevel) -> String {
-        if level.blocks_network() {
+    fn mechanism(protects: Protection) -> String {
+        if !protects.files {
+            "marked token + Windows Filtering Platform".to_owned()
+        } else if protects.blocks_network() {
             "AppContainer without network capabilities + job object".to_owned()
         } else {
             "AppContainer + job object".to_owned()
         }
     }
 
-    pub fn support(level: SandboxLevel) -> Support {
+    pub fn support(protects: Protection) -> Support {
+        // Without the network, a container needs no filters.
+        let needs_helper = match protects.network {
+            NetworkAccess::Free => false,
+            NetworkAccess::Rules => true,
+            NetworkAccess::Blocked => !protects.files,
+        };
+        let is_there = !needs_helper || windows::helper::is_running();
         Support {
-            available: true,
-            mechanism: mechanism(level),
-            missing: missing(level),
+            available: is_there,
+            mechanism: match is_there {
+                true => mechanism(protects),
+                false => format!("none: {}", SandboxError::NoNetworkHelper),
+            },
+            missing: missing(protects),
         }
     }
 
     pub fn prepare(policy: &Policy) -> Result<Sandbox, SandboxError> {
         let mut jvm_args = policy.jvm_args.clone();
-        let mut warnings = missing(policy.level);
-        let rules = match &policy.watch {
-            Some(watch) if policy.has_network_rules() => {
+        let mut warnings = missing(policy.protects);
+        // Outside of a container, nothing else blocks the network.
+        let needs_filters = policy.has_network_rules()
+            || (!policy.protects.files && policy.protects.blocks_network());
+        let rules = match policy
+            .watch
+            .clone()
+            .or_else(|| needs_filters.then(Watch::default))
+        {
+            Some(mut watch) if needs_filters => {
+                watch.network.access = policy.protects.network;
                 if !windows::helper::is_running() {
                     return Err(SandboxError::NoNetworkHelper);
                 }
                 let root = ferrite_sandbox::PrivateDirs::new(&policy.game_dir).root;
                 let gated = windows::helper::can_gate();
-                let authority = watch.authority.clone();
-                let (setup, args) = windows::rules::setup(&watch.rules, root, gated, authority)?;
+                let authority = watch.authority.take();
+                let (setup, args) = windows::rules::setup(&watch.network, root, gated, authority)?;
                 jvm_args.extend(args);
-                if !gated {
+                if !gated && policy.has_network_rules() {
                     warnings.push(
                         "without WinDivert, rules on Windows are only about addresses, and the game's connections are not told"
                             .to_owned(),
@@ -684,6 +781,16 @@ mod imp {
             _ => None,
         };
         let prepared = windows::prepare(policy)?;
+        if !policy.protects.files {
+            return Ok(Sandbox {
+                protects: policy.protects,
+                mechanism: mechanism(policy.protects),
+                warnings,
+                env: policy.env.clone(),
+                jvm_args,
+                kind: Kind::Windows(Arc::new(WindowsGame(prepared, rules))),
+            });
+        }
         let private = ferrite_sandbox::PrivateDirs::new(&policy.game_dir);
         let temp = windows::temporary_folder(&private.local_appdata, &prepared.name);
         create_private_dir(&policy.game_dir, &temp)
@@ -699,12 +806,12 @@ mod imp {
             ));
         }
         Ok(Sandbox {
-            level: policy.level,
-            mechanism: mechanism(policy.level),
+            protects: policy.protects,
+            mechanism: mechanism(policy.protects),
             warnings,
             env: policy.env.clone(),
             jvm_args,
-            kind: Kind::AppContainer(Arc::new(AppContainer(prepared, rules))),
+            kind: Kind::Windows(Arc::new(WindowsGame(prepared, rules))),
         })
     }
 }
@@ -713,7 +820,7 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub fn support(_level: SandboxLevel) -> Support {
+    pub fn support(_protects: Protection) -> Support {
         Support {
             available: false,
             mechanism: "none: not implemented on this OS".to_owned(),
@@ -755,14 +862,18 @@ mod tests {
     }
 
     #[test]
-    fn off_is_always_available() {
-        assert!(support(SandboxLevel::Off).available);
+    fn nothing_is_always_available() {
+        let nothing = Protection {
+            files: false,
+            network: NetworkAccess::Free,
+        };
+        assert!(support(nothing).available);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_support_matches_the_kernel() {
-        let s = support(SandboxLevel::Filesystem);
+        let s = support(Protection::FILES);
         assert_eq!(s.available, crate::linux::landlock_abi().is_some());
     }
 }

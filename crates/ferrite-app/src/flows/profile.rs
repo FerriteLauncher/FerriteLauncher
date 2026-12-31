@@ -36,7 +36,7 @@ fn check_sandbox_folders(
         return Ok(());
     };
     let had =
-        |path: &PathBuf| before.is_some_and(|b| b.sandbox_folders.iter().any(|f| &f.path == path));
+        |path: &PathBuf| before.is_some_and(|b| b.sandbox.folders.iter().any(|f| &f.path == path));
     for folder in folders.iter().filter(|f| !had(&f.path)) {
         launcher
             .check_sandbox_folder(&folder.path)

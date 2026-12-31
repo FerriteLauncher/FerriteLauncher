@@ -20,12 +20,17 @@ mod desktop {
     use std::time::Duration;
 
     use ferrite_process::{GameProcess, LaunchSpec};
-    use ferrite_sandbox::{GameFiles, Host, SandboxLevel};
+    use ferrite_sandbox::network::{NetworkAccess, NetworkSettings};
+    use ferrite_sandbox::{GameFiles, Host, Protection};
 
     use super::system;
 
     const PLAY: &str = "--play";
-    const LEVELS: [SandboxLevel; 2] = [SandboxLevel::Filesystem, SandboxLevel::Strict];
+    const BLOCKED: Protection = Protection {
+        files: true,
+        network: NetworkAccess::Blocked,
+    };
+    const LEVELS: [Protection; 2] = [Protection::FILES, BLOCKED];
 
     pub fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +42,7 @@ mod desktop {
         let mut tests: Vec<(&str, fn())> = vec![
             ("files_and_services", files_and_services),
             ("the_network", the_network),
+            ("a_blocked_network_alone", a_blocked_network_alone),
             ("files_that_were_moved_in", files_that_were_moved_in),
             ("the_process", the_process),
             ("real_javas", real_javas),
@@ -53,7 +59,7 @@ mod desktop {
             }
             return;
         }
-        let support = ferrite_confine::support(SandboxLevel::Strict);
+        let support = ferrite_confine::support(BLOCKED);
         // Such as where Nix builds, on macOS.
         if !support.available {
             println!("no sandbox here, skipping: {}", support.mechanism);
@@ -73,14 +79,14 @@ mod desktop {
 
     struct World {
         dir: PathBuf,
-        level: SandboxLevel,
-        rules: Option<ferrite_sandbox::network::NetworkRules>,
+        protects: Protection,
+        settings: Option<NetworkSettings>,
     }
 
     impl World {
         /// The directories of a launch. They have the same place each time:
         /// Windows keeps a record for every game directory.
-        fn new(level: SandboxLevel) -> World {
+        fn new(protects: Protection) -> World {
             let dir = std::fs::canonicalize(env!("CARGO_TARGET_TMPDIR")).unwrap();
             // `java.exe` could not start from a path with this prefix.
             let dir = dir.to_string_lossy().replacen(r"\\?\", "", 1);
@@ -93,8 +99,8 @@ mod desktop {
             std::fs::write(dir.join("libraries/lib"), "lib").unwrap();
             let world = World {
                 dir,
-                level,
-                rules: None,
+                protects,
+                settings: None,
             };
             std::fs::copy(std::env::current_exe().unwrap(), world.program()).unwrap();
             world
@@ -113,10 +119,11 @@ mod desktop {
                 writable: vec![],
                 chosen: Vec::new(),
             };
-            let mut policy = ferrite_sandbox::policy(self.level, &files, &Host::current()).unwrap();
-            if let Some(rules) = &self.rules {
+            let mut policy =
+                ferrite_sandbox::policy(self.protects, &files, &Host::current()).unwrap();
+            if let Some(settings) = &self.settings {
                 policy.watch = Some(ferrite_sandbox::Watch {
-                    rules: rules.clone(),
+                    network: settings.clone(),
                     direct: Vec::new(),
                     folders: Vec::new(),
                     authority: None,
@@ -172,14 +179,14 @@ mod desktop {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect();
-            assert_eq!(said, expected, "{}, {status}", self.level);
+            assert_eq!(said, expected, "{:?}, {status}", self.protects);
             assert!(status.success(), "{status}");
         }
     }
 
     fn files_and_services() {
-        for level in LEVELS {
-            let world = World::new(level);
+        for protects in LEVELS {
+            let world = World::new(protects);
             let outside = system::Outside::new();
             let mut expected = vec![
                 ("write in the game directory", "ok"),
@@ -206,20 +213,44 @@ mod desktop {
     fn the_network() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port().to_string();
-        for level in LEVELS {
-            let (status, said) = World::new(level).run(&["network", &port]);
+        for protects in LEVELS {
+            let (status, said) = World::new(protects).run(&["network", &port]);
             assert!(status.success(), "{status}");
-            let open = level == SandboxLevel::Filesystem;
+            let open = protects == Protection::FILES;
             let local = if open && !cfg!(windows) {
                 "ok"
             } else {
                 "refused"
             };
-            assert_eq!(said["this computer"], local, "{level}");
+            assert_eq!(said["this computer"], local, "{protects:?}");
             // Nobody has this address, so with the network the answer does
             // not come, and without it the system refuses to ask.
-            assert_eq!(said["elsewhere"] == "refused", !open, "{level}: {said:?}");
+            assert_eq!(
+                said["elsewhere"] == "refused",
+                !open,
+                "{protects:?}: {said:?}"
+            );
         }
+    }
+
+    /// A network that is blocked for a game whose files are open. On Windows
+    /// that needs the helper too, so [`network_rules`] tries it.
+    fn a_blocked_network_alone() {
+        let alone = Protection {
+            files: false,
+            network: NetworkAccess::Blocked,
+        };
+        let support = ferrite_confine::support(alone);
+        if !support.available {
+            println!("not here: {}", support.mechanism);
+            return;
+        }
+        let world = World::new(alone);
+        let (status, said) = world.run(&["network", "1"]);
+        assert!(status.success(), "{status}");
+        assert_eq!(said["elsewhere"], "refused");
+        let outside = world.dir.join("outside/secret").display().to_string();
+        world.expect(&["read", &outside], &[("read", "ok")]);
     }
 
     /// Rules for single addresses, through the network helper. Installing it
@@ -242,9 +273,35 @@ mod desktop {
         }
         network_helper::install().unwrap();
         assert!(network_helper::is_running());
-        let mut world = World::new(SandboxLevel::Filesystem);
+        for files in [true, false] {
+            rules_hold(files);
+        }
+        a_blocked_network_with_open_files();
+        nothing_is_in_between_when_free();
+        // Outside the sandbox, nothing is blocked.
+        let outside =
+            TcpStream::connect_timeout(&([1, 0, 0, 1], 443).into(), Duration::from_secs(5));
+        assert!(outside.is_ok(), "{outside:?}");
+        network_helper::uninstall().unwrap();
+        assert!(!network_helper::is_running());
+        let programs = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
+        assert!(!programs.join(r"Ferrite\Sandbox network").exists());
+    }
+
+    #[cfg(windows)]
+    fn following(rules: &str) -> NetworkSettings {
+        NetworkSettings::following(serde_json::from_str(rules).unwrap())
+    }
+
+    #[cfg(windows)]
+    fn rules_hold(files: bool) {
+        println!("rules, with the files kept from the game: {files}");
+        let mut world = World::new(Protection {
+            files,
+            network: NetworkAccess::Rules,
+        });
         let rules = r#"{"block_others": true, "rules": [{"allow": "1.1.1.1"}]}"#;
-        world.rules = Some(serde_json::from_str(rules).unwrap());
+        world.settings = Some(following(rules));
         let (mut game, said) = world.begin(&["connect"], true);
         let ask = |game: &mut GameProcess, address: &str| -> String {
             said.lock().unwrap().remove(address);
@@ -265,15 +322,36 @@ mod desktop {
         // A change while the game runs.
         let rules =
             r#"{"block_others": true, "rules": [{"allow": "1.1.1.1"}, {"allow": "8.8.8.8"}]}"#;
-        let rules = serde_json::from_str(rules).unwrap();
+        let rules = following(rules);
         let mut control = game.take_control().expect("a way to change the rules");
-        ferrite_confine::change_rules(&mut control, &rules).unwrap();
+        ferrite_confine::change_network(&mut control, &rules).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         assert_eq!(ask(&mut game, "8.8.8.8:443"), "ok");
         blocked(ask(&mut game, "1.0.0.1:443"));
         // None of many finds a gap, such as before it is known whose it is.
         for _ in 0..100 {
             blocked(ask(&mut game, "1.0.0.1:443"));
+        }
+        // What the game starts is held to them too.
+        blocked(ask(&mut game, "child 1.0.0.1:443"));
+        assert_eq!(ask(&mut game, "child 8.8.8.8:443"), "ok");
+        let outside = world.dir.join("outside/secret").display().to_string();
+        let read = ask(&mut game, &format!("read {outside}"));
+        assert_eq!(read == "ok", !files, "{read}");
+        // Everything is blocked, and then nothing.
+        for (access, address, allowed) in [
+            (NetworkAccess::Blocked, "1.1.1.1:443", false),
+            (NetworkAccess::Free, "1.0.0.1:443", true),
+            (NetworkAccess::Rules, "1.1.1.1:443", true),
+        ] {
+            let settings = NetworkSettings {
+                access,
+                rules: rules.rules.clone(),
+            };
+            ferrite_confine::change_network(&mut control, &settings).unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+            let answer = ask(&mut game, address);
+            assert_eq!(answer == "ok", allowed, "{access}: {answer}");
         }
         let hosts = std::fs::read_to_string(world.dir.join("game/.ferrite/sandbox/hosts"));
         println!("hosts file: {hosts:?}");
@@ -319,14 +397,49 @@ mod desktop {
             names_and_paths(&world);
         }
         connections_last(&world);
-        // Outside the sandbox, nothing is blocked.
-        let outside =
-            TcpStream::connect_timeout(&([1, 0, 0, 1], 443).into(), Duration::from_secs(5));
-        assert!(outside.is_ok(), "{outside:?}");
-        network_helper::uninstall().unwrap();
-        assert!(!network_helper::is_running());
-        let programs = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
-        assert!(!programs.join(r"Ferrite\Sandbox network").exists());
+    }
+
+    /// Nothing gets out of a game with a blocked network whose files are
+    /// open, not even through what it starts.
+    #[cfg(windows)]
+    fn a_blocked_network_with_open_files() {
+        let mut world = World::new(Protection {
+            files: false,
+            network: NetworkAccess::Blocked,
+        });
+        world.settings = Some(NetworkSettings {
+            access: NetworkAccess::Blocked,
+            ..Default::default()
+        });
+        let (mut game, said) = world.begin(&["connect"], true);
+        for line in ["1.1.1.1:443", "child 1.1.1.1:443"] {
+            game.send_line(line).unwrap();
+        }
+        for _ in 0..500 {
+            if said.lock().unwrap().len() >= 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        game.kill().unwrap();
+        game.wait().unwrap();
+        let said = said.lock().unwrap().clone();
+        assert_eq!(said["1.1.1.1:443"], "blocked");
+        assert_eq!(said["child 1.1.1.1:443"], "blocked");
+    }
+
+    /// A game with a free network has no filters, no gate and nobody to give
+    /// it rules, and its connections take no longer than any other's.
+    #[cfg(windows)]
+    fn nothing_is_in_between_when_free() {
+        let mut world = World::new(Protection::FILES);
+        world.settings = Some(NetworkSettings::default());
+        let (mut game, said) = world.begin(&["steady", "1.1.1.1:80", "1.1.1.1", "4"], true);
+        assert!(game.take_control().is_none());
+        assert!(game.wait().unwrap().success());
+        println!("free: {:?}", said.lock().unwrap());
+        let outside = steady("1.1.1.1:80".parse().unwrap(), Some("1.1.1.1"), 4);
+        println!("outside: {outside:?}");
     }
 
     /// Connections that are open stay open while the filters change, as they
@@ -334,19 +447,19 @@ mod desktop {
     /// that the game's Java makes to itself.
     #[cfg(windows)]
     fn connections_last(world: &World) {
-        let mut world = World::new(world.level);
+        let mut world = World::new(world.protects);
         let rules = |also: &str| {
             let rules = format!(
                 r#"{{"block_others": true, "rules": [{{"allow": "1.1.1.1"}}, {{"allow": "192.0.2.{also}"}}]}}"#
             );
-            serde_json::from_str(&rules).unwrap()
+            following(&rules)
         };
-        world.rules = Some(rules("0"));
+        world.settings = Some(rules("0"));
         let (mut game, said) = world.begin(&["steady", "1.1.1.1:80", "1.1.1.1", "8"], true);
         let mut control = game.take_control().expect("a way to change the rules");
         std::thread::sleep(Duration::from_secs(1));
         for n in 1..=25 {
-            ferrite_confine::change_rules(&mut control, &rules(&n.to_string())).unwrap();
+            ferrite_confine::change_network(&mut control, &rules(&n.to_string())).unwrap();
             std::thread::sleep(Duration::from_millis(200));
         }
         assert!(game.wait().unwrap().success());
@@ -363,9 +476,9 @@ mod desktop {
     /// connection.
     #[cfg(windows)]
     fn names_and_paths(world: &World) {
-        let mut world = World::new(world.level);
+        let mut world = World::new(world.protects);
         let rules = r#"{"block_others": true, "rules": [{"allow": "*.one.one.one"}, {"block": "http://one.one.one.one/blocked"}]}"#;
-        world.rules = Some(serde_json::from_str(rules).unwrap());
+        world.settings = Some(following(rules));
         let (mut game, said) = world.begin(&["connect"], true);
         let mut ask = |line: &str| -> String {
             game.send_line(line).unwrap();
@@ -400,7 +513,7 @@ mod desktop {
 
     /// A file keeps its access list on Windows when it is moved.
     fn files_that_were_moved_in() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         let mods = world.dir.join("game/mods");
         world.expect(&["read", "mods/a.jar"], &[("read", "refused")]);
         std::fs::write(world.dir.join("outside/a.jar"), "jar").unwrap();
@@ -409,7 +522,7 @@ mod desktop {
     }
 
     fn the_process() {
-        let world = World::new(SandboxLevel::Filesystem);
+        let world = World::new(Protection::FILES);
         assert_eq!(world.run(&["exit", "0"]).0.code(), Some(0));
         assert_eq!(world.run(&["exit", "7"]).0.code(), Some(7));
 
@@ -463,7 +576,7 @@ mod desktop {
                 writable: vec![],
                 chosen: Vec::new(),
             };
-            let policy = ferrite_sandbox::policy(self.level, &files, &Host::current()).unwrap();
+            let policy = ferrite_sandbox::policy(self.protects, &files, &Host::current()).unwrap();
             let sandbox = ferrite_confine::prepare(&policy).unwrap();
             let mut spec = LaunchSpec {
                 program: java.to_owned(),
@@ -534,8 +647,8 @@ mod desktop {
         let compiler = javas.iter().find_map(compiler).expect("no JDK given");
         for java in javas {
             let version = version(&java);
-            for level in LEVELS {
-                let world = World::new(level);
+            for protects in LEVELS {
+                let world = World::new(protects);
                 let source = world.dir.join("game/SandboxedFilesTest.java");
                 std::fs::write(&source, FILES).unwrap();
                 let mut compile = ferrite_process::command::command(&compiler);
@@ -559,7 +672,7 @@ mod desktop {
                     .chain(asked.iter().map(String::as_str))
                     .collect();
                 let (status, said) = world.java(&java, &args);
-                println!("Java {version} in {level}: {status}\n{said}");
+                println!("Java {version} in {protects:?}: {status}\n{said}");
                 assert!(status.success());
                 let answers: Vec<&str> = said
                     .lines()
@@ -584,10 +697,10 @@ mod desktop {
 
         use ferrite_confine::doorway::{self, PipeServer, Route};
 
-        for level in LEVELS {
-            let world = World::new(level);
+        for protects in LEVELS {
+            let world = World::new(protects);
             let game = world.dir.join("game");
-            let pipe = format!("ferrite-escape-{}-{level}", std::process::id());
+            let pipe = format!("ferrite-escape-{}-{}", std::process::id(), protects.network);
             let _server = PipeServer::start(&pipe, &game, |file| {
                 let mut line = String::new();
                 if BufReader::new(&mut *file).read_line(&mut line).is_ok() {
@@ -602,7 +715,7 @@ mod desktop {
             world.expect(&["doorway", &port], &[("through the doorway", "ok")]);
             // Programs outside are not the game.
             let outside = std::net::TcpStream::connect(("127.0.0.1", door.ports()[0].unwrap()));
-            assert!(outside.is_err(), "{level}");
+            assert!(outside.is_err(), "{protects:?}");
         }
     }
 
@@ -610,8 +723,8 @@ mod desktop {
     /// and cannot change more of the desktop's access list or settings.
     #[cfg(windows)]
     fn the_cursor() {
-        for level in LEVELS {
-            let world = World::new(level);
+        for protects in LEVELS {
+            let world = World::new(protects);
             // The second start finds the entry of the first.
             for _ in 0..2 {
                 world.expect(&["cursor"], &system::CURSOR);
@@ -659,12 +772,33 @@ mod desktop {
             }
             // Each line: an address, or an address, a host and a path to ask
             // for over HTTP.
+            // With `child` in front, a program that this one starts does it.
             "connect" => {
                 for line in std::io::stdin().lines() {
                     let line = line.unwrap();
-                    println!("{line}={}", connect_as_asked(&line));
+                    let answer = match line.split_once(' ') {
+                        Some(("read", path)) => match std::fs::read(path) {
+                            Ok(_) => "ok".to_owned(),
+                            Err(e) => e.to_string(),
+                        },
+                        Some(("child", rest)) => {
+                            let me = std::env::current_exe().unwrap();
+                            let out = ferrite_process::command::command(me)
+                                .args([PLAY, "ask", rest])
+                                // A container cannot open `NUL`.
+                                .stdin(std::process::Stdio::piped())
+                                .output();
+                            out.map_or_else(
+                                |e| e.to_string(),
+                                |o| String::from_utf8_lossy(&o.stdout).trim().to_owned(),
+                            )
+                        }
+                        _ => connect_as_asked(&line),
+                    };
+                    println!("{line}={answer}");
                 }
             }
+            "ask" => println!("{}", connect_as_asked(&args[0])),
             "steady" => {
                 let host = Some(args[1].as_str()).filter(|h| *h != "-");
                 let result = steady(args[0].parse().unwrap(), host, args[2].parse().unwrap());

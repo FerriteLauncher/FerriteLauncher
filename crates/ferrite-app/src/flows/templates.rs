@@ -706,7 +706,7 @@ pub fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrite_launcher::{LauncherConfig, LoaderSetting, ModLoader, SandboxLevel};
+    use ferrite_launcher::{LauncherConfig, LoaderSetting, ModLoader};
 
     fn entry(id: &str, explicit: bool) -> serde_json::Value {
         serde_json::json!({
@@ -750,7 +750,7 @@ mod tests {
             version: Some("0.16.9".into()),
         });
         profile.max_memory_mb = Some(4096);
-        profile.sandbox = SandboxLevel::Strict;
+        profile.sandbox.files = true;
         let game = profile.game_dir_path(launcher.layout());
         let mods = game.join("mods");
         std::fs::create_dir_all(&mods).unwrap();
@@ -817,7 +817,7 @@ mod tests {
         );
         assert!(t.shaders[0].on);
         assert_eq!(t.settings.max_memory_mb, Some(4096));
-        assert_eq!(t.settings.sandbox, Some(SandboxLevel::Strict));
+        assert_eq!(t.settings.sandbox.files, Some(true));
         assert_eq!(
             made.left_out,
             [

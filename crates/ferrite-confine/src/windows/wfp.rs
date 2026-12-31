@@ -1,5 +1,5 @@
 //! Filters of the Windows Filtering Platform for the connections of one
-//! game's AppContainer: which addresses it may connect to, and which may
+//! game, known by its AppContainer or by the mark in its token: which addresses it may connect to, and which may
 //! connect to it. Only an administrator, or a program running as the
 //! system, may add them.
 //!
@@ -13,9 +13,10 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_ARRAY16, FWP_BYTE_ARRAY16_TYPE,
-    FWP_CONDITION_VALUE0, FWP_MATCH_EQUAL, FWP_SID, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_VALUE0,
-    FWPM_CONDITION_ALE_PACKAGE_ID, FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS,
+    FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_ARRAY16, FWP_BYTE_ARRAY16_TYPE, FWP_BYTE_BLOB,
+    FWP_CONDITION_VALUE0, FWP_MATCH_EQUAL, FWP_MATCH_NOT_EQUAL, FWP_SECURITY_DESCRIPTOR_TYPE,
+    FWP_SID, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_VALUE0, FWPM_CONDITION_ALE_PACKAGE_ID,
+    FWPM_CONDITION_ALE_USER_ID, FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS,
     FWPM_CONDITION_IP_REMOTE_PORT, FWPM_FILTER_CONDITION0, FWPM_FILTER0,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
@@ -23,8 +24,11 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmSubLayerAdd0, FwpmTransactionAbort0,
     FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
-use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
-use windows_sys::Win32::Security::PSID;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    ConvertStringSidToSidW,
+};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, PSID};
 use windows_sys::core::GUID;
 
 /// The sublayer of Ferrite's filters.
@@ -125,11 +129,11 @@ impl Engine {
         done
     }
 
-    /// Add a filter for the container `package` (an `S-1-15-2-` SID): a
-    /// permit or block for what `m` says, the heavier winning within
-    /// Ferrite's sublayer. Gives the ids of the filters made.
-    pub fn add(&self, package: &str, m: &Match, permit: bool, weight: u8) -> io::Result<Vec<u64>> {
-        let sid = Sid::from_string(package)?;
+    /// Add a filter for the `game`, the SID of its AppContainer or its mark
+    /// ([`super::mark`]): a permit or block for what `m` says, the heavier
+    /// winning within Ferrite's sublayer. Gives the ids of the filters made.
+    pub fn add(&self, game: &str, m: &Match, permit: bool, weight: u8) -> io::Result<Vec<u64>> {
+        let whose = Whose::new(game)?;
         let layers: Vec<GUID> = match (m.direction, m.remote) {
             (Direction::Out, Some(IpAddr::V4(_))) => vec![FWPM_LAYER_ALE_AUTH_CONNECT_V4],
             (Direction::Out, Some(IpAddr::V6(_))) => vec![FWPM_LAYER_ALE_AUTH_CONNECT_V6],
@@ -149,9 +153,27 @@ impl Engine {
         let mut v6 = FWP_BYTE_ARRAY16 {
             byteArray16: [0; 16],
         };
-        let mut conditions = vec![condition(FWPM_CONDITION_ALE_PACKAGE_ID, FWP_SID, |v| {
-            v.sid = sid.0.cast();
-        })];
+        let mut blob = FWP_BYTE_BLOB {
+            size: 0,
+            data: null_mut(),
+        };
+        let mut conditions = vec![match &whose {
+            Whose::Container(sid) => condition(FWPM_CONDITION_ALE_PACKAGE_ID, FWP_SID, |v| {
+                v.sid = sid.0.cast();
+            }),
+            Whose::Marked(all_but, size) => {
+                blob.size = *size;
+                blob.data = all_but.0.cast();
+                let blob = &mut blob as *mut FWP_BYTE_BLOB;
+                let mut c = condition(
+                    FWPM_CONDITION_ALE_USER_ID,
+                    FWP_SECURITY_DESCRIPTOR_TYPE,
+                    |v| v.sd = blob,
+                );
+                c.matchType = FWP_MATCH_NOT_EQUAL;
+                c
+            }
+        }];
         match m.remote {
             Some(IpAddr::V4(ip)) => conditions.push(condition(
                 FWPM_CONDITION_IP_REMOTE_ADDRESS,
@@ -256,6 +278,55 @@ fn condition(
         fieldKey: key,
         matchType: FWP_MATCH_EQUAL,
         conditionValue: value,
+    }
+}
+
+/// How Windows tells the connections of a game.
+enum Whose {
+    Container(Sid),
+    /// Those that this descriptor, of the length given, does not let in. It
+    /// lets in everyone without the mark. A token gets what both its user and
+    /// the SIDs that it is restricted to get, so the mark alone cannot be let
+    /// in, but it can be kept out.
+    Marked(Local, u32),
+}
+
+impl Whose {
+    fn new(game: &str) -> io::Result<Self> {
+        if !game.starts_with(super::MARKS) {
+            return Sid::from_string(game).map(Whose::Container);
+        }
+        let all = "0xffffffff";
+        // Everyone, those who did not sign in, and the AppContainers.
+        let others: String = ["WD", "AN", "AC"]
+            .map(|sid| format!("(A;;{all};;;{sid})"))
+            .concat();
+        let text = wide(&format!("O:SYG:SYD:(D;;{all};;;{game}){others}"));
+        let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+        let mut size = 0;
+        // SAFETY: NUL-terminated text and valid out pointers.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                1,
+                &mut descriptor,
+                &mut size,
+            )
+        };
+        match ok {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(Whose::Marked(Local(descriptor), size)),
+        }
+    }
+}
+
+/// Memory that a conversion allocated with `LocalAlloc`.
+struct Local(*mut core::ffi::c_void);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        // SAFETY: allocated with LocalAlloc, and freed once.
+        unsafe { windows_sys::Win32::Foundation::LocalFree(self.0) };
     }
 }
 

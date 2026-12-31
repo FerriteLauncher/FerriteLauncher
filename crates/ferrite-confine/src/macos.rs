@@ -18,6 +18,9 @@
 //! * what [`EXTRAS`] lists: ways to have a program outside the sandbox do
 //!   something, the keychain, Spotlight, and other programs.
 //!
+//! For a game whose files are open, only its network is taken away; nothing
+//! of the above but that is in the profile then.
+//!
 //! A profile that denies everything by default would be stricter, but
 //! an OpenGL game needs a long, undocumented list of system services to
 //! start, so this backend aims at keeping user files private rather than
@@ -33,6 +36,13 @@ pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// The socket of the service that looks up names.
 const RESOLVER: &str = "/private/var/run/mDNSResponder";
+
+/// What there is to do with a UNIX socket, and which end of it a rule names.
+const SOCKET_OPERATIONS: [(&str, &str); 3] = [
+    ("network-outbound", "remote"),
+    ("network-bind", "local"),
+    ("network-inbound", "local"),
+];
 
 /// Where files of users are, beside the home directory.
 const PRIVATE: &[&str] = &["/Users", "/Volumes", "/private/tmp", "/private/var/tmp"];
@@ -114,6 +124,9 @@ fn filter_list(paths: &[PathBuf]) -> String {
 /// [`resolve`] for turning them into the real paths Seatbelt compares
 /// against. `extras` are the parts of [`EXTRAS`] that this macOS knows.
 pub fn profile(policy: &Policy, extras: &[Extra]) -> String {
+    if !policy.protects.files {
+        return open_files_profile(policy);
+    }
     let collect = |access: &[Access]| -> Vec<PathBuf> {
         policy
             .rules
@@ -149,24 +162,20 @@ pub fn profile(policy: &Policy, extras: &[Extra]) -> String {
             filter_list(&readable)
         ));
     }
-    if !policy.network {
+    if !policy.has_network() {
         out.push_str("\n; No network.\n(deny network*)\n");
     }
     out.push_str("\n; UNIX sockets of the game itself and no others.\n");
     out.push_str("(deny network-outbound (remote unix-socket))\n");
     // A rule for `network*` would not count against the one above: rules that
     // name the operation go first, wherever they stand.
-    for (operation, end) in [
-        ("network-outbound", "remote"),
-        ("network-bind", "local"),
-        ("network-inbound", "local"),
-    ] {
+    for (operation, end) in SOCKET_OPERATIONS {
         for dir in &writable {
             let dir = subpath(dir);
             out.push_str(&format!("(allow {operation} ({end} unix-socket {dir}))\n"));
         }
     }
-    if policy.network {
+    if policy.has_network() {
         out.push_str(&format!(
             "(allow network-outbound (literal {}))\n",
             quote(RESOLVER)
@@ -176,6 +185,24 @@ pub fn profile(policy: &Policy, extras: &[Extra]) -> String {
     for e in extras {
         out.push_str(e.rules);
         out.push('\n');
+    }
+    out
+}
+
+/// The profile for a game whose files are open: at most without a network.
+/// Other programs can be reached through their UNIX sockets, but not the one
+/// that looks up names, which are sent out.
+fn open_files_profile(policy: &Policy) -> String {
+    let mut out = String::from("(version 1)\n(allow default)\n");
+    if !policy.has_network() {
+        out.push_str("\n; No network.\n(deny network*)\n");
+        for (operation, end) in SOCKET_OPERATIONS {
+            out.push_str(&format!("(allow {operation} ({end} unix-socket))\n"));
+        }
+        out.push_str(&format!(
+            "(deny network-outbound (literal {}))\n",
+            quote(RESOLVER)
+        ));
     }
     out
 }
@@ -251,11 +278,16 @@ pub fn available() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use ferrite_sandbox::{GameFiles, Host, HostOs, SandboxLevel};
+    use ferrite_sandbox::{GameFiles, Host, HostOs, Protection};
 
     use super::*;
 
-    fn policy(level: SandboxLevel) -> Policy {
+    const BLOCKED: Protection = Protection {
+        files: true,
+        network: ferrite_sandbox::network::NetworkAccess::Blocked,
+    };
+
+    fn policy(protects: Protection) -> Policy {
         let files = GameFiles {
             java_executable: "/Library/Java/JavaVirtualMachines/x.jdk/Contents/Home/bin/java"
                 .into(),
@@ -273,7 +305,7 @@ mod tests {
             headless: false,
             xauthority: None,
         };
-        ferrite_sandbox::policy(level, &files, &host).unwrap()
+        ferrite_sandbox::policy(protects, &files, &host).unwrap()
     }
 
     // Paths of a UNIX system are not absolute on Windows, which never
@@ -281,7 +313,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn filesystem_profile() {
-        let p = profile(&policy(SandboxLevel::Filesystem), EXTRAS);
+        let p = profile(&policy(Protection::FILES), EXTRAS);
         assert!(p.starts_with("(version 1)\n(allow default)\n"));
         assert!(p.contains("(deny file-write*)"));
         assert!(
@@ -323,10 +355,31 @@ mod tests {
 
     #[test]
     fn strict_profile_blocks_network() {
-        let p = profile(&policy(SandboxLevel::Strict), &[]);
+        let p = profile(&policy(BLOCKED), &[]);
         assert!(p.contains("(deny network*)"));
         assert!(!p.contains(RESOLVER));
         assert!(!p.contains("appleevent"));
+    }
+
+    #[test]
+    fn open_files_leave_only_the_network_out() {
+        let p = profile(
+            &policy(Protection {
+                files: false,
+                ..BLOCKED
+            }),
+            EXTRAS,
+        );
+        assert_eq!(depth(&p), 0);
+        assert!(!p.contains("file-"));
+        assert!(!p.contains("appleevent"));
+        let at = |rule: &str| p.find(rule).unwrap();
+        let resolver = at(&format!(
+            "(deny network-outbound (literal {}))",
+            quote(RESOLVER)
+        ));
+        assert!(at("(deny network*)") < at("(allow network-outbound (remote unix-socket))"));
+        assert!(at("(allow network-outbound (remote unix-socket))") < resolver);
     }
 
     #[test]

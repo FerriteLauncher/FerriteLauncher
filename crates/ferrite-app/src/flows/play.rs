@@ -17,7 +17,7 @@ use ferrite_accounts::auth::Session;
 use ferrite_launcher::modpacks::LastUpdate;
 use ferrite_launcher::{
     CrashExplanation, GameClock, LaunchEvent, Launcher, LauncherError, LoaderKind, ModChanges,
-    ModCheck, ModCheckReport, Prepared, Severity, UndoPlan, UpdateRun,
+    ModCheck, ModCheckReport, Prepared, Protection, Severity, UndoPlan, UpdateRun,
 };
 use ferrite_net::download::CancelToken;
 use ferrite_process::{GameProcess, LineHandler};
@@ -46,6 +46,9 @@ pub enum PlayEvent {
         pid: u32,
         version: String,
         player: String,
+        /// What keeps the game in. Its network can change while it runs
+        /// ([`ferrite_launcher::network_change`]).
+        protection: Protection,
     },
     /// The account's kept skin or cape was put back before the start
     /// (see [`crate::flows::kept_look`]). Not sent when both were in place.
@@ -87,8 +90,8 @@ pub struct Running {
     clock: Option<GameClock>,
     /// What the sandboxed game tried to reach.
     tried: Option<access::Tried>,
-    /// The rules for its network, which can change while it runs.
-    rules: Option<access::RulesInUse>,
+    /// What its network goes by, which can change while it runs.
+    network: Option<access::NetworkInUse>,
 }
 
 /// How the game ended.
@@ -224,7 +227,7 @@ pub fn start(
         )),
     }
     // What the game is not to change: it may write to its game directory.
-    if let Some(id) = profile_id.filter(|_| launcher.config().sandbox.is_enabled()) {
+    if let Some(id) = profile_id.filter(|_| launcher.config().sandbox.protection().is_any()) {
         if let Err(e) = launcher.note_mods_before_game(id) {
             on_event(PlayEvent::ModsNotNoted(
                 crate::Problem::from_error(&e).full_text(),
@@ -232,7 +235,7 @@ pub fn start(
         }
     }
     let watch = CrashWatch::new(&launcher.game_dir());
-    let (on_line, tried) = match launcher.config().sandbox.is_enabled() {
+    let (on_line, tried) = match launcher.config().sandbox.protection().is_any() {
         true => {
             let log = profile_id.map(|id| launcher.layout().sandbox_log(id));
             let (on_line, tried) = access::watching(on_line, log);
@@ -246,13 +249,14 @@ pub fn start(
         &|e| on_event(PlayEvent::Launch(e)),
         watch.following(on_line),
     )?;
-    let rules = (profile_id.zip(game.take_control()))
-        .map(|(id, control)| access::RulesInUse::new(launcher, id, control));
+    let network = (profile_id.zip(game.take_control()))
+        .map(|(id, control)| access::NetworkInUse::new(launcher, id, control));
     let clock = profile_id.map(|id| GameClock::start(launcher.layout(), id, Instant::now()));
     on_event(PlayEvent::Started {
         pid: game.id(),
         version: prepared.installed.version.id.clone(),
         player: session.name.clone(),
+        protection: launcher.config().sandbox.protection(),
     });
     if let Some(id) = profile_id {
         if let Err(e) = launcher.record_played(id) {
@@ -267,7 +271,7 @@ pub fn start(
         profile_id: profile_id.map(str::to_owned),
         clock,
         tried,
-        rules,
+        network,
     })
 }
 
@@ -287,7 +291,7 @@ pub fn wait(
         profile_id,
         mut clock,
         tried,
-        mut rules,
+        mut network,
     } = running;
     let profile_id = profile_id.as_deref();
     let pid = game.id();
@@ -306,8 +310,8 @@ pub fn wait(
         if let Some(tried) = &tried {
             tried.save_when_due();
         }
-        if let Some(rules) = &mut rules {
-            rules.follow(launcher);
+        if let Some(network) = &mut network {
+            network.follow(launcher);
         }
         if let Some(clock) = &mut clock {
             // One that fails is made up for by the next, or by the end.
@@ -339,7 +343,7 @@ pub fn wait(
         }
         None => {}
     }
-    if let Some(id) = profile_id.filter(|_| launcher.config().sandbox.is_enabled()) {
+    if let Some(id) = profile_id.filter(|_| launcher.config().sandbox.protection().is_any()) {
         match launcher.mods_changed_by_game(id) {
             Ok(Some(changes)) if !changes.is_empty() => {
                 on_event(PlayEvent::ModsChanged(Box::new(changes)))

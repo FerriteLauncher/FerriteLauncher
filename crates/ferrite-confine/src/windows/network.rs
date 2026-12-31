@@ -20,7 +20,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 
-use ferrite_sandbox::network::{GAME_SERVICES, NetworkRule, NetworkRules, Protocol};
+use ferrite_sandbox::network::{
+    GAME_SERVICES, NetworkAccess, NetworkRule, NetworkRules, NetworkSettings, Protocol,
+};
 
 /// `IPPROTO_TCP` and `IPPROTO_UDP`.
 pub const TCP: u8 = 6;
@@ -93,6 +95,32 @@ fn this_computer() -> impl Iterator<Item = Filter> {
 /// connections to itself, or it would not even notice.
 pub fn nothing() -> Vec<Filter> {
     std::iter::once(THE_REST).chain(this_computer()).collect()
+}
+
+/// The rules that `settings` come to, when they are not to block everything.
+pub fn rules_in(settings: &NetworkSettings) -> Option<NetworkRules> {
+    match settings.access {
+        NetworkAccess::Free => Some(NetworkRules::default()),
+        NetworkAccess::Rules => Some(settings.rules.clone()),
+        NetworkAccess::Blocked => None,
+    }
+}
+
+/// The filters and hosts file for `settings`, of a game with a gate or
+/// without.
+pub fn plan_for(
+    settings: &NetworkSettings,
+    gated: bool,
+    resolve: &dyn Fn(&str) -> Vec<IpAddr>,
+) -> Result<Plan, NotHere> {
+    match rules_in(settings) {
+        None => Ok(Plan {
+            filters: nothing(),
+            ..Plan::default()
+        }),
+        Some(rules) if gated => Ok(plan_gated(&rules, resolve)),
+        Some(rules) => plan(&rules, resolve),
+    }
 }
 
 /// The names that [`plan`] asks for with `rules`.

@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-sandbox"
-description = "Sandbox levels and the access policy of a sandboxed game, independent of the OS mechanism."
+description = "What the player lets a game do, and the access policy that follows, independent of the OS mechanism."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

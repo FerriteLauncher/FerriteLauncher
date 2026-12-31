@@ -202,7 +202,7 @@ fn status(profile: &Profile, list: &ServerList, server: Option<&str>, json: bool
     // carry something out of a sandbox that has no network.
     if from_list && profile.sandbox.blocks_network() {
         bail!(
-            "the strict sandbox of {} has no network, so the servers in its list are not asked",
+            "the network of {} is blocked in its sandbox settings, so the servers in its list are not asked",
             profile.name
         );
     }

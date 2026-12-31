@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use ferrite_sandbox::access::Target;
-use ferrite_sandbox::network::{Connection, NetworkRules, Protocol, Verdict};
+use ferrite_sandbox::network::{Connection, NetworkSettings, Protocol, Verdict};
 use ferrite_sandbox::{Authority, Watch};
 
 use super::names::Names;
@@ -26,7 +26,7 @@ const NAMES_PORT: u16 = 53;
 const ANNOUNCED_WITHIN: Duration = Duration::from_secs(5);
 
 pub struct Network {
-    rules: RwLock<NetworkRules>,
+    settings: RwLock<NetworkSettings>,
     direct: Vec<SocketAddr>,
     authority: Option<Authority>,
     names: Names,
@@ -62,7 +62,7 @@ impl Network {
         let listen = || TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
         let (gate, lookups) = (listen()?, listen()?);
         let network = Arc::new(Network {
-            rules: RwLock::new(watch.rules.clone()),
+            settings: RwLock::new(watch.network.clone()),
             direct: watch.direct.clone(),
             authority: watch.authority.clone(),
             names: Names::default(),
@@ -87,9 +87,9 @@ impl Network {
         Ok(network)
     }
 
-    /// Use other rules from now on. Connections that are open stay.
-    pub fn set_rules(&self, rules: NetworkRules) {
-        *self.rules.write().unwrap_or_else(PoisonError::into_inner) = rules;
+    /// Go by other settings from now on. Connections that are open stay.
+    pub fn change(&self, settings: NetworkSettings) {
+        *(self.settings.write()).unwrap_or_else(PoisonError::into_inner) = settings;
     }
 
     pub fn decide(
@@ -108,8 +108,8 @@ impl Network {
     }
 
     fn ask(&self, connection: &Connection<'_>) -> Verdict {
-        let rules = self.rules.read().unwrap_or_else(PoisonError::into_inner);
-        rules.decide(connection)
+        let settings = (self.settings.read()).unwrap_or_else(PoisonError::into_inner);
+        settings.decide(connection)
     }
 
     /// Whether something at `host` may be allowed.
@@ -222,8 +222,8 @@ impl Network {
             return Some((SocketAddr::new(*ip, to.port()), vec![name]));
         }
         let is_named = |host: &str| {
-            let rules = self.rules.read().unwrap_or_else(PoisonError::into_inner);
-            rules.rules.iter().any(|r| r.site.is_about_host(host))
+            let settings = (self.settings.read()).unwrap_or_else(PoisonError::into_inner);
+            (settings.rules.rules.iter()).any(|r| r.site.is_about_host(host))
         };
         let names = match is_named(&ip.to_string()) {
             true => Vec::new(),

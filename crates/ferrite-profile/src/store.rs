@@ -32,7 +32,7 @@ use crate::folders::Folders;
 use crate::groups::group_key;
 use crate::order::Order;
 use crate::{
-    GameDir, Profile, ProfileDefaults, ProfileEdit, ProfileError, SandboxLevel, play_time,
+    GameDir, Profile, ProfileDefaults, ProfileEdit, ProfileError, SandboxSettings, play_time,
 };
 use ferrite_paths::Layout;
 use serde::{Deserialize, Serialize};
@@ -148,24 +148,23 @@ struct State {
 #[derive(Debug, Clone)]
 pub struct ProfileStore {
     layout: Layout,
-    /// The sandbox level that profiles created here start with.
-    new_sandbox: SandboxLevel,
+    /// What the games of profiles created here are kept from at first.
+    new_sandbox: SandboxSettings,
 }
 
 impl ProfileStore {
     pub fn new(layout: Layout) -> Self {
         Self {
             layout,
-            new_sandbox: SandboxLevel::Off,
+            new_sandbox: SandboxSettings::default(),
         }
     }
 
-    /// The same store, whose new profiles start with the sandbox `level`
-    /// unless their settings say otherwise. Profiles that are there keep
-    /// their own level: one without a level in its file has none.
+    /// The same store, whose new profiles start with `sandbox` where their
+    /// settings do not say otherwise. Profiles that are there keep their own.
     #[must_use]
-    pub fn with_new_sandbox(mut self, level: SandboxLevel) -> Self {
-        self.new_sandbox = level;
+    pub fn with_new_sandbox(mut self, sandbox: SandboxSettings) -> Self {
+        self.new_sandbox = sandbox;
         self
     }
 
@@ -224,10 +223,10 @@ impl ProfileStore {
         known(self.found(self.load(id)?))
     }
 
-    /// The rules for the network of the sandboxed games of a profile, for a
-    /// game that follows them while it runs.
-    pub fn sandbox_network(&self, id: &str) -> Result<crate::NetworkRules> {
-        Ok(self.load(id)?.sandbox_network)
+    /// What the network of the games of a profile goes by, for a game that
+    /// follows it while it runs.
+    pub fn sandbox_network(&self, id: &str) -> Result<crate::NetworkSettings> {
+        Ok(self.load(id)?.sandbox.network)
     }
 
     /// `profile` with its folder looked for and its play time read.
@@ -379,7 +378,7 @@ impl ProfileStore {
         let name = name.trim();
         crate::validate_name(name)?;
         let mut profile = Profile::new(self.free_id(name), name, version);
-        profile.sandbox = self.new_sandbox;
+        profile.sandbox = self.new_sandbox.clone();
         settings.apply(&mut profile)?;
         self.adopt_group_spelling(&mut profile)?;
         self.insert(profile)
@@ -388,10 +387,10 @@ impl ProfileStore {
     /// Create `profile`, which has a folder of its own, with `files` as that
     /// folder: a folder in `instances` that nothing else uses. It gets a
     /// new name with that, and the profile an id. When this fails, `files`
-    /// is still there. It starts with the sandbox level of new profiles.
+    /// is still there. It starts with the sandbox of new profiles.
     pub fn create_with_files(&self, mut profile: Profile, files: &Path) -> Result<Profile> {
         profile.game_dir = GameDir::Instance;
-        profile.sandbox = self.new_sandbox;
+        profile.sandbox = self.new_sandbox.clone();
         profile.id = self.free_id(&profile.name);
         self.adopt_group_spelling(&mut profile)?;
         // So that a name that is taken is noticed before.
@@ -795,7 +794,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{GameDir, ModLoader};
+    use crate::{GameDir, ModLoader, NetworkAccess, SandboxChoice};
 
     use super::*;
 
@@ -850,36 +849,41 @@ mod tests {
         let plain = s
             .create("Plain", "1.21.1", &ProfileEdit::default())
             .unwrap();
-        assert_eq!(plain.sandbox, SandboxLevel::Off);
-        let s = s.with_new_sandbox(SandboxLevel::Filesystem);
+        assert_eq!(plain.sandbox, SandboxSettings::default());
+        let kept = SandboxSettings::recommended();
+        let s = s.with_new_sandbox(kept.clone());
         let new = s.create("New", "1.21.1", &ProfileEdit::default()).unwrap();
-        assert_eq!(new.sandbox, SandboxLevel::Filesystem);
+        assert_eq!(new.sandbox, kept);
         // It is written, so that the profile keeps it.
-        assert_eq!(s.get("new").unwrap().sandbox, SandboxLevel::Filesystem);
-        let strict = ProfileEdit {
-            sandbox: Some(SandboxLevel::Strict),
+        assert_eq!(s.get("new").unwrap().sandbox, kept);
+        let no_network = ProfileEdit {
+            sandbox: SandboxChoice {
+                network: Some(NetworkAccess::Blocked),
+                ..Default::default()
+            },
             ..ProfileEdit::default()
         };
-        let chosen = s.create("Chosen", "1.21.1", &strict).unwrap();
-        assert_eq!(chosen.sandbox, SandboxLevel::Strict);
-        let off = ProfileEdit {
-            sandbox: Some(SandboxLevel::Off),
+        let chosen = s.create("Chosen", "1.21.1", &no_network).unwrap();
+        assert!(chosen.sandbox.files && chosen.sandbox.blocks_network());
+        let open = ProfileEdit {
+            sandbox: SandboxChoice {
+                files: Some(false),
+                ..Default::default()
+            },
             ..ProfileEdit::default()
         };
-        assert_eq!(
-            s.create("Off", "1.21.1", &off).unwrap().sandbox,
-            SandboxLevel::Off
-        );
+        let open = s.create("Open", "1.21.1", &open).unwrap().sandbox;
+        assert!(!open.files && !open.real_token, "the rest stays");
         // Those that are there keep theirs.
-        assert_eq!(s.get("plain").unwrap().sandbox, SandboxLevel::Off);
-        let copy = s.duplicate("plain", "Copy").unwrap();
-        assert_eq!(copy.sandbox, SandboxLevel::Off);
+        let plain = SandboxSettings::default();
+        assert_eq!(s.get("plain").unwrap().sandbox, plain);
+        assert_eq!(s.duplicate("plain", "Copy").unwrap().sandbox, plain);
         let files = s.layout().instances_dir().join(".importing-1/game");
         fs::create_dir_all(&files).unwrap();
         let moved = s
             .create_with_files(Profile::new("new", "Moved", "1.21.1"), &files)
             .unwrap();
-        assert_eq!(moved.sandbox, SandboxLevel::Filesystem);
+        assert_eq!(moved.sandbox, kept);
     }
 
     #[test]

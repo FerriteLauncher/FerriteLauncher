@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ferrite_sandbox::{Access, Policy};
+use ferrite_sandbox::{Access, LINUX_RESOLVERS, Policy};
 
 use super::files::Files;
 use super::network::{Network, Way};
@@ -40,6 +40,9 @@ pub struct Allowed {
     /// Socket files, and directories whose sockets are all allowed.
     paths: Vec<PathBuf>,
     abstract_sockets: Vec<Vec<u8>>,
+    /// The other programs are open to the game, but for the ones in this
+    /// list: services that would look up names for it out of sight.
+    all_but: Option<Vec<PathBuf>>,
     network: bool,
 }
 
@@ -62,11 +65,19 @@ impl Allowed {
                 .iter()
                 .map(|s| s.clone().into_bytes())
                 .collect(),
-            network: policy.network,
+            all_but: (!policy.protects.files).then(|| {
+                (LINUX_RESOLVERS.iter())
+                    .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p)))
+                    .collect()
+            }),
+            network: policy.has_network(),
         }
     }
 
     fn path(&self, real: &Path) -> bool {
+        if let Some(refused) = &self.all_but {
+            return !refused.iter().any(|p| p == real);
+        }
         self.paths.iter().any(|p| real.starts_with(p))
     }
 }
@@ -308,7 +319,8 @@ impl Supervisor {
                 self.refuse(to)
             }
             Address::Abstract(name) => {
-                if self.allowed.abstract_sockets.iter().any(|a| a == name) {
+                let is_named = || self.allowed.abstract_sockets.iter().any(|a| a == name);
+                if self.allowed.all_but.is_some() || is_named() {
                     connect(socket, bytes)
                 } else {
                     let name = String::from_utf8_lossy(name).replace('\0', "@");
@@ -728,6 +740,7 @@ mod tests {
         let allowed = Allowed {
             paths: vec!["/run/user/1/pulse".into(), "/run/user/1/wayland-0".into()],
             abstract_sockets: vec![],
+            all_but: None,
             network: true,
         };
         assert!(allowed.path(Path::new("/run/user/1/pulse/native")));

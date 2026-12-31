@@ -31,9 +31,8 @@ const LIST: &str = "trusted";
 
 /// Have the game of `policy` trust a new authority, if a rule needs one.
 pub(crate) fn prepare(policy: &mut Policy, java: &Path) -> Result<Option<Trusts>, LauncherError> {
-    let is_needed = policy.network
-        && ferrite_confine::can_look_inside()
-        && (policy.watch.as_ref()).is_some_and(|w| w.rules.need_a_look_inside());
+    let is_needed = ferrite_confine::can_look_inside()
+        && (policy.watch.as_ref()).is_some_and(|w| w.network.need_a_look_inside());
     if !is_needed {
         return Ok(None);
     }

@@ -129,7 +129,7 @@ fn options(policy: &Policy) -> Option<Vec<String>> {
         let how = match rule.access {
             Access::Read | Access::ReadExec | Access::UnixSocket => Bind::ReadOnly,
             Access::ReadWrite => Bind::Writable,
-            Access::Device => Bind::Device,
+            Access::Device | Access::Everything => Bind::Device,
             // What may be used in the directory has rules of its own.
             Access::List => continue,
         };
@@ -227,13 +227,13 @@ mod tests {
     use std::fs::{create_dir_all, write};
     use std::os::unix::fs::symlink;
 
-    use ferrite_sandbox::{PathRule, SandboxLevel};
+    use ferrite_sandbox::{PathRule, Protection};
 
     use super::*;
 
     fn policy(rules: &[(&Path, Access)]) -> Policy {
         Policy {
-            level: SandboxLevel::Filesystem,
+            protects: Protection::FILES,
             game_dir: "/game".into(),
             rules: rules
                 .iter()
@@ -243,7 +243,6 @@ mod tests {
                     required: false,
                 })
                 .collect(),
-            network: true,
             env: vec![],
             jvm_args: vec![],
             private_dirs: vec![],

@@ -24,11 +24,13 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, EqualSid, FreeSid,
-    GetAce, GetSecurityDescriptorControl, InitializeSecurityDescriptor, NO_INHERITANCE,
-    PSECURITY_DESCRIPTOR, PSID, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SECURITY_CAPABILITIES,
-    SECURITY_DESCRIPTOR, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-    SetKernelObjectSecurity, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
+    ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL, CreateRestrictedToken,
+    DACL_SECURITY_INFORMATION, EqualSid, FreeSid, GetAce, GetSecurityDescriptorControl,
+    GetTokenInformation, InitializeSecurityDescriptor, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
+    SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SECURITY_CAPABILITIES, SECURITY_DESCRIPTOR,
+    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT, SetKernelObjectSecurity,
+    SetSecurityDescriptorControl, SetSecurityDescriptorDacl, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+    TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenGroups, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
@@ -45,9 +47,10 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::StationsAndDesktops::GetProcessWindowStation;
 use windows_sys::Win32::System::Threading::{
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, CreateProcessW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
     WaitForSingleObject,
@@ -64,6 +67,10 @@ const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 const INHERIT_ONLY_ACE: u8 = 0x08;
 const SE_GROUP_ENABLED: u32 = 0x04;
 const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+/// Attributes of the groups of a token that let nobody in: those that only
+/// keep out, and the integrity level (`SE_GROUP_USE_FOR_DENY_ONLY`,
+/// `SE_GROUP_INTEGRITY`).
+const NOT_FOR_ACCESS: u32 = 0x10 | 0x20;
 /// The right to a window station that Windows asks for before a program
 /// moves the cursor or keeps it in an area (winuser.h).
 const WINSTA_WRITEATTRIBUTES: u32 = 0x10;
@@ -129,6 +136,9 @@ pub fn spawn(
     env: &[(String, String)],
     input: bool,
 ) -> io::Result<Child> {
+    if !prepared.contained {
+        return spawn_marked(prepared, program, args, cwd, env, input);
+    }
     let container = container_sid(&prepared.name)?;
     let everyone_app = Sid::from_string(ALL_APPLICATION_PACKAGES)?;
     for g in &prepared.grants {
@@ -160,6 +170,135 @@ pub fn spawn(
         Reserved: 0,
     };
 
+    let security = (&security as *const SECURITY_CAPABILITIES).cast();
+    let security = (
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        security,
+        size_of::<SECURITY_CAPABILITIES>(),
+    );
+    start(program, args, cwd, env, input, Some(security), None, true)
+}
+
+/// Start `program` outside of any container, with a token that carries the
+/// mark of the game: the user's, restricted to all that the user is and the
+/// mark. So it gets what the user gets, and can be told from the user's other
+/// programs. Windows gives a copy to whatever the game starts, and no program
+/// can put it down. Only TLS of Windows' own (Schannel) has no credentials for
+/// such a token; Java brings its own.
+fn spawn_marked(
+    prepared: &Prepared,
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    input: bool,
+) -> io::Result<Child> {
+    let mark = crate::windows::mark(&prepared.name)
+        .ok_or_else(|| io::Error::other("a game without a name"))?;
+    let token = marked_token(&mark)?;
+    start(program, args, cwd, env, input, None, Some(&token), false)
+}
+
+fn marked_token(mark: &str) -> io::Result<OwnedHandle> {
+    let mut token: HANDLE = null_mut();
+    let rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
+    // SAFETY: the current process and a valid out pointer.
+    check(unsafe { OpenProcessToken(GetCurrentProcess(), rights, &mut token) })?;
+    // SAFETY: a new handle we own.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mark = Sid::from_string(mark)?;
+    let user = token_info(raw(&token), TokenUser)?;
+    let groups = token_groups(raw(&token), TokenGroups)?;
+    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the start.
+    let user = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    let sids: Vec<SID_AND_ATTRIBUTES> = std::iter::once(user)
+        .chain(
+            (groups.sids())
+                .filter(|g| g.Attributes & NOT_FOR_ACCESS == 0)
+                .map(|g| g.Sid),
+        )
+        .chain([mark.ptr])
+        .map(|sid| SID_AND_ATTRIBUTES {
+            Sid: sid,
+            Attributes: 0,
+        })
+        .collect();
+    let mut marked: HANDLE = null_mut();
+    // SAFETY: a valid token, a list of valid SIDs with its length, and a
+    // valid out pointer; nothing is taken away.
+    check(unsafe {
+        CreateRestrictedToken(
+            raw(&token),
+            0,
+            0,
+            null(),
+            0,
+            null(),
+            sids.len() as u32,
+            sids.as_ptr(),
+            &mut marked,
+        )
+    })?;
+    // SAFETY: a new handle we own.
+    Ok(unsafe { OwnedHandle::from_raw_handle(marked) })
+}
+
+/// What Windows says about a token, for the kind `class`.
+fn token_info(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<u64>> {
+    let mut info = vec![0u64; 512];
+    loop {
+        let mut len = 0u32;
+        let size = (info.len() * 8) as u32;
+        // SAFETY: the buffer has the size given.
+        let ok =
+            unsafe { GetTokenInformation(token, class, info.as_mut_ptr().cast(), size, &mut len) };
+        if ok != 0 {
+            return Ok(info);
+        }
+        if len <= size {
+            return Err(io::Error::last_os_error());
+        }
+        info.resize((len as usize).div_ceil(8), 0);
+    }
+}
+
+/// SIDs of a token, with what they point to.
+pub(super) struct Groups(Vec<u64>);
+
+impl Groups {
+    pub fn sids(&self) -> impl Iterator<Item = &SID_AND_ATTRIBUTES> {
+        // SAFETY: the buffer starts with a TOKEN_GROUPS, whose list has the
+        // length that it says.
+        unsafe {
+            let groups = self.0.as_ptr().cast::<TOKEN_GROUPS>();
+            std::slice::from_raw_parts(
+                (&raw const (*groups).Groups).cast::<SID_AND_ATTRIBUTES>(),
+                (*groups).GroupCount as usize,
+            )
+        }
+        .iter()
+    }
+}
+
+/// The groups of `token`, or the SIDs that it is restricted to.
+pub(super) fn token_groups(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> io::Result<Groups> {
+    token_info(token, class).map(Groups)
+}
+
+/// Start `program`, either with an attribute that puts it into a container or
+/// with a token. A `limited` one is kept from what concerns the whole
+/// session.
+#[expect(clippy::too_many_arguments, reason = "what Windows takes")]
+fn start(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    input: bool,
+    security: Option<(u32, *const core::ffi::c_void, usize)>,
+    token: Option<&OwnedHandle>,
+    limited: bool,
+) -> io::Result<Child> {
     let (out_read, out_write) = pipe()?;
     let (err_read, err_write) = pipe()?;
     let (stdin, in_read) = if input {
@@ -178,11 +317,9 @@ pub fn spawn(
     let inherited: [HANDLE; 3] = [raw(&in_read), raw(&out_write), raw(&err_write)];
 
     let mut attributes = AttributeList::new(2)?;
-    attributes.set(
-        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-        (&security as *const SECURITY_CAPABILITIES).cast(),
-        size_of::<SECURITY_CAPABILITIES>(),
-    )?;
+    if let Some((attribute, value, size)) = security {
+        attributes.set(attribute, value, size)?;
+    }
     attributes.set(
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         inherited.as_ptr().cast(),
@@ -212,25 +349,44 @@ pub fn spawn(
     let environment = environment_block(env);
     let directory = wide_path(cwd);
     let mut info = PROCESS_INFORMATION::default();
+    let flags = EXTENDED_STARTUPINFO_PRESENT
+        | CREATE_UNICODE_ENVIRONMENT
+        | CREATE_SUSPENDED
+        | ferrite_process::command::creation_flags();
+    let (application, line) = (application.as_ptr(), line.as_mut_ptr());
+    let (environment, directory) = (environment.as_ptr().cast(), directory.as_ptr());
+    let startup = &raw const startup.StartupInfo;
     // SAFETY: every pointer refers to a live, NUL-terminated buffer or a
-    // struct initialised above; the attribute list, the capability SIDs
-    // and the inherited handles outlive the call.
+    // struct initialised above; the attribute list, what the caller put into
+    // it and the inherited handles outlive the call.
     check(unsafe {
-        CreateProcessW(
-            application.as_ptr(),
-            line.as_mut_ptr(),
-            null(),
-            null(),
-            1,
-            EXTENDED_STARTUPINFO_PRESENT
-                | CREATE_UNICODE_ENVIRONMENT
-                | CREATE_SUSPENDED
-                | ferrite_process::command::creation_flags(),
-            environment.as_ptr().cast(),
-            directory.as_ptr(),
-            &startup.StartupInfo,
-            &mut info,
-        )
+        match token {
+            Some(token) => CreateProcessAsUserW(
+                raw(token),
+                application,
+                line,
+                null(),
+                null(),
+                1,
+                flags,
+                environment,
+                directory,
+                startup,
+                &mut info,
+            ),
+            None => CreateProcessW(
+                application,
+                line,
+                null(),
+                null(),
+                1,
+                flags,
+                environment,
+                directory,
+                startup,
+                &mut info,
+            ),
+        }
     })?;
     // SAFETY: CreateProcessW returned these handles to us.
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
@@ -239,7 +395,7 @@ pub fn spawn(
 
     // The process is still suspended: put it in the job before any of
     // its code runs, and kill it if that fails.
-    let started = job().and_then(|job| {
+    let started = job(limited).and_then(|job| {
         // SAFETY: both handles are owned and valid.
         check(unsafe { AssignProcessToJobObject(raw(&job), raw(&process)) })?;
         // SAFETY: the thread handle is owned and valid.
@@ -271,9 +427,10 @@ pub fn spawn(
     })
 }
 
-/// A job that keeps the game from switching desktops, logging the user
-/// off and changing system-wide settings.
-fn job() -> io::Result<OwnedHandle> {
+/// A job, with which the game and what it starts can be ended together. A
+/// `limited` one keeps them from switching desktops, logging the user off and
+/// changing system-wide settings.
+fn job(limited: bool) -> io::Result<OwnedHandle> {
     // SAFETY: no name and default security.
     let h = unsafe { CreateJobObjectW(null(), null()) };
     if h.is_null() {
@@ -281,6 +438,9 @@ fn job() -> io::Result<OwnedHandle> {
     }
     // SAFETY: a new handle we own.
     let job = unsafe { OwnedHandle::from_raw_handle(h) };
+    if !limited {
+        return Ok(job);
+    }
     let limits = JOBOBJECT_BASIC_UI_RESTRICTIONS {
         UIRestrictionsClass: JOB_OBJECT_UILIMIT_DESKTOP
             | JOB_OBJECT_UILIMIT_EXITWINDOWS

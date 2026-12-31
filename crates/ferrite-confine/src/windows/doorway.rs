@@ -88,6 +88,7 @@ pub fn open(game_dir: &Path, program: &Path, routes: &[Route]) -> io::Result<Doo
     let prepared = Prepared {
         name: container_name(game_dir),
         // Its own container's ports need no capability.
+        contained: true,
         network: false,
         grants: vec![Grant {
             path: program.to_path_buf(),

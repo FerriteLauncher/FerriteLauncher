@@ -67,7 +67,7 @@ fn write_new(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use ferrite_sandbox::{GameFiles, Host, HostOs, SandboxLevel};
+    use ferrite_sandbox::{GameFiles, Host, HostOs, Protection};
 
     use super::*;
 
@@ -90,7 +90,7 @@ mod tests {
             headless: false,
             xauthority: None,
         };
-        let policy = ferrite_sandbox::policy(SandboxLevel::Filesystem, &files, &host).unwrap();
+        let policy = ferrite_sandbox::policy(Protection::FILES, &files, &host).unwrap();
         let folder = game_dir.join(".ferrite/sandbox");
         std::fs::create_dir_all(&folder).unwrap();
         assert_eq!(prepare(&policy).unwrap(), None);

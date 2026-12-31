@@ -140,8 +140,8 @@ pub use culprit::{
     ModsChange, SearchedJar,
 };
 pub use ferrite_confine::{
-    can_follow_network_rules, can_watch as can_watch_games, change_rules as change_network_rules,
-    network_helper,
+    NetworkChange, can_follow_network_rules, can_watch as can_watch_games, change_network,
+    network_change, network_helper, tells_connections,
 };
 pub use ferrite_migrate::copy::{
     CopyError, Progress as CopyProgress, RESERVE_BYTES, size as size_text,
@@ -173,9 +173,11 @@ pub use ferrite_profile::store::{Deleted, FolderChoice, ProfileList, ProfileStor
 use ferrite_sandbox::Watch;
 pub use ferrite_sandbox::access;
 pub use ferrite_sandbox::network::{
-    Counts, GAME_SERVICES, NetworkRule, NetworkRules, Protocol, Site, Verdict,
+    Counts, GAME_SERVICES, NetworkAccess, NetworkRule, NetworkRules, NetworkSettings, Protocol,
+    Site, Verdict,
 };
-pub use ferrite_sandbox::{FolderRefused, SandboxLevel, SharedFolder};
+pub use ferrite_sandbox::settings::{Level as OldSandboxLevel, SandboxChoice, SandboxSettings};
+pub use ferrite_sandbox::{FolderRefused, Protection, SharedFolder};
 pub use ferrite_sources::ModpackQuery;
 pub use ferrite_sources::{PageOf, details, project_page};
 pub use ferrite_templates::{
@@ -308,16 +310,9 @@ pub struct LauncherConfig {
     pub concurrency: usize,
     /// Which versions of mods and modpacks there are to choose from.
     pub shown_versions: ShownVersions,
-    /// Isolation of the game process.
-    pub sandbox: SandboxLevel,
-    /// Folders of the user's that the sandboxed game may use besides its
-    /// own.
-    pub sandbox_folders: Vec<SharedFolder>,
-    /// What a game in the `filesystem` sandbox may connect to.
-    pub sandbox_network: NetworkRules,
-    /// Whether a sandboxed game gets the account's token itself, and not a
+    /// What the game is kept from. Without the account's token it gets a
     /// stand-in ([`Launcher::launch`]).
-    pub real_token: bool,
+    pub sandbox: SandboxSettings,
     /// What [`Launcher::check_before_launch`] does.
     pub mod_check: ModCheck,
     /// Mod relations the loader is told to ignore
@@ -355,10 +350,7 @@ impl LauncherConfig {
             extra_game_args: Vec::new(),
             concurrency: 16,
             shown_versions: ShownVersions::default(),
-            sandbox: SandboxLevel::Off,
-            sandbox_folders: Vec::new(),
-            sandbox_network: NetworkRules::default(),
-            real_token: false,
+            sandbox: SandboxSettings::default(),
             mod_check: ModCheck::Strict,
             dependency_overrides: Overrides::default(),
             library_overrides: LibraryOverrides::default(),
@@ -377,7 +369,7 @@ impl LauncherConfig {
 
     /// Take over the launch settings of `profile`: game directory, Java,
     /// memory (its own or the default for all), window size, extra
-    /// arguments, sandbox level, mods check, dependency and library overrides
+    /// arguments, sandbox, mods check, dependency and library overrides
     /// and git history. Settings that are not part of a profile (endpoints,
     /// Quick Play, demo mode) stay as they are.
     pub fn apply_profile(&mut self, profile: &Profile) {
@@ -394,10 +386,7 @@ impl LauncherConfig {
             .chain(profile.jvm_args.iter().cloned())
             .collect();
         self.extra_game_args = profile.game_args.clone();
-        self.sandbox = profile.sandbox;
-        self.sandbox_folders = profile.sandbox_folders.clone();
-        self.sandbox_network = profile.sandbox_network.clone();
-        self.real_token = profile.real_token;
+        self.sandbox = profile.sandbox.clone();
         self.mod_check = profile.mod_check;
         self.dependency_overrides = profile.overrides();
         self.library_overrides = profile.library_overrides();
@@ -583,7 +572,7 @@ pub enum LauncherError {
     #[error(transparent)]
     Worlds(#[from] WorldsError),
     #[error(
-        "the strict sandbox blocks the network, so the game cannot join a server; the filesystem level allows it"
+        "the sandbox of this profile blocks the network, so the game cannot join a server; change that in its sandbox settings"
     )]
     SandboxBlocksServer,
     /// Noting the mods of a sandboxed game, or putting them back.
@@ -628,17 +617,17 @@ fn java_for_sandbox(java: &JavaInstall, windows_sandbox: bool) -> Result<(), Lau
     Ok(())
 }
 
-/// The sandbox level that profiles created from now on start with:
-/// [`SandboxLevel::Filesystem`] on Linux, when this computer can enforce it,
-/// and [`SandboxLevel::Off`] elsewhere. On Windows and macOS the sandbox stays
-/// something to turn on until 3D graphics and sound in it have been tried
-/// on real machines. Profiles that are there keep their own level.
-pub fn new_profile_sandbox() -> SandboxLevel {
-    let level = SandboxLevel::Filesystem;
-    if cfg!(target_os = "linux") && sandbox_support(level).available {
-        level
+/// What the games of profiles created from now on are kept from: the files and
+/// the token on Linux, when this computer can enforce it, and nothing
+/// elsewhere. On Windows and macOS the sandbox stays something to turn on
+/// until 3D graphics and sound in it have been tried on real machines.
+/// Profiles that are there keep their own settings.
+pub fn new_profile_sandbox() -> SandboxSettings {
+    let sandbox = SandboxSettings::recommended();
+    if cfg!(target_os = "linux") && sandbox_support(sandbox.protection()).available {
+        sandbox
     } else {
-        SandboxLevel::Off
+        SandboxSettings::default()
     }
 }
 
@@ -1028,13 +1017,13 @@ impl Launcher {
 
     /// Whether `java` can start in the sandbox of this launch.
     fn check_java_for_sandbox(&self, java: &JavaInstall) -> Result<(), LauncherError> {
-        java_for_sandbox(java, cfg!(windows) && self.config.sandbox.is_enabled())
+        java_for_sandbox(java, cfg!(windows) && self.config.sandbox.files)
     }
 
     /// Build the process description without starting it. Fails when
-    /// `session` may not play ([`Launcher::require_owner`]). With a
-    /// sandbox level set, this also prepares the sandbox and fails if the
-    /// OS cannot enforce it.
+    /// `session` may not play ([`Launcher::require_owner`]). When the game
+    /// is to be kept from something, this also prepares the sandbox and fails
+    /// if the OS cannot enforce it.
     pub fn command(
         &self,
         prepared: &Prepared,
@@ -1162,7 +1151,7 @@ impl Launcher {
             game_dir: self.game_dir(),
             read_only,
             writable: vec![self.layout.assets_dir().join("skins")],
-            chosen: self.config.sandbox_folders.clone(),
+            chosen: self.config.sandbox.folders.clone(),
         }
     }
 
@@ -1179,17 +1168,21 @@ impl Launcher {
         ferrite_sandbox::check_folder(&folder, home.as_deref(), &real(&self.config.root))
     }
 
-    /// Prepare the sandbox of the configured level, if any.
+    /// Prepare the sandbox that the settings need, if any.
     fn sandbox(
         &self,
         prepared: &Prepared,
         relay_ports: &[u16],
     ) -> Result<Option<Sandbox>, LauncherError> {
-        let level = self.config.sandbox;
-        if !level.is_enabled() {
+        let protects = self.config.sandbox.protection();
+        if !protects.is_any() {
             return Ok(None);
         }
-        let files = self.game_files(prepared);
+        let mut files = self.game_files(prepared);
+        if !protects.files {
+            // All of them are open.
+            files.chosen.clear();
+        }
         for folder in &files.chosen {
             self.check_sandbox_folder(&folder.path).map_err(|why| {
                 LauncherError::SandboxFolder {
@@ -1213,10 +1206,10 @@ impl Launcher {
                 source,
             })?;
         }
-        let mut policy = ferrite_sandbox::policy(level, &files, &Host::current())
-            .expect("an enabled level has a policy");
+        let mut policy = ferrite_sandbox::policy(protects, &files, &Host::current())
+            .expect("something to enforce has a policy");
         policy.watch = Some(Watch {
-            rules: self.config.sandbox_network.clone(),
+            network: self.config.sandbox.network.clone(),
             direct: (relay_ports.iter())
                 .map(|port| (std::net::Ipv4Addr::LOCALHOST, *port).into())
                 .collect(),
@@ -1227,7 +1220,7 @@ impl Launcher {
         let sandbox = ferrite_confine::prepare(&policy)?;
         if let Some(trusts) = trusts {
             trusts.write()?;
-        } else if self.config.sandbox_network.keep_https_closed {
+        } else if self.config.sandbox.network.rules.keep_https_closed {
             trust::remove(&policy.game_dir)?;
         }
         Ok(Some(sandbox))
@@ -1604,20 +1597,18 @@ mod tests {
 
     #[test]
     fn new_profiles_are_sandboxed_on_linux_only() {
-        let level = new_profile_sandbox();
-        if cfg!(target_os = "linux") {
-            let available = sandbox_support(SandboxLevel::Filesystem).available;
-            assert_eq!(level.is_enabled(), available);
-        } else {
-            assert_eq!(level, SandboxLevel::Off);
-        }
+        let sandbox = new_profile_sandbox();
+        let is_there = cfg!(target_os = "linux") && sandbox_support(Protection::FILES).available;
+        assert_eq!(sandbox.files, is_there);
+        assert_eq!(sandbox.real_token, !is_there);
+        assert_eq!(sandbox.network.access, NetworkAccess::Free);
         let dir = tempfile::tempdir().unwrap();
         let launcher = Launcher::new(LauncherConfig::new(dir.path()));
         let made = launcher
             .profiles()
             .create("New", "1.21.1", &ProfileEdit::default())
             .unwrap();
-        assert_eq!(made.sandbox, level);
+        assert_eq!(made.sandbox, sandbox);
     }
 
     #[test]
@@ -1652,7 +1643,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = LauncherConfig::new(dir.path());
         config.quick_play = Some(QuickPlay::Multiplayer("a.example".into()));
-        config.sandbox = SandboxLevel::Strict;
+        config.sandbox.network.access = NetworkAccess::Blocked;
         // Refused before anything is asked for or downloaded.
         let result = Launcher::new(config.clone()).prepare_with_loader(
             "1.21.1",
@@ -1663,17 +1654,16 @@ mod tests {
         assert!(matches!(result, Err(LauncherError::SandboxBlocksServer)));
         put_world(&dir.path().join("game"), "World");
         config.game_dir = Some(dir.path().join("game"));
-        for (level, target) in [
+        let server = || QuickPlay::Multiplayer("a.example".into());
+        for (access, target) in [
+            (NetworkAccess::Free, server()),
+            (NetworkAccess::Rules, server()),
             (
-                SandboxLevel::Filesystem,
-                QuickPlay::Multiplayer("a.example".into()),
-            ),
-            (
-                SandboxLevel::Strict,
+                NetworkAccess::Blocked,
                 QuickPlay::Singleplayer("World".into()),
             ),
         ] {
-            config.sandbox = level;
+            config.sandbox.network.access = access;
             config.quick_play = Some(target);
             assert!(Launcher::new(config.clone()).check_quick_play().is_ok());
         }
@@ -1940,7 +1930,7 @@ mod tests {
         });
         profile.jvm_args = vec!["-XX:+UseZGC".into()];
         profile.game_args = vec!["--fullscreen".into()];
-        profile.sandbox = SandboxLevel::Strict;
+        profile.sandbox = SandboxSettings::recommended();
         profile
             .add_override(DependencyOverride::new("create", "flywheel").unwrap())
             .unwrap();
@@ -1956,7 +1946,7 @@ mod tests {
         assert_eq!(config.max_memory_mb, Some(4096));
         assert_eq!(config.resolution, Some((1280, 720)));
         assert_eq!(config.extra_jvm_args, ["-Xms1024M", "-XX:+UseZGC"]);
-        assert_eq!(config.sandbox, SandboxLevel::Strict);
+        assert_eq!(config.sandbox, SandboxSettings::recommended());
         assert_eq!(config.mod_check, ModCheck::Strict);
         assert_eq!(config.extra_game_args, ["--fullscreen"]);
         assert!(

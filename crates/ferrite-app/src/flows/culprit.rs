@@ -384,6 +384,7 @@ impl Runner<'_> {
             pid: game.id(),
             version: self.prepared.installed.version.id.clone(),
             player: self.session.name.clone(),
+            protection: self.launcher.config().sandbox.protection(),
         }));
         let ask = || {
             (self.on_event)(CulpritEvent::Ask {

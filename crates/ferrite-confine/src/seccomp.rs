@@ -20,9 +20,9 @@
 //!   `EPERM`, because their numbers would bypass the checks.
 //!
 //! With [`Filter::supervise`], every `connect` is held until the sandbox
-//! runner has answered it ([`crate::linux`]), and UNIX datagram sockets fail
-//! with `EACCES`: they name their target in each message, which the runner
-//! does not see. With [`Filter::watch_files`], the calls that open, look for
+//! runner has answered it ([`crate::linux`]). With
+//! [`Filter::unix_streams_only`], UNIX datagram sockets fail with `EACCES`:
+//! they name their target in each message, which the runner does not see. With [`Filter::watch_files`], the calls that open, look for
 //! or create a file are held as well ([`FileCall`]).
 //!
 //! The filter is built as plain data on any OS, so it can be inspected
@@ -388,6 +388,9 @@ pub struct Filter {
     pub network: bool,
     /// Whether the sandbox runner answers every `connect`.
     pub supervise: bool,
+    /// Whether UNIX sockets must be of a kind whose target the runner sees.
+    /// Only together with `supervise`.
+    pub unix_streams_only: bool,
     /// Whether IP sockets must be TCP that connects with `connect` only, so
     /// that the runner sees every address: no UDP, no other protocol, and
     /// no sending with `MSG_FASTOPEN`, which connects by itself. For a
@@ -412,6 +415,8 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
     steps.push(JumpIfEqual(arch.sys_socket(), Label("socket"), Next));
     if filter.supervise {
         steps.push(JumpIfEqual(arch.sys_connect(), Label("ask"), Next));
+    }
+    if filter.unix_streams_only {
         steps.push(JumpIfEqual(arch.sys_socketpair(), Label("unix"), Next));
     }
     if filter.watch_files {
@@ -445,7 +450,11 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
         Load(DATA_ARG0),
         JumpIfEqual(
             AF_UNIX,
-            Label(if filter.supervise { "unix" } else { "allow" }),
+            Label(if filter.unix_streams_only {
+                "unix"
+            } else {
+                "allow"
+            }),
             Next,
         ),
         JumpIfEqual(AF_NETLINK, Label("allow"), Next),
@@ -477,7 +486,7 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
             Return(ret_errno(EACCES)),
         ]);
     }
-    if filter.supervise {
+    if filter.unix_streams_only {
         steps.extend([
             // Not datagrams. `SOCK_RAW` is another name for them here.
             Mark("unix"),
@@ -486,9 +495,10 @@ pub fn program(arch: Arch, filter: Filter) -> Program {
             JumpIfEqual(SOCK_STREAM, Label("allow"), Next),
             JumpIfEqual(SOCK_SEQPACKET, Label("allow"), Next),
             Return(ret_errno(EACCES)),
-            Mark("ask"),
-            Return(RET_USER_NOTIF),
         ]);
+    }
+    if filter.supervise {
+        steps.extend([Mark("ask"), Return(RET_USER_NOTIF)]);
     }
     steps.extend([
         Mark("allow"),
@@ -615,6 +625,7 @@ mod tests {
     const STRICT: Filter = Filter {
         network: false,
         supervise: false,
+        unix_streams_only: false,
         connect_only: false,
         watch_files: false,
     };
@@ -668,6 +679,7 @@ mod tests {
                     Filter {
                         network,
                         supervise,
+                        unix_streams_only: false,
                         connect_only,
                         watch_files: false,
                     },
@@ -698,6 +710,7 @@ mod tests {
                     Filter {
                         network,
                         supervise: true,
+                        unix_streams_only: true,
                         connect_only: false,
                         watch_files: false,
                     },
@@ -717,6 +730,21 @@ mod tests {
                 }
                 let udp = run(&p, a, arch.sys_socket(), [AF_INET, 2]);
                 assert_eq!(udp == RET_ALLOW, network);
+                // With the other programs open, only where it connects counts.
+                let p = program(
+                    arch,
+                    Filter {
+                        network,
+                        supervise: true,
+                        unix_streams_only: false,
+                        connect_only: false,
+                        watch_files: false,
+                    },
+                );
+                assert_eq!(run(&p, a, arch.sys_connect(), [5, 0]), RET_USER_NOTIF);
+                for call in [arch.sys_socket(), arch.sys_socketpair()] {
+                    assert_eq!(run(&p, a, call, [AF_UNIX, 2]), RET_ALLOW);
+                }
             }
         }
     }
@@ -726,6 +754,7 @@ mod tests {
         let filter = Filter {
             network: true,
             supervise: true,
+            unix_streams_only: true,
             connect_only: true,
             watch_files: false,
         };
@@ -871,6 +900,7 @@ mod tests {
             let filter = |watch_files| Filter {
                 network: true,
                 supervise: true,
+                unix_streams_only: true,
                 connect_only: false,
                 watch_files,
             };

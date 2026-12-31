@@ -139,10 +139,10 @@ impl Games {
     fn begins(&self, p: &Tcp, owner: Owner) -> bool {
         let mut connections = (self.connections.lock()).unwrap_or_else(PoisonError::into_inner);
         match owner {
-            Owner::Container(sid) if self.has_gate(&sid) => {
+            Owner::Game(sid) if self.has_gate(&sid) => {
                 connections.insert((p.from, p.to), sid);
             }
-            Owner::Container(_) | Owner::Other => drop(connections.remove(&(p.from, p.to))),
+            Owner::Game(_) | Owner::Other => drop(connections.remove(&(p.from, p.to))),
             Owner::Unknown => return false,
         }
         true

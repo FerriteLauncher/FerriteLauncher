@@ -5,8 +5,8 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use ferrite_app::flows::templates::{self as flow, Fit, TemplatePlan};
 use ferrite_launcher::{
-    Channel, GameDir, Launcher, LauncherConfig, ModCheck, ModSource, ProfileEdit, SandboxLevel,
-    Template, TemplateItemKind,
+    Channel, GameDir, Launcher, LauncherConfig, ModCheck, ModSource, NetworkAccess, NetworkRules,
+    OldSandboxLevel, ProfileEdit, SandboxChoice, Template, TemplateItemKind,
 };
 use ferrite_net::download::CancelToken;
 
@@ -68,9 +68,22 @@ pub enum TemplateAction {
         game_args: Vec<String>,
         #[arg(long, conflicts_with = "game_args")]
         clear_game_args: bool,
-        /// `off`, `filesystem`, `strict`, or `default`.
-        #[arg(long, value_parser = parse_sandbox)]
-        sandbox: Option<OrDefault<SandboxLevel>>,
+        /// Keep files and other programs from the game: `on`, `off`, or
+        /// `default`.
+        #[arg(long, value_name = "ON|OFF|DEFAULT", value_parser = parse_switch)]
+        sandbox_files: Option<OrDefault<bool>>,
+        /// `free`, `blocked`, or `default`. Rules are something for a single
+        /// profile.
+        #[arg(long, value_name = "FREE|BLOCKED|DEFAULT", value_parser = parse_network)]
+        sandbox_network: Option<OrDefault<NetworkAccess>>,
+        /// Give the game the account's access token itself: `on`, `off`, or
+        /// `default`.
+        #[arg(long, value_name = "ON|OFF|DEFAULT", value_parser = parse_switch)]
+        real_token: Option<OrDefault<bool>>,
+        /// The three at once, as in older versions: `off`, `filesystem`,
+        /// `strict`, or `default`.
+        #[arg(long, value_name = "LEVEL|DEFAULT", value_parser = parse_sandbox)]
+        sandbox: Option<OrDefault<OldSandboxLevel>>,
         /// `strict`, `warn`, `off`, or `default`.
         #[arg(long, value_parser = parse_mod_check)]
         mod_check: Option<OrDefault<ModCheck>>,
@@ -155,8 +168,19 @@ fn parse_memory(s: &str) -> Result<OrDefault<u32>, String> {
     })
 }
 
-fn parse_sandbox(s: &str) -> Result<OrDefault<SandboxLevel>, String> {
+fn parse_sandbox(s: &str) -> Result<OrDefault<OldSandboxLevel>, String> {
     default_or(s, |s| s.parse())
+}
+
+fn parse_switch(s: &str) -> Result<OrDefault<bool>, String> {
+    default_or(s, crate::sandbox::on_or_off)
+}
+
+fn parse_network(s: &str) -> Result<OrDefault<NetworkAccess>, String> {
+    default_or(s, |s| match s.parse()? {
+        NetworkAccess::Rules => Err("a template has no rules for the network".to_owned()),
+        access => Ok(access),
+    })
 }
 
 fn parse_mod_check(s: &str) -> Result<OrDefault<ModCheck>, String> {
@@ -247,6 +271,9 @@ pub fn run(cfg: LauncherConfig, action: TemplateAction) -> Result<()> {
             clear_jvm_args,
             game_args,
             clear_game_args,
+            sandbox_files,
+            sandbox_network,
+            real_token,
             sandbox,
             mod_check,
         } => {
@@ -280,7 +307,18 @@ pub fn run(cfg: LauncherConfig, action: TemplateAction) -> Result<()> {
                 s.game_args = game_args;
             }
             if let Some(OrDefault(level)) = sandbox {
-                s.sandbox = level;
+                s.sandbox = level.map_or_else(SandboxChoice::default, |level| {
+                    level.parts(&NetworkRules::default(), false)
+                });
+            }
+            if let Some(OrDefault(files)) = sandbox_files {
+                s.sandbox.files = files;
+            }
+            if let Some(OrDefault(access)) = sandbox_network {
+                s.sandbox.network = access;
+            }
+            if let Some(OrDefault(real)) = real_token {
+                s.sandbox.real_token = real;
             }
             if let Some(OrDefault(check)) = mod_check {
                 s.mod_check = check;
@@ -426,8 +464,16 @@ fn show(t: &Template) {
     if !s.game_args.is_empty() {
         println!("Game arguments: {}", s.game_args.join(" "));
     }
-    if let Some(level) = s.sandbox {
-        println!("Sandbox: {}", level.key());
+    if let Some(files) = s.sandbox.files {
+        let whose = if files { "only the game's own" } else { "all" };
+        println!("Files: {whose}");
+    }
+    if let Some(access) = s.sandbox.network {
+        println!("Network: {access}");
+    }
+    if let Some(real) = s.sandbox.real_token {
+        let how = if real { "given to" } else { "kept from" };
+        println!("Token: {how} the game");
     }
     if let Some(check) = s.mod_check {
         println!("Mods check: {check}");

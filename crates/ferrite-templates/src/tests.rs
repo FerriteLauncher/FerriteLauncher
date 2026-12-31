@@ -94,7 +94,11 @@ fn the_profile_edit_carries_loader_and_settings() {
     t.settings = Settings {
         max_memory_mb: Some(6144),
         jvm_args: vec!["-XX:+UseZGC".into()],
-        sandbox: Some(SandboxLevel::Filesystem),
+        sandbox: SandboxChoice {
+            files: Some(true),
+            network: Some(NetworkAccess::Blocked),
+            real_token: Some(false),
+        },
         ..Settings::default()
     };
     let mut p = Profile::new("p", "P", "1.21.1");
@@ -103,8 +107,15 @@ fn the_profile_edit_carries_loader_and_settings() {
     assert_eq!(p.loader.as_ref().unwrap().version, None);
     assert_eq!(p.max_memory_mb, Some(6144));
     assert_eq!(p.jvm_args, ["-XX:+UseZGC"]);
-    assert_eq!(p.sandbox, SandboxLevel::Filesystem);
+    assert!(p.sandbox.files && p.sandbox.blocks_network() && !p.sandbox.real_token);
     assert_eq!(Settings::of_profile(&p), t.settings);
+    let mut open = Profile::new("p", "P", "1.21.1");
+    assert!(Settings::of_profile(&open).is_empty());
+    // The rules stay with the profile, so a new one has none to follow.
+    open.sandbox.files = true;
+    open.sandbox.network.access = NetworkAccess::Rules;
+    let access = Settings::of_profile(&open).sandbox.network;
+    assert_eq!(access, Some(NetworkAccess::Free));
     assert_eq!(t.summary(), "Fabric");
     t.add(ItemKind::Mod, sodium());
     t.add(ItemKind::Shader, Item::new(ModSource::Modrinth, "c", "C"));

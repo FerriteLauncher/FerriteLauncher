@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferrite_process::{LaunchSpec, Spawned, Spawner};
 use ferrite_sandbox::Policy;
-use ferrite_sandbox::network::NetworkRules;
+use ferrite_sandbox::network::NetworkSettings;
 use serde::{Deserialize, Serialize};
 
 use super::bubblewrap::Bubblewrap;
@@ -166,7 +166,7 @@ impl Spawner for Runner {
         };
         // The answer is the first line; what the sandbox refuses the game
         // follows, a line each. In the other direction, the order is the
-        // first line, and other rules for the network may follow.
+        // first line, and other settings for the network may follow.
         let mut lines = io::BufReader::new(ours.try_clone()?);
         let answer = serde_json::to_vec(&order)
             .map_err(io::Error::from)
@@ -373,12 +373,13 @@ fn start(
     let allowed = Allowed::new(&order.policy);
     let watcher = match &mut order.policy.watch {
         Some(watch) => {
+            watch.network.access = order.policy.protects.network;
             let network = Network::start(watch, reporter.clone())?;
             // The game's side has no use for the key.
             watch.authority = None;
             reporter.keep_counting()?;
-            let for_rules = network.clone();
-            std::thread::Builder::new().spawn(move || take_rules(launcher, &for_rules))?;
+            let changed = network.clone();
+            std::thread::Builder::new().spawn(move || take_settings(launcher, &changed))?;
             Some(Watcher {
                 network,
                 files: Files::start(&order.policy, reporter.clone())?,
@@ -420,14 +421,14 @@ fn start(
     Ok(Running { pid, inside, rest })
 }
 
-/// Use the rules that the launcher sends while the game runs.
-fn take_rules(launcher: io::BufReader<UnixStream>, network: &Network) {
+/// Go by the settings that the launcher sends while the game runs.
+fn take_settings(launcher: io::BufReader<UnixStream>, network: &Network) {
     for line in launcher.lines() {
         let Ok(line) = line else {
             return;
         };
-        if let Ok(rules) = serde_json::from_str::<NetworkRules>(&line) {
-            network.set_rules(rules);
+        if let Ok(settings) = serde_json::from_str::<NetworkSettings>(&line) {
+            network.change(settings);
         }
     }
 }

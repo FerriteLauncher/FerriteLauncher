@@ -36,7 +36,7 @@ use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
-use ferrite_sandbox::{Access, Policy};
+use ferrite_sandbox::{Access, Policy, Protection};
 use landlock::{
     ABI, Access as _, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, PathBeneath, PathFd,
     Ruleset, RulesetAttr, RulesetCreatedAttr, Scope,
@@ -52,12 +52,12 @@ pub enum LinuxSandboxError {
         "this kernel does not support Landlock (needs Linux 5.13 or newer with Landlock enabled at boot)"
     )]
     LandlockUnavailable,
-    #[error("this kernel does not support seccomp filters, which the strict sandbox needs")]
+    #[error("this kernel does not support seccomp filters, which limiting the network needs")]
     SeccompUnavailable,
     #[error("this CPU architecture is not supported by the network filter")]
     UnsupportedArch,
     #[error(
-        "single addresses cannot be allowed or blocked here, because the sandbox's helper cannot be used (see `ferrite sandbox`); allow the whole network in the profile's sandbox settings, or use the strict level"
+        "single addresses cannot be allowed or blocked here, because the sandbox's helper cannot be used (see `ferrite sandbox`); let the network be free in the profile's sandbox settings, or block all of it"
     )]
     NoNetworkRules,
     #[error("{path} cannot be opened for the sandbox")]
@@ -105,8 +105,19 @@ pub fn support() -> Support {
 /// Landlock ABI `abi`. `x11` tells whether the game needs the abstract
 /// socket of an X11 display, `supervised` whether the runner answers its
 /// connections.
-pub fn missing_features(abi: u32, network: bool, x11: bool, supervised: bool) -> Vec<String> {
+pub fn missing_features(
+    abi: u32,
+    protects: Protection,
+    x11: bool,
+    supervised: bool,
+) -> Vec<String> {
     let mut notes = Vec::new();
+    if !protects.files {
+        if !supervised && protects.blocks_network() {
+            notes.push("name lookups through services of this system still work".to_owned());
+        }
+        return notes;
+    }
     if abi < 2 {
         notes.push(
             "renaming or linking files across directories is always refused (needs Landlock ABI 2, Linux 5.19)"
@@ -145,7 +156,7 @@ pub fn missing_features(abi: u32, network: bool, x11: bool, supervised: bool) ->
         );
     }
     if abi < 9 {
-        let tail = if network {
+        let tail = if !protects.blocks_network() {
             ""
         } else {
             "; name lookups through such services still work offline"
@@ -244,6 +255,7 @@ fn rights(access: Access, abi: ABI) -> BitFlags<AccessFs> {
         }
         Access::Device => read | AccessFs::WriteFile | AccessFs::IoctlDev,
         Access::UnixSocket => AccessFs::ResolveUnix.into(),
+        Access::Everything => AccessFs::from_all(abi),
     }
 }
 
@@ -258,7 +270,7 @@ pub fn prepare(policy: &Policy, connections: Connections) -> Result<Prepared, Li
         return Err(LinuxSandboxError::NoNetworkRules);
     }
     let arch = crate::seccomp::Arch::native();
-    let needed = !policy.network || supervised;
+    let needed = !policy.has_network() || supervised;
     let seccomp = match arch {
         _ if !crate::seccomp::supported() => {
             if needed {
@@ -271,24 +283,29 @@ pub fn prepare(policy: &Policy, connections: Connections) -> Result<Prepared, Li
         Some(arch) => Some(crate::seccomp::program(
             arch,
             crate::seccomp::Filter {
-                network: policy.network,
+                network: policy.has_network(),
                 supervise: supervised,
+                unix_streams_only: supervised && policy.protects.files,
                 connect_only: policy.is_limited(),
-                watch_files: supervised && policy.watch.is_some(),
+                watch_files: supervised && policy.protects.files && policy.watch.is_some(),
             },
         )),
     };
 
     let x11 = !policy.abstract_sockets.is_empty();
+    // A game whose files are open gets a domain too, with everything in it:
+    // from inside one, it cannot look into the runner and change it.
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::BestEffort)
-        .handle_access(AccessFs::from_all(ABI_TARGET))?
-        .scope(if x11 && !supervised {
+        .handle_access(AccessFs::from_all(ABI_TARGET))?;
+    if policy.protects.files {
+        ruleset = ruleset.scope(if x11 && !supervised {
             BitFlags::from(Scope::Signal)
         } else {
             Scope::from_all(ABI_TARGET)
         })?;
-    if !policy.network {
+    }
+    if !policy.has_network() {
         // No rules: no TCP bind or connect at all.
         ruleset = ruleset.handle_access(AccessNet::from_all(ABI_TARGET))?;
     }
@@ -329,7 +346,7 @@ pub fn prepare(policy: &Policy, connections: Connections) -> Result<Prepared, Li
     Ok(Prepared {
         confinement: Confinement { ruleset, seccomp },
         mechanism: mechanism(abi, arch.is_some(), supervised),
-        missing: missing_features(abi, policy.network, x11, supervised),
+        missing: missing_features(abi, policy.protects, x11, supervised),
         skipped,
     })
 }
@@ -361,7 +378,8 @@ fn exists(path: &Path) -> bool {
 mod tests {
     use std::ffi::CString;
 
-    use ferrite_sandbox::{PathRule, SandboxLevel};
+    use ferrite_sandbox::PathRule;
+    use ferrite_sandbox::network::NetworkAccess;
 
     use super::*;
 
@@ -373,16 +391,21 @@ mod tests {
         }
     }
 
+    fn protection(network: bool) -> Protection {
+        Protection {
+            files: true,
+            network: match network {
+                true => NetworkAccess::Free,
+                false => NetworkAccess::Blocked,
+            },
+        }
+    }
+
     fn policy(rules: Vec<PathRule>, network: bool) -> Policy {
         Policy {
-            level: if network {
-                SandboxLevel::Filesystem
-            } else {
-                SandboxLevel::Strict
-            },
+            protects: protection(network),
             game_dir: PathBuf::new(),
             rules,
-            network,
             env: vec![],
             jvm_args: vec![],
             private_dirs: vec![],
@@ -420,7 +443,7 @@ mod tests {
 
     #[test]
     fn missing_features_by_abi() {
-        let kernel = |abi, network, x11| missing_features(abi, network, x11, false);
+        let kernel = |abi, network, x11| missing_features(abi, protection(network), x11, false);
         assert_eq!(kernel(9, true, false), Vec::<String>::new());
         assert_eq!(kernel(7, true, false).len(), 1);
         assert!(kernel(7, false, false)[0].contains("name lookups"));
@@ -429,8 +452,11 @@ mod tests {
         // Older kernels list abstract sockets once, either way.
         assert_eq!(kernel(5, true, true).len(), 3);
         // Watched connections need no newer kernel.
-        assert_eq!(missing_features(6, false, true, true), Vec::<String>::new());
-        assert_eq!(missing_features(5, true, true, true).len(), 1);
+        assert_eq!(
+            missing_features(6, protection(false), true, true),
+            Vec::<String>::new()
+        );
+        assert_eq!(missing_features(5, protection(true), true, true).len(), 1);
     }
 
     #[test]
@@ -531,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn strict_blocks_ip_sockets() {
+    fn a_blocked_network_has_no_ip_sockets() {
         if landlock_abi().is_none() || !crate::seccomp::supported() {
             return;
         }

@@ -10,14 +10,16 @@ use ferrite_app::flows::profile::{Note, SaveError, Saved};
 use ferrite_launcher::access::{Entry, Log};
 use ferrite_launcher::{
     Counts, Fit, FolderChoice, GameDir, HeapSource, JavaSetting, LaunchEvent, Launcher,
-    LauncherConfig, ModCheck, ModLoader, NetworkRule, NetworkRules, PlayTime, Profile, ProfileEdit,
-    ProfileIcon, ProfileTab, ProfilesError, QuickPlay, Resolution, SandboxLevel, SharedFolder,
-    Site, VersionCheck, group_key, grouped_in, java_decides, most_that_fits,
+    LauncherConfig, ModCheck, ModLoader, NetworkAccess, NetworkRule, NetworkRules, NetworkSettings,
+    PlayTime, Profile, ProfileEdit, ProfileIcon, ProfileTab, ProfilesError, QuickPlay, Resolution,
+    SandboxChoice, SandboxSettings, SharedFolder, Site, VersionCheck, group_key, grouped_in,
+    java_decides, most_that_fits,
 };
 use ferrite_net::download::CancelToken;
 use serde::Serialize;
 
 use crate::groups::GroupAction;
+use crate::sandbox::SandboxArgs;
 use crate::{prepare, progress, resolve_session, start};
 
 #[derive(Subcommand)]
@@ -222,25 +224,24 @@ pub struct SettingArgs {
     /// Stored account to play as, or `default` for the selected account.
     #[arg(long)]
     account: Option<String>,
-    /// Isolate the game: `off`, `filesystem` (only its own files, network
-    /// allowed) or `strict` (filesystem, and no network).
-    #[arg(long)]
-    sandbox: Option<SandboxLevel>,
-    /// A folder of yours that a sandboxed game may read, such as one with
+    #[command(flatten)]
+    sandbox: SandboxArgs,
+    /// A folder of yours that a game without your files may read, such as one with
     /// schematics (repeatable, together with --sandbox-folder-rw; replaces
     /// the stored list).
     #[arg(long = "sandbox-folder", value_name = "PATH")]
     sandbox_folders: Vec<PathBuf>,
-    /// A folder of yours that a sandboxed game may read and write.
+    /// A folder of yours that such a game may read and write.
     #[arg(long = "sandbox-folder-rw", value_name = "PATH")]
     sandbox_folders_rw: Vec<PathBuf>,
-    /// Let a sandboxed game use no folder of yours besides its own.
+    /// Let such a game use no folder of yours besides its own.
     #[arg(long, conflicts_with_all = ["sandbox_folders", "sandbox_folders_rw"])]
     clear_sandbox_folders: bool,
-    /// What a game in the filesystem sandbox may connect to:
+    /// What a game whose network follows rules may connect to:
     /// [https://|http://|tcp://]HOST[:PORT][/PATH], where HOST is a name, an
     /// IP address, or *.NAME for every name below it (repeatable, together
-    /// with --sandbox-block; replaces the stored rules). Linux only for now.
+    /// with --sandbox-block; replaces the stored rules). A free network
+    /// follows rules from then on.
     #[arg(long = "sandbox-allow", value_name = "ADDRESS")]
     sandbox_allow: Vec<Site>,
     /// What it may not connect to, written the same way. Of the rules about
@@ -263,14 +264,6 @@ pub struct SettingArgs {
     /// only some paths are allowed is blocked as a whole.
     #[arg(long, value_name = "ON|OFF", value_parser = ["on", "off"])]
     sandbox_https_paths: Option<String>,
-    /// Give a sandboxed game the account's access token itself. Some mods
-    /// that change the skin from inside the game need it; any mod can take
-    /// it.
-    #[arg(long, conflicts_with = "no_real_token")]
-    real_token: bool,
-    /// Keep the account's access token out of a sandboxed game (default).
-    #[arg(long)]
-    no_real_token: bool,
     /// Check the mods before each launch: `strict` (default; do not start
     /// when there are errors), `warn` (only report) or `off`.
     #[arg(long)]
@@ -313,9 +306,8 @@ pub struct ProfileLaunchArgs {
     /// Start in demo mode.
     #[arg(long)]
     demo: bool,
-    /// Use this sandbox level for this launch instead of the profile's.
-    #[arg(long)]
-    sandbox: Option<SandboxLevel>,
+    #[command(flatten)]
+    sandbox: SandboxArgs,
     /// Do not check the mods before this launch.
     #[arg(long)]
     skip_mod_check: bool,
@@ -442,10 +434,9 @@ fn parse_open_tab(s: &str) -> Result<Reset<ProfileTab>, String> {
 }
 
 impl SettingArgs {
-    /// The folders given, each a full path, read-only ones first.
     /// The rules for the network, if something about them was given. The rest
     /// stays as in `before`.
-    fn sandbox_network(&self, before: Option<&Profile>) -> Option<NetworkRules> {
+    fn sandbox_rules(&self, before: Option<&Profile>) -> Option<NetworkRules> {
         let is_list_given = self.clear_sandbox_rules
             || !self.sandbox_allow.is_empty()
             || !self.sandbox_block.is_empty();
@@ -453,7 +444,7 @@ impl SettingArgs {
             return None;
         }
         let mut rules = before
-            .map(|p| p.sandbox_network.clone())
+            .map(|p| p.sandbox.network.rules.clone())
             .unwrap_or_default();
         if let Some(others) = &self.sandbox_others {
             rules.block_others = others == "block";
@@ -472,6 +463,25 @@ impl SettingArgs {
         Some(rules)
     }
 
+    /// The settings of the sandbox that were given. A rule is there to be
+    /// followed, so with one a free network becomes one that follows them.
+    fn sandbox(&self, before: Option<&Profile>) -> SandboxChoice {
+        let new = ferrite_launcher::new_profile_sandbox();
+        let before = before.map_or(&new, |p| &p.sandbox);
+        let mut choice = self.sandbox.choice(before);
+        let adds_rules = !self.sandbox_allow.is_empty()
+            || !self.sandbox_block.is_empty()
+            || self.sandbox_others.as_deref() == Some("block");
+        if adds_rules
+            && self.sandbox.network().is_none()
+            && choice.network.unwrap_or(before.network.access) == NetworkAccess::Free
+        {
+            choice.network = Some(NetworkAccess::Rules);
+        }
+        choice
+    }
+
+    /// The folders given, each a full path, read-only ones first.
     fn sandbox_folders(&self) -> Option<Vec<SharedFolder>> {
         let full = |p: &PathBuf| std::path::absolute(p).unwrap_or_else(|_| p.clone());
         let folders: Vec<SharedFolder> = (self.sandbox_folders.iter())
@@ -520,10 +530,9 @@ impl SettingArgs {
             jvm_args: list(&self.jvm_args, self.clear_jvm_args),
             game_args: list(&self.game_args, self.clear_game_args),
             account: self.account.clone().map(|a| (a != "default").then_some(a)),
-            sandbox: self.sandbox,
+            sandbox: self.sandbox(before),
             sandbox_folders: self.sandbox_folders(),
-            sandbox_network: self.sandbox_network(before),
-            real_token: (self.real_token || self.no_real_token).then_some(self.real_token),
+            sandbox_rules: self.sandbox_rules(before),
             mod_check: self.mod_check,
             open_tab: self.open_tab.clone().map(Reset::into_option),
             log_on_play: if self.no_log_on_play {
@@ -809,9 +818,7 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 }
             })?;
             cfg.apply_profile(&profile);
-            if let Some(level) = args.sandbox {
-                cfg.sandbox = level;
-            }
+            args.sandbox.choice(&cfg.sandbox).apply(&mut cfg.sandbox);
             if args.skip_mod_check {
                 cfg.mod_check = ModCheck::Off;
             }
@@ -1115,20 +1122,16 @@ fn show(launcher: &Launcher, p: &Profile) {
         ("JVM args", p.jvm_args.join(" ")),
         ("Game args", p.game_args.join(" ")),
         ("Account", or_default(p.account.clone())),
-        (
-            "Sandbox",
-            format!("{} ({})", p.sandbox, p.sandbox.description()),
-        ),
-        ("Sandbox folders", sandbox_folders(&p.sandbox_folders)),
-        ("Sandbox network", sandbox_network(&p.sandbox_network)),
+        ("Files", sandbox_files(&p.sandbox)),
+        ("Network", sandbox_network(&p.sandbox.network)),
         (
             "Token",
-            if !p.sandbox.is_enabled() {
-                "given to the game, which has no sandbox"
-            } else if p.real_token {
-                "given to the game"
-            } else {
-                "kept from the game where possible"
+            match (p.sandbox.real_token, p.sandbox.files) {
+                (true, _) => "given to the game",
+                (false, true) => "kept from the game where possible",
+                (false, false) => {
+                    "not given to the game, but a mod may read it where the system keeps it"
+                }
             }
             .to_owned(),
         ),
@@ -1196,7 +1199,6 @@ fn show(launcher: &Launcher, p: &Profile) {
     }
 }
 
-/// The folders a sandboxed game may use, for `profile show`.
 fn print_sandbox_log(log: &Log) {
     let lists: [(&str, Vec<&Entry>); 2] = [
         ("Folders", log.files().collect()),
@@ -1214,7 +1216,18 @@ fn print_sandbox_log(log: &Log) {
     }
 }
 
-fn sandbox_network(rules: &NetworkRules) -> String {
+fn sandbox_network(network: &NetworkSettings) -> String {
+    let rules = network_rules(&network.rules);
+    let has_rules = network.rules != NetworkRules::default();
+    match network.access {
+        NetworkAccess::Rules => format!("follows the rules: {rules}"),
+        // They are kept for when they are chosen again.
+        access if has_rules => format!("{access} (rules not in use: {rules})"),
+        access => access.to_string(),
+    }
+}
+
+fn network_rules(rules: &NetworkRules) -> String {
     let others = match rules.block_others {
         true => "only the game's own services",
         false => "everything",
@@ -1248,16 +1261,21 @@ fn sandbox_network(rules: &NetworkRules) -> String {
     text
 }
 
-fn sandbox_folders(folders: &[SharedFolder]) -> String {
-    if folders.is_empty() {
-        return "none besides its own".to_owned();
-    }
-    let folders: Vec<String> = folders
+fn sandbox_files(sandbox: &SandboxSettings) -> String {
+    let folders: Vec<String> = (sandbox.folders)
         .iter()
         .map(|f| {
             let how = if f.write { "read and write" } else { "read" };
             format!("{} ({how})", f.path.display())
         })
         .collect();
-    folders.join(", ")
+    let folders = folders.join(", ");
+    match (sandbox.files, folders.is_empty()) {
+        (true, true) => "only the game's own; other programs are kept from it too".to_owned(),
+        (true, false) => {
+            format!("only the game's own, and {folders}; other programs are kept from it too")
+        }
+        (false, true) => "all of yours".to_owned(),
+        (false, false) => format!("all of yours (folders not in use: {folders})"),
+    }
 }

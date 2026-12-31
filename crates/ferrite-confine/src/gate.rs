@@ -624,7 +624,7 @@ mod tests {
 
     use ferrite_sandbox::Watch;
     use ferrite_sandbox::access::Attempt;
-    use ferrite_sandbox::network::{NetworkRule, NetworkRules};
+    use ferrite_sandbox::network::{NetworkRule, NetworkRules, NetworkSettings};
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::pem::PemObject as _;
 
@@ -662,7 +662,7 @@ mod tests {
     fn network(rules: &[&str], authority: Option<Authority>) -> (Arc<Network>, Arc<Reporter>) {
         let reporter = Reporter::new();
         let watch = Watch {
-            rules: only(rules),
+            network: NetworkSettings::following(only(rules)),
             authority,
             ..Watch::default()
         };
@@ -843,10 +843,10 @@ mod tests {
         let (network, reporter) = network(&[&path], Some(ours.clone()));
         let mut rules = only(&[&path]);
         rules.keep_https_closed = true;
-        network.set_rules(rules.clone());
+        network.change(NetworkSettings::following(rules.clone()));
         assert!(ask_with_tls(&network, to, &ours.certificate).is_err());
         rules.rules.extend(only(&[&whole]).rules);
-        network.set_rules(rules);
+        network.change(NetworkSettings::following(rules));
         let got = ask_with_tls(&network, to, &theirs.certificate).unwrap();
         assert!(got.ends_with("the server"), "{got}");
         assert_eq!(told(&reporter), [(whole.clone(), false), (whole, true)]);

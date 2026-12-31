@@ -337,7 +337,90 @@ impl<'de> Deserialize<'de> for NetworkRule {
     }
 }
 
-/// What a game in the `filesystem` sandbox may connect to.
+/// How far a game gets the network.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkAccess {
+    /// Nothing is between the game and the network.
+    #[default]
+    Free,
+    /// Every connection is looked at, and goes by the [`NetworkRules`]. That
+    /// always takes some time.
+    Rules,
+    /// The game may not open IP connections at all.
+    Blocked,
+}
+
+impl NetworkAccess {
+    pub const ALL: [NetworkAccess; 3] = [
+        NetworkAccess::Free,
+        NetworkAccess::Rules,
+        NetworkAccess::Blocked,
+    ];
+
+    /// The lowercase key used in files and on the command line.
+    pub fn key(self) -> &'static str {
+        match self {
+            NetworkAccess::Free => "free",
+            NetworkAccess::Rules => "rules",
+            NetworkAccess::Blocked => "blocked",
+        }
+    }
+}
+
+impl fmt::Display for NetworkAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.key())
+    }
+}
+
+impl FromStr for NetworkAccess {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        NetworkAccess::ALL
+            .into_iter()
+            .find(|a| a.key().eq_ignore_ascii_case(s))
+            .ok_or_else(|| {
+                format!("unknown network setting {s:?} (expected free, rules or blocked)")
+            })
+    }
+}
+
+/// What the network of a game goes by. The rules are kept while they do not
+/// count.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkSettings {
+    pub access: NetworkAccess,
+    #[serde(default)]
+    pub rules: NetworkRules,
+}
+
+impl NetworkSettings {
+    /// Rules, and that they count.
+    pub fn following(rules: NetworkRules) -> Self {
+        NetworkSettings {
+            access: NetworkAccess::Rules,
+            rules,
+        }
+    }
+
+    pub fn decide(&self, connection: &Connection<'_>) -> Verdict {
+        match self.access {
+            NetworkAccess::Free => Verdict::Allow,
+            NetworkAccess::Rules => self.rules.decide(connection),
+            NetworkAccess::Blocked => Verdict::Block,
+        }
+    }
+
+    /// Whether some rule that counts is about a path that only shows when an
+    /// encrypted connection is opened.
+    pub fn need_a_look_inside(&self) -> bool {
+        self.access == NetworkAccess::Rules && self.rules.need_a_look_inside()
+    }
+}
+
+/// What a game may connect to whose network follows rules.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkRules {
     /// Whether what no rule is about is blocked, but for the
@@ -384,11 +467,6 @@ pub enum Verdict {
 }
 
 impl NetworkRules {
-    /// Whether every connection is allowed.
-    pub fn allow_all(&self) -> bool {
-        !self.block_others && self.rules.iter().all(|r| r.allow)
-    }
-
     /// Whether some rule is about a path that only shows when an encrypted
     /// connection is opened.
     pub fn need_a_look_inside(&self) -> bool {

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferrite_launcher::access::{Attempt, Log, Target};
 use ferrite_launcher::{
-    Launcher, NetworkRule, NetworkRules, Profile, ProfileEdit, SharedFolder, Site,
+    Launcher, NetworkRule, NetworkSettings, Profile, ProfileEdit, SharedFolder, Site,
 };
 use ferrite_process::{LineHandler, Stream};
 
@@ -171,26 +171,26 @@ pub fn watching(on_line: Arc<LineHandler>, log: Option<PathBuf>) -> (Arc<LineHan
     (Arc::new(handler), tried)
 }
 
-// ---- rules while a game runs ----------------------------------------------
+// ---- the network while a game runs ----------------------------------------
 
-/// How often the profile is looked at for other rules.
+/// How often the profile is looked at for other settings.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
-/// The rules that a running game goes by. They follow those of its profile,
-/// whoever changes them.
-pub struct RulesInUse {
+/// What the network of a running game goes by. It follows the profile, whoever
+/// changes that, as far as it can ([`ferrite_launcher::network_change`]).
+pub struct NetworkInUse {
     profile: String,
     control: Box<dyn Write + Send>,
-    rules: NetworkRules,
+    settings: NetworkSettings,
     looked: Instant,
 }
 
-impl RulesInUse {
+impl NetworkInUse {
     pub fn new(launcher: &Launcher, profile: &str, control: Box<dyn Write + Send>) -> Self {
-        RulesInUse {
+        NetworkInUse {
             profile: profile.to_owned(),
             control,
-            rules: launcher.config().sandbox_network.clone(),
+            settings: launcher.config().sandbox.network.clone(),
             looked: Instant::now(),
         }
     }
@@ -201,17 +201,17 @@ impl RulesInUse {
         }
         self.looked = Instant::now();
         // A profile that cannot be read now may be read the next time.
-        if let Ok(rules) = launcher.profiles().sandbox_network(&self.profile) {
-            self.go_by(rules);
+        if let Ok(settings) = launcher.profiles().sandbox_network(&self.profile) {
+            self.go_by(settings);
         }
     }
 
-    fn go_by(&mut self, rules: NetworkRules) {
+    fn go_by(&mut self, settings: NetworkSettings) {
         // Fails for a game that is ending.
-        if rules != self.rules
-            && ferrite_launcher::change_network_rules(&mut self.control, &rules).is_ok()
+        if settings != self.settings
+            && ferrite_launcher::change_network(&mut self.control, &settings).is_ok()
         {
-            self.rules = rules;
+            self.settings = settings;
         }
     }
 }
@@ -226,21 +226,21 @@ pub fn decide_site(
     allow: bool,
     target: Option<&Target>,
 ) -> ProfileEdit {
-    let mut rules = profile.sandbox_network.clone();
+    let mut rules = profile.sandbox.network.rules.clone();
     let rule = NetworkRule { allow, site };
     match target.and_then(Target::connection) {
         Some(connection) => rules.settle(&connection, rule),
         None => rules.set(rule),
     }
     ProfileEdit {
-        sandbox_network: Some(rules),
+        sandbox_rules: Some(rules),
         ..Default::default()
     }
 }
 
 /// How far the games of `profile` may use `path`, from their next start on.
 pub fn folder_access(profile: &Profile, path: &Path) -> Option<FolderAccess> {
-    let folders = profile.sandbox_folders.iter();
+    let folders = profile.sandbox.folders.iter();
     folders
         .filter(|f| path.starts_with(&f.path))
         .map(|f| match f.write {
@@ -253,7 +253,7 @@ pub fn folder_access(profile: &Profile, path: &Path) -> Option<FolderAccess> {
 /// The edit that lets the games of `profile` use the folder `path`, or,
 /// without `access`, no longer anything that `path` is in.
 pub fn decide_folder(profile: &Profile, path: &Path, access: Option<FolderAccess>) -> ProfileEdit {
-    let mut folders = profile.sandbox_folders.clone();
+    let mut folders = profile.sandbox.folders.clone();
     match access {
         None => folders.retain(|f| !path.starts_with(&f.path)),
         Some(access) => {
@@ -343,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_game_is_told_other_rules_once() {
+    fn a_running_game_is_told_other_settings_once() {
         #[derive(Clone, Default)]
         struct Sent(Arc<Mutex<Vec<u8>>>);
         impl Write for Sent {
@@ -356,22 +356,23 @@ mod tests {
             }
         }
         let sent = Sent::default();
-        let mut in_use = RulesInUse {
+        let mut in_use = NetworkInUse {
             profile: "a".into(),
             control: Box::new(sent.clone()),
-            rules: NetworkRules::default(),
+            settings: NetworkSettings::default(),
             looked: Instant::now(),
         };
-        in_use.go_by(NetworkRules::default());
+        in_use.go_by(NetworkSettings::default());
         assert!(lock(&sent.0).is_empty());
         let mut profile = Profile::new("a", "A", "1.21.1");
         let edit = decide_site(&profile, "example.com".parse().unwrap(), false, None);
         edit.apply(&mut profile).unwrap();
         for _ in 0..2 {
-            in_use.go_by(profile.sandbox_network.clone());
+            in_use.go_by(profile.sandbox.network.clone());
         }
         let sent = String::from_utf8(lock(&sent.0).clone()).unwrap();
-        assert_eq!(sent, "{\"rules\":[{\"block\":\"example.com\"}]}\n");
+        let rules = r#"{"access":"free","rules":{"rules":[{"block":"example.com"}]}}"#;
+        assert_eq!(sent, format!("{rules}\n"));
     }
 
     #[test]
@@ -384,7 +385,7 @@ mod tests {
         let mut folders = |path: &Path, access| {
             let edit = decide_folder(&profile, path, access);
             edit.apply(&mut profile).unwrap();
-            profile.sandbox_folders.clone()
+            profile.sandbox.folders.clone()
         };
         let castles = house.parent().unwrap();
         assert_eq!(

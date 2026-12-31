@@ -18,14 +18,19 @@
 //! 3. puts a small Java agent into the game directory, without which Java
 //!    cannot use some of the files that it may open ([`java`]);
 //! 4. starts the game with `CreateProcessW`, the container's security
-//!    capabilities (none for strict, the three network capabilities
-//!    otherwise), only its own stdio handles inherited, and a job object
+//!    capabilities (none for a blocked network, the three network
+//!    capabilities otherwise), only its own stdio handles inherited, and a job object
 //!    that keeps it away from other processes' windows and from logging
 //!    the user off. Before that, the container gets the right to move the
 //!    cursor (`allow_the_cursor`).
 //!
 //! The access list entries stay on the files after the game exits; they
 //! name only this container, so other programs gain nothing from them.
+//!
+//! A game whose files are open and whose network is not runs outside of any
+//! container, as the user, with a token that carries a mark of Ferrite's
+//! ([`mark`]). Whatever it starts has the mark too, and the network helper
+//! ([`helper`]) finds the game's connections by it.
 //!
 //! Building the plan ([`prepare`]) does no I/O and is tested on every OS.
 //! Applying it lives in the Windows-only `sys` module.
@@ -115,7 +120,7 @@ pub fn access_rights(access: Access) -> Option<u32> {
     match access {
         Access::Read | Access::ReadExec => Some(READ_RIGHTS),
         Access::ReadWrite => Some(WRITE_RIGHTS),
-        Access::List | Access::Device | Access::UnixSocket => None,
+        Access::List | Access::Device | Access::UnixSocket | Access::Everything => None,
     }
 }
 
@@ -123,6 +128,34 @@ pub fn access_rights(access: Access) -> Option<u32> {
 /// hash of the directory, ignoring case (Windows paths are not case
 /// sensitive). At most 64 characters, as Windows requires.
 pub fn container_name(game_dir: &Path) -> String {
+    format!("{CONTAINER}{:016x}", hash_of(game_dir))
+}
+
+/// What the names of Ferrite's containers begin with, and what the names of
+/// games do that run outside of one.
+const CONTAINER: &str = "Ferrite.Sandbox.";
+const OPEN: &str = "Ferrite.Open.";
+
+/// The name, for the network helper, of a game in `game_dir` whose files are
+/// open.
+pub fn open_name(game_dir: &Path) -> String {
+    format!("{OPEN}{:016x}", hash_of(game_dir))
+}
+
+/// What the marks of all such games begin with: a domain that no computer
+/// has, as they are random and this one is spelled out ("Ferr").
+pub const MARKS: &str = "S-1-5-21-1181053554-";
+
+/// The mark of the game named `name` ([`open_name`]): the SID of a user that
+/// does not exist, among those that its token is restricted to.
+pub fn mark(name: &str) -> Option<String> {
+    let hash = name.strip_prefix(OPEN).filter(|h| h.len() == 16)?;
+    let hash = u64::from_str_radix(hash, 16).ok()?;
+    let (high, low) = (hash >> 32, hash & 0xffff_ffff);
+    Some(format!("{MARKS}{high}-{low}-1000"))
+}
+
+fn hash_of(game_dir: &Path) -> u64 {
     let key = components(game_dir).join("\\");
     // FNV-1a, 64 bits: stable across Rust versions, unlike `DefaultHasher`.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -130,7 +163,7 @@ pub fn container_name(game_dir: &Path) -> String {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format!("Ferrite.Sandbox.{hash:016x}")
+    hash
 }
 
 /// Where Windows puts `TEMP` and `TMP` of a program in the container `name`,
@@ -157,8 +190,10 @@ pub struct Grant {
 /// Everything needed to start one sandboxed game.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
-    /// AppContainer name ([`container_name`]).
+    /// The name of its AppContainer ([`container_name`]), or [`open_name`].
     pub name: String,
+    /// Whether it runs in an AppContainer.
+    pub contained: bool,
     /// Whether the network capabilities are given.
     pub network: bool,
     /// Paths the container needs, merged so each path appears once with
@@ -191,8 +226,12 @@ pub fn prepare(policy: &Policy) -> Result<Prepared, WindowsSandboxError> {
         }
     }
     Ok(Prepared {
-        name: container_name(&policy.game_dir),
-        network: policy.network,
+        name: match policy.protects.files {
+            true => container_name(&policy.game_dir),
+            false => open_name(&policy.game_dir),
+        },
+        contained: policy.protects.files,
+        network: policy.has_network(),
         grants,
         home: policy.home.clone(),
     })
@@ -314,9 +353,14 @@ pub fn environment_block(env: &[(String, String)]) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
-    use ferrite_sandbox::{GameFiles, Host, HostOs, SandboxLevel};
+    use ferrite_sandbox::{GameFiles, Host, HostOs, Protection};
 
     use super::*;
+
+    const BLOCKED: Protection = Protection {
+        files: true,
+        network: ferrite_sandbox::network::NetworkAccess::Blocked,
+    };
 
     /// A path that is absolute on the system the test runs on.
     fn abs(path: &str) -> PathBuf {
@@ -327,7 +371,7 @@ mod tests {
         })
     }
 
-    fn policy(level: SandboxLevel) -> Policy {
+    fn policy(protects: Protection) -> Policy {
         let files = GameFiles {
             java_executable: abs("/data/runtimes/java-21/bin/java"),
             game_dir: abs("/data/instances/p"),
@@ -344,12 +388,12 @@ mod tests {
             headless: false,
             xauthority: None,
         };
-        ferrite_sandbox::policy(level, &files, &host).unwrap()
+        ferrite_sandbox::policy(protects, &files, &host).unwrap()
     }
 
     #[test]
     fn plan_for_a_profile() {
-        let p = prepare(&policy(SandboxLevel::Filesystem)).unwrap();
+        let p = prepare(&policy(Protection::FILES)).unwrap();
         assert!(p.network);
         assert_eq!(p.name, container_name(&abs("/data/instances/p")));
         let rights = |path: &str| {
@@ -363,14 +407,14 @@ mod tests {
         assert_eq!(rights("/data/libraries"), Some(READ_RIGHTS));
         assert_eq!(rights("/data/runtimes/java-21"), Some(READ_RIGHTS));
         assert!(p.grants.iter().all(|g| g.required));
-        assert!(!prepare(&policy(SandboxLevel::Strict)).unwrap().network);
+        assert!(!prepare(&policy(BLOCKED)).unwrap().network);
         assert!(capabilities(false).is_empty());
         assert_eq!(capabilities(true).len(), 3);
     }
 
     #[test]
     fn refuses_broad_grants() {
-        let mut p = policy(SandboxLevel::Filesystem);
+        let mut p = policy(Protection::FILES);
         p.game_dir = abs("/users/u");
         p.rules[0].path = abs("/users/u");
         assert!(matches!(prepare(&p), Err(WindowsSandboxError::TooBroad(_))));
