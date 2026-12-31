@@ -29,16 +29,16 @@ jobs:
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked -p ferrite-confine --test escape --no-run && cargo build --locked -p ferrite-confine --example probe_input
-      - name: escape
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p ferrite-confine --test escape
       - name: as an ordinary user
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $t = "$env:TEMP\plain"; mkdir $t | Out-Null
           copy target\debug\examples\probe_input.exe $t\probe.exe
-          copy (Get-ChildItem target\debug\deps\escape-*.exe | sort LastWriteTime | select -Last 1).FullName $t\escape.exe
+          $said = (cargo test --locked -p ferrite-confine --test escape --no-run 2>&1 | Out-String) -replace "\s*[\r\n]+\s*", " "
+          echo $said
+          if ($said -notmatch "\(([^()]*escape[^()]*\.exe)\)") { throw "no program" }
+          copy $Matches[1] $t\escape.exe
           mkdir target\tmp -Force | Out-Null
           rm -Recurse -Force target\tmp\* ; icacls target\tmp /grant "${env:USERNAME}:(OI)(CI)F"
           foreach ($x in "probe", "escape") {
@@ -47,10 +47,12 @@ jobs:
             for ($i = 0; $i -lt 90 -and -not (Test-Path "$t\$x.done"); $i++) { sleep 1 }
             echo "######## $x"; cat "$t\$x.txt"; cat "$t\$x.done"
           }
-      - name: glfw
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$TEMP/jars" && cd "$TEMP/jars"
-          for m in lwjgl lwjgl-glfw; do for c in "" -natives-windows; do curl -sSfO "https://repo1.maven.org/maven2/org/lwjgl/$m/3.3.3/$m-3.3.3$c.jar"; done; done
-          "$JAVA_HOME_21_X64/bin/javac" -cp "$(cygpath -w "$PWD")\\*" -d . "$OLDPWD/crates/ferrite-confine/examples/Glfw.java"
-          cd "$OLDPWD"; target/debug/examples/probe_input glfw "$JAVA_HOME_21_X64\\bin\\java.exe" "$(cygpath -w "$TEMP/jars")"
+
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && cargo "+$RUST_VERSION" run --locked -p ferrite-confine --example probe_mac
