@@ -125,7 +125,7 @@ check "--e2eFlag on"
 check "prop.ferrite.e2e=profile"
 # New profiles start in the sandbox on Linux, and only there.
 if [ "$(uname -s)" = Linux ]; then
-    check "Sandbox: filesystem"
+    check "Sandbox: files limited"
 elif grep -q "Sandbox: " <<<"$out"; then
     echo "FAILED: a new profile is sandboxed on $(uname -s)" >&2
     exit 1
@@ -312,7 +312,7 @@ out="$("$ferrite" profile launch "Sandbox folders" --offline Steve 2>&1)" && {
 check "is not there"
 "$ferrite" profile edit "Sandbox folders" --clear-sandbox-folders >/dev/null
 out="$("$ferrite" profile show "Sandbox folders" 2>&1)"
-check "none besides its own"
+check "Files  *only the game.s own; other programs are kept from it too"
 
 echo "== what a sandboxed game changes in its mods folder is said and put back"
 "$ferrite" profile create "Sandbox mods" e2e-1.0 --sandbox strict \

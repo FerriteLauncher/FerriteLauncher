@@ -75,7 +75,7 @@ has_the_token() {
 write_accounts "$services_address" 4000000000
 store_owner_token
 probe="--jvm-arg=-Dferrite.e2e.services=$services"
-run profile create Kept e2e-authlib --sandbox filesystem "$probe"
+run profile create Kept e2e-authlib --sandbox-files on --no-real-token "$probe"
 
 echo "== a sandboxed game"
 run profile launch Kept
@@ -92,13 +92,13 @@ grep -q "^JOIN accepted" "$work/services.log"
 if grep -q "^CHANGE" "$work/services.log"; then echo "FAILED: the skin was changed" >&2; exit 1; fi
 
 echo "== a game that reaches only chosen servers still reaches Ferrite"
-run profile edit Kept --sandbox-others block
+run profile edit Kept --sandbox-network rules --sandbox-others block
 run profile launch Kept
 check "token.isReal=false"
 check "token.join=204"
 check "token.skin=403"
 check "token.elsewhere=failed"
-run profile edit Kept --sandbox-others allow
+run profile edit Kept --sandbox-network free
 
 echo "== the profile hands the token over"
 run profile edit Kept --real-token
@@ -111,7 +111,24 @@ run profile edit Kept --no-real-token
 run profile show Kept
 check "kept from the game"
 
-echo "== without a sandbox"
+echo "== only the token is kept from the game"
+run profile edit Kept --sandbox-files off
+run profile show Kept
+check "a mod may read it where the system keeps it"
+run profile launch Kept
+lacks "Sandbox: "
+check "token.isReal=false"
+check "token.join=204"
+check "token.skin=403"
+lacks "test-token"
+echo "== and its network is limited"
+run profile launch Kept --sandbox-network rules
+check "Sandbox: the network follows the rules"
+check "token.isReal=false"
+check "token.join=204"
+run profile edit Kept --sandbox-files on
+
+echo "== nothing is kept from the game"
 run profile launch Kept --sandbox off
 has_the_token
 
@@ -121,7 +138,7 @@ run profile launch Old
 check "sandbox: the game gets the account's token, because only Minecraft 1.16"
 
 echo "== without a network the token is of no use"
-run profile launch Kept --sandbox strict
+run profile launch Kept --sandbox-network blocked
 check "token.isReal=false"
 check "token.join=failed"
 

@@ -82,7 +82,7 @@ fetch() {
 http="http://localhost:$web"
 https="https://localhost:$secure"
 tcp="tcp://localhost:$echo"
-run profile create Rules e2e-1.0 --sandbox filesystem --java "$java"
+run profile create Rules e2e-1.0 --sandbox-files on --no-real-token --java "$java"
 
 echo "== without rules, and what is tried is in the log"
 mkdir "$work/pictures"
@@ -208,6 +208,51 @@ run profile edit Rules --sandbox-block localhost
 edit_while_it_runs "$http/a,$http/b?until=200" --sandbox-allow localhost
 check "fetch.$http/a=failed"
 check "fetch.$http/b=200"
+
+echo "== the network is free, and the rules are kept"
+run profile edit Rules --sandbox-block localhost --sandbox-network free
+run profile show Rules
+check "free (rules not in use: everything; blocked: localhost)"
+fetch "$http/a,$tcp"
+check "fetch.$http/a=200"
+check "fetch.$tcp=1"
+run profile edit Rules --sandbox-network rules
+fetch "$http/a"
+check "fetch.$http/a=failed"
+
+echo "== the network is blocked and set free while the game runs"
+edit_while_it_runs "$http/a,$http/b?until=200" --sandbox-network free
+check "fetch.$http/a=failed"
+check "fetch.$http/b=200"
+run profile edit Rules --clear-sandbox-rules --sandbox-network rules
+edit_while_it_runs "$http/a,$http/b?until=failed" --sandbox-network blocked
+check "fetch.$http/a=200"
+check "fetch.$http/b=failed"
+
+echo "== rules alone, with open files"
+run profile edit Rules --sandbox-files off --sandbox-network rules \
+    --sandbox-block "$https" --sandbox-allow "$https/api"
+fetch "$https/api,$https/a,$http/a,file:$work/pictures/cat.txt"
+check "Sandbox: the network follows the rules"
+check "fetch.$https/api=200"
+check "fetch.$https/a=403"
+check "fetch.$http/a=200"
+check "fetch.file:$work/pictures/cat.txt=ok"
+
+echo "== a blocked network alone"
+run profile edit Rules --sandbox-network blocked
+fetch "$http/a,$tcp,file:$work/pictures/cat.txt"
+check "Sandbox: no network"
+check "fetch.$http/a=failed"
+check "fetch.$tcp=failed"
+check "fetch.file:$work/pictures/cat.txt=ok"
+
+echo "== nothing is kept from the game"
+run profile edit Rules --sandbox-network free --real-token
+fetch "$https/a,$tcp,file:$work/pictures/cat.txt" "${trust[@]}"
+lacks "Sandbox: "
+check "fetch.$https/a=200"
+check "fetch.$tcp=1"
 
 echo "== the log can be cleared, and wrong rules are refused"
 run profile sandbox-log Rules --clear

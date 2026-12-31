@@ -112,8 +112,8 @@ mkdir -p "$saves/Broken" && echo x >"$saves/Broken/level.dat"
 run profile launch --offline Steve --world Broken
 check "--quickPlaySingleplayer Broken"
 
-echo "== the strict sandbox needs no network for a world"
-run profile launch --offline Steve --world castle --sandbox strict
+echo "== a world needs no network"
+run profile launch --offline Steve --world castle --sandbox-network blocked
 check "--quickPlaySingleplayer New World"
 
 echo "== a world from a zip or a folder is added beside the others"

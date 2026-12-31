@@ -197,7 +197,7 @@ absent fab/mods/server-tools-1.0.jar
 
 echo "== a NeoForge profile's server runs its installer"
 # Without the sandbox that new profiles have on Linux, to see what it changes.
-run profile create Neo 1.21.1 --loader neoforge --loader-version 21.1.77 --sandbox off
+run profile create Neo 1.21.1 --loader neoforge --loader-version 21.1.77 --sandbox-files off
 run server create --profile neo
 run server eula --profile neo --agree
 feed 'stop\n' server start --profile neo
@@ -256,15 +256,15 @@ echo "do not read" >"$private/secret.txt"
 feed "probe $private/secret.txt\\nstop\\n" server start --profile neo
 check "probe.secretRead=ok probe.listen=ok"
 for profile in vanilla fab neo; do
-    run profile edit "$profile" --sandbox filesystem
+    run profile edit "$profile" --sandbox-files on
     feed "probe $private/secret.txt\\nstop\\n" server start --profile "$profile"
-    check "Sandbox: filesystem"
+    check "Sandbox: files limited"
     check "probe.secretRead=denied probe.listen=ok"
     check "The server stopped."
 done
-run profile edit fab --sandbox strict
+run profile edit fab --sandbox-network blocked
 feed "probe $private/secret.txt\\nstop\\n" server start --profile fab
-check "the server has the network"
+check "the setting for the network is about the game only"
 check "probe.secretRead=denied probe.listen=ok"
 
 echo "== the profile's own history is another repository"

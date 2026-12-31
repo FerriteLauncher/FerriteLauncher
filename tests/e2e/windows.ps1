@@ -83,7 +83,7 @@ try {
     Invoke-Tool cmdkey "/generic:$uuid/access-token.ferrite" "/user:$uuid/access-token" "/pass:$token"
 
     Write-Host "== a sandboxed game reaches Ferrite, but has no token"
-    Invoke-Ferrite profile create Kept e2e-authlib --sandbox filesystem --java "$jdk\java.exe" "--jvm-arg=-Dferrite.e2e.services=$env:FERRITE_SERVICES_URL"
+    Invoke-Ferrite profile create Kept e2e-authlib --sandbox-files on --no-real-token --java "$jdk\java.exe" "--jvm-arg=-Dferrite.e2e.services=$env:FERRITE_SERVICES_URL"
     Invoke-Ferrite profile launch Kept
     Assert-Said "FAKE-GAME started"
     Assert-Said "token.isReal=false"
@@ -92,16 +92,29 @@ try {
     Assert-Said "token.skin=403"
     Assert-NotSaid "test-token"
 
+    Write-Host "== only the token is kept from a game"
+    Invoke-Ferrite profile launch Kept --sandbox-files off
+    Assert-NotSaid "Sandbox: "
+    Assert-Said "token.isReal=false"
+    Assert-Said "token.join=204"
+    Assert-Said "token.skin=403"
+    Assert-NotSaid "test-token"
+
     $site = "https://one.one.one.one"
     $path = "$site/cdn-cgi/trace"
     $other = "$site/other"
-    Invoke-Ferrite profile create Rules e2e-1.0 --sandbox filesystem --java "$jdk\java.exe"
+    Invoke-Ferrite profile create Rules e2e-1.0 --sandbox-files on --no-real-token --java "$jdk\java.exe"
     Invoke-Ferrite profile edit Rules --sandbox-others block --sandbox-allow $path
 
     Write-Host "== without the helper such a profile does not start"
     & $App profile launch Rules *> "$work\none.log"
     if ($LASTEXITCODE -eq 0) { throw "a game with rules started without the helper" }
     Get-Content "$work\none.log"
+
+    Write-Host "== with a free network it does, and nothing is in between"
+    Invoke-Ferrite profile launch Rules --sandbox-network free --sandbox-files off
+    Assert-Said "FAKE-GAME started"
+    Assert-NotSaid "Sandbox: "
 
     Write-Host "== the helper is installed"
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -122,6 +135,33 @@ try {
     Invoke-Ferrite profile sandbox-log Rules
     Assert-Said $path
     Assert-Said "example.com"
+
+    Write-Host "== the same with open files"
+    Invoke-Ferrite profile launch Rules --sandbox-files off
+    Assert-Said "Sandbox: the network follows the rules"
+    Assert-Said "fetch.$path=200"
+    Assert-Said "fetch.$other=403"
+    Assert-Said "fetch.https://example.com/=failed"
+    Invoke-Ferrite profile launch Kept --sandbox-files off --sandbox-network rules
+    Assert-Said "token.isReal=false"
+    Assert-Said "token.join=204"
+
+    Write-Host "== a blocked network, with and without the files"
+    foreach ($files in "on", "off") {
+        Invoke-Ferrite profile launch Rules --sandbox-files $files --sandbox-network blocked
+        Assert-Said "fetch.$path=failed"
+        Assert-Said "fetch.https://example.com/=failed"
+    }
+
+    Write-Host "== a free network, with and without the files"
+    foreach ($files in "on", "off") {
+        Invoke-Ferrite profile launch Rules --sandbox-files $files --sandbox-network free
+        # Whatever the site itself answers.
+        Assert-Said "fetch.$other="
+        Assert-NotSaid "fetch.$other=403"
+        Assert-NotSaid "fetch.$other=failed"
+        Assert-Said "fetch.https://example.com/=200"
+    }
 
     Write-Host "== https is no longer opened, also for a game that runs"
     Invoke-Ferrite profile edit Rules --jvm-arg "-Dferrite.e2e.fetch=$path,$path`?until=failed"

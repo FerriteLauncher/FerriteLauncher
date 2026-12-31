@@ -161,9 +161,9 @@ fails launch e2e-name-first --offline Steve --server old.example
 check "Minecraft e2e-name-first cannot join a server when it starts"
 checknot "FAKE-GAME"
 
-echo "== the strict sandbox has no network"
-fails profile launch --offline Steve --server base --sandbox strict
-check "the strict sandbox blocks the network"
+echo "== a blocked network has no servers"
+fails profile launch --offline Steve --server base --sandbox-network blocked
+check "blocks the network"
 checknot "FAKE-GAME"
 
 echo "== asking servers for their message, players, version and ping"
@@ -187,7 +187,7 @@ check '"online": 3'
 check '"has_icon": true'
 checknot '"error"'
 echo "== the list of a profile without network is not asked, an address is"
-run profile edit asked --sandbox strict
+run profile edit asked --sandbox-network blocked
 fails multiplayer status --profile asked
 check "are not asked"
 run multiplayer status "127.0.0.1:$status_port" --profile play
