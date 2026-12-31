@@ -126,6 +126,7 @@ fn connect(to: SocketAddr) -> io::Result<TcpStream> {
 /// Pass everything on, in both directions, until both sides are done.
 pub(crate) fn tunnel(game: TcpStream, to: SocketAddr, said: &[u8]) -> io::Result<()> {
     let mut server = connect(to)?;
+    game.set_nodelay(true)?;
     game.set_read_timeout(None)?;
     server.write_all(said)?;
     let (mut from_game, mut to_server) = (game.try_clone()?, server.try_clone()?);
