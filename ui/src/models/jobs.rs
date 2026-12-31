@@ -82,6 +82,8 @@ pub struct Job {
     pub detail: Option<String>,
     /// Play jobs: the game process is running.
     pub game_running: bool,
+    /// Play jobs: what keeps the game in that was started last.
+    pub protection: Option<ferrite_launcher::Protection>,
     /// Play jobs: where the game goes when it starts.
     pub destination: Option<Destination>,
     /// Play jobs: the game crashed, and what is known about why.
@@ -120,6 +122,7 @@ impl Job {
             stop: spec.stop,
             detail: None,
             game_running: false,
+            protection: None,
             destination: None,
             crash: None,
             undo: None,
@@ -297,6 +300,14 @@ impl JobsModel {
             })
             .cloned()
             .collect()
+    }
+
+    /// What keeps the running game of `profile` in, if one runs.
+    pub fn protection_of(&self, profile: &str, cx: &App) -> Option<ferrite_launcher::Protection> {
+        self.running(cx)
+            .map(|j| j.read(cx))
+            .filter(|j| j.game_running && j.profile.as_deref() == Some(profile))
+            .find_map(|j| j.protection)
     }
 
     /// Whether something of a profile runs or is about to: its game, its

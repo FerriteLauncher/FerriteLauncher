@@ -209,8 +209,10 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
                 pid,
                 version,
                 player,
+                protection,
             } => {
                 job.game_running = true;
+                job.protection = Some(protection);
                 job.progress.stage(s::running(&version, &player));
                 job.log
                     .push(LogStream::Launcher, s::started(&version, &player, pid));

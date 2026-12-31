@@ -8,8 +8,8 @@ use std::rc::Rc;
 use ferrite_app::Problem;
 use ferrite_app::flows::templates as flow;
 use ferrite_launcher::{
-    ModCheck, ModLoader, ModSource, PageOf, Profile, Project, SandboxLevel, Template, TemplateItem,
-    TemplateItemKind,
+    ModCheck, ModLoader, ModSource, NetworkAccess, PageOf, Profile, Project, SandboxChoice,
+    Template, TemplateItem, TemplateItemKind,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -511,23 +511,38 @@ impl TemplateView {
             .child(rows)
     }
 
+    /// A choice for one part of the sandbox.
+    fn render_sandbox_part<T: Copy + PartialEq + 'static>(
+        &self,
+        name: &'static str,
+        labels: [&'static str; 3],
+        ways: [Option<T>; 3],
+        chosen: Option<T>,
+        set: fn(&mut SandboxChoice, Option<T>),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<T> {
+        let buttons = labels.into_iter().enumerate().map(|(i, label)| {
+            Button::new((name, i))
+                .label(label)
+                .selected(ways[i] == chosen)
+        });
+        let choose = cx.listener(move |this, sel: &Vec<usize>, _, cx| {
+            if let Some(i) = sel.first() {
+                let way = ways[*i];
+                this.change(cx, |t| set(&mut t.settings.sandbox, way));
+            }
+        });
+        let group = ButtonGroup::new(name).outline().small();
+        label_row(name, group.children(buttons).on_click(choose))
+    }
+
     fn render_settings(&self, t: &Template, cx: &mut Context<Self>) -> impl IntoElement {
-        let sandboxes: [(Option<SandboxLevel>, &'static str); 4] = [
-            (None, s::AS_A_NEW_PROFILE),
-            (Some(SandboxLevel::Off), s::SANDBOX_OFF),
-            (Some(SandboxLevel::Filesystem), s::SANDBOX_FILES),
-            (Some(SandboxLevel::Strict), s::SANDBOX_STRICT),
-        ];
         let checks: [(Option<ModCheck>, &'static str); 4] = [
             (None, s::AS_A_NEW_PROFILE),
             (Some(ModCheck::Strict), s::MODS_CHECK_STRICT),
             (Some(ModCheck::Warn), s::MODS_CHECK_WARN),
             (Some(ModCheck::Off), s::MODS_CHECK_OFF),
         ];
-        let sandbox = sandboxes
-            .iter()
-            .position(|(l, _)| *l == t.settings.sandbox)
-            .unwrap_or(0);
         let check = checks
             .iter()
             .position(|(c, _)| *c == t.settings.mod_check)
@@ -547,20 +562,34 @@ impl TemplateView {
                     .w(px(360.))
                     .child(Textarea::new(&self.jvm_args).small()),
             ))
-            .child(label_row(
-                s::SANDBOX_LEVEL,
-                ButtonGroup::new("template-sandbox")
-                    .outline()
-                    .small()
-                    .children(sandboxes.iter().enumerate().map(|(i, (_, label))| {
-                        Button::new(("tsb", i)).label(*label).selected(i == sandbox)
-                    }))
-                    .on_click(cx.listener(move |this, sel: &Vec<usize>, _, cx| {
-                        if let Some(i) = sel.first() {
-                            let level = sandboxes[*i].0;
-                            this.change(cx, |t| t.settings.sandbox = level);
-                        }
-                    })),
+            .child(self.render_sandbox_part(
+                s::TEMPLATE_FILES,
+                [s::AS_A_NEW_PROFILE, s::TEMPLATE_KEPT, s::TEMPLATE_OPEN],
+                [None, Some(true), Some(false)],
+                t.settings.sandbox.files,
+                |sandbox, files| sandbox.files = files,
+                cx,
+            ))
+            .child(self.render_sandbox_part(
+                s::SANDBOX_NETWORK,
+                [s::AS_A_NEW_PROFILE, s::NETWORK_FREE, s::NETWORK_BLOCKED],
+                // The rules are something for a single profile.
+                [
+                    None,
+                    Some(NetworkAccess::Free),
+                    Some(NetworkAccess::Blocked),
+                ],
+                t.settings.sandbox.network,
+                |sandbox, network| sandbox.network = network,
+                cx,
+            ))
+            .child(self.render_sandbox_part(
+                s::TEMPLATE_TOKEN,
+                [s::AS_A_NEW_PROFILE, s::TEMPLATE_KEPT, s::TEMPLATE_GIVEN],
+                [None, Some(false), Some(true)],
+                t.settings.sandbox.real_token,
+                |sandbox, real| sandbox.real_token = real,
+                cx,
             ))
             .child(label_row(
                 s::MODS_CHECK,

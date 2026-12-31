@@ -637,7 +637,10 @@ impl Render for MultiplayerTab {
             body = body.child(notice(IconName::Lock, s::LISTED_SERVERS_LOCKED));
         }
         if !can_join {
-            body = body.child(notice(IconName::TriangleAlert, s::STRICT_SANDBOX_NO_SERVER));
+            body = body.child(notice(
+                IconName::TriangleAlert,
+                s::BLOCKED_NETWORK_NO_SERVER,
+            ));
         }
         if let Some(problem) = &self.problem {
             body = body.child(problem_panel("multiplayer", problem, Some(&profile), cx));

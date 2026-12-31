@@ -241,7 +241,7 @@ pub const FAILED: &str = "Failed";
 pub const CANCELLED: &str = "Cancelled";
 pub const RUNNING: &str = "Running";
 pub const QUIT_WHILE_RUNNING_TITLE: &str = "Work is still running";
-pub const QUIT_WHILE_RUNNING: &str = "Downloads and installs are cancelled, and servers stop. A game that is running keeps running, but one in a sandbox cannot join another server.";
+pub const QUIT_WHILE_RUNNING: &str = "Downloads and installs are cancelled, and servers stop. A game that is running keeps running, but one that the access token is kept from cannot join another server.";
 pub const CLOSE_ANYWAY: &str = "Close anyway";
 
 // The icon in the system tray, and closing the window
@@ -272,11 +272,11 @@ pub const ON_CLOSE_STAY: &str = if cfg!(target_os = "macos") {
 };
 pub const ON_CLOSE_HELP: &str = "A profile runs while its game or its server does. Downloads and installs go on while Ferrite stays.";
 pub const WINDOWS_NETWORK_RULES: &str = "Network rules on Windows";
-pub const WINDOWS_NETWORK_RULES_SWITCH: &str = "Let sandboxed games have rules for single sites";
+pub const WINDOWS_NETWORK_RULES_SWITCH: &str = "Let the network of a game follow rules";
 pub const WINDOWS_NETWORK_RULES_HELP: &str = "This installs a small Windows service that puts each game's rules in place. Windows asks for an administrator's permission when you turn it on or off, and at no other time. The service uses the driver WinDivert, which some antivirus programs warn of.";
 pub const WINDOWS_NETWORK_RULES_STOPPED: &str =
     "The service does not answer. Turn this off and on again to install it again.";
-pub const WINDOWS_NETWORK_RULES_DONE: &str = "Sandboxed games can now have rules for single sites.";
+pub const WINDOWS_NETWORK_RULES_DONE: &str = "The network of a game can now follow rules.";
 pub const WINDOWS_NETWORK_RULES_REMOVED: &str = "The service for network rules was removed.";
 pub const NO_TRAY: &str = "This desktop shows no tray icons, so closing the window quits Ferrite. On GNOME, the extension \"AppIndicator and KStatusNotifierItem Support\" adds them.";
 
@@ -1874,7 +1874,8 @@ pub const REMOVE_LISTED_SERVER: &str = "Remove from the list";
 pub const NO_LISTED_SERVERS: &str = "No servers yet. Add one to join it from here.";
 pub const LISTED_SERVERS_LOCKED: &str =
     "The list can be changed once the game and other jobs have finished.";
-pub const STRICT_SANDBOX_NO_SERVER: &str = "The strict sandbox of this profile blocks the network, so the game cannot join servers. The level Files (in the Sandbox tab) allows it.";
+pub const BLOCKED_NETWORK_NO_SERVER: &str =
+    "The network of this profile is blocked in the Sandbox tab, so the game cannot join servers.";
 pub const LISTED_SERVER_NAME: &str = "Name";
 pub const LISTED_SERVER_NAME_PLACEHOLDER: &str = "The address, if left empty";
 pub const LISTED_SERVER_ADDRESS: &str = "Address";
@@ -2263,27 +2264,46 @@ pub fn mismatched_file(path: &str, found: &str) -> String {
 }
 
 // Sandbox tab
-pub const SANDBOX_LEVEL: &str = "Sandbox";
-pub const SANDBOX_OFF: &str = "Off";
-pub const SANDBOX_FILES: &str = "Files";
-pub const SANDBOX_STRICT: &str = "Files and network";
-pub const SANDBOX_OFF_HELP: &str =
-    "The game and its mods can reach all of your files and the network.";
-pub const SANDBOX_FILES_HELP: &str = "The game has its own folder and what it needs of the system. The network follows the rules below.";
+pub const SANDBOX_FILES: &str = "Files and other programs";
+pub const KEEP_FILES: &str = "Keep my files and other programs from the game";
+pub const FILES_KEPT_HELP: &str = "The game has its own folder and what it needs of the system. It cannot look into other programs or end them. This applies from the next start.";
+pub const FILES_OPEN_HELP: &str =
+    "The game can open and change everything that you can. This applies from the next start.";
 pub const SANDBOX_UNAVAILABLE: &str =
-    "Not available on this computer; the game would not start with this level.";
+    "This computer cannot do that, so the game does not start with this setting.";
 pub const SANDBOX_NOT_PROTECTED: &str = "Not protected here:";
+/// Said about something else than the network, while the game runs.
+pub const SANDBOX_RUNNING_FILES: &str =
+    "The game that runs now stays as it was started, until you start it again.";
 pub const SANDBOX_FOLDERS: &str = "Folders";
-pub const SANDBOX_FOLDERS_HELP: &str = "The game has its own folder and cannot open the rest of your files. Give it more folders here, such as one with schematics. This applies from the next start.";
+pub const SANDBOX_FOLDERS_HELP: &str = "Folders of yours that the game may use all the same, such as one with schematics. This applies from the next start.";
 pub const SANDBOX_FOLDER_ADD: &str = "Add folder";
 pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
 pub const SANDBOX_NETWORK: &str = "Network";
-pub const SANDBOX_NETWORK_HELP: &str = "The narrowest rule about an address counts. Rules apply right away, also while the game runs. Joining servers with the account and loading skins always works, unless a rule blocks it.";
-pub const SANDBOX_NETWORK_BLOCKED: &str = "The level \"Files and network\" blocks the whole network. Choose \"Files\" to allow some addresses.";
-pub const SANDBOX_NETWORK_ONLY_LINUX: &str = "On this computer the network can only be allowed or blocked as a whole. Rules for single addresses need Windows or a recent Linux for now.";
-pub const SANDBOX_NETWORK_NEEDS_SETTING: &str = "The network can only be allowed or blocked as a whole until \"Network rules on Windows\" is turned on in Ferrite's settings.";
-pub const SANDBOX_RULES_NOT_HERE: &str = "The game does not start with these rules on this computer. Remove them, or block the network with the level.";
-pub const SANDBOX_REMOVE_RULES: &str = "Remove all rules";
+pub const NETWORK_FREE: &str = "Free";
+pub const NETWORK_RULES: &str = "Follow rules";
+pub const NETWORK_BLOCKED: &str = "Block all";
+pub const NETWORK_FREE_HELP: &str = "The game connects directly. Its traffic does not pass through Ferrite, so nothing slows it down.";
+pub const NETWORK_RULES_HELP: &str =
+    "Every connection of the game is checked against the rules below, which adds a little delay.";
+pub const NETWORK_BLOCKED_HELP: &str =
+    "The game has no network. It cannot join servers, and skins do not load.";
+pub const NETWORK_RULES_NEED_SETTING: &str = "\"Follow rules\" cannot be chosen until \"Network rules on Windows\" is turned on in Ferrite's settings.";
+pub const NETWORK_BLOCKED_NEEDS_SETTING: &str = "While the game may open your files, \"Block all\" cannot be chosen until \"Network rules on Windows\" is turned on in Ferrite's settings.";
+pub const NETWORK_RULES_NOT_MACOS: &str = "\"Follow rules\" cannot be chosen: on macOS, the network of a game can only be free or blocked as a whole.";
+pub const NETWORK_RULES_NOT_THIS_LINUX: &str = "\"Follow rules\" cannot be chosen: this Linux system does not let Ferrite watch the connections of a game. It needs Linux 5.13 or later with Landlock and seccomp.";
+pub const NETWORK_BLOCKED_NOT_HERE: &str = "\"Block all\" cannot be chosen: this system does not let Ferrite take the network from a game.";
+pub const NETWORK_NOW: &str = "The game that runs now goes by this already.";
+pub const NETWORK_NEW_CONNECTIONS: &str = "The game that runs now goes by this for new connections. What is connected already stays connected, also over UDP, until you start the game again.";
+pub const NETWORK_STILL_WATCHED: &str = "The game that runs now can connect anywhere, but its connections still pass through Ferrite. Start it again to have nothing in between.";
+pub const NETWORK_NEXT_START_FREE: &str =
+    "The network of the game that runs now stays free until you start it again.";
+pub const NETWORK_NEXT_START_LIMITED: &str =
+    "The network of the game that runs now stays limited until you start it again.";
+/// With open files, about the network and about the access token.
+pub const NETWORK_WEAK: &str = "The game can open your files, so a mod made for it can get around this: it can change Ferrite's settings, or have another program connect for it.";
+pub const TOKEN_WEAK: &str = "The game can open your files, so a mod made for it may still read the account that is saved on this computer.";
+pub const SANDBOX_NETWORK_HELP: &str = "The narrowest rule about an address counts. Changes apply right away, also while the game runs. Joining servers with the account and loading skins always works, unless a rule blocks it.";
 pub const SANDBOX_OTHERS: &str = "Everything else";
 pub const SANDBOX_EVERYTHING: &str = "Everything";
 pub const SANDBOX_OTHERS_ALLOW_TIP: &str = "Allow what no rule is about";
@@ -2291,7 +2311,13 @@ pub const SANDBOX_OTHERS_BLOCK_TIP: &str = "Block what no rule is about";
 pub const SANDBOX_SETTINGS: &str = "Settings";
 pub const SANDBOX_LOG: &str = "Access log";
 pub const SANDBOX_LOG_HELP: &str = "What the game tried to reach outside its own folder, the latest first. The last column is the setting for the next time (for folders, from the next start), and can be changed here.";
-pub const SANDBOX_LOG_HELP_FILES: &str = "Files outside its own folder that the game says it could not open, the latest first. The last column is the setting from the next start on, and can be changed here.";
+pub const SANDBOX_LOG_HELP_FILES: &str = "What the game tried to reach, the latest first. Of files, those outside its own folder that it says it could not open. The last column is the setting for the next time (for folders, from the next start), and can be changed here.";
+pub const LOG_FILES_OPEN: &str =
+    "The game may open all files, so nothing is written down about them.";
+pub const LOG_NETWORK_FREE: &str = "The network is free: the game connects directly, so nothing is written down about its connections.";
+pub const LOG_NETWORK_FREE_TOLD: &str = "The network is free, so there is nothing to allow or block here. To decide about single addresses, choose \"Follow rules\" in the settings.";
+pub const LOG_NETWORK_BLOCKED: &str =
+    "The whole network is blocked, so the game connects to nothing.";
 pub const SANDBOX_COLUMN_RESULT: &str = "Last time";
 pub const SANDBOX_COLUMN_FILE: &str = "File or folder";
 pub const SANDBOX_COLUMN_ADDRESS: &str = "Address";
@@ -2321,10 +2347,22 @@ pub const SANDBOX_CLEAR_LOG: &str = "Clear";
 pub const ACCOUNT_TOKEN: &str = "Account";
 pub const KEEP_TOKEN: &str = "Keep the access token from the game";
 pub const TOKEN_KEPT_HELP: &str = "Mods cannot take the account along. While the game runs they can still join servers with it. Works from Minecraft 1.16 on.";
+/// The same with open files, where [`TOKEN_WEAK`] follows.
+pub const TOKEN_NOT_GIVEN_HELP: &str = "The game gets a stand-in for the token, with which it can still join servers while it runs. Works from Minecraft 1.16 on.";
 pub const TOKEN_GIVEN_HELP: &str = "Every mod can read the token and use the account for about a day. Some mods that change your skin from inside the game need it.";
 
 pub fn sandbox_folder_refused(path: &std::path::Path, why: &str) -> String {
     format!("{} cannot be given to the game: {why}.", path.display())
+}
+
+/// Rules that are there while the network is free or blocked.
+pub fn sandbox_rules_kept(count: usize) -> String {
+    let rules = match count {
+        0 => "What happens with addresses is".to_owned(),
+        1 => "1 rule is".to_owned(),
+        n => format!("{n} rules are"),
+    };
+    format!("{rules} kept for when you choose \"Follow rules\" again.")
 }
 
 pub fn sandbox_older(count: usize) -> String {
@@ -2927,6 +2965,12 @@ pub const SWITCHED_ON: &str = "On";
 pub const TAKE_OUT: &str = "Take out of the template";
 pub const NEW_PROFILE_SETTINGS: &str = "Settings of new profiles";
 pub const AS_A_NEW_PROFILE: &str = "Default";
+/// What a template says of the parts of the sandbox.
+pub const TEMPLATE_FILES: &str = "Your files";
+pub const TEMPLATE_TOKEN: &str = "Access token";
+pub const TEMPLATE_KEPT: &str = "Kept from the game";
+pub const TEMPLATE_OPEN: &str = "Open";
+pub const TEMPLATE_GIVEN: &str = "Given to the game";
 pub const TEMPLATE_LOADER_HELP: &str =
     "New profiles get its newest stable version. Without a loader, the template holds no mods.";
 pub const UNSAVED_CHANGES: &str = "There are changes that are not saved.";
