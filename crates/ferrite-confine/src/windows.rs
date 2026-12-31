@@ -133,6 +133,18 @@ pub fn container_name(game_dir: &Path) -> String {
     format!("Ferrite.Sandbox.{hash:016x}")
 }
 
+/// Where Windows puts `TEMP` and `TMP` of a program in the container `name`,
+/// whatever they are set to: into the folders of the container, which it
+/// looks for below `LOCALAPPDATA`. That one is private to the game, so the
+/// folder is not there unless the launcher makes it.
+pub fn temporary_folder(local_appdata: &Path, name: &str) -> PathBuf {
+    local_appdata
+        .join("Packages")
+        .join(name.to_lowercase())
+        .join("AC")
+        .join("Temp")
+}
+
 /// One path to make usable for the container.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
