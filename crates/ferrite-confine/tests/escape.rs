@@ -315,6 +315,7 @@ mod desktop {
         if gated {
             names_and_paths(&world);
         }
+        connections_last(&world);
         // Outside the sandbox, nothing is blocked.
         let outside =
             TcpStream::connect_timeout(&([1, 0, 0, 1], 443).into(), Duration::from_secs(5));
@@ -323,6 +324,35 @@ mod desktop {
         assert!(!network_helper::is_running());
         let programs = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
         assert!(!programs.join(r"Ferrite\Sandbox network").exists());
+    }
+
+    /// Connections that are open stay open while the filters change, as they
+    /// do when a name has other addresses: the one to the server, and those
+    /// that the game's Java makes to itself.
+    #[cfg(windows)]
+    fn connections_last(world: &World) {
+        let mut world = World::new(world.level);
+        let rules = |also: &str| {
+            let rules = format!(
+                r#"{{"block_others": true, "rules": [{{"allow": "1.1.1.1"}}, {{"allow": "192.0.2.{also}"}}]}}"#
+            );
+            serde_json::from_str(&rules).unwrap()
+        };
+        world.rules = Some(rules("0"));
+        let (mut game, said) = world.begin(&["steady", "1.1.1.1:80", "1.1.1.1", "8"], true);
+        let mut control = game.take_control().expect("a way to change the rules");
+        std::thread::sleep(Duration::from_secs(1));
+        for n in 1..=25 {
+            ferrite_confine::change_rules(&mut control, &rules(&n.to_string())).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(game.wait().unwrap().success());
+        let said = said.lock().unwrap().clone();
+        println!("with rules: {said:?}");
+        let outside = steady("1.1.1.1:80".parse().unwrap(), Some("1.1.1.1"), 2);
+        println!("without: {outside:?}");
+        assert_eq!(said["to the server"], "ok");
+        assert_eq!(said["to itself"], "ok");
     }
 
     /// With a gate, rules about all names below one and about paths are
@@ -619,9 +649,94 @@ mod desktop {
                     println!("{line}={}", connect_as_asked(&line));
                 }
             }
+            "steady" => {
+                let host = Some(args[1].as_str()).filter(|h| *h != "-");
+                let result = steady(args[0].parse().unwrap(), host, args[2].parse().unwrap());
+                for (what, how) in result {
+                    println!("{what}={how}");
+                }
+            }
             "nothing" => {}
             _ => panic!("unknown part {part}"),
         }
+    }
+
+    /// Keep a connection to `address` and one to this program itself for some
+    /// seconds, and use both all the time. Asks for `/` of `host` over HTTP,
+    /// or else sends single bytes, which the server sends back twice.
+    fn steady(address: std::net::SocketAddr, host: Option<&str>, seconds: u64) -> Said {
+        use std::io::{Error, Read, Result, Write};
+        let open = |address| -> Result<TcpStream> {
+            let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
+            stream.set_nodelay(true)?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            Ok(stream)
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let itself = listener.local_addr().unwrap();
+        let pair = || -> Result<_> {
+            let here = open(itself)?;
+            // One that was cut off at once never comes.
+            for _ in 0..500 {
+                if let Ok((there, _)) = listener.accept() {
+                    there.set_nonblocking(false)?;
+                    there.set_read_timeout(Some(Duration::from_secs(5)))?;
+                    return Ok((here, there));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(Error::other("the connection did not come"))
+        };
+        let speak = |(here, there): &mut (TcpStream, TcpStream)| -> Result<()> {
+            here.write_all(b"x")?;
+            there.read_exact(&mut [0])
+        };
+        let ask = |server: &mut TcpStream| -> Result<()> {
+            let Some(host) = host else {
+                server.write_all(b"x")?;
+                return server.read_exact(&mut [0, 0]);
+            };
+            write!(server, "HEAD / HTTP/1.1\r\nHost: {host}\r\n\r\n")?;
+            let mut said = Vec::new();
+            while !said.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                server.read_exact(&mut byte)?;
+                said.push(byte[0]);
+            }
+            Ok(())
+        };
+        let mut said = Said::new();
+        let mut failed = |what: &str, result: Result<()>| {
+            // What failed first says the most.
+            if let Err(e) = result {
+                println!("{what}: {e}");
+                said.entry(what.into()).or_insert_with(|| e.to_string());
+            }
+        };
+        let mut old = pair().unwrap();
+        let mut server = open(address).unwrap();
+        let mut took = Vec::new();
+        let begun = std::time::Instant::now();
+        while begun.elapsed() < Duration::from_secs(seconds) {
+            failed("to itself", speak(&mut old));
+            failed("to itself", pair().and_then(|mut new| speak(&mut new)));
+            let asked = std::time::Instant::now();
+            failed("to the server", ask(&mut server));
+            took.push(asked.elapsed());
+            // Not in step with the clock that wakes sleeping threads.
+            std::thread::sleep(Duration::from_millis(40 + took.len() as u64 % 7));
+        }
+        took.sort();
+        let at = |part: usize| took[(took.len() * part / 100).min(took.len() - 1)];
+        said.insert(
+            "round trip".into(),
+            format!("{:?}, 95%: {:?}, {}", at(50), at(95), took.len()),
+        );
+        for what in ["to itself", "to the server"] {
+            said.entry(what.into()).or_insert_with(|| "ok".into());
+        }
+        said
     }
 
     /// `ok` for a connection that stays open, `blocked` for one that Windows
