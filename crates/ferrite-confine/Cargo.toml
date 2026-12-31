@@ -37,7 +37,11 @@ tempfile = "3"
 libc.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_Security_Credentials"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Credentials",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [[test]]
 name = "runner"

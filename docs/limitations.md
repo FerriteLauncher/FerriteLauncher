@@ -605,10 +605,21 @@ Windows (AppContainer + job object):
   (`localhost`), so a local test server or a proxy on this PC does not
   work.
 - The job object stops the game from switching desktops, logging you off
-  and changing system-wide settings. It does not stop clipboard access,
-  and it does not limit display settings (fullscreen needs them). The
-  container runs at low integrity, so Windows already keeps it from
+  and changing system-wide settings. It does not stop clipboard access.
+  The container runs at low integrity, so Windows already keeps it from
   sending input to your other windows.
+- **The game may move the cursor.** Windows keeps that from an AppContainer,
+  so before December 31, 2026 the cursor did not go to the middle when a
+  mod or the game put it there, and it could leave the window while you
+  turned the view. The launcher now adds an entry for the container to the
+  access list of the desktop session (its *window station*), which is gone
+  when you log off. Windows has one right for this and some other things, so
+  a bad mod could also swap the mouse buttons, change the time of a double
+  click, how fast the text cursor blinks and how cursors look until you log
+  off, and keep the cursor in an area while another program is in front.
+  Hot keys that it registers got nothing in a trial while a program outside
+  the sandbox was in front, and neither did keyboard hooks, raw input and
+  asking for the state of keys (Windows Server 2022 and 2025).
 - Processes the game starts stay in the same container and job.
 - Paths the JVM reads at start-up for itself (for example the user's
   profile folder) are not reachable; `user.home`, `TEMP`, `APPDATA` and

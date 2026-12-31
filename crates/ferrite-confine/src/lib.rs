@@ -688,6 +688,12 @@ mod imp {
             Some(argument) => jvm_args.push(argument),
             None => warnings.push(NO_AGENTS.to_owned()),
         }
+        // The game starts without it, and can be played in part.
+        if let Err(e) = windows::allow_the_cursor(&prepared.name) {
+            warnings.push(format!(
+                "the game cannot move the mouse cursor, such as to the middle of its window: {e}"
+            ));
+        }
         Ok(Sandbox {
             level: policy.level,
             mechanism: mechanism(policy.level),
