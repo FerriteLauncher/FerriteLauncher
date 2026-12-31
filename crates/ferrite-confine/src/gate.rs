@@ -43,6 +43,10 @@ pub trait Judge: Send + Sync {
     fn tell(&self, protocol: Protocol, host: &str, port: u16, path: Option<&str>, allowed: bool);
     /// Whether `name` leads to `ip`. A name that is blocked is not looked up.
     fn leads_to(&self, name: &str, ip: std::net::IpAddr) -> bool;
+    /// What a connection that does not name its server may be called.
+    fn names(&self, expected: &Expected) -> Vec<String> {
+        expected.names.clone()
+    }
     fn authority(&self) -> Option<&Authority>;
     fn client_config(&self) -> io::Result<Arc<ClientConfig>>;
 }
@@ -94,11 +98,11 @@ pub fn pass(network: &Network, mut game: TcpStream, expected: &Expected) -> io::
         );
     }
     let port = expected.to.port();
-    let all_allowed = expected
-        .names
+    let names = network.names(expected);
+    let all_allowed = names
         .iter()
         .all(|name| network.decide(name, port, Some(Protocol::Tcp), None) == Verdict::Allow);
-    let host = expected.names.last().map_or("", String::as_str);
+    let host = names.last().map_or("", String::as_str);
     network.tell(Protocol::Tcp, host, port, None, all_allowed);
     match all_allowed {
         true => tunnel(game, expected.to, &said),

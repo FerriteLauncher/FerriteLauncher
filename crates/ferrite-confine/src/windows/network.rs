@@ -95,6 +95,17 @@ pub fn nothing() -> Vec<Filter> {
     std::iter::once(THE_REST).chain(this_computer()).collect()
 }
 
+/// The names that [`plan`] asks for with `rules`.
+pub fn names_in(rules: &NetworkRules) -> impl Iterator<Item = &str> {
+    let services = GAME_SERVICES.iter().copied();
+    let services = services.filter(|_| rules.block_others);
+    let named = (rules.rules.iter().map(|r| &r.site))
+        .filter(|s| s.path.is_none() && !s.below && s.host.parse::<IpAddr>().is_err())
+        .map(|s| s.host.as_str());
+    let names: std::collections::BTreeSet<&str> = services.chain(named).collect();
+    names.into_iter()
+}
+
 /// The filters and hosts file for `rules`. `resolve` looks up a name.
 pub fn plan(rules: &NetworkRules, resolve: &dyn Fn(&str) -> Vec<IpAddr>) -> Result<Plan, NotHere> {
     let mut out = Plan::default();
@@ -316,6 +327,21 @@ mod tests {
         assert!(!through("203.0.113.9", 443, UDP));
         assert!(!through("192.0.2.20", 53, UDP));
         assert!(through("198.51.100.1", 53, UDP));
+    }
+
+    #[test]
+    fn the_names_to_look_up() {
+        let list = [
+            (true, "mc.example.com"),
+            (false, "mc.example.com:25566"),
+            (true, "192.0.2.1"),
+            (true, "*.example.com"),
+            (true, "example.com/api"),
+        ];
+        let open = rules(false, &list);
+        assert_eq!(names_in(&open).collect::<Vec<_>>(), ["mc.example.com"]);
+        let closed = rules(true, &list);
+        assert_eq!(names_in(&closed).count(), 1 + GAME_SERVICES.len());
     }
 
     #[test]

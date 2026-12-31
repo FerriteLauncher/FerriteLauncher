@@ -21,6 +21,9 @@ use crate::gate::{Expected, Judge};
 
 /// How often the names of the rules are looked up again while the game runs.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
+/// When the names were looked up less long ago, that is not done again for a
+/// connection to an address that none of them had.
+const FRESH: Duration = Duration::from_secs(5);
 /// A connection that the game makes again is told at most this often.
 const TELL_AGAIN: Duration = Duration::from_secs(5);
 
@@ -73,6 +76,8 @@ pub struct Live {
     rules: NetworkRules,
     hosts: Option<PathBuf>,
     filters: Vec<Filter>,
+    found: Found,
+    looked_up: Option<Instant>,
     names: BTreeMap<IpAddr, Vec<String>>,
     reports: Option<File>,
     tried: HashMap<Target, Tried>,
@@ -110,6 +115,8 @@ pub fn start(container: &str, setup: &Setup) -> io::Result<Started> {
         rules: setup.rules.clone(),
         hosts: setup.hosts.clone(),
         filters: Vec::new(),
+        found: Found::default(),
+        looked_up: None,
         names: BTreeMap::new(),
         reports: Some(reports_in),
         tried: HashMap::new(),
@@ -132,12 +139,9 @@ pub fn start(container: &str, setup: &Setup) -> io::Result<Started> {
         }
         false => None,
     };
-    {
-        let mut l = lock(&live);
-        l.apply()?;
-        if let Some((port, key)) = gate {
-            l.guard.gate(port, &key)?;
-        }
+    Live::look_up(&live)?;
+    if let Some((port, key)) = gate {
+        lock(&live).guard.gate(port, &key)?;
     }
     follow_orders(Arc::downgrade(&live), control_out)?;
     look_again(Arc::downgrade(&live))?;
@@ -181,11 +185,27 @@ impl Live {
         self.reports = None;
     }
 
-    /// Look the names up again and put the filters that follow in place.
+    /// Look the names of the rules up and put the filters that follow in
+    /// place. The game's connections do not wait for the names.
+    fn look_up(this: &Mutex<Live>) -> io::Result<()> {
+        let rules = lock(this).rules.clone();
+        let names = network::names_in(&rules);
+        let fresh: Vec<_> = names.map(|name| (name, look_up(name))).collect();
+        let mut live = lock(this);
+        for (name, addresses) in fresh {
+            live.found.add(name, addresses);
+        }
+        live.looked_up = Some(Instant::now());
+        live.apply()
+    }
+
+    /// Put the filters in place that follow from the rules and from what was
+    /// found for their names.
     fn apply(&mut self) -> io::Result<()> {
+        let found = |name: &str| self.found.of(name);
         let plan = match self.watcher.is_some() {
-            true => network::plan_gated(&self.rules, &look_up),
-            false => match network::plan(&self.rules, &look_up) {
+            true => network::plan_gated(&self.rules, &found),
+            false => match network::plan(&self.rules, &found) {
                 Ok(plan) => plan,
                 Err(e) => {
                     self.tell(&format!("the new rules are not followed: {e}"));
@@ -277,6 +297,29 @@ fn line(target: &Target, times: u64, allowed: bool) -> String {
     .to_line()
 }
 
+/// The addresses that names had since the game started. Servers with many
+/// give a few of them at a time, and the game may use one from before.
+#[derive(Default)]
+struct Found(BTreeMap<String, Vec<IpAddr>>);
+
+impl Found {
+    /// How many are kept of one name.
+    const MOST: usize = 100;
+
+    fn add(&mut self, name: &str, addresses: Vec<IpAddr>) {
+        let all = self.0.entry(name.to_owned()).or_default();
+        // Those seen last are at the end.
+        all.retain(|ip| !addresses.contains(ip));
+        all.extend(addresses);
+        let too_many = all.len().saturating_sub(Self::MOST);
+        all.drain(..too_many);
+    }
+
+    fn of(&self, name: &str) -> Vec<IpAddr> {
+        self.0.get(name).cloned().unwrap_or_default()
+    }
+}
+
 fn look_up(name: &str) -> Vec<IpAddr> {
     let mut found: Vec<IpAddr> = (name, 0)
         .to_socket_addrs()
@@ -295,15 +338,22 @@ fn follow_orders(live: Weak<Mutex<Live>>, orders: File) -> io::Result<()> {
             for line in BufReader::new(orders).lines() {
                 let Ok(line) = line else { return };
                 let Some(live) = live.upgrade() else { return };
-                let mut live = lock(&live);
                 match serde_json::from_str::<NetworkRules>(&line) {
                     Ok(rules) => {
-                        live.rules = rules;
-                        if let Err(e) = live.apply() {
-                            live.tell(&format!("the new rules are not followed: {e}"));
+                        {
+                            let mut live = lock(&live);
+                            // For the gate they count before the names are
+                            // looked up.
+                            if let Some(watcher) = &live.watcher {
+                                *write(&watcher.rules) = rules.clone();
+                            }
+                            live.rules = rules;
+                        }
+                        if let Err(e) = Live::look_up(&live) {
+                            lock(&live).tell(&format!("the new rules are not followed: {e}"));
                         }
                     }
-                    Err(e) => live.tell(&format!("rules that could not be read: {e}")),
+                    Err(e) => lock(&live).tell(&format!("rules that could not be read: {e}")),
                 }
             }
         })?;
@@ -318,11 +368,10 @@ fn look_again(live: Weak<Mutex<Live>>) -> io::Result<()> {
             loop {
                 std::thread::sleep(LOOK_AGAIN);
                 let Some(live) = live.upgrade() else { return };
-                let mut live = lock(&live);
-                if live.reports.is_none() {
+                if lock(&live).reports.is_none() {
                     return;
                 }
-                let _ = live.apply();
+                let _ = Live::look_up(&live);
             }
         })?;
     Ok(())
@@ -465,7 +514,30 @@ impl Watcher {
     }
 }
 
+impl Watcher {
+    /// Look the names up again if that was not just done.
+    fn look_again(&self) {
+        let Some(live) = self.live.upgrade() else {
+            return;
+        };
+        let last = lock(&live).looked_up;
+        if last.is_none_or(|at| at.elapsed() > FRESH) {
+            let _ = Live::look_up(&live);
+        }
+    }
+}
+
 impl Judge for Watcher {
+    fn names(&self, expected: &Expected) -> Vec<String> {
+        let ip = expected.to.ip();
+        let known = || read(&self.names).get(&ip).cloned();
+        let names = known().or_else(|| {
+            self.look_again();
+            known()
+        });
+        names.unwrap_or_else(|| expected.names.clone())
+    }
+
     fn decide(
         &self,
         host: &str,
@@ -532,4 +604,24 @@ fn new_key() -> io::Result<String> {
         return Err(io::Error::other("no random numbers"));
     }
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_from_before_stay() {
+        let ip = |n: u8| IpAddr::from([192, 0, 2, n]);
+        let mut found = Found::default();
+        found.add("a", vec![ip(1), ip(2)]);
+        // Nobody answered.
+        found.add("a", vec![]);
+        found.add("a", vec![ip(3), ip(1)]);
+        assert_eq!(found.of("a"), [ip(2), ip(3), ip(1)]);
+        assert!(found.of("b").is_empty());
+        found.add("a", (100..200).map(ip).collect());
+        assert_eq!(found.of("a").len(), Found::MOST);
+        assert!(!found.of("a").contains(&ip(1)));
+    }
 }
