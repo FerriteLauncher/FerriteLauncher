@@ -61,7 +61,12 @@ pub fn run(library: Arc<Library>, gates: Gates) -> io::Result<()> {
         std::thread::Builder::new()
             .name("game packets".into())
             .spawn(move || {
-                take(&handle, &gates, &to_stack);
+                let games = Games {
+                    gates,
+                    connections: Mutex::default(),
+                    to_stack: to_stack.clone(),
+                };
+                take(&handle, &Arc::new(games));
                 let _ = to_stack.send(Event::End);
             })?
     };
@@ -85,44 +90,83 @@ enum Event {
     End,
 }
 
+/// The games' connections, and where their packets go.
+struct Games {
+    gates: Gates,
+    /// By their ends, with the game's container.
+    connections: Mutex<HashMap<(SocketAddr, SocketAddr), String>>,
+    to_stack: Sender<Event>,
+}
+
+impl Games {
+    /// Hand a packet to the stack if it is of a game with a gate, or put it
+    /// back. `false` when the stack is gone.
+    fn hand_on(&self, handle: &Handle, packet: &[u8], addr: Address, p: &Tcp) -> bool {
+        let sid = {
+            let connections = self.connections.lock();
+            let connections = connections.unwrap_or_else(PoisonError::into_inner);
+            connections.get(&(p.from, p.to)).cloned()
+        };
+        match sid {
+            Some(sid) => {
+                let packet = (packet.to_vec(), addr, sid);
+                self.to_stack.send(Event::Packet(packet)).is_ok()
+            }
+            // A packet that cannot go back is lost, as on a bad line.
+            None => {
+                let _ = handle.send(packet, &addr);
+                true
+            }
+        }
+    }
+
+    /// Remember whose the connection is that the packet `p` begins. `false`
+    /// when Windows does not know that.
+    fn begins(&self, p: &Tcp, owner: Owner) -> bool {
+        let mut connections = (self.connections.lock()).unwrap_or_else(PoisonError::into_inner);
+        match owner {
+            Owner::Container(sid) if self.has_gate(&sid) => {
+                connections.insert((p.from, p.to), sid);
+            }
+            Owner::Container(_) | Owner::Other => drop(connections.remove(&(p.from, p.to))),
+            Owner::Unknown => return false,
+        }
+        true
+    }
+
+    fn has_gate(&self, sid: &str) -> bool {
+        let gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
+        gates.contains_key(sid)
+    }
+}
+
 /// Hand the packets of the games with a gate to the stack, and put back the
 /// rest.
-fn take(handle: &Handle, gates: &Gates, to_stack: &Sender<Event>) {
+fn take(handle: &Arc<Handle>, games: &Arc<Games>) {
     let mut buf = vec![0u8; 65535];
-    // The games' connections, with the game's container.
-    let mut games: HashMap<(SocketAddr, SocketAddr), String> = HashMap::new();
     while let Ok((len, addr)) = handle.recv(&mut buf) {
         let packet = &buf[..len];
         // WinDivert found TCP in it. What cannot be read goes nowhere.
         let Some(p) = Tcp::read(packet) else {
             continue;
         };
-        let ends = (p.from, p.to);
-        if p.opens {
-            match owner_of(p.from, p.to) {
-                Owner::Container(sid) if has_gate(gates, &sid) => drop(games.insert(ends, sid)),
-                Owner::Container(_) | Owner::Other => drop(games.remove(&ends)),
-                // It would go around the rules if it is a game's. If it is
-                // not, its program sends it again in a moment.
-                Owner::Unknown => continue,
-            }
-        }
-        match games.get(&ends) {
-            Some(sid) => {
-                let packet = (packet.to_vec(), addr, sid.clone());
-                if to_stack.send(Event::Packet(packet)).is_err() {
-                    return;
+        if p.opens && !games.begins(&p, owners::of(p.from, p.to)) {
+            // Every other packet of this computer would wait here too.
+            let (handle, games, packet) = (handle.clone(), games.clone(), packet.to_vec());
+            let _ = std::thread::Builder::new().spawn(move || {
+                // One that stays unknown would go around the rules if it is a
+                // game's. If it is not, its program sends it again in a
+                // moment.
+                if games.begins(&p, owner_of(p.from, p.to)) {
+                    games.hand_on(&handle, &packet, addr, &p);
                 }
-            }
-            // A packet that cannot go back is lost, as on a bad line.
-            None => drop(handle.send(packet, &addr)),
+            });
+            continue;
+        }
+        if !games.hand_on(handle, packet, addr, &p) {
+            return;
         }
     }
-}
-
-fn has_gate(gates: &Gates, sid: &str) -> bool {
-    let gates = gates.lock().unwrap_or_else(PoisonError::into_inner);
-    gates.contains_key(sid)
 }
 
 fn owner_of(local: SocketAddr, remote: SocketAddr) -> Owner {
