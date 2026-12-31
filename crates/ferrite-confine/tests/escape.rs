@@ -44,6 +44,8 @@ mod desktop {
         #[cfg(windows)]
         tests.push(("the_doorway", the_doorway));
         #[cfg(windows)]
+        tests.push(("the_cursor", the_cursor));
+        #[cfg(windows)]
         tests.push(("network_rules", network_rules));
         if args.iter().any(|a| a == "--list") {
             for (name, _) in tests {
@@ -603,6 +605,19 @@ mod desktop {
         }
     }
 
+    /// The game puts the cursor where it likes and keeps it in its window,
+    /// and cannot change more of the desktop's access list or settings.
+    #[cfg(windows)]
+    fn the_cursor() {
+        for level in LEVELS {
+            let world = World::new(level);
+            // The second start finds the entry of the first.
+            for _ in 0..2 {
+                world.expect(&["cursor"], &system::CURSOR);
+            }
+        }
+    }
+
     fn through(port: u16) -> std::io::Result<()> {
         use std::io::{BufRead, BufReader, Write};
         let address = ([127, 0, 0, 1], port).into();
@@ -656,6 +671,8 @@ mod desktop {
                     println!("{what}={how}");
                 }
             }
+            #[cfg(windows)]
+            "cursor" => system::play_cursor(),
             "nothing" => {}
             _ => panic!("unknown part {part}"),
         }
@@ -824,14 +841,20 @@ mod desktop {
 mod system {
     use std::io;
     use std::path::Path;
-    use std::ptr::null_mut;
+    use std::ptr::{null, null_mut};
 
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, POINT, RECT};
     use windows_sys::Win32::Security::Credentials::{
         CRED_PERSIST_SESSION, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
         CredWriteW,
     };
+    use windows_sys::Win32::System::StationsAndDesktops::OpenWindowStationW;
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ClipCursor, CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow,
+        SPI_GETMOUSESPEED, SPI_SETMOUSESPEED, SetCursorPos, SetForegroundWindow,
+        SystemParametersInfoW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
 
     use super::desktop::say;
 
@@ -910,6 +933,97 @@ mod system {
                 String::from_utf8_lossy(&out.stderr).trim().to_owned(),
             )),
         }
+    }
+
+    pub const CURSOR: [(&str, &str); 5] = [
+        ("move the cursor", "ok"),
+        ("keep the cursor in an area", "ok"),
+        ("let the cursor go", "ok"),
+        ("change the mouse's speed", "refused"),
+        ("change who may use the desktop", "refused"),
+    ];
+
+    /// What the calls of GLFW come down to.
+    pub fn play_cursor() {
+        let name = wide("Static");
+        // SAFETY: a class that Windows has, and a NUL-terminated name.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                100,
+                100,
+                600,
+                400,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        assert!(!window.is_null());
+        // SAFETY: plain calls about our window.
+        let in_front = unsafe {
+            SetForegroundWindow(window);
+            GetForegroundWindow() == window
+        };
+        // Windows lets only the program in front move the cursor. Somebody
+        // may be using the computer that this runs on.
+        let unless_behind = |result: io::Result<()>| match result {
+            Err(e) if !in_front && e.kind() != io::ErrorKind::PermissionDenied => {
+                println!("the window is not in front: {e}");
+                Ok(())
+            }
+            other => other,
+        };
+        let at = |x, y| {
+            let mut point = POINT::default();
+            // SAFETY: a valid out pointer.
+            check(unsafe { GetCursorPos(&mut point) })?;
+            match (point.x, point.y) == (x, y) {
+                true => Ok(()),
+                false => Err(io::Error::other(format!("at {}, {}", point.x, point.y))),
+            }
+        };
+        let mut moved = Ok(());
+        for (x, y) in [(300, 250), (400, 300)] {
+            // SAFETY: a plain call.
+            let result = check(unsafe { SetCursorPos(x, y) }).and_then(|()| at(x, y));
+            moved = moved.and(result);
+        }
+        say("move the cursor", unless_behind(moved));
+        let area = RECT {
+            left: 200,
+            top: 200,
+            right: 500,
+            bottom: 400,
+        };
+        // SAFETY: a valid area.
+        let kept = check(unsafe { ClipCursor(&area) });
+        say("keep the cursor in an area", unless_behind(kept));
+        // SAFETY: no area is allowed.
+        let free = check(unsafe { ClipCursor(null()) });
+        say("let the cursor go", unless_behind(free));
+
+        let mut speed = 0u32;
+        // SAFETY: Windows writes the speed, a number, there.
+        check(unsafe { SystemParametersInfoW(SPI_GETMOUSESPEED, 0, (&raw mut speed).cast(), 0) })
+            .unwrap();
+        let same = speed as usize as *mut core::ffi::c_void;
+        // SAFETY: this one takes the number in place of a pointer.
+        let set = unsafe { SystemParametersInfoW(SPI_SETMOUSESPEED, 0, same, 0) };
+        say("change the mouse's speed", check(set));
+        const WRITE_DAC: u32 = 0x4_0000;
+        // SAFETY: a NUL-terminated name; the process ends soon.
+        let station = unsafe { OpenWindowStationW(wide("WinSta0").as_ptr(), 0, WRITE_DAC) };
+        say(
+            "change who may use the desktop",
+            check(i32::from(!station.is_null())),
+        );
+        // SAFETY: our window.
+        unsafe { DestroyWindow(window) };
     }
 
     pub const EXPECTED: [(&str, &str); 3] = [

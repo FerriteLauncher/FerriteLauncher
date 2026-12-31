@@ -17,14 +17,15 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, NO_MULTIPLE_TRUSTEE,
-    SE_FILE_OBJECT, SetEntriesInAclW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    SE_FILE_OBJECT, SE_OBJECT_TYPE, SE_WINDOW_OBJECT, SetEntriesInAclW, SetSecurityInfo,
+    TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, EqualSid, FreeSid, GetAce,
-    GetSecurityDescriptorControl, InitializeSecurityDescriptor, NO_INHERITANCE,
+    ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, EqualSid, FreeSid,
+    GetAce, GetSecurityDescriptorControl, InitializeSecurityDescriptor, NO_INHERITANCE,
     PSECURITY_DESCRIPTOR, PSID, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SECURITY_CAPABILITIES,
     SECURITY_DESCRIPTOR, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
     SetKernelObjectSecurity, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
@@ -42,6 +43,7 @@ use windows_sys::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
+use windows_sys::Win32::System::StationsAndDesktops::GetProcessWindowStation;
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
@@ -62,6 +64,9 @@ const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 const INHERIT_ONLY_ACE: u8 = 0x08;
 const SE_GROUP_ENABLED: u32 = 0x04;
 const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+/// The right to a window station that Windows asks for before a program
+/// moves the cursor or keeps it in an area (winuser.h).
+const WINSTA_WRITEATTRIBUTES: u32 = 0x10;
 
 /// A sandboxed game that was started.
 pub struct Child {
@@ -438,6 +443,45 @@ fn hresult(hr: i32) -> io::Error {
     }
 }
 
+/// Let the games of the container `name` move the cursor and keep it in
+/// their window, as every game does that turns the view with the mouse.
+///
+/// Windows asks for the right to change the settings of the window station
+/// for that, which it gives to every program but those in an AppContainer.
+/// It asks for the same right before a program swaps the mouse buttons,
+/// changes the time of a double click, how fast the text cursor blinks or
+/// how cursors look, and registers hot keys; no narrower one exists. The
+/// entry is gone when the user logs off.
+pub fn allow_the_cursor(name: &str) -> io::Result<()> {
+    let container = container_sid(name)?;
+    // SAFETY: a plain call. The handle is the process's own and stays open.
+    let station = unsafe { GetProcessWindowStation() };
+    if station.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let (old, _descriptor) = dacl(station, SE_WINDOW_OBJECT)?;
+    if list_allows(old, &[&container], WINSTA_WRITEATTRIBUTES) {
+        return Ok(());
+    }
+    let new = with_entry(old, &container, WINSTA_WRITEATTRIBUTES, NO_INHERITANCE)?;
+    // SAFETY: a valid handle and a valid list; nothing else is changed.
+    let err = unsafe {
+        SetSecurityInfo(
+            station,
+            SE_WINDOW_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            new.0.cast(),
+            null(),
+        )
+    };
+    match err {
+        0 => Ok(()),
+        _ => Err(io::Error::from_raw_os_error(err as i32)),
+    }
+}
+
 /// Give the container access to `g.path` and everything below it.
 ///
 /// The top path comes from the launcher and is resolved normally. Below
@@ -530,14 +574,14 @@ fn file_info(handle: &OwnedHandle) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
 
 /// The access list of `handle` with its security descriptor (which owns
 /// the list's memory).
-fn dacl(handle: &OwnedHandle) -> io::Result<(*mut ACL, Local)> {
+fn dacl(handle: HANDLE, kind: SE_OBJECT_TYPE) -> io::Result<(*mut ACL, Local)> {
     let mut list: *mut ACL = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: valid handle and out pointers.
     let err = unsafe {
         GetSecurityInfo(
-            raw(handle),
-            SE_FILE_OBJECT,
+            handle,
+            kind,
             DACL_SECURITY_INFORMATION,
             null_mut(),
             null_mut(),
@@ -555,10 +599,15 @@ fn dacl(handle: &OwnedHandle) -> io::Result<(*mut ACL, Local)> {
 /// Whether an allow entry for one of `sids` already covers `rights` on
 /// the object itself.
 fn allows(handle: &OwnedHandle, sids: &[&Sid], rights: u32) -> io::Result<bool> {
-    let (list, _descriptor) = dacl(handle)?;
+    let (list, _descriptor) = dacl(raw(handle), SE_FILE_OBJECT)?;
+    Ok(list_allows(list, sids, rights))
+}
+
+/// The same for an access list, which has to be a live one.
+fn list_allows(list: *mut ACL, sids: &[&Sid], rights: u32) -> bool {
     if list.is_null() {
         // No access list at all: everyone has full access.
-        return Ok(true);
+        return true;
     }
     // SAFETY: `list` points into the live descriptor.
     let count = unsafe { (*list).AceCount };
@@ -581,30 +630,24 @@ fn allows(handle: &OwnedHandle, sids: &[&Sid], rights: u32) -> io::Result<bool> 
         let sid = (&allowed.SidStart as *const u32).cast_mut().cast();
         // SAFETY: both are valid SIDs.
         if sids.iter().any(|s| unsafe { EqualSid(sid, s.ptr) } != 0) {
-            return Ok(true);
+            return true;
         }
     }
-    Ok(false)
+    false
 }
 
-/// Add an allow entry for `container` to the object behind `handle`
-/// only. Unlike `SetSecurityInfo`, this does not walk into the folder's
-/// children (which might follow links); [`grant_children`] does that.
-fn add_entry(handle: &OwnedHandle, container: &Sid, rights: u32, is_dir: bool) -> io::Result<()> {
-    let (old, descriptor) = dacl(handle)?;
-    let mut control = 0u16;
-    let mut revision = 0u32;
-    // SAFETY: a valid descriptor and out pointers.
-    check(unsafe { GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) })?;
-
+/// The entries of `old`, which has to be a live list, and one more that
+/// gives the container `rights`.
+fn with_entry(
+    old: *mut ACL,
+    container: &Sid,
+    rights: u32,
+    inheritance: ACE_FLAGS,
+) -> io::Result<Local> {
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: rights,
         grfAccessMode: GRANT_ACCESS,
-        grfInheritance: if is_dir {
-            SUB_CONTAINERS_AND_OBJECTS_INHERIT
-        } else {
-            NO_INHERITANCE
-        },
+        grfInheritance: inheritance,
         Trustee: TRUSTEE_W {
             pMultipleTrustee: null_mut(),
             MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
@@ -614,12 +657,30 @@ fn add_entry(handle: &OwnedHandle, container: &Sid, rights: u32, is_dir: bool) -
         },
     };
     let mut new: *mut ACL = null_mut();
-    // SAFETY: one valid entry; `old` belongs to the live descriptor.
+    // SAFETY: one valid entry; `old` is live, says the caller.
     let err = unsafe { SetEntriesInAclW(1, &entry, old, &mut new) };
     if err != 0 {
         return Err(io::Error::from_raw_os_error(err as i32));
     }
-    let _new = Local(new.cast());
+    Ok(Local(new.cast()))
+}
+
+/// Add an allow entry for `container` to the object behind `handle`
+/// only. Unlike `SetSecurityInfo`, this does not walk into the folder's
+/// children (which might follow links); [`grant_children`] does that.
+fn add_entry(handle: &OwnedHandle, container: &Sid, rights: u32, is_dir: bool) -> io::Result<()> {
+    let (old, descriptor) = dacl(raw(handle), SE_FILE_OBJECT)?;
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    // SAFETY: a valid descriptor and out pointers.
+    check(unsafe { GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) })?;
+
+    let inheritance = if is_dir {
+        SUB_CONTAINERS_AND_OBJECTS_INHERIT
+    } else {
+        NO_INHERITANCE
+    };
+    let new = with_entry(old, container, rights, inheritance)?;
 
     // SAFETY: plain C struct, initialised by the next call.
     let mut sd: SECURITY_DESCRIPTOR = unsafe { zeroed() };
@@ -627,7 +688,7 @@ fn add_entry(handle: &OwnedHandle, container: &Sid, rights: u32, is_dir: bool) -
     // SAFETY: `sd` is large enough for an absolute descriptor.
     check(unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) })?;
     // SAFETY: `new` stays alive until after SetKernelObjectSecurity.
-    check(unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, new, 0) })?;
+    check(unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, new.0.cast(), 0) })?;
     // Keep whether the folder inherits from its parent as it was.
     let keep = SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED;
     // SAFETY: valid descriptor.

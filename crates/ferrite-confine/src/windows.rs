@@ -21,7 +21,8 @@
 //!    capabilities (none for strict, the three network capabilities
 //!    otherwise), only its own stdio handles inherited, and a job object
 //!    that keeps it away from other processes' windows and from logging
-//!    the user off.
+//!    the user off. Before that, the container gets the right to move the
+//!    cursor (`allow_the_cursor`).
 //!
 //! The access list entries stay on the files after the game exits; they
 //! name only this container, so other programs gain nothing from them.
@@ -53,7 +54,7 @@ mod sys;
 pub mod wfp;
 
 #[cfg(windows)]
-pub use sys::{Process, spawn};
+pub use sys::{Process, allow_the_cursor, spawn};
 
 /// SID of the `internetClient` capability: outgoing connections to the
 /// internet.
