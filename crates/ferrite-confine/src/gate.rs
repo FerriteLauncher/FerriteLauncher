@@ -130,7 +130,11 @@ pub(crate) fn tunnel(game: TcpStream, to: SocketAddr, said: &[u8]) -> io::Result
     game.set_read_timeout(None)?;
     server.write_all(said)?;
     let (mut from_game, mut to_server) = (game.try_clone()?, server.try_clone()?);
+    #[cfg(windows)]
+    crate::windows::stack::go_first();
     let there = std::thread::Builder::new().spawn(move || {
+        #[cfg(windows)]
+        crate::windows::stack::go_first();
         let _ = io::copy(&mut from_game, &mut to_server);
         let _ = to_server.shutdown(Shutdown::Write);
     })?;

@@ -38,6 +38,18 @@ const LOOK_FOR_GATES: Duration = Duration::from_millis(200);
 /// So many packets are taken in before the stack answers.
 const AT_ONCE: usize = 256;
 
+/// Have the calling thread, which passes on what the game and its server say,
+/// run as soon as there is something to pass on, also when the game keeps
+/// every processor busy: it has little to do each time.
+pub fn go_first() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    };
+    // SAFETY: a plain call for this thread. Without it things only take
+    // longer.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
 /// Where the connections of one game go: the launcher's gate.
 #[derive(Debug, Clone)]
 pub struct Gate {
@@ -61,6 +73,7 @@ pub fn run(library: Arc<Library>, gates: Gates) -> io::Result<()> {
         std::thread::Builder::new()
             .name("game packets".into())
             .spawn(move || {
+                go_first();
                 let games = Games {
                     gates,
                     connections: Mutex::default(),
@@ -70,6 +83,7 @@ pub fn run(library: Arc<Library>, gates: Gates) -> io::Result<()> {
                 let _ = to_stack.send(Event::End);
             })?
     };
+    go_first();
     let answer = |packet, taken: &Address| drop(handle.send_in(packet, taken));
     let result = Stack::new(answer, gates, to_stack).run(&events);
     handle.shutdown();
@@ -486,6 +500,7 @@ impl Relay {
         std::thread::Builder::new()
             .name("to the gate".into())
             .spawn(move || {
+                go_first();
                 if link.carry(&gate, to, &from_game, to_game, &events).is_err() {
                     link.failed.store(true, Ordering::SeqCst);
                     let _ = events.send(Event::Relay);
@@ -591,6 +606,7 @@ impl Link {
         std::thread::Builder::new()
             .name("from the gate".into())
             .spawn(move || {
+                go_first();
                 if link.carry_back(answers, &to_game, &woken).is_err() {
                     link.failed.store(true, Ordering::SeqCst);
                 }

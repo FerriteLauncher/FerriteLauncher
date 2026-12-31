@@ -46,7 +46,7 @@ mod owners;
 #[cfg(windows)]
 pub mod rules;
 #[cfg(windows)]
-mod stack;
+pub(crate) mod stack;
 #[cfg(windows)]
 mod sys;
 #[cfg(windows)]
