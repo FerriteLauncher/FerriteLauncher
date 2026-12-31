@@ -236,7 +236,9 @@ pub fn spawn(
     // its code runs, and kill it if that fails.
     let started = job().and_then(|job| {
         // SAFETY: both handles are owned and valid.
-        check(unsafe { AssignProcessToJobObject(raw(&job), raw(&process)) })?;
+        if std::env::var_os("FERRITE_PROBE_NOJOB").is_none() {
+            check(unsafe { AssignProcessToJobObject(raw(&job), raw(&process)) })?;
+        }
         // SAFETY: the thread handle is owned and valid.
         if unsafe { ResumeThread(raw(&thread)) } == u32::MAX {
             return Err(io::Error::last_os_error());

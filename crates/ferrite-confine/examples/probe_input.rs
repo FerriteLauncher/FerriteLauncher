@@ -65,6 +65,7 @@ mod w {
         match args.first().map(String::as_str) {
             Some("--play") => return unsafe { play(args[1..].to_vec()) },
             Some("--nothing") => return,
+            Some("--spy") => return unsafe { spy() },
             _ => {}
         }
         unsafe { outside() }
@@ -137,6 +138,21 @@ mod w {
             };
             println!("pipe {:?}", pipe != INVALID_HANDLE_VALUE);
 
+            println!("integrity {}", { let o = std::process::Command::new("whoami").arg("/groups").output().unwrap(); String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.contains("Label")).map(str::to_owned).collect::<String>() });
+            let container = ferrite_confine::windows::container_name(&dir.join("game"));
+            println!("==== spy outside");
+            let mut c = std::process::Command::new(&exe).arg("--spy").current_dir(dir.join("game")).spawn().unwrap();
+            victim(&mut || c.try_wait().unwrap().is_some());
+            println!("==== spy in the sandbox as it is");
+            spied(&dir, &exe);
+            give(sta, &container, 0x10);
+            println!("==== spy in the sandbox with WRITEATTRIBUTES");
+            spied(&dir, &exe);
+            // The mode without the job.
+            unsafe { std::env::set_var("FERRITE_PROBE_NOJOB", "1") };
+            println!("==== without the job");
+            sandboxed(&dir, &exe);
+            if true { return }
             println!("==== outside");
             let out = std::process::Command::new(&exe).arg("--play").current_dir(dir.join("game")).output().unwrap();
             print!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -167,14 +183,115 @@ mod w {
         format!("{found:?}")
     }
 
+    /// A window of another program, in front, where the user types.
+    unsafe fn victim(done: &mut dyn FnMut() -> bool) {
+        unsafe {
+            let inst = GetModuleHandleW(null());
+            let class = wide("FerriteVictim");
+            let wc = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(window), hInstance: inst, lpszClassName: class.as_ptr(), ..zeroed() };
+            RegisterClassExW(&wc);
+            let h = CreateWindowExW(WS_EX_TOPMOST, class.as_ptr(), class.as_ptr(), WS_OVERLAPPEDWINDOW, 0, 0, 400, 300, null_mut(), null_mut(), inst, null());
+            ShowWindow(h, SW_SHOWNORMAL);
+            pump(1500);
+            SetForegroundWindow(h);
+            pump(200);
+            KEYS.store(0, SeqCst);
+            println!("victim in front: {}", GetForegroundWindow() == h);
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while !done() && std::time::Instant::now() < end {
+                let _ = send(&[key(b'B' as u16, false)]);
+                pump(60);
+                let _ = send(&[key(b'B' as u16, true)]);
+                let _ = send(&[mouse(3, 3)]);
+                pump(60);
+            }
+            println!("victim still in front: {}, got keys {}", GetForegroundWindow() == h, KEYS.load(SeqCst));
+            DestroyWindow(h);
+            pump(50);
+        }
+    }
+
+    static HOOKED: AtomicU32 = AtomicU32::new(0);
+    static HOT: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "system" fn spy_hook(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        HOOKED.fetch_add(1, SeqCst);
+        unsafe { CallNextHookEx(null_mut(), c, w, l) }
+    }
+    unsafe extern "system" fn spy_window(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        match m {
+            WM_INPUT => { RAW.fetch_add(1, SeqCst); }
+            WM_HOTKEY => { HOT.fetch_add(1, SeqCst); }
+            _ => {}
+        }
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+
+    /// Read the keys that go to another program.
+    unsafe fn spy() {
+        unsafe {
+            let inst = GetModuleHandleW(null());
+            let class = wide("FerriteSpy");
+            let wc = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(spy_window), hInstance: inst, lpszClassName: class.as_ptr(), ..zeroed() };
+            RegisterClassExW(&wc);
+            let h = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_OVERLAPPEDWINDOW, 500, 300, 300, 200, null_mut(), null_mut(), inst, null());
+            ShowWindow(h, SW_SHOWNORMAL);
+            pump(2500);
+            println!("spy in front={}", GetForegroundWindow() == h);
+            let end = std::time::Instant::now() + Duration::from_secs(2);
+            let mut seen = 0;
+            while std::time::Instant::now() < end {
+                if GetAsyncKeyState(b'B' as i32) as u16 & 0x8000 != 0 { seen += 1 }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            println!("spy: key state={seen}");
+            let k = SetWindowsHookExW(WH_KEYBOARD_LL, Some(spy_hook), inst, 0);
+            pump(2000);
+            println!("spy: hook={} saw {}", !k.is_null(), HOOKED.load(SeqCst));
+            UnhookWindowsHookEx(k);
+            for (what, usage) in [("keyboard", 6), ("mouse", 2)] {
+                RAW.store(0, SeqCst);
+                let d = RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_INPUTSINK, hwndTarget: h };
+                let r = b(RegisterRawInputDevices(&d, 1, size_of::<RAWINPUTDEVICE>() as u32));
+                pump(1500);
+                println!("spy: raw {what}={r:?} saw {}", RAW.load(SeqCst));
+                let d = RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_REMOVE, hwndTarget: null_mut() };
+                RegisterRawInputDevices(&d, 1, size_of::<RAWINPUTDEVICE>() as u32);
+            }
+            let r = b(RegisterHotKey(h, 1, 0, b'B' as u32));
+            pump(1500);
+            println!("spy: hot key={r:?} saw {}", HOT.load(SeqCst));
+            UnregisterHotKey(h, 1);
+            let rect = RECT { left: 600, top: 400, right: 700, bottom: 500 };
+            println!("spy: SetCursorPos behind={:?} ClipCursor behind={:?} at {}", b(SetCursorPos(650, 450)), b(ClipCursor(&rect)), at());
+            pump(500);
+            println!("spy: clipped then at {}", at());
+            ClipCursor(null());
+            let dc = GetDC(null_mut());
+            let mut seen = std::collections::BTreeSet::new();
+            for i in 0..50 { seen.insert(GetPixel(dc, i * 7, 20)); }
+            println!("spy: colors on the screen={}", seen.len());
+            say("spy: SendInput while behind", send(&[key(b'C' as u16, false), key(b'C' as u16, true)]));
+            pump(100);
+        }
+    }
+
+    unsafe fn spied(dir: &Path, exe: &Path) {
+        let mut game = start(dir, exe, "--spy");
+        unsafe { victim(&mut || game.try_wait().unwrap().is_some()) };
+    }
+
     fn sandboxed(dir: &Path, exe: &Path) {
+        println!("{}", start(dir, exe, "--play").wait().unwrap());
+    }
+
+    fn start(dir: &Path, exe: &Path, what: &str) -> ferrite_process::GameProcess {
+        std::fs::create_dir_all(dir.join("game/.ferrite/sandbox/tmp")).unwrap();
         let files = GameFiles { java_executable: exe.to_owned(), game_dir: dir.join("game"), read_only: vec![], writable: vec![], chosen: vec![] };
         let policy = ferrite_sandbox::policy(SandboxLevel::Filesystem, &files, &Host::current()).unwrap();
         let sandbox = ferrite_confine::prepare(&policy).unwrap();
-        let mut spec = LaunchSpec { program: exe.to_owned(), args: vec!["--play".into()], working_dir: dir.join("game"), env: vec![], clear_env: false };
+        let mut spec = LaunchSpec { program: exe.to_owned(), args: vec![what.into()], working_dir: dir.join("game"), env: vec![], clear_env: false };
         sandbox.apply(&mut spec);
-        let game = ferrite_process::spawn_isolated(&spec, Arc::new(|_, l: &str| println!("{l}")), sandbox.isolation()).unwrap();
-        println!("{}", game.wait().unwrap());
+        ferrite_process::spawn_isolated(&spec, Arc::new(|_, l: &str| println!("{l}")), sandbox.isolation()).unwrap()
     }
 
     unsafe fn name(h: HANDLE) -> String {
@@ -411,7 +528,7 @@ mod w {
             // A library that the game unpacks.
             let lib = std::env::temp_dir().join("unpacked.dll");
             let r = std::fs::copy(r"C:\Windows\System32\version.dll", &lib);
-            println!("unpack={r:?}");
+            println!("unpack={r:?} {}", lib.display());
             say("load it", b(!LoadLibraryW(wide(lib.to_str().unwrap()).as_ptr()).is_null() as i32));
 
             // Opening links and folders.
