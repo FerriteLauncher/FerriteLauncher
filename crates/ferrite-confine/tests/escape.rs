@@ -42,11 +42,15 @@ mod desktop {
             ("real_javas", real_javas),
         ];
         #[cfg(windows)]
+        if std::env::var_os("FERRITE_PROBE").is_some() {
+            tests = vec![("probe", probe)];
+        }
+        #[cfg(windows)]
+        if std::env::var_os("FERRITE_PROBE").is_none() {
         tests.push(("the_doorway", the_doorway));
-        #[cfg(windows)]
         tests.push(("the_cursor", the_cursor));
-        #[cfg(windows)]
         tests.push(("network_rules", network_rules));
+        }
         if args.iter().any(|a| a == "--list") {
             for (name, _) in tests {
                 println!("{name}: test");
@@ -539,6 +543,41 @@ mod desktop {
     /// above a file and at its drive for that, which the sandbox of Windows
     /// does not allow. Java 24 to 25.0.4 do so to start; the CI gives one of
     /// those, and older and newer ones.
+    /// TEMPORARY.
+    #[cfg(windows)]
+    fn probe() {
+        let folder = PathBuf::from(std::env::var_os("FERRITE_PROBE").unwrap());
+        let copy = |world: &World| {
+            for e in std::fs::read_dir(&folder).unwrap() {
+                let e = e.unwrap();
+                std::fs::copy(e.path(), world.dir.join("game").join(e.file_name())).unwrap();
+            }
+        };
+        for java in javas() {
+            let world = World::new(SandboxLevel::Filesystem);
+            copy(&world);
+            let lib = world.dir.join("libraries").display().to_string();
+            let out = world.dir.join("outside").display().to_string();
+            let mut args = vec![];
+            if !version(&java).starts_with("1.") {
+                args.extend(["--add-opens", "java.base/sun.nio.fs=ALL-UNNAMED"]);
+            }
+            args.extend(["-Xverify:all", "-cp", "*;.", "Probe", &lib, &out]);
+            let (status, said) = world.java(&java, &args);
+            println!("##### sandbox {} {status}\n{said}", java.display());
+            let mut plain = ferrite_process::command::command(&java);
+            let plain = plain.args(&args).current_dir(world.dir.join("game")).output().unwrap();
+            println!("##### plain\n{}", String::from_utf8_lossy(&plain.stdout));
+            if version(&java).starts_with("1.") || std::env::var_os("FERRITE_PROBE_GIT").is_none() {
+                continue;
+            }
+            for what in ["clone", "again"] {
+                let (status, said) = world.java(&java, &["-cp", "*;.", "Git"]);
+                println!("##### git {what} {status}\n{said}");
+            }
+        }
+    }
+
     fn real_javas() {
         let javas = javas();
         // The compiler of Java 8 does not know `--release`.
