@@ -68,20 +68,23 @@ removing the owner ends it.
 `tests/e2e/token.sh` starts a version of the fake game with a fake of
 Mojang's library in it, which joins a server, changes the skin and sends the
 token elsewhere, against `fake_services.py`. It checks what of that works in a
-sandbox, with only chosen servers in reach, with the token handed over,
-without a sandbox, with a version whose addresses cannot be changed, and
+sandbox, with only chosen servers in reach, with the token handed over, with
+only the token kept from it, with a version whose addresses cannot be changed, and
 without a network.
 
 `tests/e2e/sandbox_rules.sh` has the fake game open files and web addresses
 of `fake_sites.py` on this computer, encrypted and not, with rules by
 protocol, name and path, also ones that change while it runs, and with
 `https` kept closed, and checks what reached the site and what is in the log.
+It also sets the network free and blocks it, before the start and while the
+game runs, and does the same with open files.
 
 `tests/e2e/windows.ps1` does some of both on Windows, with the packaged
 command: the token stays with Ferrite, a profile with rules does not start
 without the network helper, and with it, with Java 21 and 25, a rule about a
 path of `https` is followed, one about all names below one too, and `https`
-stays closed when it should, also for a game that runs. It installs the helper
+stays closed when it should, also for a game that runs. A free and a blocked
+network are tried with the files kept and with open files. It installs the helper
 as an administrator, puts a password into the Credential Manager and asks
 `one.one.one.one` and `example.com`: it is for the CI, not for your computer.
 
@@ -102,8 +105,8 @@ For the sandbox, the fake game probes what it can reach: writing in its
 game directory and temp directory, reading a file outside, writing outside
 and into `libraries`, a secret environment variable, a TCP connection
 to the mirror, and the account's token in the keyring, which it asks for
-over the session bus. The test launches it with `off`, `filesystem` and
-`strict` and checks each result. `ferrite-confine` also has unit tests that
+over the session bus. The test launches it with the levels of older
+versions, `off`, `filesystem` and `strict`, and checks each result. `ferrite-confine` also has unit tests that
 apply real Landlock rules and the seccomp filter in a forked child, and
 `crates/ferrite-confine/tests/runner.rs`: it starts itself as the game under
 the sandbox's helper and tries sockets that it must not reach, and looks for
@@ -225,7 +228,7 @@ Direct Connect entry) and reads the result with NBT code of its own
 (`servers_dat.py`), then launches the fake game into servers by name,
 number and address and checks what it received: the Quick Play option,
 also with Fabric, and `--server` and `--port` for a version without it. It
-checks that a version from before 1.6 and the strict sandbox say that they
+checks that a version from before 1.6 and a blocked network say that they
 cannot join, and that a damaged list is left as it is. It also asks a
 server of its own (`fake_status_server.py`) for its status, next to one
 that is off.
@@ -233,7 +236,7 @@ that is off.
 `tests/e2e/worlds.sh` uses the same fake game and keyring. It writes worlds
 like the game's (`level_dat.py`), two of them with the name of another
 one's folder or the same name, and launches the fake game into them by
-folder and by name, also with Fabric, in the strict sandbox and without a
+folder and by name, also with Fabric, with a blocked network and without a
 profile, checking that the game received the folder. It checks what is
 refused before the game starts: a world that is not there, a name that
 several worlds have, a version from before 1.20, and offline play without

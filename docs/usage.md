@@ -372,42 +372,63 @@ Sandbox (keeps untrusted mods away from the rest of your files):
 
 ```sh
 target/release/ferrite sandbox                                  # what this machine supports
-target/release/ferrite launch 1.21.1 --sandbox filesystem --offline Steve
-target/release/ferrite profile create "Untrusted pack" 1.21.1 --loader fabric --sandbox filesystem
-target/release/ferrite profile edit "Untrusted pack" --sandbox strict
-target/release/ferrite profile launch "Untrusted pack" --sandbox off   # override once
+target/release/ferrite launch 1.21.1 --sandbox-files on --no-real-token --offline Steve
+target/release/ferrite profile create "Untrusted pack" 1.21.1 --loader fabric --sandbox-files on --no-real-token
+target/release/ferrite profile edit "Untrusted pack" --sandbox-network blocked
+target/release/ferrite profile launch "Untrusted pack" --sandbox-network free   # override once
 ```
 
-Levels:
+There are three settings, and none depends on another:
 
-- `off`: the game runs like with any other launcher.
+| Setting | Choices |
+| --- | --- |
+| `--sandbox-files` | `on`: your files and other programs are kept from the game. `off`: it can open and do what you can |
+| `--sandbox-network` | `free`: the game connects directly, and nothing is in between. `rules`: it follows [rules](#rules-for-the-network), which takes a little time. `blocked`: it has no network |
+| `--no-real-token`, `--real-token` | whether the account's access token is kept from the game, from Minecraft 1.16 on ([The token and the game](accounts.md#the-token-and-the-game)) |
 
-New profiles start with `filesystem` on Linux when the computer can enforce
-it (`ferrite sandbox` says so), and with `off` on Windows, macOS and Linux
-without Landlock: 3D graphics and sound in the sandbox of Windows and macOS
-have not been tried on real machines yet. This counts for every way a
-profile is made (`profile create`, a template without a sandbox setting of
-its own, a modpack, a profile copied from another launcher). Profiles that
-were there before keep their level; one whose file has no level has `off`.
-`--sandbox off` when creating, or `profile edit --sandbox off`, turns it
-off. Things that need a service of the desktop stop working in the sandbox,
-such as mods that show the game in Discord ([limits](limitations.md#stage-1d-game-sandbox)).
-- `filesystem`: the game can read and write only its game directory, read
-  (but not change) the shared `versions`, `libraries` and `assets`
-  directories and its Java runtime, and use the system files, devices and
-  display, audio and GPU connections a game needs. Your home directory,
-  other profiles, `accounts.json` and other programs' data are out of
-  reach. It does not get the account's access token either, from
-  Minecraft 1.16 on (see
-  [The token and the game](accounts.md#the-token-and-the-game);
-  `--real-token` hands it over). It gets a clean environment (no tokens or keys from your shell)
-  and private `HOME`, temp and native-library directories under
-  `<game dir>/.ferrite/sandbox/`.
-- `strict`: `filesystem`, and the game cannot open network connections
+With all three open, the game runs like with any other launcher, and nothing
+of the sandbox is used.
+
+- With `--sandbox-files on` the game can read and write only its game
+  directory, read (but not change) the shared `versions`, `libraries` and
+  `assets` directories and its Java runtime, and use the system files,
+  devices and display, audio and GPU connections a game needs. Your home
+  directory, other profiles, `accounts.json` and other programs' data are out
+  of reach, and so are the other programs themselves. It gets a clean
+  environment (no tokens or keys from your shell) and private `HOME`, temp
+  and native-library directories under `<game dir>/.ferrite/sandbox/`.
+- With `--sandbox-network blocked` the game cannot open network connections
   (IPv4, IPv6 and other non-local sockets). Singleplayer works; online
   servers, LAN worlds, skins and Realms do not.
+- **With `--sandbox-files off`, the other two are weaker.** A mod that is made
+  for it can then change the profile's settings in Ferrite's own files, have
+  another program connect for it, and read the saved account. They still stop
+  mods that do nothing of the kind.
 
-A sandboxed game can also use folders of yours that you choose, such as one
+New profiles start with the files and the token kept from the game and a free
+network on Linux, when the computer can enforce it (`ferrite sandbox` says
+so), and with everything open on Windows, macOS and Linux without Landlock: 3D
+graphics and sound in the sandbox of Windows and macOS have not been tried on
+real machines yet. This counts for every way a profile is made (`profile
+create`, a template without a setting of its own, a modpack, a profile copied
+from another launcher). Things that need a service of the desktop stop working
+when the files are kept from the game, such as mods that show the game in
+Discord ([limits](limitations.md#stage-1d-game-sandbox)).
+
+Until December 31, 2026 there was one level in place of the three settings.
+Profiles, templates and `--sandbox <level>` with one still work:
+
+| Level | Files | Network | Token |
+| --- | --- | --- | --- |
+| `off` (or none) | open | free | given |
+| `filesystem` | kept | follows rules if the profile has some, else free | kept, unless the profile hands it over |
+| `strict` | kept | blocked | the same |
+
+An older Ferrite that opens a profile with the new settings takes the level
+that protects at least as much: `strict` where the network is blocked,
+`filesystem` where anything else is kept from the game.
+
+A game that your files are kept from can still use folders that you choose, such as one
 with schematics or a folder for screenshots, read-only or to write to:
 
 ```sh
@@ -422,9 +443,13 @@ holds Ferrite's data (with the accounts and the other profiles) or is in it
 are refused. A folder of the list that is not there stops the launch. The
 server of a profile does not get them.
 
+#### Rules for the network
+
 On Linux, and on Windows once a setting is on
-([below](#rules-for-the-network-on-windows)), rules say what the game may
-connect to at the level `filesystem`:
+([below](#rules-for-the-network-on-windows)), rules can say what the game may
+connect to. A new rule makes a free network one that follows rules; with
+`--sandbox-network free` or `blocked` the rules stay in the profile and count
+again after `--sandbox-network rules`:
 
 ```sh
 # Everything but some addresses
@@ -458,7 +483,10 @@ The game's own services stay reachable unless a rule blocks them
 part of Ferrite that keeps the account's token.
 
 Rules that change count within a second for a game that runs, for its new
-connections. The one exception is the first rule about a path of an `https`
+connections. Another choice for the network itself counts at once only where
+something is around the game that can follow it, and otherwise from its next
+start; the Sandbox tab says which while the game runs
+([limits](limitations.md#stage-1d-game-sandbox)). The one exception is the first rule about a path of an `https`
 site: until the next start that site is blocked.
 
 To follow a rule about a path of an `https` site, Ferrite opens the
@@ -484,7 +512,7 @@ With `--sandbox-others block` only TCP goes through on Linux, so mods with
 voice chat over UDP stop working, and so does all else that no rule allows,
 such as update checks. How the rules are followed, and what they cannot see,
 is in the [limits](limitations.md#stage-1d-game-sandbox). On macOS, a profile
-with rules that block something does not start yet.
+whose network follows rules does not start yet.
 
 #### Rules for the network on Windows
 
@@ -492,8 +520,9 @@ Windows lets only an administrator put such rules in place. Turn on
 **Settings > Network rules on Windows** in the window. Windows then asks for
 an administrator's permission, and Ferrite installs a small service. Windows
 asks once more when you turn the setting off, which removes the service.
-Without it, a profile with rules that block something does not start, and
-everything else works as before.
+Without it, a profile whose network follows rules does not start, and neither
+does one with a blocked network and open files. Everything else works as
+before.
 
 All rules above work then, also about all names below one and about a path of
 an `https` site, and the log has the game's connections. Two things differ:
@@ -519,11 +548,14 @@ target/release/ferrite profile sandbox-log "Untrusted pack" --clear
 The first time that something is refused also shows in the output and on the
 Log tab, in a line that starts with `Sandbox: refused`. On Windows and macOS
 the log has only the files that the game itself says it could not open, from
-the messages of Java, and on Windows also the connections of a game with rules
-for the network.
+the messages of Java, and on Windows also the connections of a game whose
+network follows rules. A game that has a free network connects directly, so its
+connections are not in the log, except on Linux while the files are kept from
+it: there the sandbox starts each connection for the game, and then has no part
+in it.
 
-The Sandbox tab of the window has all of this: the level, the folders and
-the rules under Settings, and under Access log what the game tried, with the
+The Sandbox tab of the window has all of this: the three settings, the folders
+and the rules under Settings, and under Access log what the game tried, with the
 setting for each thing beside it.
 
 A sandboxed game may write to its game directory, and so to its `mods`
@@ -544,8 +576,8 @@ to `<data dir>/mod-guard/taken-out/<profile>/`. The Log tab has a button for
 the same. Files you change in `mods` yourself while the game runs are listed
 too; the next launch takes what is there as the new start.
 
-The server of a profile gets the same sandbox, except on Windows, and keeps
-the network with `strict` too.
+The files are kept from the server of a profile too, except on Windows. The
+setting for the network is about the game only.
 
 The sandbox is applied by the launcher when it starts the game, with no
 extra program to install: Landlock and seccomp on Linux, the system
@@ -554,11 +586,11 @@ extra program to install: Landlock and seccomp on Linux, the system
 `bubblewrap` of your distribution) is used on top if it is installed: other
 files and programs are then not only out of reach but not there for the
 game. `FERRITE_BWRAP=off` goes without it, and `FERRITE_BWRAP=<path>` uses
-another `bwrap` than the one in `PATH`. If the level asked
+another `bwrap` than the one in `PATH`. If what is asked
 for cannot be applied, the launch fails with a message; it never
 silently runs unconfined. See
-[the sandbox limits](limitations.md#stage-1d-game-sandbox) for what each
-level does not cover.
+[the sandbox limits](limitations.md#stage-1d-game-sandbox) for what
+they do not cover.
 
 Mods (for profiles with a mod loader):
 
@@ -1161,7 +1193,7 @@ target/release/ferrite template show "Fabric performance"
 target/release/ferrite template add "Fabric performance" sodium lithium
 target/release/ferrite template add "Fabric performance" --kind resource-pack faithful-32x --on
 target/release/ferrite template remove "Fabric performance" lithium
-target/release/ferrite template edit "Fabric performance" --memory 6144 --sandbox filesystem
+target/release/ferrite template edit "Fabric performance" --memory 6144 --sandbox-files on
 target/release/ferrite profile create "Old world" 1.20.1 --template "Fabric performance" --dry-run
 target/release/ferrite profile create "Old world" 1.20.1 --template "Fabric performance"
 target/release/ferrite template list                   # --json for scripts
@@ -1170,7 +1202,7 @@ target/release/ferrite template delete "Fabric performance"
 
 A template holds a mod loader (Fabric, NeoForge or none), mods, modpacks,
 resource packs and shader packs, and the settings a new profile gets (memory, JVM
-and game arguments, sandbox level, mods check). It holds no Minecraft
+and game arguments, sandbox settings, mods check). It holds no Minecraft
 version and no files: each mod and pack is named by its project on
 Modrinth or CurseForge. `--from` takes them from a profile: its loader,
 the mods added on purpose (a mod only installed because another needs it
@@ -1248,13 +1280,13 @@ never written over.
 `multiplayer status` asks the servers themselves, as the game's Multiplayer
 screen does; the desktop app does it when the Multiplayer tab is opened. A
 server sees your IP address then, and nothing else about you. The list of a
-profile with the `strict` sandbox is not asked: the game can write that
+profile with a blocked network is not asked: the game can write that
 file, and asking for a name in it would carry something out of a sandbox
 that has no network.
 
 Joining works from Minecraft 1.6 on: with Quick Play from 1.20
 (`--quickPlayMultiplayer`), before that with the game's `--server` and
-`--port`. A `strict` sandbox has no network, so it cannot join. Change the
+`--port`. A game with a blocked network cannot join. Change the
 list while the game is closed: the game writes the file too.
 
 This is about servers to join. The server that Ferrite runs for a profile

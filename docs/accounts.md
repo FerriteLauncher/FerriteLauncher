@@ -60,11 +60,13 @@ player can do that on their Microsoft account's page for apps with access.
 ## The token and the game
 
 Whoever has the Minecraft access token can use the account for about a day:
-join servers, and change its name, skin and cape. Without a sandbox the game
+join servers, and change its name, skin and cape. Where a profile does not
+keep it from the game, the game
 gets it on its command line, as with every launcher, where its mods and
 other programs of the same user can read it.
 
-With the sandbox level `filesystem`, on Linux and macOS and from Minecraft
+With **Keep the access token from the game** in the profile's Sandbox tab
+(`--no-real-token`), from Minecraft
 1.16 on, the game gets a stand-in: a random text that means nothing to
 Mojang's servers. Ferrite tells the game, through Java properties that
 Mojang's own library reads, to send what it asks these servers to Ferrite
@@ -94,7 +96,11 @@ What else to know:
   use `ferrite profile edit <profile> --real-token`.
 - The game keeps running when Ferrite is quit, but can no longer join a
   server.
-- With `strict` the game has no network, so the stand-in is all it gets.
+- This is a setting of its own and works with open files too, but protects
+  less then: a mod that is made for it can read the token where the system
+  keeps it (the keychain, Credential Manager), as any program of the same user
+  can. It still helps against mods that only read what the game was given.
+- With a blocked network the stand-in is all that the game gets.
 - With older versions the game gets the token as before. The launch says
   so. On Windows the game reaches Ferrite through a small program of
   Ferrite's in its own sandbox, since Windows keeps it from other programs.

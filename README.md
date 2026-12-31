@@ -75,8 +75,8 @@ Ferrite is at an early stage, and there are no ready-made downloads yet.
   Microsoft, Xbox Live and Minecraft services (or an address you set in
   their place for tests), and the Minecraft access token to the game you
   start.
-- **A sandboxed game does not get the token** (Linux and macOS, Minecraft
-  1.16 and newer). It gets a stand-in, and Ferrite makes the game's
+- **The token can be kept from the game** (Minecraft 1.16 and newer; new
+  profiles on Linux start like that). It gets a stand-in then, and Ferrite makes the game's
   requests to Minecraft services with the token, so a mod cannot take your
   account along.
 

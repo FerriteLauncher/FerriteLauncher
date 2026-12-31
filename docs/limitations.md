@@ -276,35 +276,84 @@ Functional limits:
 
 ## Stage 1d: game sandbox
 
-New profiles start sandboxed (`filesystem`) on Linux only, where the
-computer can enforce it. On Windows and macOS they start with the sandbox
-off until 3D graphics and sound in it have been tried on real machines.
-Profiles made before keep the level they had, which for most is `off`.
+A profile says on its own of each of three things whether the game gets it:
+the user's files and other programs, the network (free, following rules, or
+blocked), and the account's token. New profiles keep the files and the token
+from the game on Linux only, where the computer can enforce it. On Windows and
+macOS everything is open until 3D graphics and sound in the sandbox have been
+tried on real machines. Until December 31, 2026 there were three levels
+instead; profiles that had one keep the same protection
+([usage](usage.md)). What was tried with the level `filesystem` is below called
+"with the files kept", and with `strict` "with a blocked network" too.
+
+**What each choice for the network means on each system:**
+
+| | Free | Follows rules | Blocked |
+| --- | --- | --- | --- |
+| Linux | connects directly; while the files are kept, the helper starts each connection for the game (below) | the helper answers each connection; needs Landlock and seccomp | no IP sockets at all (seccomp) |
+| Windows | nothing of Ferrite's is in between: no filter, no WinDivert, no gate | needs the setting "Network rules on Windows" | with the files kept, a container without network; with open files, filters that need that setting |
+| macOS | nothing is in between | not possible; the game does not start | Seatbelt |
+
+- **What a free network costs** (Linux, December 2026, a build without
+  optimizations, against a server on the same computer): with open files
+  nothing. While the files are kept, the helper starts each connection, which
+  took 0.4 ms instead of 0.02, and looks up names, which took 1.8 ms instead of
+  0.6. What is sent over a connection after that does not pass the helper: a
+  round trip took the same 0.03 ms in every setting.
+- **Open files make the rest weaker.** The game then runs as the user, like any
+  program: a mod made for it can write other settings into the profile's file,
+  have the browser or another program connect, or read the saved token. The
+  Sandbox tab says so where it applies. The network limits hold for the game
+  and for everything that it starts itself.
+- **Open files with a limited network on Windows** (December 2026): the game
+  starts with a *restricted token* that carries a mark of its own, and the
+  filters are about every process with that mark, which its child processes
+  inherit. Windows' own TLS (Schannel, which `curl.exe` uses) does not work in
+  such a process; Java brings its own and is not affected. A link that such a
+  game opens starts a browser with the mark too, unless it runs already, so its
+  network is limited in the same way. Connections within this computer stay
+  open when the network is blocked. After an update from an older Ferrite,
+  turn "Network rules on Windows" off and on once: the older service does not
+  know such games, and they do not start.
+- **Changing the network while a game runs.** What applies when depends on what
+  is around the game since its start, and the Sandbox tab says it:
+
+  | From, to | Linux | Windows | macOS |
+  | --- | --- | --- | --- |
+  | Rules to free | at once | at once, but the connections still pass through Ferrite until the next start | |
+  | Rules to blocked | new connections | at once | |
+  | Free to anything | new connections while the files are kept (not UDP), else from the next start | next start | next start |
+  | Blocked to anything | next start | next start | next start |
+
+  The files and the token count from the next start.
+- **A game with rules on Windows slows the network of others a little**: while
+  it runs, WinDivert hands the start of every program's connections to the
+  service. This is so even for a game whose own network is free.
 
 What was verified and what was not:
 
 - Verified on Linux x86_64 (kernel 6.18, Landlock ABI 7) with the fake
   game: files outside the allowed paths cannot be read or written, the
   shared `libraries` directory is read-only, the environment is cleaned,
-  and `strict` blocks TCP while `filesystem` allows it.
+  and a blocked network blocks TCP while a free one allows it.
 - **Verified with the real game in one setup only**: NeoForge 21.1.268
   for Minecraft 1.21.1 with JEI and Sodium reached the title screen in
   both `filesystem` and `strict` on Linux x86_64, under Xvfb with Mesa's
-  software renderer (llvmpipe) and no sound device. In `strict` the
+  software renderer (llvmpipe) and no sound device. Without a network the
   game's own calls to Mojang's services failed as expected. A small
   LWJGL program (December 2026) opened an OpenGL window on X11 and on
-  Wayland and played to a PulseAudio server in both levels, in software
+  Wayland and played to a PulseAudio server with and without a network, in software
   too. Real GPU drivers, PipeWire and other mods were not tried.
   If something fails, a missing path in the policy is the likely cause.
 - Verified on macOS 26 and 15 (GitHub's Macs, Apple silicon, December 2026):
-  Java 21 starts and opens an LWJGL window without 3D in both levels, and
-  connections and name lookups work in `filesystem`. What the list for macOS
+  Java 21 starts and opens an LWJGL window without 3D with the files kept, and
+  connections and name lookups work. What the list for macOS
   below says is refused was tried and refused, most of it by a test that
   runs in the CI. **3D graphics, sound and controllers are unverified**: these
   Macs have none that would work, sandbox or not.
 - Verified on Windows Server 2025 (GitHub's runner, December 2026): Java 21
-  and an LWJGL window start in the AppContainer in both levels, connections
-  and name lookups work in `filesystem`. A program in it could not read or
+  and an LWJGL window start in the AppContainer, with and without a network; connections
+  and name lookups work with one. A program in it could not read or
   write the user's other files, read Credential Manager (where the account
   tokens are), end other programs, make links or junctions, or change the
   registry's list of programs that start with Windows. A test does most of
@@ -315,8 +364,8 @@ What was verified and what was not:
   by path, by links, by relative paths, by abstract names, while another
   thread changes the address, and from a process whose parent has ended.
   `tests/e2e/run.sh` has the fake game ask a real GNOME Keyring for the
-  account's token over the session bus; it gets it with the sandbox off
-  and not in `filesystem` and `strict`. Before December 28, 2026 it got it
+  account's token over the session bus; it gets it with open files
+  and not when they are kept. Before December 28, 2026 it got it
   there too.
 - The test for Linux runs twice where `bwrap` works, with it and without,
   and also looks for files and programs that should not be visible. The
@@ -327,7 +376,7 @@ What was verified and what was not:
   older kernels (ABI 1 to 6) were not run; only ABI 7 was available.
 
 - **Folders of yours for the game** (December 2026) were tried on Linux with
-  the fake game, with bubblewrap and without: read in both levels, written
+  the fake game, with bubblewrap and without: read with and without a network, written
   only when chosen so. On macOS and Windows they go through the same rules
   as the game directory, but were not tried. **On Windows a folder keeps the
   permission entry for the profile's container after it is taken off the
@@ -367,7 +416,7 @@ What was verified and what was not:
     allowed and does not show in the log unless the program connects its
     socket first.
   - It needs the helper; where `ferrite sandbox` says that it cannot be used,
-    a profile with rules that block something does not start.
+    a profile whose network follows rules does not start.
 - **Rules for the network on Windows** (December 2026) need the setting
   "Network rules on Windows", which installs a Windows service (`Ferrite
   sandbox network`, under `Program Files\Ferrite\Sandbox network`) and, with
@@ -433,10 +482,12 @@ What was verified and what was not:
   unless a rule made the helper read it), and files and folders outside the
   game's own and the system's that are there. Files that do not exist are left
   out, and so is what a mod opens with `io_uring`, which the sandbox refuses.
-  In `strict` the network cannot even be opened, so that is not in the log. On
+  A blocked network cannot even be opened, so that is not in the log. On
   Windows and macOS nobody tells which files were refused: the log has those
   that the game's own Java messages name. The connections are there on Windows
-  for a game with rules, as above, and not on macOS. A profile keeps the last 300 things.
+  for a game whose network follows rules, as above, and not on macOS.
+  **A free network leaves none to tell of**, except on Linux while the files
+  are kept from the game; and with open files nothing is told about files. A profile keeps the last 300 things.
 - **Mods changed during a sandboxed game** are found only directly in
   `mods`, not in folders below it or in `config`. Each file is kept once
   more under `mod-guard/copies`, so the mods of sandboxed profiles take
@@ -447,10 +498,10 @@ What was verified and what was not:
 
 Linux (Landlock + seccomp + a helper):
 
-- **A sandboxed game runs under a helper**, a second small process of
+- **A game that is kept from something runs under a helper**, a second small process of
   Ferrite's (`ferrite-sandbox`). The kernel holds every `connect` of the
   game until the helper has answered it. It connects the display, the sound
-  server, sockets in the game directory and, in `filesystem`, IP addresses
+  server, sockets in the game directory and, unless the network is blocked, IP addresses
   and the services that look up names. Everything else is refused: the
   D-Bus buses (which could start programs outside the sandbox and read the
   account tokens from the keychain), SSH and GPG agents, Docker.
@@ -504,14 +555,14 @@ Linux (Landlock + seccomp + a helper):
   with other programs in both cases.
 - **Older kernels lose protections**: before ABI 6 the game can signal
   other processes; before ABI 5 device
-  `ioctl` is not controlled; before ABI 4 there is no TCP rule (strict
-  still blocks network through seccomp); before ABI 3 files can be
+  `ioctl` is not controlled; before ABI 4 there is no TCP rule (a
+  blocked network is still blocked through seccomp); before ABI 3 files can be
   truncated; on ABI 1 renames across directories always fail. Without
   Landlock (before Linux 5.13 or when disabled) the sandbox is refused.
-- **Strict mode filters socket families**, not addresses: local
-  `AF_UNIX` and `AF_NETLINK` sockets stay allowed, everything else is
-  refused. `filesystem` allows IPv4 and IPv6 as well. The game can reach
-  every address there, also servers on this computer and in your home
+- **A blocked network is a filter of socket families**, not of addresses:
+  local `AF_UNIX` and `AF_NETLINK` sockets stay allowed, everything else is
+  refused. A free one has IPv4 and IPv6 as well. The game can reach
+  every address then, also servers on this computer and in your home
   network.
 - `io_uring` is off in the sandbox, because it could connect without
   asking. Netty and Java use their usual way then. 32-bit programs, a
@@ -520,7 +571,7 @@ Linux (Landlock + seccomp + a helper):
   are refused. Profilers inside the game (spark) count time another way;
   an embedded browser has to run without its own sandbox.
 - Supported for seccomp: x86_64, aarch64 and riscv64. Other
-  architectures can use `filesystem` but not `strict`.
+  architectures can keep the files from a game but not block its network.
 - Opening links or folders from the game (`xdg-open`) does not work, and
   shader caches and other per-user caches start empty in the private
   `HOME`.
@@ -532,8 +583,8 @@ macOS (Seatbelt through `sandbox-exec`):
 
 - The game can write only to its own directories and the per-user temporary
   folder, and cannot read what is in your home directory, those of other
-  users, `/Volumes` and `/tmp`, except the files it needs. In `strict` it
-  has no network.
+  users, `/Volumes` and `/tmp`, except the files it needs. With open files
+  only its network is taken away.
 - It cannot read passwords from the keychain, control other applications
   with Apple events, open applications, have the system start programs,
   connect to sockets of other programs, end them, change their settings, or
@@ -602,8 +653,8 @@ Windows (AppContainer + job object):
   `java.instrument` cannot load the agent; a warning says so at the launch.
 - **Readable for every app**: the Windows folder, `Program Files` and
   parts of the registry stay readable, as for any Store app.
-- **Network**: `filesystem` gives the container the internet, internet
-  server and private network capabilities; `strict` gives none, so
+- **Network**: a container gets the internet, internet
+  server and private network capabilities; with a blocked network it gets none, so
   Windows refuses all its connections and name lookups. Either way an
   AppContainer cannot connect to servers on the same computer
   (`localhost`), so a local test server or a proxy on this PC does not
@@ -670,7 +721,7 @@ All systems:
   `assets/skins`, which is writable.
 - **The server of a profile** (stage 1q) is started in a sandbox too when the
   profile has one, because it runs the same mods. It gets no display, sound
-  or controllers. It always has the network, also with `strict`, since
+  or controllers. It always has the network, whatever the setting for the game, since
   nobody could join it otherwise. On Windows it is not sandboxed: the game
   on the same computer could not reach a server in an AppContainer. The
   start says both.
@@ -1165,7 +1216,7 @@ Functional limits:
 - **Limits on the zip**: at most 200,000 entries, 2 GiB per override file
   and 8 GiB of overrides in all; the pack index may be at most 64 MiB.
 - **The pack decides what runs.** A pack's mods and override files (configs,
-  scripts, options) are taken as they are. Use a sandbox level for packs
+  scripts, options) are taken as they are. Keep your files from the game for packs
   you do not trust (stage 1d).
 
 ## Stage 1k: resource packs and shaders

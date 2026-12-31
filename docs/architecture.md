@@ -34,7 +34,7 @@ have nothing else in common need it:
   both the worlds and the server list.
 - `ferrite-notes` reads and writes `.ferrite/` for every crate that keeps
   something in a game or server directory.
-- `ferrite-sandbox` holds the levels and the policy that a profile names;
+- `ferrite-sandbox` holds the settings of a profile and the policy that follows from them;
   `ferrite-confine`, which enforces them with each system's own calls, is
   needed only to start the game.
 - `ferrite-sources` needs both the mods and the packs, and neither needs it.
@@ -82,7 +82,7 @@ have nothing else in common need it:
 | `ferrite_profile::dep_override` | Dependency override model ("mod `a` ignores what it declares about `b`"), parsing and validation | No |
 | `ferrite_profile::library_override` | Library override model ("use version `x` of `group:artifact`", a local jar, leave it out, add one), parsing and validation | No |
 | `ferrite-templates` | Profile templates: a loader, mods and packs named by project (not file), settings for new profiles; validation and a JSON file store | Disk |
-| `ferrite-sandbox` | Sandbox levels and the policy for a launch: which paths, devices and sockets the game may use, its environment and extra JVM arguments | No |
+| `ferrite-sandbox` | What a profile keeps from its games (`settings`) and the policy for a launch: which paths, devices and sockets the game may use, its environment and extra JVM arguments | No |
 | `ferrite_sandbox::network` | The rules for what the game may connect to, by protocol, name, port and path | No |
 | `ferrite_sandbox::access` | What a game tried to reach, as the helper tells it and as it is kept | No |
 | `ferrite-confine` | Pick the mechanism for the current OS, create the game's private directories, apply the sandbox to a launch | Disk |
