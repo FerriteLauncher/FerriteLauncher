@@ -520,7 +520,8 @@ The first time that something is refused also shows in the output and on the
 Log tab, in a line that starts with `Sandbox: refused`. On Windows and macOS
 the log has only the files that the game itself says it could not open, from
 the messages of Java, and on Windows also the connections of a game with rules
-for the network.
+for the network. Files that the game may use anyway are left out there when
+something else than the sandbox kept them closed.
 
 The Sandbox tab of the window has all of this: the level, the folders and
 the rules under Settings, and under Access log what the game tried, with the

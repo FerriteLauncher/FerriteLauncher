@@ -401,11 +401,28 @@ mod desktop {
     /// A file keeps its access list on Windows when it is moved.
     fn files_that_were_moved_in() {
         let world = World::new(SandboxLevel::Filesystem);
-        let mods = world.dir.join("game/mods");
+        let game = world.dir.join("game");
+        let mods = game.join("mods");
         world.expect(&["read", "mods/a.jar"], &[("read", "refused")]);
         std::fs::write(world.dir.join("outside/a.jar"), "jar").unwrap();
         std::fs::rename(world.dir.join("outside/a.jar"), mods.join("a.jar")).unwrap();
+        // What the launcher finds out about files that a game was refused.
+        let is_open = |path: &Path| ferrite_confine::is_open_to_game(&game, path, true);
+        assert_eq!(is_open(&mods.join("a.jar")), !cfg!(windows));
         world.expect(&["read", "mods/a.jar"], &[("read", "ok")]);
+        assert!(is_open(&mods.join("a.jar")));
+        assert!(is_open(&mods));
+        assert!(is_open(&mods.join("missing/missing.jar")));
+        #[cfg(windows)]
+        {
+            let library = world.dir.join("libraries/lib");
+            assert!(ferrite_confine::is_open_to_game(&game, &library, false));
+            assert!(!is_open(&library));
+            // A file that is one outside too stays closed.
+            std::fs::hard_link(world.dir.join("outside/secret"), mods.join("b.jar")).unwrap();
+            world.expect(&["read", "mods/b.jar"], &[("read", "refused")]);
+            assert!(!is_open(&mods.join("b.jar")));
+        }
     }
 
     fn the_process() {
