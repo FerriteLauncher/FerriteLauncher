@@ -633,6 +633,26 @@ Windows (AppContainer + job object):
   Java's own temporary folder was not affected. The Java
   preferences store in the registry cannot be written, which Java reports
   as a warning.
+- **What else a game cannot do in the AppContainer**, tried on Windows
+  Server 2022 and 2025 in December 2026 with the same calls outside:
+  - Change the resolution of the screen. Fullscreen works in the resolution
+    that Windows has; a "Fullscreen Resolution" chosen in the game does not
+    come.
+  - Open links and folders ("Open Pack Folder", links in the chat). Nothing
+    opens; the folders are in Ferrite's window too.
+  - Read files that you drop onto its window, such as resource packs,
+    unless they are in a folder that it may read.
+  - Reach Discord, and put an icon next to the clock.
+
+  Putting the cursor somewhere, keeping it in the window, raw mouse input,
+  own cursors, fullscreen, the clipboard, scaled screens, the calls for
+  input methods (Japanese among them) and loading libraries from its
+  temporary folder work. **Not tried**, since the runner has none:
+  controllers, sound, a microphone (Windows asks an AppContainer for a
+  capability that Ferrite does not give, so voice chat mods probably hear
+  nothing), and writing with an input method.
+- **The game can take pictures of the whole screen**, and read the clipboard
+  while it is in front. Windows asks nobody about it.
 - Windows keeps the `NUL` device from an AppContainer, so a mod that starts
   another program and throws its output away that way gets an error.
 - The game directory is looked through at every launch, because files that
