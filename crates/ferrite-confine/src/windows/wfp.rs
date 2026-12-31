@@ -20,7 +20,8 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
     FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0,
-    FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmSubLayerAdd0,
+    FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmSubLayerAdd0, FwpmTransactionAbort0,
+    FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows_sys::Win32::Security::PSID;
@@ -103,6 +104,25 @@ impl Engine {
             ALREADY_EXISTS => Ok(()),
             code => check(code),
         }
+    }
+
+    /// Make all the changes of `change` at once, or, when one of them fails,
+    /// none. Windows judges connections that are open anew whenever filters
+    /// change, so a state in between would cut them off. Only one thread at
+    /// a time may change filters.
+    pub fn at_once<T>(&self, change: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        // SAFETY: an open engine; no flags.
+        check(unsafe { FwpmTransactionBegin0(self.handle(), 0) })?;
+        let done = change().and_then(|done| {
+            // SAFETY: the transaction begun above.
+            check(unsafe { FwpmTransactionCommit0(self.handle()) })?;
+            Ok(done)
+        });
+        if done.is_err() {
+            // SAFETY: the same one, which was not committed.
+            unsafe { FwpmTransactionAbort0(self.handle()) };
+        }
+        done
     }
 
     /// Add a filter for the container `package` (an `S-1-15-2-` SID): a

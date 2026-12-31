@@ -70,6 +70,31 @@ const SERVICES: u8 = 1;
 /// is the only address on it that Windows lets the game reach anyway.
 const THIS_COMPUTER: u8 = 15;
 
+/// The filter that blocks everything when that is the default.
+const THE_REST: Filter = Filter {
+    weight: BLOCK_REST,
+    permit: false,
+    remote: None,
+    port: None,
+    protocol: None,
+};
+
+fn this_computer() -> impl Iterator<Item = Filter> {
+    ["127.0.0.1", "::1"].into_iter().map(|local| Filter {
+        weight: THIS_COMPUTER,
+        permit: true,
+        remote: local.parse().ok(),
+        port: None,
+        protocol: None,
+    })
+}
+
+/// Filters that let nothing out of this computer. The game's Java needs
+/// connections to itself, or it would not even notice.
+pub fn nothing() -> Vec<Filter> {
+    std::iter::once(THE_REST).chain(this_computer()).collect()
+}
+
 /// The filters and hosts file for `rules`. `resolve` looks up a name.
 pub fn plan(rules: &NetworkRules, resolve: &dyn Fn(&str) -> Vec<IpAddr>) -> Result<Plan, NotHere> {
     let mut out = Plan::default();
@@ -83,24 +108,10 @@ pub fn plan(rules: &NetworkRules, resolve: &dyn Fn(&str) -> Vec<IpAddr>) -> Resu
         }
         found
     };
-    for local in ["127.0.0.1", "::1"] {
-        out.filters.push(Filter {
-            weight: THIS_COMPUTER,
-            permit: true,
-            remote: local.parse().ok(),
-            port: None,
-            protocol: None,
-        });
-    }
+    out.filters.extend(this_computer());
     let mut hosts: BTreeMap<String, Vec<IpAddr>> = BTreeMap::new();
     if rules.block_others {
-        out.filters.push(Filter {
-            weight: BLOCK_REST,
-            permit: false,
-            remote: None,
-            port: None,
-            protocol: None,
-        });
+        out.filters.push(THE_REST);
         for name in GAME_SERVICES {
             let found = add_names(&mut out, name);
             for ip in &found {
@@ -220,9 +231,14 @@ fn weight(rule: &NetworkRule, port: bool, protocol: bool) -> u8 {
 
 /// Whether `filters` let a connection through, as the filtering engine
 /// decides: the heaviest filter that is about it. No filter: through.
-pub fn lets_through(filters: &[Filter], remote: IpAddr, port: u16, protocol: u8) -> bool {
+pub fn lets_through<'a>(
+    filters: impl IntoIterator<Item = &'a Filter>,
+    remote: IpAddr,
+    port: u16,
+    protocol: u8,
+) -> bool {
     filters
-        .iter()
+        .into_iter()
         .filter(|f| f.remote.is_none_or(|r| r == remote))
         .filter(|f| f.port.is_none_or(|p| p == port))
         .filter(|f| f.protocol.is_none_or(|p| p == protocol))
@@ -319,6 +335,18 @@ mod tests {
         assert!(!through("203.0.113.9", 53, UDP));
         assert!(through("127.0.0.1", 8080, TCP));
         assert!(lets_through(&[], "203.0.113.9".parse().unwrap(), 1, TCP));
+        assert!(!lets_through(
+            &nothing(),
+            "192.0.2.10".parse().unwrap(),
+            25565,
+            TCP
+        ));
+        assert!(lets_through(
+            &nothing(),
+            "127.0.0.1".parse().unwrap(),
+            1,
+            TCP
+        ));
     }
 
     #[test]

@@ -750,8 +750,15 @@ type Listeners = Arc<Mutex<Vec<(String, Sender<Tried>)>>>;
 struct Kept {
     /// The request that put them there.
     number: u64,
+    filters: Vec<Placed>,
+}
+
+/// A filter that is in place, and what Windows calls it: one for IPv4 and
+/// one for IPv6 when it is about every address.
+#[derive(Clone)]
+struct Placed {
+    filter: Filter,
     ids: Vec<u64>,
-    filters: Vec<Filter>,
 }
 
 type AllKept = Arc<Mutex<HashMap<String, Kept>>>;
@@ -822,7 +829,8 @@ impl Helper {
                 let allowed = {
                     let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
                     let Some(k) = kept.get(&package) else { return };
-                    super::network::lets_through(&k.filters, c.remote, c.port, c.protocol)
+                    let filters = k.filters.iter().map(|p| &p.filter);
+                    super::network::lets_through(filters, c.remote, c.port, c.protocol)
                 };
                 let tried = Tried {
                     remote: c.remote,
@@ -878,96 +886,63 @@ impl Helper {
         Ok(())
     }
 
+    /// Put `filters` in the place of those that `package` has. When that
+    /// fails, it keeps the ones it has.
     fn set(&self, package: &str, filters: &[Filter]) -> io::Result<u64> {
         let number = self.requests.fetch_add(1, Ordering::SeqCst) + 1;
         let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(old) = all.remove(package) {
-            for id in old.ids {
-                let _ = self.engine.remove(id);
-            }
-        }
-        let mut ids = Vec::new();
-        for f in filters {
-            let m = Match {
-                direction: Direction::Out,
-                remote: f.remote,
-                port: f.port,
-                protocol: f.protocol,
-            };
-            match self.engine.add(package, &m, f.permit, f.weight) {
-                Ok(new) => ids.extend(new),
-                Err(e) => {
-                    // Rather nothing at all than half of the rules.
-                    for id in ids {
-                        let _ = self.engine.remove(id);
-                    }
-                    let nothing = Filter {
-                        weight: 15,
-                        permit: false,
-                        remote: None,
-                        port: None,
-                        protocol: None,
-                    };
-                    let all_of_it = Match {
-                        direction: Direction::Out,
-                        remote: None,
-                        port: None,
-                        protocol: None,
-                    };
-                    let ids = (self.engine)
-                        .add(package, &all_of_it, false, nothing.weight)
-                        .unwrap_or_default();
-                    let filters = vec![nothing];
-                    all.insert(
-                        package.to_owned(),
-                        Kept {
-                            number,
-                            ids,
-                            filters,
-                        },
-                    );
-                    return Err(e);
-                }
-            }
-        }
-        let filters = filters.to_vec();
-        all.insert(
-            package.to_owned(),
-            Kept {
-                number,
-                ids,
-                filters,
-            },
-        );
+        let old = all.get(package).map(|k| &k.filters[..]).unwrap_or_default();
+        let filters = self.replace(package, old, filters)?;
+        all.insert(package.to_owned(), Kept { number, filters });
         Ok(number)
     }
 
-    /// Block everything of `package`, in the place of its filters.
+    /// Change the filters `old` of `package` to `new`, at once: the game's
+    /// connections, its Java's own ones on this computer too, are judged
+    /// anew with every change, and would be cut off by half of the filters.
+    /// What stays is not touched.
+    fn replace(&self, package: &str, old: &[Placed], new: &[Filter]) -> io::Result<Vec<Placed>> {
+        self.engine.at_once(|| {
+            let mut placed: Vec<Placed> = Vec::new();
+            for f in new {
+                if placed.iter().any(|p| p.filter == *f) {
+                    continue;
+                }
+                if let Some(same) = old.iter().find(|p| p.filter == *f) {
+                    placed.push(same.clone());
+                    continue;
+                }
+                let m = Match {
+                    direction: Direction::Out,
+                    remote: f.remote,
+                    port: f.port,
+                    protocol: f.protocol,
+                };
+                placed.push(Placed {
+                    ids: self.engine.add(package, &m, f.permit, f.weight)?,
+                    filter: f.clone(),
+                });
+            }
+            for gone in old.iter().filter(|p| !new.contains(&p.filter)) {
+                for id in &gone.ids {
+                    self.engine.remove(*id)?;
+                }
+            }
+            Ok(placed)
+        })
+    }
+
+    /// Block everything of `package` but this computer, in the place of its
+    /// filters.
     fn block_all(&self, package: &str) {
         let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(k) = all.get_mut(package) else {
             return;
         };
-        for id in k.ids.drain(..) {
-            let _ = self.engine.remove(id);
+        match self.replace(package, &k.filters, &super::network::nothing()) {
+            Ok(filters) => k.filters = filters,
+            Err(e) => eprintln!("the connections of {package} are not blocked: {e}"),
         }
-        let all_of_it = Match {
-            direction: Direction::Out,
-            remote: None,
-            port: None,
-            protocol: None,
-        };
-        k.ids = self
-            .engine
-            .add(package, &all_of_it, false, 15)
-            .unwrap_or_default();
-        k.filters = vec![Filter {
-            weight: 15,
-            permit: false,
-            remote: None,
-            port: None,
-            protocol: None,
-        }];
     }
 
     /// Remove the filters of `package`, unless a later request put them.
@@ -976,9 +951,12 @@ impl Helper {
         if all.get(package).is_some_and(|k| k.number == number) {
             (self.gates.lock().unwrap_or_else(PoisonError::into_inner)).remove(package);
             if let Some(k) = all.remove(package) {
-                for id in k.ids {
-                    let _ = self.engine.remove(id);
-                }
+                let _ = self.engine.at_once(|| {
+                    for id in k.filters.iter().flat_map(|p| &p.ids) {
+                        self.engine.remove(*id)?;
+                    }
+                    Ok(())
+                });
             }
         }
     }
