@@ -59,7 +59,7 @@ mod sys;
 pub mod wfp;
 
 #[cfg(windows)]
-pub use sys::{Process, allow_the_cursor, spawn};
+pub use sys::{Process, allow_the_cursor, is_open, spawn};
 
 /// SID of the `internetClient` capability: outgoing connections to the
 /// internet.

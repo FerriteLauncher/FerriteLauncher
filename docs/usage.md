@@ -553,6 +553,8 @@ network follows rules. A game that has an allowed network connects directly, so 
 connections are not in the log, except on Linux while the files are kept from
 it: there the sandbox starts each connection for the game, and then has no part
 in it.
+Files that the game may use anyway are left out on Windows and macOS when
+something else than the sandbox kept them closed.
 
 The Sandbox tab of the window has all of this: the three settings, the folders
 and the rules under Settings, and under Access log what the game tried, with the

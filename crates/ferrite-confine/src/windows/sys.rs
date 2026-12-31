@@ -57,8 +57,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::windows::{
-    ALL_APPLICATION_PACKAGES, Grant, Prepared, WRITE_RIGHTS, capabilities, command_line,
-    environment_block,
+    ALL_APPLICATION_PACKAGES, Grant, Prepared, READ_RIGHTS, WRITE_RIGHTS, capabilities,
+    command_line, container_name, environment_block,
 };
 
 /// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`.
@@ -640,6 +640,22 @@ pub fn allow_the_cursor(name: &str) -> io::Result<()> {
         0 => Ok(()),
         _ => Err(io::Error::from_raw_os_error(err as i32)),
     }
+}
+
+/// Whether the container of `game_dir` may read `path`, or also write to it,
+/// by an entry like those that [`grant`] adds. For what is not there, the
+/// folder that it would be in decides.
+pub fn is_open(game_dir: &Path, path: &Path, write: bool) -> io::Result<bool> {
+    let container = container_sid(&container_name(game_dir))?;
+    let everyone_app = Sid::from_string(ALL_APPLICATION_PACKAGES)?;
+    let rights = if write { WRITE_RIGHTS } else { READ_RIGHTS };
+    for path in path.ancestors() {
+        match open(path, READ_CONTROL, false) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            handle => return allows(&handle?, &[&container, &everyone_app], rights),
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
 }
 
 /// Give the container access to `g.path` and everything below it.

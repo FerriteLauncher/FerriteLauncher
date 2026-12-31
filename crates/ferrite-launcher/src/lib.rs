@@ -126,6 +126,7 @@ mod mod_undo;
 mod mod_update;
 mod modpack;
 mod overrides;
+mod own_files;
 mod packs;
 mod server;
 mod token;
@@ -218,6 +219,7 @@ pub use modpack::{
     OpenedPack, PackFile, PackFormat, PackInfo, PackLoader, PackMemory, PackPath, PackSide,
     PackSource, pack_reference,
 };
+pub use own_files::OwnFiles;
 pub use packs::{ShaderModPlan, ShaderSupport, pack_exists};
 pub use server::{ServerEvent, ServerState, ServerStep};
 use token::AsksRelay;

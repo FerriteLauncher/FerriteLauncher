@@ -238,7 +238,10 @@ pub fn start(
     let (on_line, tried) = match launcher.config().sandbox.protection().is_any() {
         true => {
             let log = profile_id.map(|id| launcher.layout().sandbox_log(id));
-            let (on_line, tried) = access::watching(on_line, log);
+            let own = launcher.own_files(prepared);
+            let refused = (launcher.config().sandbox.protection().files)
+                .then_some(move |path: &std::path::Path| own.refused(path));
+            let (on_line, tried) = access::watching(on_line, log, refused);
             (refusals::watching(on_line), Some(tried))
         }
         false => (on_line, None),

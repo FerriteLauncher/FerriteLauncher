@@ -126,12 +126,31 @@ impl Drop for Tried {
 /// `on_line` for a game whose sandbox tells what it tried. That goes into the
 /// file `log`, if there is one, and `on_line` gets a line about each thing
 /// that was refused.
-pub fn watching(on_line: Arc<LineHandler>, log: Option<PathBuf>) -> (Arc<LineHandler>, Tried) {
+///
+/// Where the sandbox does not tell which files it refused, `refused` says
+/// what it refused of a file that the game could not open
+/// ([`ferrite_launcher::OwnFiles::refused`]). `None` for a game whose files
+/// are open, which the sandbox refuses none.
+pub fn watching(
+    on_line: Arc<LineHandler>,
+    log: Option<PathBuf>,
+    refused: Option<impl Fn(&Path) -> Option<Target> + Send + Sync + 'static>,
+) -> (Arc<LineHandler>, Tried) {
+    let is_watched = ferrite_launcher::can_watch_games();
+    let mut before = log.as_deref().map(read).unwrap_or_default();
+    let known = before.entries.len();
+    if let Some(refused) = refused.as_ref().filter(|_| !is_watched) {
+        // Kept by a Ferrite that did not look at that.
+        before.entries.retain(|e| match &e.target {
+            Target::File { path, .. } => refused(path).is_some(),
+            Target::Network { .. } => true,
+        });
+    }
     let state = Arc::new(Mutex::new(State {
-        log: log.as_deref().map(read).unwrap_or_default(),
+        is_saved: before.entries.len() == known,
+        log: before,
         path: log,
         told: HashMap::new(),
-        is_saved: true,
         saved: Instant::now(),
     }));
     let mut running = lock(&RUNNING);
@@ -139,7 +158,6 @@ pub fn watching(on_line: Arc<LineHandler>, log: Option<PathBuf>) -> (Arc<LineHan
     running.push(Arc::downgrade(&state));
     drop(running);
     let tried = Tried(state.clone());
-    let is_watched = ferrite_launcher::can_watch_games();
     let handler = move |stream, line: &str| {
         if stream != Stream::Sandbox {
             return on_line(stream, line);
@@ -156,9 +174,8 @@ pub fn watching(on_line: Arc<LineHandler>, log: Option<PathBuf>) -> (Arc<LineHan
             if is_watched {
                 return;
             }
-            let target = Target::File {
-                path: path.into(),
-                write: false,
+            let Some(target) = refused.as_ref().and_then(|r| r(Path::new(path))) else {
+                return;
             };
             lock(&state).add(Attempt {
                 target,
@@ -310,7 +327,7 @@ mod tests {
         let play = |told: &[String]| {
             let sink = lines.clone();
             let on_line = Arc::new(move |_, l: &str| lock(&sink).push(l.to_owned()));
-            let (on_line, tried) = watching(on_line, Some(path.clone()));
+            let (on_line, tried) = watching(on_line, Some(path.clone()), Some(|_: &Path| None));
             on_line(Stream::Stdout, "tried {}");
             for l in told {
                 on_line(Stream::Sandbox, l);
@@ -340,6 +357,52 @@ mod tests {
             .map(|e| (e.target.clone(), e.allowed, e.times))
             .collect();
         assert_eq!(entries, [(a, true, 7), (b, true, 1)]);
+    }
+
+    #[test]
+    fn files_that_the_game_may_use_are_not_told() {
+        // The sandbox tells that itself there.
+        if ferrite_launcher::can_watch_games() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("a.json");
+        let file = |path: &str| Target::File {
+            path: path.into(),
+            write: false,
+        };
+        let mut before = Log::default();
+        for path in ["/game/old", "/old"] {
+            let attempt = Attempt {
+                target: file(path),
+                allowed: false,
+                times: 4,
+            };
+            before.add(attempt, 0, 1);
+        }
+        write(&log, &before).unwrap();
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let (on_line, tried) = watching(
+            Arc::new(move |_, l: &str| lock(&sink).push(l.to_owned())),
+            Some(log.clone()),
+            Some(move |path: &Path| {
+                (!path.starts_with("/game")).then(|| file(path.to_str().unwrap()))
+            }),
+        );
+        let on_line = refusals::watching(on_line);
+        for path in ["/game/.git", "/secret"] {
+            let line = format!("java.nio.file.AccessDeniedException: {path}");
+            on_line(Stream::Stdout, &line);
+        }
+        drop(tried);
+        let told: Vec<_> = (lock(&lines).iter())
+            .filter(|l| l.starts_with("refused"))
+            .cloned()
+            .collect();
+        assert_eq!(told, ["refused /secret (as the game says)"]);
+        let kept: Vec<_> = read(&log).entries.into_iter().map(|e| e.target).collect();
+        assert_eq!(kept, [file("/secret"), file("/old")]);
     }
 
     #[test]

@@ -20,13 +20,15 @@ use ferrite_launcher::{
 };
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::switch::Switch;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
     StyledExt as _, h_flex, v_flex,
@@ -58,6 +60,8 @@ struct TriedFile {
     /// The folders that could be given to the game for it, from the one it
     /// is in upwards.
     folders: Vec<PathBuf>,
+    /// Whether it is in the game's own folder, which the game may use.
+    is_own: bool,
 }
 
 pub struct SandboxTab {
@@ -183,7 +187,10 @@ impl SandboxTab {
             let now = file.and_then(|f| f.modified()).ok();
             (now != written).then(|| {
                 let may_give = |folder: &Path| launcher.check_sandbox_folder(folder).is_ok();
-                (now, tried(access::log(&launcher, &id), &may_give))
+                let profile = launcher.profiles().get(&id).ok();
+                let own = profile.map(|p| p.game_dir_path(launcher.layout()));
+                let log = access::log(&launcher, &id);
+                (now, tried(log, own.as_deref(), &may_give))
             })
         })
         .await;
@@ -619,6 +626,7 @@ impl SandboxTab {
             .max_by_key(|f| f.path.as_os_str().len())
             .map(|f| f.path.clone());
         let folder = chosen.or_else(|| file.folders.first().cloned());
+        let folder = folder.filter(|_| !file.is_own);
         let counts = profile.sandbox.files;
         let choice = folder.map(|folder| {
             let ways = [
@@ -670,7 +678,8 @@ impl SandboxTab {
         };
         let text = file.path.display().to_string();
         let setting = counts.then_some((choice, menu));
-        tried_row(&file.entry, result, text, setting, cx).into_any_element()
+        let row = tried_row(&file.entry, result, text, setting, file.is_own, cx);
+        row.into_any_element()
     }
 
     fn render_network(
@@ -964,7 +973,7 @@ impl SandboxTab {
         };
         let text = entry.target.to_string();
         let setting = counts.then_some((choice, menu));
-        tried_row(entry, result, text, setting, cx).into_any_element()
+        tried_row(entry, result, text, setting, false, cx).into_any_element()
     }
 
     fn render_account(&self, profile: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1032,9 +1041,9 @@ fn remark(text: impl Into<SharedString>, color: gpui::Hsla) -> gpui::Div {
     div().text_xs().text_color(color).child(text.into())
 }
 
-/// What to show of `log`; `may_give` tells whether a folder may be given to a
-/// game.
-fn tried(log: Log, may_give: &dyn Fn(&Path) -> bool) -> Tried {
+/// What to show of `log` for a game in the folder `own`; `may_give` tells
+/// whether a folder may be given to a game.
+fn tried(log: Log, own: Option<&Path>, may_give: &dyn Fn(&Path) -> bool) -> Tried {
     let mut tried = Tried::default();
     for entry in log.entries {
         let Target::File { path, write } = &entry.target else {
@@ -1042,9 +1051,10 @@ fn tried(log: Log, may_give: &dyn Fn(&Path) -> bool) -> Tried {
             continue;
         };
         let (path, write) = (path.clone(), *write);
+        let is_own = own.is_some_and(|own| path.starts_with(own));
         let folders = ferrite_launcher::access::folder_of(&path)
             .ancestors()
-            .take_while(|folder| may_give(folder))
+            .take_while(|folder| !is_own && may_give(folder))
             .take(3)
             .map(Path::to_owned)
             .collect();
@@ -1053,6 +1063,7 @@ fn tried(log: Log, may_give: &dyn Fn(&Path) -> bool) -> Tried {
             path,
             write,
             folders,
+            is_own,
         });
     }
     tried
@@ -1186,6 +1197,7 @@ fn tried_row(
     result: &'static str,
     text: String,
     setting: Option<(Option<gpui::Div>, Option<impl IntoElement>)>,
+    is_own: bool,
     cx: &App,
 ) -> gpui::Div {
     let theme = cx.theme();
@@ -1220,8 +1232,15 @@ fn tried_row(
                     .w(SETTING_WIDTH)
                     .flex_none()
                     .gap_1()
-                    .when(choice.is_none(), |d| {
+                    .when(choice.is_none() && !is_own, |d| {
                         d.child(small(s::SANDBOX_CANNOT_ALLOW.to_owned()))
+                    })
+                    .when(is_own, |d| {
+                        let why = small(s::SANDBOX_OWN_FILE.to_owned());
+                        let why = why.id(SharedString::from(decide.clone()));
+                        d.child(why.tooltip(|window, cx| {
+                            Tooltip::new(s::SANDBOX_OWN_FILE_TIP).build(window, cx)
+                        }))
                     })
                     .children(choice.map(|c| div().debug_selector(move || decide).child(c)))
                     .children(menu),
@@ -1314,6 +1333,26 @@ mod tests {
         let at = gpui::point(bounds.left() + bounds.size.width * part, bounds.center().y);
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();
+    }
+
+    #[test]
+    fn a_folder_of_the_games_own_is_not_given_to_it() {
+        let [own, _, wanted, _] = GIVEN;
+        let mut log = Log::default();
+        let target = Target::File {
+            path: wanted.into(),
+            write: false,
+        };
+        let attempt = Attempt {
+            target,
+            allowed: false,
+            times: 1,
+        };
+        log.add(attempt, 0, 0);
+        for (own, is_own) in [(Some(Path::new(own)), true), (None, false)] {
+            let file = &tried(log.clone(), own, &|_| true).files[0];
+            assert_eq!((file.is_own, file.folders.is_empty()), (is_own, is_own));
+        }
     }
 
     #[gpui::test]

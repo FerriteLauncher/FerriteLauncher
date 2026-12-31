@@ -100,6 +100,23 @@ try {
     Assert-Said "token.skin=403"
     Assert-NotSaid "test-token"
 
+    Write-Host "== only what the sandbox refused is told as refused"
+    Invoke-Ferrite profile create Files e2e-1.0 --sandbox-files on --java "$jdk\java.exe" "--jvm-arg=-Dferrite.e2e.open=repo\.git,free,fixed,linked,maps\a"
+    $game = "$work\root\instances\files"
+    foreach ($d in "$game\repo\.git", "$work\maps") { New-Item -ItemType Directory -Path $d | Out-Null }
+    foreach ($f in "$work\maps\a", "$work\linked", "$game\fixed", "$game\free") { Set-Content $f "x" }
+    Set-ItemProperty "$game\fixed" IsReadOnly $true
+    New-Item -ItemType HardLink -Path "$game\linked" -Target "$work\linked" | Out-Null
+    New-Item -ItemType Junction -Path "$game\maps" -Target "$work\maps" | Out-Null
+    Invoke-Ferrite profile launch Files
+    Assert-Said "open.room of repo\.git=true"
+    Assert-Said "open.free=ok"
+    Assert-Said "java.nio.file.AccessDeniedException: $game\fixed"
+    Invoke-Ferrite profile sandbox-log Files
+    Assert-Said "$game\linked"
+    Assert-Said "\maps\a"
+    foreach ($own in "repo", "free", "fixed", "maps") { Assert-NotSaid "$game\$own" }
+
     $site = "https://one.one.one.one"
     $path = "$site/cdn-cgi/trace"
     $other = "$site/other"

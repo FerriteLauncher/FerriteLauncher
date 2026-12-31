@@ -484,10 +484,17 @@ What was verified and what was not:
   out, and so is what a mod opens with `io_uring`, which the sandbox refuses.
   A blocked network cannot even be opened, so that is not in the log. On
   Windows and macOS nobody tells which files were refused: the log has those
-  that the game's own Java messages name. The connections are there on Windows
-  for a game whose network follows rules, as above, and not on macOS.
+  that the game's own Java messages name. Java also says "access denied" for
+  other reasons, such as a file that is read-only. So what it says of files
+  that the game may use anyway is left out, unless the sandbox did refuse
+  them: a link that leads out of the game's folder shows as the file it leads
+  to, a write to a folder that may only be read as a write, and on Windows a
+  file in the game's folder that Windows keeps closed (a hard link, or one
+  that came while the game ran) as "Needs a copy". The connections are there on
+  Windows for a game whose network follows rules, as above, and not on macOS.
   **An allowed network leaves none to tell of**, except on Linux while the files
-  are kept from the game; and with open files nothing is told about files. A profile keeps the last 300 things.
+  are kept from the game; and with open files nothing is told about files. A
+  profile keeps the last 300 things.
 - **Mods changed during a sandboxed game** are found only directly in
   `mods`, not in folders below it or in `config`. Each file is kept once
   more under `mod-guard/copies`, so the mods of sandboxed profiles take

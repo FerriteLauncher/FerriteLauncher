@@ -23,6 +23,7 @@ public class Main {
         System.out.println("env.LD_LIBRARY_PATH=" + System.getenv("LD_LIBRARY_PATH"));
         if (System.getProperty("ferrite.probe.secret") != null) probe(a);
         if (System.getProperty("ferrite.e2e.fetch") != null) fetch(System.getProperty("ferrite.e2e.fetch"));
+        if (System.getProperty("ferrite.e2e.open") != null) open(Paths.get(a.get("--gameDir")));
         if (System.getProperty("ferrite.e2e.services") != null) {
             // Only the version with the fake authlib has it.
             Class.forName("com.mojang.authlib.EnvironmentParser").getMethod("probe", Map.class, String.class)
@@ -49,6 +50,25 @@ public class Main {
                 Thread.sleep(500);
                 // A game at its title screen logs nothing.
                 if (System.getProperty("ferrite.e2e.culprits") == null) System.out.println("FAKE-GAME tick " + tick);
+            }
+        }
+    }
+
+    // Writes to files, comma-separated, and asks how much room is left on the
+    // drive of each. What fails is said as Java says it.
+    static void open(Path game) {
+        for (String name : System.getProperty("ferrite.e2e.open").split(",")) {
+            Path path = game.resolve(name).normalize();
+            try {
+                System.out.println("open.room of " + name + "=" + (Files.getFileStore(path).getUsableSpace() > 0));
+            } catch (Exception e) {
+                System.out.println(e);
+            }
+            try {
+                if (!Files.isDirectory(path)) Files.write(path, "x".getBytes());
+                System.out.println("open." + name + "=ok");
+            } catch (Exception e) {
+                System.out.println(e);
             }
         }
     }

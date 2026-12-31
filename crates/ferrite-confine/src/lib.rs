@@ -254,6 +254,21 @@ pub fn can_watch() -> bool {
     false
 }
 
+/// Whether the sandbox of the game directory `game_dir` leaves `path` open to
+/// the game as it does the folder that `path` is in, which the game may use.
+/// On Windows that is written on each file, and not on all: a file that came
+/// while the game ran may lack it until the next start, and one that is also
+/// a file elsewhere (a hard link) does not get it.
+pub fn is_open_to_game(game_dir: &Path, path: &Path, write: bool) -> bool {
+    #[cfg(windows)]
+    return crate::windows::is_open(game_dir, path, write).unwrap_or(true);
+    #[cfg(not(windows))]
+    {
+        let _ = (game_dir, path, write);
+        true
+    }
+}
+
 /// The network helper of the Windows sandbox, which an administrator
 /// installs once so that games can be given rules for single addresses.
 /// Elsewhere there is none to install.
