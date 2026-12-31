@@ -378,19 +378,23 @@ What was verified and what was not:
   WinDivert. The service takes requests only from the user who turned it on,
   and only for Ferrite's own containers:
   - Filters of the Windows Filtering Platform are in place for the game before
-    it starts, and go when it has ended. They decide UDP, by address.
+    it starts, and go when it has ended. They decide UDP, by address. They
+    change at once when the rules or the addresses of a name do, so that the
+    connections that are open stay open.
   - The game's TCP connections go into a TCP stack of the service's own
     (smoltcp), as in mitmproxy: the stack answers in the server's place and
     hands each connection to the gate in Ferrite, the same as on Linux, which
     reads the name and the path in it and makes the real connection. No port
     is opened to the network and the firewall is not changed. In the test, a
     connection through the stack carried 22 MB a second (a build without
-    optimizations).
+    optimizations). Small packets are passed on at once.
   - Windows looks up names for the game in a service of its own, which
     Ferrite cannot watch, so the names come from the connection (TLS and
     HTTP) or from Ferrite's own look-ups of the names in the rules, every
-    minute. A connection of another protocol to an address that no rule names
-    is decided by the address alone. The look-ups themselves are not blocked,
+    minute. The addresses that a name had since the game started all count for
+    it, the last 100 of them. A connection of another protocol to an address
+    that no rule names is decided by the address alone, after the names were
+    looked up again. The look-ups themselves are not blocked,
     so a mod could still tell somebody something in the names it asks for.
   - Whose a connection is, the service asks Windows while it holds back the
     first packet. While a game with rules runs, it does so for the
