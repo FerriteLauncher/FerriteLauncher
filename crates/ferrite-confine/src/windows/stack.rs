@@ -405,6 +405,9 @@ impl<A: Fn(Vec<u8>, &Address)> Stack<A> {
         let mut done = Vec::new();
         for (port, c) in &mut self.conns {
             let socket = self.sockets.get_mut::<tcp::Socket>(c.socket);
+            // Since the last time: what it said last, such as that it broke,
+            // has gone out.
+            let over = socket.state() == tcp::State::Closed;
             if c.relay.is_none() && socket.state() == tcp::State::Established {
                 match Relay::open(&self.gates, &c.sid, c.to, &self.events) {
                     Ok(relay) => c.relay = Some(relay),
@@ -415,9 +418,7 @@ impl<A: Fn(Vec<u8>, &Address)> Stack<A> {
                 relay.pass_on(socket);
             }
             let unanswered = matches!(socket.state(), tcp::State::Listen | tcp::State::SynReceived);
-            if socket.state() == tcp::State::Closed
-                || (unanswered && c.since.elapsed() > Duration::from_secs(30))
-            {
+            if over || (unanswered && c.since.elapsed() > Duration::from_secs(30)) {
                 done.push(*port);
             }
         }
@@ -905,5 +906,16 @@ mod tests {
         let mut game = Game::connect(drop);
         game.until(|s| s.may_send().then_some(()));
         game.until(|s| (!s.may_recv()).then_some(()));
+    }
+
+    #[test]
+    fn a_connection_that_breaks_at_the_gate_breaks_for_the_game() {
+        // A blocked one ends so when the game has already said something.
+        let mut game = Game::connect(|gate| {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(gate);
+        });
+        game.say(b"hello");
+        game.until(|s| (s.state() == tcp::State::Closed).then_some(()));
     }
 }
