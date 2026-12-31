@@ -88,7 +88,14 @@ pub fn start_play(
                 )
                 .map_err(PlayFailure::Play)
             },
-            fold_play,
+            |job: &mut Job, msg: PlayMsg| {
+                // For Discord, which tells of the game that is played.
+                if let PlayMsg::Event(PlayEvent::Started { version, .. }) = &msg {
+                    job.played_version = Some(version.clone());
+                    job.playing_since = Some(std::time::SystemTime::now());
+                }
+                fold_play(job, msg)
+            },
             |job, result, cx| {
                 // The launch and the play time were recorded on the profile.
                 let profiles = AppState::get(cx).profiles.clone();

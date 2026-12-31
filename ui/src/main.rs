@@ -12,6 +12,7 @@ mod icons;
 mod main_window;
 mod mod_icons;
 mod models;
+mod presence;
 mod raise;
 mod rows;
 mod running_copy;
@@ -85,6 +86,7 @@ fn main() {
         theme::apply(settings.theme, None, cx);
         AppState::init(root.clone(), settings.clone(), services, cx);
         views::settings::load_curseforge_key(cx);
+        presence::init(cx);
         main_window::init(cx);
         main_window::open(cx).detach();
         if let Some(copy) = copy {

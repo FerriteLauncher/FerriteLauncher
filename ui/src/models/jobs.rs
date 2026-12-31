@@ -102,6 +102,10 @@ pub struct Job {
     pub server: Option<ferrite_app::flows::server::ServerControl>,
     /// Culprit jobs: how far the search is, and the player's answers to it.
     pub culprit: Option<CulpritRun>,
+    /// Play jobs: the Minecraft version that was started.
+    pub played_version: Option<String>,
+    /// Play jobs: when the game started, for Discord.
+    pub playing_since: Option<SystemTime>,
     _drain: Option<Task<()>>,
 }
 
@@ -131,6 +135,8 @@ impl Job {
             mod_check: None,
             server: None,
             culprit: None,
+            played_version: None,
+            playing_since: None,
             _drain: None,
         }
     }

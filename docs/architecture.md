@@ -15,7 +15,7 @@ pipelines    ferrite-install  ferrite-loaders  ferrite-accounts
 features     ferrite-profile  ferrite-java  ferrite-process
              ferrite-launch-args  ferrite-multiplayer  ferrite-worlds
              ferrite-skin  ferrite-git  ferrite-jar  ferrite-tree  ferrite-notes
-             ferrite-token-relay
+             ferrite-token-relay  ferrite-discord
 transport    ferrite-net
 data         ferrite-meta  ferrite-paths  ferrite-sandbox  ferrite-nbt
 ```
@@ -38,6 +38,8 @@ have nothing else in common need it:
   `ferrite-confine`, which enforces them with each system's own calls, is
   needed only to start the game.
 - `ferrite-sources` needs both the mods and the packs, and neither needs it.
+- `ferrite-discord` talks to a program of its own kind, the Discord app, and
+  only the desktop window uses it (through `ferrite_app::presence`).
 - `ferrite-templates` names mods, whose model needs `ferrite-profile`, so it
   cannot be a part of that one.
 
@@ -100,6 +102,7 @@ have nothing else in common need it:
 | `ferrite_confine::windows::{doorway, rules}` | In the launcher: bring a sandboxed game to the launcher through a pipe, and keep a game's rules for the network in place while it runs, with the gate | Network, process (Windows) |
 | `ferrite_confine::windows::{helper, wfp, divert, owners, stack}` | The network helper, a Windows service that an administrator installs: block addresses for a game's container, and hand its TCP connections to the launcher's gate through a TCP stack of its own | Network, disk (Windows) |
 | `ferrite-token-relay` | Keep the account's access token out of the game: a stand-in for it, and a small HTTP server on this computer that puts the token into the game's own requests to Mojang | Network |
+| `ferrite-discord` | Ferrite's own Rich Presence: the local connection of the Discord app (`discord-ipc-N`, a named pipe or a UNIX socket), and a thread that shows what is played, looks for Discord again when it is not running and takes the presence down when nothing is played | Process (local connection) |
 | `ferrite-mods` | Mods of one game directory: plan with dependencies (from the services and from the jars), checksum-verified download, record, update, remove | Network, disk |
 | `ferrite_mods::model` | Source-independent mod model: projects, versions, files, dependencies, the `ModProvider` trait, version choice, safe jar names and the installed-mods record | No |
 | `ferrite_mods::version` | Compare mod version strings; Fabric version predicates | No |

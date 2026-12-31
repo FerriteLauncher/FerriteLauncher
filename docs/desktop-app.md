@@ -243,10 +243,22 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   committed then, too. Starting Ferrite meanwhile brings the window back. A
   server is stopped first, and Ferrite waits until it has saved its world.
   [Usage](usage.md) says what is counted.
+- **Discord**: while a game is played, the player's Discord profile says
+  "Playing Ferrite", with the profile's name, the Minecraft version and mod
+  loader, and how long it has been played (the newest game, when more than
+  one runs). **Settings > On Discord** shows the game and the profile (the
+  default), only the game, or nothing. Ferrite itself tells the Discord app
+  on the same computer, as its own Discord application
+  (`ferrite_discord::FERRITE_APPLICATION_ID`), whose name and icon Discord
+  shows; the game and its mods take no part, and a sandboxed game still
+  cannot reach Discord. It is done on a thread of its own: without Discord
+  nothing waits, Discord is looked for again every 15 seconds while a game
+  runs, and one that was started meanwhile or restarted gets the presence
+  within a minute. With "Show nothing" Ferrite does not talk to Discord.
 - **Settings** (at the bottom of the sidebar) hold the memory of every
   profile without an amount of its own (kept in `profiles/_defaults.json`,
   where the `ferrite` command finds it too), the theme, what closing the
-  window does, the
+  window does, what Discord shows, the
   Microsoft client ID to sign in with instead of Ferrite's own (see
   [Accounts and sign-in](accounts.md#signing-in)), the CurseForge API key (kept in the OS keychain), the number of
   parallel downloads and other download addresses. They are saved in

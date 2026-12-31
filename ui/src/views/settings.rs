@@ -1,9 +1,11 @@
 //! The settings page: the memory of all profiles, a sign-in client id of
-//! one's own, CurseForge key (kept in the keychain), downloads, appearance
-//! and mirrors.
+//! one's own, CurseForge key (kept in the keychain), downloads, appearance,
+//! what Discord shows, and mirrors.
 
 use ferrite_app::secrets::CURSEFORGE_API_KEY;
-use ferrite_app::{AppSettings, MemorySecrets, OnClose, SecretStore as _, Services, ThemeSetting};
+use ferrite_app::{
+    AppSettings, DiscordPresence, MemorySecrets, OnClose, SecretStore as _, Services, ThemeSetting,
+};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -65,6 +67,7 @@ pub struct SettingsView {
     concurrency: Entity<InputState>,
     theme: ThemeSetting,
     on_close: OnClose,
+    discord_presence: DiscordPresence,
     /// The desktop shows no tray icons.
     no_tray: bool,
     mirrors: Vec<(&'static str, Entity<InputState>)>,
@@ -157,6 +160,7 @@ impl SettingsView {
             concurrency,
             theme: settings.theme,
             on_close: settings.on_close,
+            discord_presence: settings.discord_presence,
             no_tray: false,
             mirrors,
             mirrors_open: settings.mirrors != Default::default(),
@@ -254,6 +258,7 @@ impl SettingsView {
         settings.concurrency = concurrency;
         settings.theme = self.theme;
         settings.on_close = self.on_close;
+        settings.discord_presence = self.discord_presence;
         let mirror_values: Vec<Option<String>> = self
             .mirrors
             .iter()
@@ -448,6 +453,26 @@ impl Render for SettingsView {
                 }
             }));
 
+        let discord_buttons = ButtonGroup::new("discord-presence")
+            .outline()
+            .small()
+            .children(DiscordPresence::ALL.into_iter().enumerate().map(|(ix, d)| {
+                let label = match d {
+                    DiscordPresence::Off => s::DISCORD_PRESENCE_OFF,
+                    DiscordPresence::Game => s::DISCORD_PRESENCE_GAME,
+                    DiscordPresence::GameAndProfile => s::DISCORD_PRESENCE_GAME_AND_PROFILE,
+                };
+                Button::new(("discord-presence", ix))
+                    .label(label)
+                    .selected(self.discord_presence == d)
+            }))
+            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                if let Some(i) = selected.first() {
+                    this.discord_presence = DiscordPresence::ALL[*i];
+                    cx.notify();
+                }
+            }));
+
         let mut mirrors = v_flex().gap_3();
         if self.mirrors_open {
             mirrors = mirrors.child(help(s::MIRRORS_HELP, cx));
@@ -548,6 +573,12 @@ impl Render for SettingsView {
                         cx,
                     ))
                     .child(field(s::THEME, None, theme_buttons, cx))
+                    .child(field(
+                        s::DISCORD_PRESENCE,
+                        Some(s::DISCORD_PRESENCE_HELP),
+                        discord_buttons,
+                        cx,
+                    ))
                     .child(
                         v_flex()
                             .gap_3()
