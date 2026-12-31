@@ -435,8 +435,15 @@ What was verified and what was not:
   out, and so is what a mod opens with `io_uring`, which the sandbox refuses.
   In `strict` the network cannot even be opened, so that is not in the log. On
   Windows and macOS nobody tells which files were refused: the log has those
-  that the game's own Java messages name. The connections are there on Windows
-  for a game with rules, as above, and not on macOS. A profile keeps the last 300 things.
+  that the game's own Java messages name. Java also says "access denied" for
+  other reasons, such as a file that is read-only. So what it says of files
+  that the game may use anyway is left out, unless the sandbox did refuse
+  them: a link that leads out of the game's folder shows as the file it leads
+  to, a write to a folder that may only be read as a write, and on Windows a
+  file in the game's folder that Windows keeps closed (a hard link, or one
+  that came while the game ran) as "Needs a copy". The connections are there on
+  Windows for a game with rules, as above, and not on macOS. A profile keeps the
+  last 300 things.
 - **Mods changed during a sandboxed game** are found only directly in
   `mods`, not in folders below it or in `config`. Each file is kept once
   more under `mod-guard/copies`, so the mods of sandboxed profiles take
@@ -589,17 +596,26 @@ Windows (AppContainer + job object):
   Java's methods look at every folder above a file or at its drive, which is
   refused as said above, so they failed for the game's own files too. Before
   December 30, 2026, Fabric, NeoForge and Minecraft 26.4 did not start in
-  the sandbox because of that. The agent changes three methods, and the game
+  the sandbox because of that. The agent changes four methods, and the game
   can open and see nothing more than without it:
   - `Path.toRealPath` gives the path as it was written, without `.` and
     `..`. Links on the way are not followed in that answer, and capital
     letters are not corrected.
   - `File.createTempFile` takes the drive to allow names of 255 letters.
   - `Files.isWritable` does not ask whether the whole drive is read-only.
+  - `Files.getFileStore` asks about the folder where it may not look at the
+    root of the drive. The game learns the size of the drive, how much is
+    free, its letter, and whether it is a removable one or a CD. Windows
+    tells that to every program in the container that asks about a folder it
+    may use, so also to a mod with native code before. The name, the serial
+    number and the file system of the drive stay unknown. Before December 31,
+    2026 this failed, and the access log called the game's own folders
+    refused because of it.
 
-  `Files.getFileStore` still fails, so the game's log and crash reports do
-  not say how much space is free. A Java without the module
-  `java.instrument` cannot load the agent; a warning says so at the launch.
+  `File.getFreeSpace` and its like still answer 0, as they ask the root
+  themselves and Java does not say that this was refused. A Java without the
+  module `java.instrument` cannot load the agent; a warning says so at the
+  launch.
 - **Readable for every app**: the Windows folder, `Program Files` and
   parts of the registry stay readable, as for any Store app.
 - **Network**: `filesystem` gives the container the internet, internet

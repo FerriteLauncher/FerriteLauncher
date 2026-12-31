@@ -235,7 +235,8 @@ pub fn start(
     let (on_line, tried) = match launcher.config().sandbox.is_enabled() {
         true => {
             let log = profile_id.map(|id| launcher.layout().sandbox_log(id));
-            let (on_line, tried) = access::watching(on_line, log);
+            let own = launcher.own_files(prepared);
+            let (on_line, tried) = access::watching(on_line, log, move |path| own.refused(path));
             (refusals::watching(on_line), Some(tried))
         }
         false => (on_line, None),

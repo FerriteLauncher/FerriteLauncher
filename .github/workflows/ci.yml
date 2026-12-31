@@ -39,4 +39,27 @@ jobs:
       - if: matrix.os == 'windows-2025'
         shell: bash
         run: echo "CARGO_TARGET_DIR=C:\\Users\\runneradmin\\AppData\\Roaming\\t" >> "$GITHUB_ENV"
+      - name: Javas of Mojang
+        shell: bash
+        run: |
+          cargo run --locked -q -p ferrite-launcher --example runtimes "$RUNNER_TEMP\\mojang" | tr -d '\r' > homes
+          cat homes
+          echo "FERRITE_TEST_JAVA_HOMES=$RUNNER_TEMP\\java\\jdk-25.0.1+8-jre;$JAVA_HOME_25_X64;$JAVA_HOME_21_X64;$JAVA_HOME_17_X64;$JAVA_HOME_8_X64;$(paste -sd';' homes)" >> "$GITHUB_ENV"
       - run: cargo test --locked -p ferrite-confine --test escape
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p ferrite-launcher own_files
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p ferrite-app --lib access
+      - if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cargo build --locked -p ferrite-cli
+          $t = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+          tests\e2e\windows.ps1 "$t\debug\ferrite.exe" $env:JAVA_HOME_21_X64
+      - if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $env:FERRITE_PROBE = $env:PROBE
+          $env:FERRITE_PROBE_GIT = "1"
+          $env:FERRITE_TEST_JAVA_HOMES = (Get-Content homes | Select-Object -Last 2) -join ";"
+          cargo test --locked -p ferrite-confine --test escape
