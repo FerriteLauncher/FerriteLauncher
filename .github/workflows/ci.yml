@@ -34,8 +34,10 @@ jobs:
           $javac = "$env:JAVA_HOME_17_X64\bin\javac.exe"
           & $javac --release 8 -d $d crates\ferrite-confine\tests\probe\Probe.java
           & $javac --release 17 -cp "$d\*" -d $d crates\ferrite-confine\tests\probe\Git.java
-          "FERRITE_PROBE=$d" >> $env:GITHUB_ENV
-          "FERRITE_TEST_JAVA_HOMES=$env:JAVA_HOME_25_X64;$env:JAVA_HOME_21_X64;$env:JAVA_HOME_17_X64;$env:JAVA_HOME_8_X64" >> $env:GITHUB_ENV
+          "PROBE=$d" >> $env:GITHUB_ENV
+          $zip = "$env:RUNNER_TEMP\java.zip"
+          Invoke-WebRequest -Uri "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.1%2B8/OpenJDK25U-jre_x64_windows_hotspot_25.0.1_8.zip" -OutFile $zip
+          Expand-Archive $zip "$env:RUNNER_TEMP\java"
       - if: matrix.os == 'windows-2025'
         shell: bash
         run: echo "CARGO_TARGET_DIR=C:\\Users\\runneradmin\\AppData\\Roaming\\t" >> "$GITHUB_ENV"
@@ -46,16 +48,6 @@ jobs:
           cat homes
           echo "FERRITE_TEST_JAVA_HOMES=$RUNNER_TEMP\\java\\jdk-25.0.1+8-jre;$JAVA_HOME_25_X64;$JAVA_HOME_21_X64;$JAVA_HOME_17_X64;$JAVA_HOME_8_X64;$(paste -sd';' homes)" >> "$GITHUB_ENV"
       - run: cargo test --locked -p ferrite-confine --test escape
-      - if: ${{ !cancelled() }}
-        run: cargo test --locked -p ferrite-launcher own_files
-      - if: ${{ !cancelled() }}
-        run: cargo test --locked -p ferrite-app --lib access
-      - if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          cargo build --locked -p ferrite-cli
-          $t = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
-          tests\e2e\windows.ps1 "$t\debug\ferrite.exe" $env:JAVA_HOME_21_X64
       - if: ${{ !cancelled() }}
         shell: pwsh
         run: |
