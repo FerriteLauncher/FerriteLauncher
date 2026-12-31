@@ -26,7 +26,7 @@ mod macos;
 mod seccomp;
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code))]
-mod windows;
+pub mod windows;
 
 /// How a sandboxed game on Windows reaches the launcher.
 #[cfg(windows)]
