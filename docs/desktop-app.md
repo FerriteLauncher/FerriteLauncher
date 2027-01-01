@@ -44,9 +44,9 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   changes: the game folder keeps its own, and a game that runs goes on. Two
   profiles cannot have the same name.
 - **A profile's icon** shows wherever the window names the profile. Click it
-  on the profile's page, or right-click the profile: a click takes one of
-  the pictures of its modpacks, mods, packs and worlds, or a symbol in the
-  color picked above them; a file works too (PNG, JPEG, WebP or GIF). A
+  on the profile's page, or right-click the profile: a click takes a symbol
+  in the color picked above them, or one of the pictures of its modpacks,
+  mods, packs and worlds; a file works too (PNG, JPEG, WebP or GIF). A
   picture is copied, so it stays when the mod is removed. The symbols are
   from [Lucide](https://lucide.dev) (ISC license). Without an icon the first
   letter of the name shows.

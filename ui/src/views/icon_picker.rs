@@ -1,5 +1,5 @@
-//! Choosing the icon of a profile: pictures of its modpacks, mods, packs
-//! and worlds, a file, or a symbol. A click on one takes it.
+//! Choosing the icon of a profile: a symbol, a file, or pictures of its
+//! modpacks, mods, packs and worlds. A click on one takes it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,6 +38,10 @@ const FEW: usize = 24;
 
 pub fn open(profile: &Profile, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| IconPicker::new(profile, window, cx));
+    show(view, window, cx);
+}
+
+fn show(view: Entity<IconPicker>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |d, _, _| {
         crate::widgets::enter_for_focused(d)
             .title(s::CHANGE_ICON)
@@ -431,13 +435,11 @@ fn tile(
 impl Render for IconPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let danger = cx.theme().danger;
+        // The pictures come and go while they are looked for. They are under
+        // the rest, or it would move away from a pointer about to click.
         v_flex()
             .gap_4()
-            .children(self.render_candidates(cx))
             .child(self.render_symbols(cx))
-            .when_some(self.error.clone(), |d, e| {
-                d.child(div().text_xs().text_color(danger).child(e))
-            })
             .child(
                 h_flex()
                     .gap_2()
@@ -464,6 +466,10 @@ impl Render for IconPicker {
                         )
                     }),
             )
+            .children(self.render_candidates(cx))
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().text_xs().text_color(danger).child(e))
+            })
     }
 }
 
@@ -513,6 +519,41 @@ mod tests {
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
         let saved = std::fs::read_to_string(dir.path().join("profiles/p.json")).unwrap();
         assert!(saved.contains(r#""symbol": "gem""#), "{saved}");
+    }
+
+    /// A click that is on its way while the pictures are looked for lands on
+    /// what it was meant for.
+    #[gpui::test]
+    fn the_symbols_stay_where_they_are(cx: &mut TestAppContext) {
+        let (dir, _view, mut cx) = window_with(&["P"], cx, |_, _| Empty);
+        let cx = &mut cx;
+        let world = dir.path().join("instances/p/saves/Home");
+        for pictures in [0, 1] {
+            if pictures == 1 {
+                std::fs::create_dir_all(&world).unwrap();
+                std::fs::write(world.join("icon.png"), png(64)).unwrap();
+                std::fs::write(world.join("level.dat"), b"damaged").unwrap();
+            }
+            let picker = cx.update(|window, cx| {
+                let p = profile(cx);
+                let picker = cx.new(|cx| IconPicker::new(&p, window, cx));
+                show(picker.clone(), window, cx);
+                picker
+            });
+            let places = |cx: &mut VisualTestContext| {
+                ["color-teal", "symbol-gem", "symbol-tree-pine"]
+                    .map(|what| cx.debug_bounds(what).expect(what))
+            };
+            let found = |cx: &App| picker.read(cx).candidates.as_ref().map(Vec::len);
+            // What other threads found is taken in only by `wait_for`.
+            let before = places(cx);
+            assert_eq!(cx.read(found), None);
+            wait_for(cx, |cx| found(cx).is_some());
+            assert_eq!(cx.read(found), Some(pictures));
+            assert_eq!(places(cx), before);
+            cx.update(|window, cx| window.close_dialog(cx));
+            cx.run_until_parked();
+        }
     }
 
     #[gpui::test]

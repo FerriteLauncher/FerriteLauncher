@@ -454,9 +454,10 @@ keeps the same assumption for anything that writes:
   the sidebar, on cards, beside the pointer while dragging, on the profile's
   page, in the jobs panel and in the question before deleting. The dialog
   (`views/icon_picker.rs`) saves with the click that chooses. It takes the
-  pictures of the lists (`models/icons.rs`) and leaves out what has none;
-  the one chosen is read again from where it is from, at 128 pixels, and
-  kept by `ferrite_profile::icon`.
+  pictures of the lists (`models/icons.rs`) and leaves out what has none.
+  They are under the symbols and the buttons, which so stay in place while
+  the pictures are looked for. The one chosen is read again from where it is
+  from, at 128 pixels, and kept by `ferrite_profile::icon`.
 - **Main area:** the selected profile, also when Ferrite starts. With no
   profiles, the main area shows an empty state with "New profile" and,
   smaller, a link to its "From another launcher" tab.
