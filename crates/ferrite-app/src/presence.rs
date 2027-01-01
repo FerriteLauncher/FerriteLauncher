@@ -29,9 +29,8 @@ pub struct Played<'a> {
 /// at an address that could be given here.
 pub const MINECRAFT_ICON: &str = "minecraft";
 
-/// Ferrite's icon, which Discord loads from Ferrite's repository. Every
-/// Ferrite in use names this address: keep the file where it is.
-pub const FERRITE_ICON: &str = "https://raw.githubusercontent.com/FerriteLauncher/FerriteLauncher/main/assets/icons/png/ferrite-1024.png";
+/// Ferrite's icon, under its key there too.
+pub const FERRITE_ICON: &str = "ferrite";
 
 /// The presence for `played`, or `None` when Discord is to show nothing:
 /// "Minecraft", the name of the profile if the setting says so, and the
@@ -151,17 +150,6 @@ mod tests {
         assert_eq!(line(played), None);
         played.version = Some("26.1-snapshot-3");
         assert_eq!(line(played).as_deref(), Some("26.1-snapshot-3"));
-    }
-
-    /// The address names a file of this repository.
-    #[test]
-    fn the_icon_of_ferrite_is_where_discord_loads_it() {
-        let path = FERRITE_ICON.split_once("/main/").unwrap().1;
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        // Not in every source tree that is built from, such as Nix's.
-        if root.join("assets/icons").is_dir() {
-            assert!(root.join(path).is_file(), "{path}");
-        }
     }
 
     #[test]
