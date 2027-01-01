@@ -1163,7 +1163,7 @@ mod tests {
 
     use super::*;
     use crate::state::testing::{
-        drag_onto, drag_to, in_menu_of, wait_for, wait_to_see, window_with,
+        drag_onto, drag_to, in_menu_of, wait_for, wait_for_order, wait_to_see, window_with,
     };
     use crate::views::shell::{Route, Shell};
 
@@ -1204,14 +1204,12 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(px(1200.), px(900.)));
         wait_to_see("pack-d.zip", cx);
-        // The new order also has to be read and shown.
-        let settled = |cx: &mut VisualTestContext, order: &str| {
+        // `rows` are all of them, with the ones that are off at the end.
+        let settled = |cx: &mut VisualTestContext, order: &str, rows: [&'static str; 4]| {
             wait_for(cx, |_| on() == order);
-            for _ in 0..50 {
-                cx.run_until_parked();
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
+            wait_for_order(&rows, cx);
         };
+        let [a, b, c, d] = ["pack-a.zip", "pack-b.zip", "pack-c.zip", "pack-d.zip"];
         let above = |what: &'static str, cx: &mut VisualTestContext| {
             cx.debug_bounds(what).unwrap().origin + point(px(60.), px(4.))
         };
@@ -1219,18 +1217,18 @@ mod tests {
         // To the front, and one that is off to between two others.
         let to = above("pack-a.zip", cx);
         drag_to("pack-c.zip", to, cx);
-        settled(cx, "cab");
+        settled(cx, "cab", [c, a, b, d]);
         let to = above("pack-b.zip", cx);
         drag_to("pack-d.zip", to, cx);
-        settled(cx, "cadb");
+        settled(cx, "cadb", [c, a, d, b]);
         // None is off now, so there is nowhere to drop one to switch it off.
         in_menu_of("pack-a.zip", "down enter", cx);
-        settled(cx, "cdb");
+        settled(cx, "cdb", [c, d, b, a]);
         drag_onto("pack-c.zip", "pack-a.zip", cx);
-        settled(cx, "db");
+        settled(cx, "db", [d, b, a, c]);
         // The one below, one up.
         in_menu_of("pack-b.zip", "down down enter", cx);
-        settled(cx, "bd");
+        settled(cx, "bd", [b, d, a, c]);
 
         // Another profile gets a copy.
         drag_onto("pack-d.zip", "profile-q", cx);

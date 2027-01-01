@@ -339,6 +339,24 @@ pub mod testing {
         panic!("no {what}");
     }
 
+    /// Wait until `rows` show in this order, from the top down. A change is
+    /// on the disk before the list with it is read and shown again, and what
+    /// is clicked until then is where it was before.
+    #[track_caller]
+    pub fn wait_for_order(rows: &[&'static str], cx: &mut VisualTestContext) {
+        let mut tops = Vec::new();
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            let places = rows.iter().map(|row| cx.debug_bounds(row));
+            tops = places.map(|b| b.map(|b| b.top())).collect();
+            if tops.iter().all(Option::is_some) && tops.is_sorted_by(|a, b| a < b) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("not in the order {rows:?}: {tops:?}");
+    }
+
     /// Drag `what` by its left end to `to` and let go there.
     #[track_caller]
     pub fn drag_to(what: &'static str, to: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {

@@ -902,7 +902,7 @@ mod tests {
 
     use super::*;
     use crate::state::testing::{
-        drag_onto, drag_to, in_menu_of, wait_for, wait_to_see, window_with,
+        drag_onto, drag_to, in_menu_of, wait_for, wait_for_order, wait_to_see, window_with,
     };
     use crate::views::shell::{Route, Shell};
 
@@ -941,11 +941,12 @@ mod tests {
         let a = cx.debug_bounds("server-a.invalid").unwrap();
         drag_to("server-c.invalid", a.origin + point(px(60.), px(4.)), cx);
         wait_for(cx, |_| names("p") == "cab");
-        settle(cx);
+        let [a, b, c] = ["server-a.invalid", "server-b.invalid", "server-c.invalid"];
+        wait_for_order(&[c, a, b], cx);
         // Join, edit, up, down.
         in_menu_of("server-a.invalid", "down down down enter", cx);
         wait_for(cx, |_| names("p") == "acb");
-        settle(cx);
+        wait_for_order(&[a, c, b], cx);
 
         // Twice onto another profile: it is there once.
         for _ in 0..2 {
