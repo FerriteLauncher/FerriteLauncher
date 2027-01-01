@@ -281,6 +281,13 @@ pub struct SettingArgs {
     /// (default).
     #[arg(long)]
     log_on_play: bool,
+    /// Start the game without comparing the checksums of its files on the
+    /// disk. Missing files and those of another size are still downloaded.
+    #[arg(long, conflicts_with = "verify_files")]
+    no_verify_files: bool,
+    /// Compare the checksums of the game's files at each launch (default).
+    #[arg(long)]
+    verify_files: bool,
 }
 
 #[derive(Args)]
@@ -542,6 +549,13 @@ impl SettingArgs {
             } else {
                 None
             },
+            verify_files: if self.no_verify_files {
+                Some(false)
+            } else if self.verify_files {
+                Some(true)
+            } else {
+                None
+            },
             ..Default::default()
         }
     }
@@ -794,6 +808,8 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 }
             })?;
             cfg.apply_profile(&profile);
+            // The setting is about launches; this is how to repair files.
+            cfg.verify_files = true;
             let launcher = Launcher::new(cfg);
             let progress = progress::Printer::new();
             let prepared =
@@ -1152,6 +1168,14 @@ fn show(launcher: &Launcher, p: &Profile) {
                 "goes to the log (desktop app)".to_owned()
             } else {
                 "stays on the tab (desktop app)".to_owned()
+            },
+        ),
+        (
+            "Game files",
+            if p.verify_files {
+                "checksums compared at each launch".to_owned()
+            } else {
+                "checksums not compared at a launch".to_owned()
             },
         ),
         (

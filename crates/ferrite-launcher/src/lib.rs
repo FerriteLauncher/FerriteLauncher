@@ -317,6 +317,9 @@ pub struct LauncherConfig {
     pub sandbox: SandboxSettings,
     /// What [`Launcher::check_before_launch`] does.
     pub mod_check: ModCheck,
+    /// Whether the checksums of game files that are already there are
+    /// compared before a launch ([`Installer::verify_files`]).
+    pub verify_files: bool,
     /// Mod relations the loader is told to ignore
     /// ([`Launcher::apply_dependency_overrides`]).
     pub dependency_overrides: Overrides,
@@ -354,6 +357,7 @@ impl LauncherConfig {
             shown_versions: ShownVersions::default(),
             sandbox: SandboxSettings::default(),
             mod_check: ModCheck::Strict,
+            verify_files: true,
             dependency_overrides: Overrides::default(),
             library_overrides: LibraryOverrides::default(),
             git: Git::default(),
@@ -371,8 +375,8 @@ impl LauncherConfig {
 
     /// Take over the launch settings of `profile`: game directory, Java,
     /// memory (its own or the default for all), window size, extra
-    /// arguments, sandbox, mods check, dependency and library overrides
-    /// and git history. Settings that are not part of a profile (endpoints,
+    /// arguments, sandbox, mods check, checksums of the game files,
+    /// dependency and library overrides and git history. Settings that are not part of a profile (endpoints,
     /// Quick Play, demo mode) stay as they are.
     pub fn apply_profile(&mut self, profile: &Profile) {
         self.game_dir = Some(profile.game_dir_path(&Layout::new(&self.root)));
@@ -390,6 +394,7 @@ impl LauncherConfig {
         self.extra_game_args = profile.game_args.clone();
         self.sandbox = profile.sandbox.clone();
         self.mod_check = profile.mod_check;
+        self.verify_files = profile.verify_files;
         self.dependency_overrides = profile.overrides();
         self.library_overrides = profile.library_overrides();
         self.history = profile.git.is_some().then(|| profile.clone());
@@ -747,6 +752,7 @@ impl Launcher {
             self.env.clone(),
         )
         .concurrency(self.config.concurrency)
+        .verify_files(self.config.verify_files)
     }
 
     pub fn loaders(&self) -> Loaders {
@@ -756,6 +762,7 @@ impl Launcher {
             self.config.loader_endpoints.clone(),
         )
         .concurrency(self.config.concurrency)
+        .verify_files(self.config.verify_files)
     }
 
     /// Install a mod loader and return the version id to launch.
@@ -1950,6 +1957,7 @@ mod tests {
         assert_eq!(config.extra_jvm_args, ["-Xms1024M", "-XX:+UseZGC"]);
         assert_eq!(config.sandbox, SandboxSettings::recommended());
         assert_eq!(config.mod_check, ModCheck::Strict);
+        assert!(config.verify_files);
         assert_eq!(config.extra_game_args, ["--fullscreen"]);
         assert!(
             config
@@ -1969,6 +1977,10 @@ mod tests {
         profile.max_memory_mb = None;
         config.apply_profile(&profile);
         assert_eq!(config.max_memory_mb, Some(6144));
+
+        profile.verify_files = false;
+        config.apply_profile(&profile);
+        assert!(!config.verify_files);
 
         profile.loader = None;
         profile.game_dir = GameDir::Shared;

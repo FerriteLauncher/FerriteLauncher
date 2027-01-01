@@ -652,6 +652,11 @@ pub struct Profile {
     /// from another tab.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub log_on_play: bool,
+    /// Whether the checksums of the game files on the disk are compared at
+    /// each launch. Without it only missing files and those of another size
+    /// are downloaded again.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub verify_files: bool,
     /// Relations of mods that the loader is told to ignore, written to
     /// the loader's own override file before each launch. The jars in
     /// `mods` are left as they are.
@@ -714,6 +719,7 @@ impl Profile {
             mod_check: ModCheck::Strict,
             open_tab: None,
             log_on_play: true,
+            verify_files: true,
             dependency_overrides: Vec::new(),
             library_overrides: Vec::new(),
             git: None,
@@ -1050,6 +1056,7 @@ pub struct ProfileEdit {
     /// `Some(None)` opens the tab that was left last.
     pub open_tab: Option<Option<ProfileTab>>,
     pub log_on_play: Option<bool>,
+    pub verify_files: Option<bool>,
 }
 
 impl ProfileEdit {
@@ -1161,6 +1168,9 @@ impl ProfileEdit {
         if let Some(b) = self.log_on_play {
             p.log_on_play = b;
         }
+        if let Some(b) = self.verify_files {
+            p.verify_files = b;
+        }
         p.validate()?;
         *profile = p;
         Ok(())
@@ -1219,10 +1229,12 @@ mod tests {
         assert_eq!(p.java, JavaSetting::Auto);
         assert!(p.download_java);
         assert!(p.log_on_play);
+        assert!(p.verify_files);
         p.validate().unwrap();
         let text = serde_json::to_string(&p).unwrap();
         assert!(!text.contains("download_java"), "{text}");
         assert!(!text.contains("log_on_play"), "{text}");
+        assert!(!text.contains("verify_files"), "{text}");
     }
 
     #[test]
@@ -1270,6 +1282,21 @@ mod tests {
             edit.apply(&mut p).unwrap();
             let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
             assert_eq!(back.log_on_play, on);
+        }
+    }
+
+    #[test]
+    fn verify_files_can_be_turned_off_and_on() {
+        let mut p = sample();
+        for on in [false, true] {
+            let edit = ProfileEdit {
+                verify_files: Some(on),
+                ..Default::default()
+            };
+            assert!(!edit.is_empty());
+            edit.apply(&mut p).unwrap();
+            let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+            assert_eq!(back.verify_files, on);
         }
     }
 

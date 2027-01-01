@@ -163,6 +163,41 @@ check "On play      stays on the tab"
 out="$("$ferrite" profile show e2e-fabric 2>&1)"
 check "On play      goes to the log"
 
+echo "== damaged game files, with and without comparing checksums"
+check "Game files   checksums compared at each launch"
+library="$work/root/libraries/com/example/lib/1.0/lib-1.0.jar"
+good="$(sha256sum "$library")"
+# Changes the time of the jar's first entry: the size stays, and Java still
+# reads the jar.
+damage() {
+    python3 -I - "$1" <<'PY'
+import sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(10)
+    time = f.read(2)
+    f.seek(10)
+    f.write(bytes(b ^ 1 for b in time))
+PY
+}
+damage "$library"
+"$ferrite" profile edit e2e-fabric --no-verify-files >/dev/null 2>&1
+out="$("$ferrite" profile show e2e-fabric 2>&1)"
+check "Game files   checksums not compared at a launch"
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
+check "FAKE-GAME started"
+[ "$(sha256sum "$library")" != "$good" ] || { echo "FAILED: the file was verified" >&2; exit 1; }
+"$ferrite" profile install e2e-fabric >/dev/null 2>&1
+[ "$(sha256sum "$library")" = "$good" ] || { echo "FAILED: installing did not repair the file" >&2; exit 1; }
+rm "$library"
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
+check "FAKE-GAME started"
+[ "$(sha256sum "$library")" = "$good" ] || { echo "FAILED: a missing file was not downloaded" >&2; exit 1; }
+damage "$library"
+"$ferrite" profile edit e2e-fabric --verify-files >/dev/null 2>&1
+out="$("$ferrite" profile launch --offline Steve 2>&1)"
+check "FAKE-GAME started"
+[ "$(sha256sum "$library")" = "$good" ] || { echo "FAILED: the damaged file was not replaced" >&2; exit 1; }
+
 echo "== the mods are checked before a profile launch"
 pmods="$work/root/instances/e2e-fabric/mods"
 mkdir -p "$pmods"

@@ -139,6 +139,7 @@ target/release/ferrite profile copy pvp "PvP test"   # settings only, not game f
 target/release/ferrite profile defaults --memory 6144    # for all profiles without an amount of their own
 target/release/ferrite profile edit pvp --open-tab multiplayer      # in the desktop app; `last` for the tab left last
 target/release/ferrite profile edit pvp --no-log-on-play            # stay on that tab when the game starts there
+target/release/ferrite profile edit pvp --no-verify-files           # start without comparing checksums of the game files
 target/release/ferrite profile edit pvp --icon swords:red       # `none` takes it away; pictures in the desktop app
 target/release/ferrite profile group add "Friends server" "Modded 1.21" pvp   # sort the list into groups
 target/release/ferrite profile edit pvp --no-group              # or --group NAME; `create` takes it too
@@ -169,6 +170,15 @@ and which profiles have an amount of their own; `--memory default` takes the
 default away again. Profiles whose Java arguments say anything about the heap
 do not get the default. Servers and `ferrite launch` (which uses no profile)
 do not either: a server runs beside the game and takes its memory on top.
+
+**Game files.** Before each launch Ferrite compares the SHA-1 of the game's
+files (the client, libraries, assets and log settings) with the published
+one, and downloads those that differ again. `--no-verify-files` ("Game files"
+under Advanced in the desktop app) leaves that out for a profile. Missing
+files and those of another size are still downloaded, and every download is
+verified, but a damaged file of the right size is not noticed: the game may
+then crash, or miss a sound or a texture. `ferrite profile install` ("Install
+now") compares the checksums whatever the setting, and so repairs it.
 
 **Play time.** Ferrite adds up how long each profile is played, from the
 start of the game to its end; `profile list` and `profile show` tell it.
