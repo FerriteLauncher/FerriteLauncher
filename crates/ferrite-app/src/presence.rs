@@ -23,11 +23,11 @@ pub struct Played<'a> {
     pub started: SystemTime,
 }
 
-/// Minecraft's own icon, as the game has it among its assets since 1.20
-/// (`icons/icon_256x256.png`). Discord loads it from Mojang; the address is
-/// made of the content, so it stays the same.
-pub const MINECRAFT_ICON: &str =
-    "https://resources.download.minecraft.net/80/8030dd9dc315c0381d52c4782ea36c6baf6e8135";
+/// Minecraft's own icon: the key of the picture under "Art Assets" of
+/// Ferrite's application on Discord. Discord wants 1024 x 1024 pixels, which
+/// Mojang has only inside `icons/minecraft.icns` of the game's assets, not
+/// at an address that could be given here.
+pub const MINECRAFT_ICON: &str = "minecraft";
 
 /// Ferrite's icon, which Discord loads from Ferrite's repository. Every
 /// Ferrite in use names this address: keep the file where it is.

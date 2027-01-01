@@ -254,13 +254,13 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   only its icon is in the system tray). Ferrite itself tells the Discord
   app on the same computer, as its own Discord application
   (`ferrite_discord::FERRITE_APPLICATION_ID`); the game and its mods take
-  no part, and a sandboxed game still cannot reach Discord. Discord loads
-  the icons itself, Minecraft's from Mojang and Ferrite's from this
-  repository. The talking is done on a thread of its own: without Discord
-  nothing waits, Discord is looked for again every 15 seconds while there
-  is something to show, and one that was started meanwhile or restarted
-  gets the presence within a minute. With "Show nothing" Ferrite does not
-  talk to Discord.
+  no part, and a sandboxed game still cannot reach Discord. Minecraft's
+  icon is the picture `minecraft` under "Art Assets" of that application;
+  Ferrite's is loaded by Discord from this repository. The talking is done
+  on a thread of its own: without Discord nothing waits, Discord is looked
+  for again every 15 seconds while there is something to show, and one that
+  was started meanwhile or restarted gets the presence within a minute.
+  With "Show nothing" Ferrite does not talk to Discord.
 - **Settings** (at the bottom of the sidebar) hold the memory of every
   profile without an amount of its own (kept in `profiles/_defaults.json`,
   where the `ferrite` command finds it too), the theme, what closing the
