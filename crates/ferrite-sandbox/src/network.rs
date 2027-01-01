@@ -343,7 +343,7 @@ impl<'de> Deserialize<'de> for NetworkRule {
 pub enum NetworkAccess {
     /// Nothing is between the game and the network.
     #[default]
-    Free,
+    Allowed,
     /// Every connection is looked at, and goes by the [`NetworkRules`]. That
     /// always takes some time.
     Rules,
@@ -353,7 +353,7 @@ pub enum NetworkAccess {
 
 impl NetworkAccess {
     pub const ALL: [NetworkAccess; 3] = [
-        NetworkAccess::Free,
+        NetworkAccess::Allowed,
         NetworkAccess::Rules,
         NetworkAccess::Blocked,
     ];
@@ -361,7 +361,7 @@ impl NetworkAccess {
     /// The lowercase key used in files and on the command line.
     pub fn key(self) -> &'static str {
         match self {
-            NetworkAccess::Free => "free",
+            NetworkAccess::Allowed => "allowed",
             NetworkAccess::Rules => "rules",
             NetworkAccess::Blocked => "blocked",
         }
@@ -382,7 +382,7 @@ impl FromStr for NetworkAccess {
             .into_iter()
             .find(|a| a.key().eq_ignore_ascii_case(s))
             .ok_or_else(|| {
-                format!("unknown network setting {s:?} (expected free, rules or blocked)")
+                format!("unknown network setting {s:?} (expected allowed, rules or blocked)")
             })
     }
 }
@@ -407,7 +407,7 @@ impl NetworkSettings {
 
     pub fn decide(&self, connection: &Connection<'_>) -> Verdict {
         match self.access {
-            NetworkAccess::Free => Verdict::Allow,
+            NetworkAccess::Allowed => Verdict::Allow,
             NetworkAccess::Rules => self.rules.decide(connection),
             NetworkAccess::Blocked => Verdict::Block,
         }

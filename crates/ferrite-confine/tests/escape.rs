@@ -277,7 +277,7 @@ mod desktop {
             rules_hold(files);
         }
         a_blocked_network_with_open_files();
-        nothing_is_in_between_when_free();
+        nothing_is_in_between_when_allowed();
         // Outside the sandbox, nothing is blocked.
         let outside =
             TcpStream::connect_timeout(&([1, 0, 0, 1], 443).into(), Duration::from_secs(5));
@@ -341,7 +341,7 @@ mod desktop {
         // Everything is blocked, and then nothing.
         for (access, address, allowed) in [
             (NetworkAccess::Blocked, "1.1.1.1:443", false),
-            (NetworkAccess::Free, "1.0.0.1:443", true),
+            (NetworkAccess::Allowed, "1.0.0.1:443", true),
             (NetworkAccess::Rules, "1.1.1.1:443", true),
         ] {
             let settings = NetworkSettings {
@@ -428,16 +428,16 @@ mod desktop {
         assert_eq!(said["child 1.1.1.1:443"], "blocked");
     }
 
-    /// A game with a free network has no filters, no gate and nobody to give
+    /// A game with an allowed network has no filters, no gate and nobody to give
     /// it rules, and its connections take no longer than any other's.
     #[cfg(windows)]
-    fn nothing_is_in_between_when_free() {
+    fn nothing_is_in_between_when_allowed() {
         let mut world = World::new(Protection::FILES);
         world.settings = Some(NetworkSettings::default());
         let (mut game, said) = world.begin(&["steady", "1.1.1.1:80", "1.1.1.1", "4"], true);
         assert!(game.take_control().is_none());
         assert!(game.wait().unwrap().success());
-        println!("free: {:?}", said.lock().unwrap());
+        println!("allowed: {:?}", said.lock().unwrap());
         let outside = steady("1.1.1.1:80".parse().unwrap(), Some("1.1.1.1"), 4);
         println!("outside: {outside:?}");
     }

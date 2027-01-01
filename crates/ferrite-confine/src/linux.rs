@@ -57,7 +57,7 @@ pub enum LinuxSandboxError {
     #[error("this CPU architecture is not supported by the network filter")]
     UnsupportedArch,
     #[error(
-        "single addresses cannot be allowed or blocked here, because the sandbox's helper cannot be used (see `ferrite sandbox`); let the network be free in the profile's sandbox settings, or block all of it"
+        "single addresses cannot be allowed or blocked here, because the sandbox's helper cannot be used (see `ferrite sandbox`); allow or block all of the network in the profile's sandbox settings"
     )]
     NoNetworkRules,
     #[error("{path} cannot be opened for the sandbox")]
@@ -395,7 +395,7 @@ mod tests {
         Protection {
             files: true,
             network: match network {
-                true => NetworkAccess::Free,
+                true => NetworkAccess::Allowed,
                 false => NetworkAccess::Blocked,
             },
         }

@@ -277,7 +277,7 @@ Functional limits:
 ## Stage 1d: game sandbox
 
 A profile says on its own of each of three things whether the game gets it:
-the user's files and other programs, the network (free, following rules, or
+the user's files and other programs, the network (allowed, following rules, or
 blocked), and the account's token. New profiles keep the files and the token
 from the game on Linux only, where the computer can enforce it. On Windows and
 macOS everything is open until 3D graphics and sound in the sandbox have been
@@ -288,13 +288,13 @@ instead; profiles that had one keep the same protection
 
 **What each choice for the network means on each system:**
 
-| | Free | Follows rules | Blocked |
+| | Allowed | Follows rules | Blocked |
 | --- | --- | --- | --- |
 | Linux | connects directly; while the files are kept, the helper starts each connection for the game (below) | the helper answers each connection; needs Landlock and seccomp | no IP sockets at all (seccomp) |
 | Windows | nothing of Ferrite's is in between: no filter, no WinDivert, no gate | needs the setting "Network rules on Windows" | with the files kept, a container without network; with open files, filters that need that setting |
 | macOS | nothing is in between | not possible; the game does not start | Seatbelt |
 
-- **What a free network costs** (Linux, December 2026, a build without
+- **What an allowed network costs** (Linux, December 2026, a build without
   optimizations, against a server on the same computer): with open files
   nothing. While the files are kept, the helper starts each connection, which
   took 0.4 ms instead of 0.02, and looks up names, which took 1.8 ms instead of
@@ -320,22 +320,22 @@ instead; profiles that had one keep the same protection
 
   | From, to | Linux | Windows | macOS |
   | --- | --- | --- | --- |
-  | Rules to free | at once | at once, but the connections still pass through Ferrite until the next start | |
+  | Rules to allowed | at once | at once, but the connections still pass through Ferrite until the next start | |
   | Rules to blocked | new connections | at once | |
-  | Free to anything | new connections while the files are kept (not UDP), else from the next start | next start | next start |
+  | Allowed to anything | new connections while the files are kept (not UDP), else from the next start | next start | next start |
   | Blocked to anything | next start | next start | next start |
 
   The files and the token count from the next start.
 - **A game with rules on Windows slows the network of others a little**: while
   it runs, WinDivert hands the start of every program's connections to the
-  service. This is so even for a game whose own network is free.
+  service. This is so even for a game whose own network is allowed.
 
 What was verified and what was not:
 
 - Verified on Linux x86_64 (kernel 6.18, Landlock ABI 7) with the fake
   game: files outside the allowed paths cannot be read or written, the
   shared `libraries` directory is read-only, the environment is cleaned,
-  and a blocked network blocks TCP while a free one allows it.
+  and a blocked network blocks TCP while an allowed one allows it.
 - **Verified with the real game in one setup only**: NeoForge 21.1.268
   for Minecraft 1.21.1 with JEI and Sodium reached the title screen in
   both `filesystem` and `strict` on Linux x86_64, under Xvfb with Mesa's
@@ -486,7 +486,7 @@ What was verified and what was not:
   Windows and macOS nobody tells which files were refused: the log has those
   that the game's own Java messages name. The connections are there on Windows
   for a game whose network follows rules, as above, and not on macOS.
-  **A free network leaves none to tell of**, except on Linux while the files
+  **An allowed network leaves none to tell of**, except on Linux while the files
   are kept from the game; and with open files nothing is told about files. A profile keeps the last 300 things.
 - **Mods changed during a sandboxed game** are found only directly in
   `mods`, not in folders below it or in `config`. Each file is kept once
@@ -561,7 +561,7 @@ Linux (Landlock + seccomp + a helper):
   Landlock (before Linux 5.13 or when disabled) the sandbox is refused.
 - **A blocked network is a filter of socket families**, not of addresses:
   local `AF_UNIX` and `AF_NETLINK` sockets stay allowed, everything else is
-  refused. A free one has IPv4 and IPv6 as well. The game can reach
+  refused. An allowed one has IPv4 and IPv6 as well. The game can reach
   every address then, also servers on this computer and in your home
   network.
 - `io_uring` is off in the sandbox, because it could connect without

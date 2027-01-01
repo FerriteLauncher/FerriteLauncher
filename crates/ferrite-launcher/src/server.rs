@@ -301,7 +301,7 @@ impl Launcher {
             Some(
                 "the server runs without a sandbox: Windows would not let the game on this computer join it",
             )
-        } else if profile.sandbox.network.access != NetworkAccess::Free {
+        } else if profile.sandbox.network.access != NetworkAccess::Allowed {
             Some(
                 "the setting for the network is about the game only: nobody could join a server without the network",
             )

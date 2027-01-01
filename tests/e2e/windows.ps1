@@ -111,8 +111,8 @@ try {
     if ($LASTEXITCODE -eq 0) { throw "a game with rules started without the helper" }
     Get-Content "$work\none.log"
 
-    Write-Host "== with a free network it does, and nothing is in between"
-    Invoke-Ferrite profile launch Rules --sandbox-network free --sandbox-files off
+    Write-Host "== with an allowed network it does, and nothing is in between"
+    Invoke-Ferrite profile launch Rules --sandbox-network allowed --sandbox-files off
     Assert-Said "FAKE-GAME started"
     Assert-NotSaid "Sandbox: "
 
@@ -153,9 +153,9 @@ try {
         Assert-Said "fetch.https://example.com/=failed"
     }
 
-    Write-Host "== a free network, with and without the files"
+    Write-Host "== an allowed network, with and without the files"
     foreach ($files in "on", "off") {
-        Invoke-Ferrite profile launch Rules --sandbox-files $files --sandbox-network free
+        Invoke-Ferrite profile launch Rules --sandbox-files $files --sandbox-network allowed
         # Whatever the site itself answers.
         Assert-Said "fetch.$other="
         Assert-NotSaid "fetch.$other=403"

@@ -375,7 +375,7 @@ target/release/ferrite sandbox                                  # what this mach
 target/release/ferrite launch 1.21.1 --sandbox-files on --no-real-token --offline Steve
 target/release/ferrite profile create "Untrusted pack" 1.21.1 --loader fabric --sandbox-files on --no-real-token
 target/release/ferrite profile edit "Untrusted pack" --sandbox-network blocked
-target/release/ferrite profile launch "Untrusted pack" --sandbox-network free   # override once
+target/release/ferrite profile launch "Untrusted pack" --sandbox-network allowed   # override once
 ```
 
 There are three settings, and none depends on another:
@@ -383,7 +383,7 @@ There are three settings, and none depends on another:
 | Setting | Choices |
 | --- | --- |
 | `--sandbox-files` | `on`: your files and other programs are kept from the game. `off`: it can open and do what you can |
-| `--sandbox-network` | `free`: the game connects directly, and nothing is in between. `rules`: it follows [rules](#rules-for-the-network), which takes a little time. `blocked`: it has no network |
+| `--sandbox-network` | `allowed`: the game connects directly, and nothing is in between. `rules`: it follows [rules](#rules-for-the-network), which takes a little time. `blocked`: it has no network |
 | `--no-real-token`, `--real-token` | whether the account's access token is kept from the game, from Minecraft 1.16 on ([The token and the game](accounts.md#the-token-and-the-game)) |
 
 With all three open, the game runs like with any other launcher, and nothing
@@ -405,7 +405,7 @@ of the sandbox is used.
   another program connect for it, and read the saved account. They still stop
   mods that do nothing of the kind.
 
-New profiles start with the files and the token kept from the game and a free
+New profiles start with the files and the token kept from the game and an allowed
 network on Linux, when the computer can enforce it (`ferrite sandbox` says
 so), and with everything open on Windows, macOS and Linux without Landlock: 3D
 graphics and sound in the sandbox of Windows and macOS have not been tried on
@@ -420,8 +420,8 @@ Profiles, templates and `--sandbox <level>` with one still work:
 
 | Level | Files | Network | Token |
 | --- | --- | --- | --- |
-| `off` (or none) | open | free | given |
-| `filesystem` | kept | follows rules if the profile has some, else free | kept, unless the profile hands it over |
+| `off` (or none) | open | allowed | given |
+| `filesystem` | kept | follows rules if the profile has some, else allowed | kept, unless the profile hands it over |
 | `strict` | kept | blocked | the same |
 
 An older Ferrite that opens a profile with the new settings takes the level
@@ -447,8 +447,8 @@ server of a profile does not get them.
 
 On Linux, and on Windows once a setting is on
 ([below](#rules-for-the-network-on-windows)), rules can say what the game may
-connect to. A new rule makes a free network one that follows rules; with
-`--sandbox-network free` or `blocked` the rules stay in the profile and count
+connect to. A new rule makes an allowed network one that follows rules; with
+`--sandbox-network allowed` or `blocked` the rules stay in the profile and count
 again after `--sandbox-network rules`:
 
 ```sh
@@ -549,7 +549,7 @@ The first time that something is refused also shows in the output and on the
 Log tab, in a line that starts with `Sandbox: refused`. On Windows and macOS
 the log has only the files that the game itself says it could not open, from
 the messages of Java, and on Windows also the connections of a game whose
-network follows rules. A game that has a free network connects directly, so its
+network follows rules. A game that has an allowed network connects directly, so its
 connections are not in the log, except on Linux while the files are kept from
 it: there the sandbox starts each connection for the game, and then has no part
 in it.

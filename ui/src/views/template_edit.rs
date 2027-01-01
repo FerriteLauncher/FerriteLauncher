@@ -572,11 +572,11 @@ impl TemplateView {
             ))
             .child(self.render_sandbox_part(
                 s::SANDBOX_NETWORK,
-                [s::AS_A_NEW_PROFILE, s::NETWORK_FREE, s::NETWORK_BLOCKED],
+                [s::AS_A_NEW_PROFILE, s::NETWORK_ALLOWED, s::NETWORK_BLOCKED],
                 // The rules are something for a single profile.
                 [
                     None,
-                    Some(NetworkAccess::Free),
+                    Some(NetworkAccess::Allowed),
                     Some(NetworkAccess::Blocked),
                 ],
                 t.settings.sandbox.network,

@@ -45,15 +45,15 @@ pub struct Protection {
 }
 
 impl Protection {
-    /// The files and the other programs, with the network free.
+    /// The files and the other programs, with the network allowed.
     pub const FILES: Protection = Protection {
         files: true,
-        network: NetworkAccess::Free,
+        network: NetworkAccess::Allowed,
     };
 
     /// Whether anything is enforced at all.
     pub fn is_any(self) -> bool {
-        self.files || self.network != NetworkAccess::Free
+        self.files || self.network != NetworkAccess::Allowed
     }
 
     /// Whether the game may not open IP connections at all.
@@ -64,10 +64,10 @@ impl Protection {
     /// One line, for the launch log and help texts.
     pub fn description(self) -> &'static str {
         match (self.files, self.network) {
-            (false, NetworkAccess::Free) => "nothing is kept from the game",
+            (false, NetworkAccess::Allowed) => "nothing is kept from the game",
             (false, NetworkAccess::Rules) => "the network follows the rules",
             (false, NetworkAccess::Blocked) => "no network",
-            (true, NetworkAccess::Free) => {
+            (true, NetworkAccess::Allowed) => {
                 "files limited to the game directory and what the game needs"
             }
             (true, NetworkAccess::Rules) => {
@@ -1029,7 +1029,7 @@ mod tests {
     fn nothing_to_enforce_has_no_policy() {
         let open = Protection {
             files: false,
-            network: NetworkAccess::Free,
+            network: NetworkAccess::Allowed,
         };
         assert!(policy(open, &files(), &host(HostOs::Linux)).is_none());
     }

@@ -2280,24 +2280,24 @@ pub const SANDBOX_FOLDERS_HELP: &str = "Folders of yours that the game may use a
 pub const SANDBOX_FOLDER_ADD: &str = "Add folder";
 pub const SANDBOX_FOLDER_PICK: &str = "Let the game use";
 pub const SANDBOX_NETWORK: &str = "Network";
-pub const NETWORK_FREE: &str = "Free";
+pub const NETWORK_ALLOWED: &str = "Allow all";
 pub const NETWORK_RULES: &str = "Follow rules";
 pub const NETWORK_BLOCKED: &str = "Block all";
-pub const NETWORK_FREE_HELP: &str = "The game connects directly. Its traffic does not pass through Ferrite, so nothing slows it down.";
+pub const NETWORK_ALLOWED_HELP: &str = "The game connects directly. Its traffic does not pass through Ferrite, so nothing slows it down.";
 pub const NETWORK_RULES_HELP: &str =
     "Every connection of the game is checked against the rules below, which adds a little delay.";
 pub const NETWORK_BLOCKED_HELP: &str =
     "The game has no network. It cannot join servers, and skins do not load.";
 pub const NETWORK_RULES_NEED_SETTING: &str = "\"Follow rules\" cannot be chosen until \"Network rules on Windows\" is turned on in Ferrite's settings.";
 pub const NETWORK_BLOCKED_NEEDS_SETTING: &str = "While the game may open your files, \"Block all\" cannot be chosen until \"Network rules on Windows\" is turned on in Ferrite's settings.";
-pub const NETWORK_RULES_NOT_MACOS: &str = "\"Follow rules\" cannot be chosen: on macOS, the network of a game can only be free or blocked as a whole.";
+pub const NETWORK_RULES_NOT_MACOS: &str = "\"Follow rules\" cannot be chosen: on macOS, the network of a game can only be allowed or blocked as a whole.";
 pub const NETWORK_RULES_NOT_THIS_LINUX: &str = "\"Follow rules\" cannot be chosen: this Linux system does not let Ferrite watch the connections of a game. It needs Linux 5.13 or later with Landlock and seccomp.";
 pub const NETWORK_BLOCKED_NOT_HERE: &str = "\"Block all\" cannot be chosen: this system does not let Ferrite take the network from a game.";
 pub const NETWORK_NOW: &str = "The game that runs now goes by this already.";
 pub const NETWORK_NEW_CONNECTIONS: &str = "The game that runs now goes by this for new connections. What is connected already stays connected, also over UDP, until you start the game again.";
 pub const NETWORK_STILL_WATCHED: &str = "The game that runs now can connect anywhere, but its connections still pass through Ferrite. Start it again to have nothing in between.";
-pub const NETWORK_NEXT_START_FREE: &str =
-    "The network of the game that runs now stays free until you start it again.";
+pub const NETWORK_NEXT_START_ALLOWED: &str =
+    "The network of the game that runs now stays allowed until you start it again.";
 pub const NETWORK_NEXT_START_LIMITED: &str =
     "The network of the game that runs now stays limited until you start it again.";
 /// With open files, about the network and about the access token.
@@ -2314,8 +2314,8 @@ pub const SANDBOX_LOG_HELP: &str = "What the game tried to reach outside its own
 pub const SANDBOX_LOG_HELP_FILES: &str = "What the game tried to reach, the latest first. Of files, those outside its own folder that it says it could not open. The last column is the setting for the next time (for folders, from the next start), and can be changed here.";
 pub const LOG_FILES_OPEN: &str =
     "The game may open all files, so nothing is written down about them.";
-pub const LOG_NETWORK_FREE: &str = "The network is free: the game connects directly, so nothing is written down about its connections.";
-pub const LOG_NETWORK_FREE_TOLD: &str = "The network is free, so there is nothing to allow or block here. To decide about single addresses, choose \"Follow rules\" in the settings.";
+pub const LOG_NETWORK_ALLOWED: &str = "The whole network is allowed: the game connects directly, so nothing is written down about its connections.";
+pub const LOG_NETWORK_ALLOWED_TOLD: &str = "The whole network is allowed, so there is nothing to decide here. To decide about single addresses, choose \"Follow rules\" in the settings.";
 pub const LOG_NETWORK_BLOCKED: &str =
     "The whole network is blocked, so the game connects to nothing.";
 pub const SANDBOX_COLUMN_RESULT: &str = "Last time";
@@ -2355,7 +2355,7 @@ pub fn sandbox_folder_refused(path: &std::path::Path, why: &str) -> String {
     format!("{} cannot be given to the game: {why}.", path.display())
 }
 
-/// Rules that are there while the network is free or blocked.
+/// Rules that are there while the network is allowed or blocked.
 pub fn sandbox_rules_kept(count: usize) -> String {
     let rules = match count {
         0 => "What happens with addresses is".to_owned(),

@@ -209,10 +209,10 @@ edit_while_it_runs "$http/a,$http/b?until=200" --sandbox-allow localhost
 check "fetch.$http/a=failed"
 check "fetch.$http/b=200"
 
-echo "== the network is free, and the rules are kept"
-run profile edit Rules --sandbox-block localhost --sandbox-network free
+echo "== the network is allowed, and the rules are kept"
+run profile edit Rules --sandbox-block localhost --sandbox-network allowed
 run profile show Rules
-check "free (rules not in use: everything; blocked: localhost)"
+check "allowed (rules not in use: everything; blocked: localhost)"
 fetch "$http/a,$tcp"
 check "fetch.$http/a=200"
 check "fetch.$tcp=1"
@@ -220,8 +220,8 @@ run profile edit Rules --sandbox-network rules
 fetch "$http/a"
 check "fetch.$http/a=failed"
 
-echo "== the network is blocked and set free while the game runs"
-edit_while_it_runs "$http/a,$http/b?until=200" --sandbox-network free
+echo "== the network is blocked and allowed while the game runs"
+edit_while_it_runs "$http/a,$http/b?until=200" --sandbox-network allowed
 check "fetch.$http/a=failed"
 check "fetch.$http/b=200"
 run profile edit Rules --clear-sandbox-rules --sandbox-network rules
@@ -248,7 +248,7 @@ check "fetch.$tcp=failed"
 check "fetch.file:$work/pictures/cat.txt=ok"
 
 echo "== nothing is kept from the game"
-run profile edit Rules --sandbox-network free --real-token
+run profile edit Rules --sandbox-network allowed --real-token
 fetch "$https/a,$tcp,file:$work/pictures/cat.txt" "${trust[@]}"
 lacks "Sandbox: "
 check "fetch.$https/a=200"

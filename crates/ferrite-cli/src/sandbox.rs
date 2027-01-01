@@ -10,9 +10,9 @@ pub struct SandboxArgs {
     /// Keep your files and other programs from the game: `on` or `off`.
     #[arg(long, value_name = "ON|OFF", value_parser = on_or_off)]
     sandbox_files: Option<bool>,
-    /// The network of the game: `free` (nothing is in between), `rules`
+    /// The network of the game: `allowed` (nothing is in between), `rules`
     /// (it follows the rules, which takes a little time) or `blocked`.
-    #[arg(long, value_name = "FREE|RULES|BLOCKED")]
+    #[arg(long, value_name = "ALLOWED|RULES|BLOCKED")]
     sandbox_network: Option<NetworkAccess>,
     /// Give the game the account's access token itself. Some mods that
     /// change the skin from inside the game need it; any mod can take it.
@@ -70,7 +70,7 @@ pub fn report() {
         network,
     };
     let all = [
-        ("files", files(NetworkAccess::Free)),
+        ("files", files(NetworkAccess::Allowed)),
         ("network rules", files(NetworkAccess::Rules)),
         ("no network", files(NetworkAccess::Blocked)),
         (

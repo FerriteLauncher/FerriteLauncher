@@ -72,9 +72,9 @@ pub enum TemplateAction {
         /// `default`.
         #[arg(long, value_name = "ON|OFF|DEFAULT", value_parser = parse_switch)]
         sandbox_files: Option<OrDefault<bool>>,
-        /// `free`, `blocked`, or `default`. Rules are something for a single
+        /// `allowed`, `blocked`, or `default`. Rules are something for a single
         /// profile.
-        #[arg(long, value_name = "FREE|BLOCKED|DEFAULT", value_parser = parse_network)]
+        #[arg(long, value_name = "ALLOWED|BLOCKED|DEFAULT", value_parser = parse_network)]
         sandbox_network: Option<OrDefault<NetworkAccess>>,
         /// Give the game the account's access token itself: `on`, `off`, or
         /// `default`.

@@ -40,7 +40,7 @@ impl Default for SandboxSettings {
 
 impl SandboxSettings {
     /// The files and the token are kept from the game, and the network is
-    /// free: what is worth having in every profile.
+    /// allowed: what is worth having in every profile.
     pub fn recommended() -> Self {
         SandboxSettings {
             files: true,
@@ -135,7 +135,7 @@ impl Level {
             network: Some(match self {
                 Level::Strict => NetworkAccess::Blocked,
                 Level::Filesystem if has_rules => NetworkAccess::Rules,
-                Level::Off | Level::Filesystem => NetworkAccess::Free,
+                Level::Off | Level::Filesystem => NetworkAccess::Allowed,
             }),
             // Without a level, every game got it.
             real_token: Some(real_token || self == Level::Off),
@@ -262,7 +262,7 @@ impl From<Written> for SandboxSettings {
         let mut settings = SandboxSettings {
             folders: w.sandbox_folders,
             network: NetworkSettings {
-                access: NetworkAccess::Free,
+                access: NetworkAccess::Allowed,
                 rules: w.sandbox_network,
             },
             ..SandboxSettings::default()
@@ -349,22 +349,22 @@ mod tests {
 
     #[test]
     fn older_files_keep_their_protection() {
-        use NetworkAccess::{Blocked, Free, Rules};
+        use NetworkAccess::{Allowed, Blocked, Rules};
         for (json, files, network, real_token) in [
-            ("{}", false, Free, true),
-            (r#"{"sandbox":"off"}"#, false, Free, true),
+            ("{}", false, Allowed, true),
+            (r#"{"sandbox":"off"}"#, false, Allowed, true),
             // Rules did not count without a level.
             (
                 r#"{"sandbox_network":{"block_others":true}}"#,
                 false,
-                Free,
+                Allowed,
                 true,
             ),
-            (r#"{"sandbox":"filesystem"}"#, true, Free, false),
+            (r#"{"sandbox":"filesystem"}"#, true, Allowed, false),
             (
                 r#"{"sandbox":"filesystem","real_token":true}"#,
                 true,
-                Free,
+                Allowed,
                 true,
             ),
             (
@@ -382,7 +382,7 @@ mod tests {
             (
                 r#"{"sandbox":"filesystem","sandbox_network":{"keep_https_closed":true}}"#,
                 true,
-                Free,
+                Allowed,
                 false,
             ),
             (
@@ -453,9 +453,9 @@ mod tests {
                         assert!(old.files >= Some(files), "{json}");
                         assert!(old.real_token <= Some(real_token), "{json}");
                         let freer = match access {
-                            NetworkAccess::Free => false,
+                            NetworkAccess::Allowed => false,
                             NetworkAccess::Rules => {
-                                old.network == Some(NetworkAccess::Free)
+                                old.network == Some(NetworkAccess::Allowed)
                                     && rules != NetworkRules::default()
                             }
                             NetworkAccess::Blocked => old.network != Some(access),
@@ -490,8 +490,8 @@ mod tests {
         };
         assert_eq!(read("{}"), none);
         for (level, choice) in [
-            ("off", all(false, NetworkAccess::Free, true)),
-            ("filesystem", all(true, NetworkAccess::Free, false)),
+            ("off", all(false, NetworkAccess::Allowed, true)),
+            ("filesystem", all(true, NetworkAccess::Allowed, false)),
             ("strict", all(true, NetworkAccess::Blocked, false)),
         ] {
             let json = format!(r#"{{"sandbox":"{level}"}}"#);

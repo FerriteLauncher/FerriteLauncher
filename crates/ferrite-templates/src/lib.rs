@@ -279,7 +279,7 @@ fn sandbox_of(sandbox: &SandboxSettings) -> SandboxChoice {
     SandboxChoice {
         files: Some(sandbox.files),
         network: Some(match sandbox.network.access {
-            NetworkAccess::Rules => NetworkAccess::Free,
+            NetworkAccess::Rules => NetworkAccess::Allowed,
             access => access,
         }),
         real_token: Some(sandbox.real_token),

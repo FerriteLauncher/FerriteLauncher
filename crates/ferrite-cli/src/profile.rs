@@ -240,7 +240,7 @@ pub struct SettingArgs {
     /// What a game whose network follows rules may connect to:
     /// [https://|http://|tcp://]HOST[:PORT][/PATH], where HOST is a name, an
     /// IP address, or *.NAME for every name below it (repeatable, together
-    /// with --sandbox-block; replaces the stored rules). A free network
+    /// with --sandbox-block; replaces the stored rules). An allowed network
     /// follows rules from then on.
     #[arg(long = "sandbox-allow", value_name = "ADDRESS")]
     sandbox_allow: Vec<Site>,
@@ -464,7 +464,7 @@ impl SettingArgs {
     }
 
     /// The settings of the sandbox that were given. A rule is there to be
-    /// followed, so with one a free network becomes one that follows them.
+    /// followed, so with one an allowed network becomes one that follows them.
     fn sandbox(&self, before: Option<&Profile>) -> SandboxChoice {
         let new = ferrite_launcher::new_profile_sandbox();
         let before = before.map_or(&new, |p| &p.sandbox);
@@ -474,7 +474,7 @@ impl SettingArgs {
             || self.sandbox_others.as_deref() == Some("block");
         if adds_rules
             && self.sandbox.network().is_none()
-            && choice.network.unwrap_or(before.network.access) == NetworkAccess::Free
+            && choice.network.unwrap_or(before.network.access) == NetworkAccess::Allowed
         {
             choice.network = Some(NetworkAccess::Rules);
         }

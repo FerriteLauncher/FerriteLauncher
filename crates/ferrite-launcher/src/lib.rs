@@ -1601,7 +1601,7 @@ mod tests {
         let is_there = cfg!(target_os = "linux") && sandbox_support(Protection::FILES).available;
         assert_eq!(sandbox.files, is_there);
         assert_eq!(sandbox.real_token, !is_there);
-        assert_eq!(sandbox.network.access, NetworkAccess::Free);
+        assert_eq!(sandbox.network.access, NetworkAccess::Allowed);
         let dir = tempfile::tempdir().unwrap();
         let launcher = Launcher::new(LauncherConfig::new(dir.path()));
         let made = launcher
@@ -1656,7 +1656,7 @@ mod tests {
         config.game_dir = Some(dir.path().join("game"));
         let server = || QuickPlay::Multiplayer("a.example".into());
         for (access, target) in [
-            (NetworkAccess::Free, server()),
+            (NetworkAccess::Allowed, server()),
             (NetworkAccess::Rules, server()),
             (
                 NetworkAccess::Blocked,

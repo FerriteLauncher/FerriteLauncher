@@ -122,7 +122,7 @@ impl Here {
     /// Why the network cannot be like `access`.
     fn why_not(&self, access: NetworkAccess) -> Option<&'static str> {
         match access {
-            NetworkAccess::Free => None,
+            NetworkAccess::Allowed => None,
             NetworkAccess::Rules => self.no_rules,
             NetworkAccess::Blocked => self.no_block,
         }
@@ -522,10 +522,10 @@ impl SandboxTab {
             // Rules are the only setting for a single address.
             has_settings: access == NetworkAccess::Rules,
             about: match access {
-                NetworkAccess::Free if self.here.tells_connections => {
-                    Some(s::LOG_NETWORK_FREE_TOLD)
+                NetworkAccess::Allowed if self.here.tells_connections => {
+                    Some(s::LOG_NETWORK_ALLOWED_TOLD)
                 }
-                NetworkAccess::Free => Some(s::LOG_NETWORK_FREE),
+                NetworkAccess::Allowed => Some(s::LOG_NETWORK_ALLOWED),
                 NetworkAccess::Rules => self.here.no_rules,
                 NetworkAccess::Blocked => Some(s::LOG_NETWORK_BLOCKED),
             },
@@ -683,12 +683,12 @@ impl SandboxTab {
         let sandbox = &profile.sandbox;
         let access = sandbox.network.access;
         let ways = [
-            (NetworkAccess::Free, s::NETWORK_FREE),
+            (NetworkAccess::Allowed, s::NETWORK_ALLOWED),
             (NetworkAccess::Rules, s::NETWORK_RULES),
             (NetworkAccess::Blocked, s::NETWORK_BLOCKED),
         ];
         let about = match access {
-            NetworkAccess::Free => s::NETWORK_FREE_HELP,
+            NetworkAccess::Allowed => s::NETWORK_ALLOWED_HELP,
             NetworkAccess::Rules => s::NETWORK_RULES_HELP,
             NetworkAccess::Blocked => s::NETWORK_BLOCKED_HELP,
         };
@@ -730,7 +730,7 @@ impl SandboxTab {
             .when(!is_there, |d| {
                 d.child(remark(s::SANDBOX_UNAVAILABLE, theme.danger))
             })
-            .when(!sandbox.files && access != NetworkAccess::Free, |d| {
+            .when(!sandbox.files && access != NetworkAccess::Allowed, |d| {
                 d.child(remark(s::NETWORK_WEAK, theme.warning))
                     .when(is_there, |d| d.child(self.render_support(true, cx)))
             })
@@ -1020,8 +1020,8 @@ fn in_the_running_game(from: Protection, to: NetworkAccess) -> Option<&'static s
         NetworkChange::Now => s::NETWORK_NOW,
         NetworkChange::NewConnections => s::NETWORK_NEW_CONNECTIONS,
         NetworkChange::StillWatched => s::NETWORK_STILL_WATCHED,
-        NetworkChange::NextStart if from.network == NetworkAccess::Free => {
-            s::NETWORK_NEXT_START_FREE
+        NetworkChange::NextStart if from.network == NetworkAccess::Allowed => {
+            s::NETWORK_NEXT_START_ALLOWED
         }
         NetworkChange::NextStart => s::NETWORK_NEXT_START_LIMITED,
     })
@@ -1502,8 +1502,10 @@ mod tests {
         let before = cx.read(sandbox);
 
         // The rules are there again when they are chosen again.
-        click("network-free", 0.5, cx);
-        wait_for(cx, |cx| sandbox(cx).network.access == NetworkAccess::Free);
+        click("network-allowed", 0.5, cx);
+        wait_for(cx, |cx| {
+            sandbox(cx).network.access == NetworkAccess::Allowed
+        });
         cx.run_until_parked();
         assert!(cx.debug_bounds("rule-field").is_none());
         click("network-blocked", 0.5, cx);
@@ -1544,27 +1546,27 @@ mod tests {
                 job.game_running = true;
                 job.protection = Some(Protection {
                     files: false,
-                    network: NetworkAccess::Free,
+                    network: NetworkAccess::Allowed,
                 });
                 cx.notify();
             });
         });
         cx.simulate_resize(gpui::size(px(1200.), px(1400.)));
-        wait_to_see("network-free", cx);
+        wait_to_see("network-allowed", cx);
         assert!(cx.debug_bounds("network-running").is_none());
         click("network-blocked", 0.5, cx);
         wait_to_see("network-running", cx);
-        click("network-free", 0.5, cx);
-        let is_free = |cx: &App| {
+        click("network-allowed", 0.5, cx);
+        let is_allowed = |cx: &App| {
             let profiles = AppState::get(cx).profiles.read(cx);
             !profiles.get("p").unwrap().sandbox.blocks_network()
         };
-        wait_for(cx, is_free);
+        wait_for(cx, is_allowed);
         cx.run_until_parked();
         assert!(cx.debug_bounds("network-running").is_none());
         // Nothing that is not so is said of any change.
         let all = [
-            NetworkAccess::Free,
+            NetworkAccess::Allowed,
             NetworkAccess::Rules,
             NetworkAccess::Blocked,
         ];

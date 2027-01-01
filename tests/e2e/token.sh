@@ -98,7 +98,7 @@ check "token.isReal=false"
 check "token.join=204"
 check "token.skin=403"
 check "token.elsewhere=failed"
-run profile edit Kept --sandbox-network free
+run profile edit Kept --sandbox-network allowed
 
 echo "== the profile hands the token over"
 run profile edit Kept --real-token

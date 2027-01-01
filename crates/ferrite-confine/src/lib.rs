@@ -58,12 +58,12 @@ pub enum SandboxError {
     #[error("Ferrite runs in a sandbox itself, where macOS allows no other")]
     Nested,
     #[error(
-        "the sandbox on {0} cannot allow or block single addresses yet; let the network be free in the profile's sandbox settings, or block all of it"
+        "the sandbox on {0} cannot allow or block single addresses yet; allow or block all of the network in the profile's sandbox settings"
     )]
     NetworkRules(&'static str),
     #[cfg(windows)]
     #[error(
-        "the sandbox on Windows follows rules for single addresses, and limits the network of a game whose files are open, only with its network helper; turn on \"Network rules on Windows\" in Ferrite's settings, or let the network be free in the profile's sandbox settings"
+        "the sandbox on Windows follows rules for single addresses, and limits the network of a game whose files are open, only with its network helper; turn on \"Network rules on Windows\" in Ferrite's settings, or allow all of the network in the profile's sandbox settings"
     )]
     NoNetworkHelper,
     #[cfg(windows)]
@@ -311,7 +311,7 @@ pub enum NetworkChange {
     /// so do ways out that nothing watches in a game that started without
     /// rules (UDP).
     NewConnections,
-    /// Its network is free, but each connection still goes through what
+    /// Its network is allowed, but each connection still goes through what
     /// looked at it, which takes time.
     StillWatched,
     /// It stays as it is until it is started again.
@@ -321,35 +321,35 @@ pub enum NetworkChange {
 /// What a game that was started with `from` makes of `to`
 /// ([`change_network`]).
 pub fn network_change(from: Protection, to: NetworkAccess) -> NetworkChange {
-    use NetworkAccess::{Blocked, Free, Rules};
+    use NetworkAccess::{Allowed, Blocked, Rules};
 
     if from.network == to {
         return NetworkChange::Now;
     }
     if cfg!(target_os = "linux") && can_watch() {
         return match (from.network, to) {
-            // Without the files there is nothing around a game with a free
+            // Without the files there is nothing around a game with an allowed
             // network, and a blocked one has no sockets.
-            (Free, _) if from.files => NetworkChange::NewConnections,
-            (Free | Blocked, _) => NetworkChange::NextStart,
+            (Allowed, _) if from.files => NetworkChange::NewConnections,
+            (Allowed | Blocked, _) => NetworkChange::NextStart,
             (Rules, Blocked) => NetworkChange::NewConnections,
             (Rules, _) => NetworkChange::Now,
         };
     }
     match (from.network, to) {
         (Rules, Blocked) if cfg!(windows) => NetworkChange::Now,
-        (Rules, Free) if cfg!(windows) => NetworkChange::StillWatched,
+        (Rules, Allowed) if cfg!(windows) => NetworkChange::StillWatched,
         _ => NetworkChange::NextStart,
     }
 }
 
 /// Whether the connections of a game that is kept in like this can be told.
-/// Nothing that could see them is in between where the network is free, but
+/// Nothing that could see them is in between where the network is allowed, but
 /// for the one that answers the `connect` calls of a Linux game whose files
 /// are kept from it; and with a blocked network there are none.
 pub fn tells_connections(protects: Protection) -> bool {
     match protects.network {
-        NetworkAccess::Free => protects.files && can_watch(),
+        NetworkAccess::Allowed => protects.files && can_watch(),
         NetworkAccess::Rules => can_follow_network_rules(),
         NetworkAccess::Blocked => false,
     }
@@ -562,7 +562,7 @@ mod imp {
     pub fn support(protects: Protection) -> Support {
         let usable = match protects.network {
             NetworkAccess::Rules => Err(SandboxError::NetworkRules("macOS")),
-            NetworkAccess::Free | NetworkAccess::Blocked => check(),
+            NetworkAccess::Allowed | NetworkAccess::Blocked => check(),
         };
         match usable {
             Ok(()) => Support {
@@ -734,7 +734,7 @@ mod imp {
     pub fn support(protects: Protection) -> Support {
         // Without the network, a container needs no filters.
         let needs_helper = match protects.network {
-            NetworkAccess::Free => false,
+            NetworkAccess::Allowed => false,
             NetworkAccess::Rules => true,
             NetworkAccess::Blocked => !protects.files,
         };
@@ -865,7 +865,7 @@ mod tests {
     fn nothing_is_always_available() {
         let nothing = Protection {
             files: false,
-            network: NetworkAccess::Free,
+            network: NetworkAccess::Allowed,
         };
         assert!(support(nothing).available);
     }

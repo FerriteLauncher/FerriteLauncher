@@ -269,16 +269,16 @@ mod tests {
         assert_eq!(plan(&LauncherConfig::new("root"), &session(), &[]), given);
         // The files have no say in it.
         for files in [false, true] {
-            let free = config(files, NetworkAccess::Free);
+            let allowed = config(files, NetworkAccess::Allowed);
             // Handed over only for want of a library that takes addresses.
-            let kept = plan(&free, &session(), &[]);
+            let kept = plan(&allowed, &session(), &[]);
             assert!(matches!(kept, Plan::HandOver(Some(_))), "{kept:?}");
-            let mut asked = free.clone();
+            let mut asked = allowed.clone();
             asked.sandbox.real_token = true;
             assert_eq!(plan(&asked, &session(), &[]), given);
             // An offline session has none.
             let steve = ferrite_accounts::auth::offline("Steve").unwrap();
-            assert_eq!(plan(&free, &steve, &[]), given);
+            assert_eq!(plan(&allowed, &steve, &[]), given);
             let blocked = config(files, NetworkAccess::Blocked);
             assert_eq!(plan(&blocked, &session(), &[]), Plan::StandIn);
         }
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn a_game_that_cannot_do_without_it_gets_it_with_a_warning() {
-        let files = config(true, NetworkAccess::Free);
+        let files = config(true, NetworkAccess::Allowed);
         let warned = |config: &LauncherConfig| match plan(config, &session(), &[]) {
             Plan::HandOver(Some(reason)) => reason,
             other => panic!("{other:?}"),

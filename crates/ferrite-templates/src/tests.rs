@@ -115,7 +115,7 @@ fn the_profile_edit_carries_loader_and_settings() {
     open.sandbox.files = true;
     open.sandbox.network.access = NetworkAccess::Rules;
     let access = Settings::of_profile(&open).sandbox.network;
-    assert_eq!(access, Some(NetworkAccess::Free));
+    assert_eq!(access, Some(NetworkAccess::Allowed));
     assert_eq!(t.summary(), "Fabric");
     t.add(ItemKind::Mod, sodium());
     t.add(ItemKind::Shader, Item::new(ModSource::Modrinth, "c", "C"));

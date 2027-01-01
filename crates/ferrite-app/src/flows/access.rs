@@ -371,7 +371,7 @@ mod tests {
             in_use.go_by(profile.sandbox.network.clone());
         }
         let sent = String::from_utf8(lock(&sent.0).clone()).unwrap();
-        let rules = r#"{"access":"free","rules":{"rules":[{"block":"example.com"}]}}"#;
+        let rules = r#"{"access":"allowed","rules":{"rules":[{"block":"example.com"}]}}"#;
         assert_eq!(sent, format!("{rules}\n"));
     }
 

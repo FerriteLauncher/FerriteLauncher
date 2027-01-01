@@ -100,7 +100,7 @@ pub fn nothing() -> Vec<Filter> {
 /// The rules that `settings` come to, when they are not to block everything.
 pub fn rules_in(settings: &NetworkSettings) -> Option<NetworkRules> {
     match settings.access {
-        NetworkAccess::Free => Some(NetworkRules::default()),
+        NetworkAccess::Allowed => Some(NetworkRules::default()),
         NetworkAccess::Rules => Some(settings.rules.clone()),
         NetworkAccess::Blocked => None,
     }
