@@ -1,5 +1,5 @@
 //! Ferrite's Rich Presence on Discord: what the player's Discord profile
-//! shows while a game is played ("Playing Ferrite"), as the setting
+//! shows while a game is played ("Playing Minecraft"), as the setting
 //! [`DiscordPresence`] says, and while only Ferrite is open, if that was
 //! turned on too.
 //!
@@ -23,49 +23,58 @@ pub struct Played<'a> {
     pub started: SystemTime,
 }
 
-/// The presence for `played`, or `None` when Discord is to show nothing.
+/// Minecraft's own icon, as the game has it among its assets since 1.20
+/// (`icons/icon_256x256.png`). Discord loads it from Mojang; the address is
+/// made of the content, so it stays the same.
+pub const MINECRAFT_ICON: &str =
+    "https://resources.download.minecraft.net/80/8030dd9dc315c0381d52c4782ea36c6baf6e8135";
+
+/// Ferrite's icon, which Discord loads from Ferrite's repository. Every
+/// Ferrite in use names this address: keep the file where it is.
+pub const FERRITE_ICON: &str = "https://raw.githubusercontent.com/FerriteLauncher/FerriteLauncher/main/assets/icons/png/ferrite-1024.png";
+
+/// The presence for `played`, or `None` when Discord is to show nothing:
+/// "Minecraft", the name of the profile if the setting says so, and the
+/// version, beside Minecraft's icon with Ferrite's in its corner.
 pub fn activity(played: Played<'_>, shows: DiscordPresence) -> Option<Activity> {
-    let game = game_line(played);
+    let version = version_line(played);
     let (details, state) = match shows {
         DiscordPresence::Off => return None,
-        DiscordPresence::Game => (game, None),
-        DiscordPresence::GameAndProfile => (played.profile.name.clone(), Some(game)),
+        DiscordPresence::Game => (version, None),
+        DiscordPresence::GameAndProfile => (Some(played.profile.name.clone()), version),
     };
     Some(Activity {
-        details: Some(details),
+        name: Some("Minecraft".into()),
+        details,
         state,
         started: Some(played.started),
+        large_image: Some(MINECRAFT_ICON.into()),
+        small_image: Some(FERRITE_ICON.into()),
+        small_text: Some("Ferrite".into()),
     })
 }
 
 /// The presence while Ferrite is open and no game is played, or `None` when
-/// Discord is to show nothing. It has no time: that is for games.
+/// Discord is to show nothing. It goes by the name of Ferrite's application
+/// and has no time: that is for games.
 pub fn while_open(shows: DiscordPresence) -> Option<Activity> {
     (shows != DiscordPresence::Off).then(|| Activity {
         details: Some("In the launcher".into()),
+        large_image: Some(FERRITE_ICON.into()),
         ..Activity::default()
     })
 }
 
-/// "Minecraft 1.21.1 · Fabric": the version that was started, or the
-/// profile's own unless that is only "the newest", and the mod loader.
-fn game_line(played: Played<'_>) -> String {
+/// "1.21.1": the version that was started, or the profile's own unless that
+/// is only "the newest".
+fn version_line(played: Played<'_>) -> Option<String> {
     let p = played.profile;
-    let version = played
+    played
         .version
         .or_else(|| (!p.version.starts_with("latest-")).then_some(p.version.as_str()))
         .map(str::trim)
-        .filter(|v| !v.is_empty());
-    let mut line = String::from("Minecraft");
-    if let Some(v) = version {
-        line.push(' ');
-        line.push_str(v);
-    }
-    if let Some(loader) = &p.loader {
-        line.push_str(" \u{b7} ");
-        line.push_str(loader.kind.name());
-    }
-    line
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
 }
 
 /// The newest of the games that are played: the one Discord tells of when
@@ -105,18 +114,17 @@ mod tests {
         };
         assert_eq!(activity(played, DiscordPresence::Off), None);
         let game = activity(played, DiscordPresence::Game).unwrap();
-        assert_eq!(
-            game.details.as_deref(),
-            Some("Minecraft 1.21.1 \u{b7} Fabric")
-        );
+        assert_eq!(game.name.as_deref(), Some("Minecraft"));
+        assert_eq!(game.details.as_deref(), Some("1.21.1"));
         assert_eq!(game.state, None);
         assert_eq!(game.started, Some(at(100)));
         let both = activity(played, DiscordPresence::GameAndProfile).unwrap();
         assert_eq!(both.details.as_deref(), Some("Create with friends"));
-        assert_eq!(
-            both.state.as_deref(),
-            Some("Minecraft 1.21.1 \u{b7} Fabric")
-        );
+        assert_eq!(both.state.as_deref(), Some("1.21.1"));
+        for shown in [game, both] {
+            assert_eq!(shown.large_image.as_deref(), Some(MINECRAFT_ICON));
+            assert_eq!(shown.small_image.as_deref(), Some(FERRITE_ICON));
+        }
     }
 
     #[test]
@@ -125,7 +133,9 @@ mod tests {
         for shows in [DiscordPresence::Game, DiscordPresence::GameAndProfile] {
             let open = while_open(shows).unwrap();
             assert_eq!(open.details.as_deref(), Some("In the launcher"));
-            assert_eq!((open.state, open.started), (None, None));
+            assert_eq!((open.name, open.state, open.started), (None, None, None));
+            assert_eq!(open.large_image.as_deref(), Some(FERRITE_ICON));
+            assert_eq!(open.small_image, None);
         }
     }
 
@@ -137,10 +147,21 @@ mod tests {
             version: None,
             started: at(0),
         };
-        let line = |p| activity(p, DiscordPresence::Game).unwrap().details.unwrap();
-        assert_eq!(line(played), "Minecraft");
+        let line = |p| activity(p, DiscordPresence::Game).unwrap().details;
+        assert_eq!(line(played), None);
         played.version = Some("26.1-snapshot-3");
-        assert_eq!(line(played), "Minecraft 26.1-snapshot-3");
+        assert_eq!(line(played).as_deref(), Some("26.1-snapshot-3"));
+    }
+
+    /// The address names a file of this repository.
+    #[test]
+    fn the_icon_of_ferrite_is_where_discord_loads_it() {
+        let path = FERRITE_ICON.split_once("/main/").unwrap().1;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // Not in every source tree that is built from, such as Nix's.
+        if root.join("assets/icons").is_dir() {
+            assert!(root.join(path).is_file(), "{path}");
+        }
     }
 
     #[test]

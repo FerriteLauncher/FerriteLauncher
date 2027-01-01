@@ -1,5 +1,5 @@
 //! Ferrite's own Rich Presence on Discord: while a game is played, the
-//! player's Discord profile says so ("Playing Ferrite", what is played and
+//! player's Discord profile says so ("Playing Minecraft", what is played and
 //! for how long).
 //!
 //! It is Ferrite that talks to Discord, through the local connection that
@@ -19,8 +19,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub mod ipc;
 
-/// Ferrite's application on Discord. Its name and icon are what Discord
-/// shows ("Playing Ferrite"). An application id is no secret: every program
+/// Ferrite's application on Discord. Its name is what Discord shows
+/// ("Playing Ferrite") unless an [`Activity`] has its own. An application id is no secret: every program
 /// that shows a presence sends its own to the local Discord app.
 pub const FERRITE_APPLICATION_ID: &str = "1588139710910308404";
 
@@ -30,12 +30,21 @@ const MAX_TEXT: usize = 128;
 /// What the profile shows while a game is played.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Activity {
-    /// The first line under the application's name.
+    /// What is played, in place of the application's name.
+    pub name: Option<String>,
+    /// The first line under the name.
     pub details: Option<String>,
     /// The second line.
     pub state: Option<String>,
     /// Since when it is played; Discord counts the time up from it.
     pub started: Option<SystemTime>,
+    /// The `https` address of the picture beside the lines, or the key of
+    /// one that was uploaded to the application. Discord loads it itself.
+    pub large_image: Option<String>,
+    /// The small picture in the corner of the large one.
+    pub small_image: Option<String>,
+    /// What the small picture says when it is pointed at.
+    pub small_text: Option<String>,
 }
 
 impl Activity {
@@ -44,6 +53,9 @@ impl Activity {
         let mut a = serde_json::Map::new();
         // 0: "Playing".
         a.insert("type".into(), 0.into());
+        if let Some(n) = self.name.as_deref().and_then(line) {
+            a.insert("name".into(), n.into());
+        }
         if let Some(d) = self.details.as_deref().and_then(line) {
             a.insert("details".into(), d.into());
         }
@@ -53,6 +65,19 @@ impl Activity {
         if let Some(at) = self.started {
             let secs = at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
             a.insert("timestamps".into(), serde_json::json!({ "start": secs }));
+        }
+        let mut assets = serde_json::Map::new();
+        if let Some(image) = &self.large_image {
+            assets.insert("large_image".into(), image.as_str().into());
+        }
+        if let Some(image) = &self.small_image {
+            assets.insert("small_image".into(), image.as_str().into());
+        }
+        if let Some(text) = self.small_text.as_deref().and_then(line) {
+            assets.insert("small_text".into(), text.into());
+        }
+        if !assets.is_empty() {
+            a.insert("assets".into(), assets.into());
         }
         serde_json::Value::Object(a)
     }
@@ -250,6 +275,7 @@ mod tests {
             details: Some("Survival".into()),
             state: Some(" ".into()),
             started: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            ..Activity::default()
         };
         assert_eq!(
             a.to_json(),
@@ -257,6 +283,25 @@ mod tests {
                 "type": 0,
                 "details": "Survival",
                 "timestamps": { "start": 1_700_000_000u64 },
+            })
+        );
+        let a = Activity {
+            name: Some("Minecraft".into()),
+            large_image: Some("https://example.org/large.png".into()),
+            small_image: Some("https://example.org/small.png".into()),
+            small_text: Some("Ferrite".into()),
+            ..Activity::default()
+        };
+        assert_eq!(
+            a.to_json(),
+            serde_json::json!({
+                "type": 0,
+                "name": "Minecraft",
+                "assets": {
+                    "large_image": "https://example.org/large.png",
+                    "small_image": "https://example.org/small.png",
+                    "small_text": "Ferrite",
+                },
             })
         );
     }

@@ -114,7 +114,7 @@ impl OnClose {
 pub enum DiscordPresence {
     /// Nothing; Ferrite does not talk to Discord.
     Off,
-    /// That Minecraft is played, its version and mod loader.
+    /// That Minecraft is played, and its version.
     Game,
     /// The same, and the name of the profile.
     #[default]

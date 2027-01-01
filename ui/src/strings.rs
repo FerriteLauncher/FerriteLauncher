@@ -182,7 +182,7 @@ pub const DISCORD_PRESENCE_OFF: &str = "Show nothing";
 pub const DISCORD_PRESENCE_GAME: &str = "Show the game";
 pub const DISCORD_PRESENCE_GAME_AND_PROFILE: &str = "Show the game and profile";
 pub const DISCORD_WHILE_OPEN: &str = "Also while Ferrite is open without a game";
-pub const DISCORD_PRESENCE_HELP: &str = "While you play, your Discord profile shows the Minecraft version, the mod loader and how long you have played, if Discord runs on this computer. Ferrite tells Discord itself: mods get no way to reach it.";
+pub const DISCORD_PRESENCE_HELP: &str = "While you play, your Discord profile shows Minecraft, its version and how long you have played, if Discord runs on this computer. Ferrite tells Discord itself: mods get no way to reach it.";
 pub const MIRRORS: &str = "Mirrors";
 pub const MIRRORS_HELP: &str =
     "Replace the official services, for example with a mirror. Empty uses the default.";

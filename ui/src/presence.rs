@@ -126,7 +126,7 @@ mod tests {
         });
         let shown = cx.read(wanted).unwrap();
         assert_eq!(shown.details.as_deref(), Some("Survival"));
-        assert_eq!(shown.state.as_deref(), Some("Minecraft 1.21.1"));
+        assert_eq!(shown.state.as_deref(), Some("1.21.1"));
         assert_eq!(shown.started, Some(since));
 
         let with = |shows, cx: &mut TestAppContext| {
@@ -139,7 +139,7 @@ mod tests {
             cx.read(wanted)
         };
         let game = with(Shows::Game, cx).unwrap();
-        assert_eq!(game.details.as_deref(), Some("Minecraft 1.21.1"));
+        assert_eq!(game.details.as_deref(), Some("1.21.1"));
         assert_eq!(with(Shows::Off, cx), None);
 
         with(Shows::GameAndProfile, cx);
