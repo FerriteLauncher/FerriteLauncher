@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ferrite_accounts::MemoryStore;
-use ferrite_accounts::auth::{Session, UserType, microsoft::MicrosoftLogin};
+use ferrite_accounts::auth::{Session, UserType, microsoft::{MicrosoftLogin, SERVICES_URL}};
 use ferrite_launcher::{Launcher, LauncherConfig};
 use ferrite_net::download::CancelToken;
 
@@ -76,7 +76,7 @@ fn main() {
         let login = MicrosoftLogin {
             session: session.clone(),
             refresh_token: None,
-            ownership_service: services.clone(),
+            ownership_service: SERVICES_URL.into(),
         };
         launcher
             .add_microsoft_account(&mut accounts, login, "probe")
