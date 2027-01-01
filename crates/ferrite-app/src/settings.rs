@@ -275,6 +275,10 @@ pub struct AppSettings {
     pub on_close: OnClose,
     /// What Discord shows while a game is played.
     pub discord_presence: DiscordPresence,
+    /// Whether Discord also says that Ferrite is open while no game is
+    /// played. Nothing with [`DiscordPresence::Off`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub discord_while_open: bool,
     /// Whether the user was told where Ferrite is after its window closed
     /// for the first time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -420,6 +424,7 @@ mod tests {
             }),
             on_close: OnClose::StayWhileRunning,
             discord_presence: DiscordPresence::Off,
+            discord_while_open: true,
             tray_explained: true,
             shown_versions: ShownVersions {
                 channel: Channel::Alpha,
@@ -442,6 +447,7 @@ mod tests {
     fn discord_shows_the_profile_unless_told_otherwise() {
         let old: AppSettings = serde_json::from_str(r#"{"on_close": "quit"}"#).unwrap();
         assert_eq!(old.discord_presence, DiscordPresence::GameAndProfile);
+        assert!(!old.discord_while_open);
         for shows in DiscordPresence::ALL {
             let s = AppSettings {
                 discord_presence: shows,

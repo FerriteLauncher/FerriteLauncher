@@ -1,6 +1,7 @@
 //! Ferrite's Rich Presence on Discord: what the player's Discord profile
 //! shows while a game is played ("Playing Ferrite"), as the setting
-//! [`DiscordPresence`] says.
+//! [`DiscordPresence`] says, and while only Ferrite is open, if that was
+//! turned on too.
 //!
 //! Ferrite itself tells Discord, through [`Presence`]; the game and its
 //! mods take no part, and a sandboxed game still cannot reach Discord.
@@ -34,6 +35,15 @@ pub fn activity(played: Played<'_>, shows: DiscordPresence) -> Option<Activity> 
         details: Some(details),
         state,
         started: Some(played.started),
+    })
+}
+
+/// The presence while Ferrite is open and no game is played, or `None` when
+/// Discord is to show nothing. It has no time: that is for games.
+pub fn while_open(shows: DiscordPresence) -> Option<Activity> {
+    (shows != DiscordPresence::Off).then(|| Activity {
+        details: Some("In the launcher".into()),
+        ..Activity::default()
     })
 }
 
@@ -107,6 +117,16 @@ mod tests {
             both.state.as_deref(),
             Some("Minecraft 1.21.1 \u{b7} Fabric")
         );
+    }
+
+    #[test]
+    fn an_open_launcher_shows_no_game_and_no_time() {
+        assert_eq!(while_open(DiscordPresence::Off), None);
+        for shows in [DiscordPresence::Game, DiscordPresence::GameAndProfile] {
+            let open = while_open(shows).unwrap();
+            assert_eq!(open.details.as_deref(), Some("In the launcher"));
+            assert_eq!((open.state, open.started), (None, None));
+        }
     }
 
     #[test]
