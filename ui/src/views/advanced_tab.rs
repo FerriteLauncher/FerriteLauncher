@@ -1,5 +1,6 @@
 //! The Advanced tab: the tab the profile opens on, the log on play,
-//! mods check, game folder, JVM and game arguments, and library changes.
+//! hashes of the game files, mods check, game folder, JVM and game
+//! arguments, and library changes.
 
 use std::path::PathBuf;
 
@@ -51,6 +52,7 @@ pub struct AdvancedTab {
     open_tab: Option<ProfileTab>,
     open_tab_select: Entity<SelectState<Vec<SharedString>>>,
     log_on_play: bool,
+    verify_files: bool,
     mod_check: ModCheck,
     dir: DirChoice,
     folder: Entity<InputState>,
@@ -129,6 +131,7 @@ impl AdvancedTab {
             open_tab: profile.open_tab,
             open_tab_select,
             log_on_play: profile.log_on_play,
+            verify_files: profile.verify_files,
             mod_check: profile.mod_check,
             dir,
             folder: input("/path/to/folder", folder, window, cx),
@@ -158,6 +161,9 @@ impl AdvancedTab {
         }
         if self.log_on_play != p.log_on_play {
             edit.log_on_play = Some(self.log_on_play);
+        }
+        if self.verify_files != p.verify_files {
+            edit.verify_files = Some(self.verify_files);
         }
         if self.mod_check != p.mod_check {
             edit.mod_check = Some(self.mod_check);
@@ -389,6 +395,20 @@ impl AdvancedTab {
             ))
             .when(!self.log_on_play, |d| {
                 d.child(label_row("", help(s::LOG_ON_PLAY_OFF_HELP, cx)))
+            })
+            .child(label_row(
+                s::GAME_FILES,
+                Switch::new("verify-files")
+                    .small()
+                    .checked(self.verify_files)
+                    .label(s::VERIFY_FILES)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.verify_files = *on;
+                        cx.notify();
+                    })),
+            ))
+            .when(!self.verify_files, |d| {
+                d.child(label_row("", help(s::VERIFY_FILES_OFF_HELP, cx)))
             })
             .child(label_row(
                 s::MODS_CHECK,

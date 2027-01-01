@@ -2423,6 +2423,10 @@ pub const ON_PLAY: &str = "On play";
 pub const LOG_ON_PLAY: &str = "Go to the Log tab";
 pub const LOG_ON_PLAY_OFF_HELP: &str = "If the start fails, a notification says why.";
 pub const SHOW_LOG_TAB: &str = "Show";
+pub const GAME_FILES: &str = "Game files";
+pub const VERIFY_FILES: &str = "Verify hashes at each launch";
+pub const VERIFY_FILES_OFF_HELP: &str =
+    "Damaged files of the right size are not noticed. \"Install now\" repairs them.";
 pub const MODS_CHECK_HELP: &str = "Runs before each launch.";
 pub const MODS_CHANGED_TITLE: &str = "The game changed its mods folder while it ran";
 pub const MODS_CHANGED_HELP: &str = "A mod may be trying to stay after it is removed, or to spread. Ferrite kept a copy of the mods from before the game started.";

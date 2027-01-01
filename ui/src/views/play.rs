@@ -154,7 +154,9 @@ pub fn start_play(
 /// Download and install what `profile` needs, as a job.
 pub fn start_install(profile: &Profile, cx: &mut App) -> Entity<Job> {
     let services = AppState::services(cx);
-    let profile = profile.clone();
+    let mut profile = profile.clone();
+    // The setting is about launches; this is how to repair files.
+    profile.verify_files = true;
     let spec = JobSpec {
         kind: JobKind::Install,
         title: s::job_install(&profile.name),
