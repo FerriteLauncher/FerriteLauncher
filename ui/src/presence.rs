@@ -2,18 +2,19 @@
 //! are played and the setting of what Discord shows.
 //!
 //! Ferrite itself tells Discord (`ferrite_app::presence`); the games and
-//! their mods take no part. Nothing talks to Discord before a game is
-//! played with the setting on, and a Discord that is not running holds
-//! nothing up: the talking is done on a thread of its own.
+//! their mods take no part. Nothing talks to Discord before there is
+//! something to show, and a Discord that is not running holds nothing up:
+//! the talking is done on a thread of its own.
 
 use ferrite_app::presence::{self, Activity, FERRITE_APPLICATION_ID, Played, Presence};
 use gpui::{App, Global};
 
+use crate::main_window;
 use crate::state::AppState;
 
 #[derive(Default)]
 struct DiscordPresence {
-    /// Started with the first game to tell of.
+    /// Started with the first thing to tell of.
     presence: Option<Presence>,
     /// What was last handed to it.
     shown: Option<Activity>,
@@ -21,7 +22,8 @@ struct DiscordPresence {
 
 impl Global for DiscordPresence {}
 
-/// Follow the games, the profiles and the settings from now on.
+/// Follow the games, the profiles and the settings from now on. The main
+/// window calls [`update`] when it opens and closes.
 pub fn init(cx: &mut App) {
     cx.set_global(DiscordPresence::default());
     let (jobs, profiles) = {
@@ -36,7 +38,8 @@ pub fn init(cx: &mut App) {
 }
 
 /// What Discord is to show now: the game started last, as the setting
-/// says, or nothing.
+/// says; without a game that Ferrite is open, if that was turned on and
+/// its window is there (not only the icon in the tray); or nothing.
 pub fn wanted(cx: &App) -> Option<Activity> {
     let state = AppState::get(cx);
     let shows = state.settings.discord_presence;
@@ -51,10 +54,20 @@ pub fn wanted(cx: &App) -> Option<Activity> {
             started: job.playing_since.unwrap_or(job.began),
         })
     });
-    presence::newest(played).and_then(|p| presence::activity(p, shows))
+    match presence::newest(played) {
+        Some(p) => presence::activity(p, shows),
+        None if state.settings.discord_while_open && main_window::is_open(cx) => {
+            presence::while_open(shows)
+        }
+        None => None,
+    }
 }
 
-fn update(cx: &mut App) {
+/// Bring Discord in line with what it is to show now.
+pub fn update(cx: &mut App) {
+    if !cx.has_global::<DiscordPresence>() {
+        return;
+    }
     let wanted = wanted(cx);
     let state = cx.global_mut::<DiscordPresence>();
     if state.shown == wanted {

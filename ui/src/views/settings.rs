@@ -68,6 +68,7 @@ pub struct SettingsView {
     theme: ThemeSetting,
     on_close: OnClose,
     discord_presence: DiscordPresence,
+    discord_while_open: bool,
     /// The desktop shows no tray icons.
     no_tray: bool,
     mirrors: Vec<(&'static str, Entity<InputState>)>,
@@ -161,6 +162,7 @@ impl SettingsView {
             theme: settings.theme,
             on_close: settings.on_close,
             discord_presence: settings.discord_presence,
+            discord_while_open: settings.discord_while_open,
             no_tray: false,
             mirrors,
             mirrors_open: settings.mirrors != Default::default(),
@@ -259,6 +261,7 @@ impl SettingsView {
         settings.theme = self.theme;
         settings.on_close = self.on_close;
         settings.discord_presence = self.discord_presence;
+        settings.discord_while_open = self.discord_while_open;
         let mirror_values: Vec<Option<String>> = self
             .mirrors
             .iter()
@@ -472,6 +475,16 @@ impl Render for SettingsView {
                     cx.notify();
                 }
             }));
+        let discord_off = self.discord_presence == DiscordPresence::Off;
+        let discord_while_open = Switch::new("discord-while-open")
+            .small()
+            .checked(self.discord_while_open && !discord_off)
+            .disabled(discord_off)
+            .label(s::DISCORD_WHILE_OPEN)
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                this.discord_while_open = *on;
+                cx.notify();
+            }));
 
         let mut mirrors = v_flex().gap_3();
         if self.mirrors_open {
@@ -576,7 +589,10 @@ impl Render for SettingsView {
                     .child(field(
                         s::DISCORD_PRESENCE,
                         Some(s::DISCORD_PRESENCE_HELP),
-                        discord_buttons,
+                        v_flex()
+                            .gap_1p5()
+                            .child(discord_buttons)
+                            .child(discord_while_open),
                         cx,
                     ))
                     .child(
@@ -671,5 +687,22 @@ mod tests {
         cx.update(|_, cx| AppState::set_default_memory(Some(3072), cx));
         cx.run_until_parked();
         assert_eq!(shown(&cx), Ok(Some(5120)));
+    }
+
+    #[gpui::test]
+    fn what_discord_shows_is_saved(cx: &mut TestAppContext) {
+        let (dir, view, mut cx) = window_with(&[], cx, SettingsView::new);
+        assert!(!view.read_with(&cx, |v, _| v.discord_while_open));
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.discord_presence = DiscordPresence::Game;
+                v.discord_while_open = true;
+                v.save(window, cx);
+            });
+        });
+        wait_for(&mut cx, |cx| !view.read(cx).saving);
+        let saved = AppSettings::load(dir.path()).unwrap();
+        assert_eq!(saved.discord_presence, DiscordPresence::Game);
+        assert!(saved.discord_while_open);
     }
 }

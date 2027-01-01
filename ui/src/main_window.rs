@@ -19,6 +19,7 @@ use gpui_kit_assets::IconName;
 
 use crate::background;
 use crate::models::jobs::{Job, JobState};
+use crate::presence;
 use crate::raise::raise;
 use crate::running_copy::RunningCopy;
 use crate::state::AppState;
@@ -96,6 +97,13 @@ pub fn follow_other_starts(copy: RunningCopy, cx: &App) {
         }
     })
     .detach();
+}
+
+/// Whether the window is there, also when it is minimized.
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<MainWindow>()
+        .and_then(|state| state.window)
+        .is_some_and(|window| cx.windows().contains(&window.into()))
 }
 
 /// Bring the window to the front, or open it again when it was closed.
@@ -199,6 +207,7 @@ fn open_new(left: Option<Left>, cx: &mut App) {
                     quit(cx);
                 }
             }
+            presence::update(cx);
         });
     })
     .detach();
@@ -395,6 +404,7 @@ fn end_work(cx: &App) -> Vec<Entity<Job>> {
 /// (On macOS an app goes on without a window anyway, and its icon in the
 /// Dock opens it again.)
 fn closed(cx: &mut App) {
+    presence::update(cx);
     if !cx.windows().is_empty() {
         return;
     }
@@ -511,8 +521,8 @@ fn look_at_javas(cx: &App) {
 
 #[cfg(test)]
 mod tests {
-    use ferrite_app::Problem;
     use ferrite_app::jobs::CancelToken;
+    use ferrite_app::{DiscordPresence, Problem};
     use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext};
     use tempfile::TempDir;
 
@@ -617,6 +627,36 @@ mod tests {
         // Too late to show it.
         cx.update(|cx| show(None, cx).detach());
         assert_eq!(windows(cx), 0);
+    }
+
+    /// Discord says that Ferrite is open only while its window is, and only
+    /// when that was turned on.
+    #[gpui::test]
+    fn discord_tells_of_the_open_window(cx: &mut TestAppContext) {
+        let _dir = ferrite(OnClose::Stay, cx);
+        let line = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.read(presence::wanted).and_then(|a| a.details)
+        };
+        assert_eq!(line(cx), None);
+        cx.update(|cx| change_settings(cx, |s| s.discord_while_open = true));
+        assert_eq!(line(cx).as_deref(), Some("In the launcher"));
+        let game = job(JobKind::Play, true, cx);
+        assert_eq!(line(cx).as_deref(), Some("A"));
+        end(&game, JobState::Succeeded, cx);
+        assert_eq!(line(cx).as_deref(), Some("In the launcher"));
+
+        cx.update(|cx| change_settings(cx, |s| s.discord_presence = DiscordPresence::Off));
+        assert_eq!(line(cx), None);
+        cx.update(|cx| change_settings(cx, |s| s.discord_presence = DiscordPresence::Game));
+        assert!(line(cx).is_some());
+
+        close(cx);
+        assert_eq!((windows(cx), state(cx)), (0, (true, false)));
+        assert_eq!(line(cx), None);
+        cx.update(|cx| show(None, cx).detach());
+        assert_eq!(windows(cx), 1);
+        assert_eq!(line(cx).as_deref(), Some("In the launcher"));
     }
 
     #[gpui::test]
