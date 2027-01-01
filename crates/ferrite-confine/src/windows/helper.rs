@@ -1049,9 +1049,12 @@ fn serve(helper: Arc<Helper>, user: String) -> io::Result<()> {
             };
             // SAFETY: a valid pipe handle; blocking.
             let ok = unsafe { ConnectNamedPipe(raw(&pipe), null_mut()) };
-            if ok == 0
-                && io::Error::last_os_error().raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32)
-            {
+            let is_connected = ok != 0
+                || io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32);
+            // The next one is there before this one ends. In between, with no
+            // pipe at all, the launcher would take the helper for gone.
+            next = instance(sd, false).ok();
+            if !is_connected {
                 continue;
             }
             let helper = helper.clone();
