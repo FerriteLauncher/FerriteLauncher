@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mods: ["", "fabric-api sodium lithium iris skyblocker-liap modmenu"]
+        mods: ["", "fabric-api sodium lithium iris skyblocker-liap fabric-language-kotlin"]
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
