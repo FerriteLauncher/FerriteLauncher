@@ -223,6 +223,11 @@ pub mod testing {
 
     use super::*;
 
+    /// How often to look for what a test waits for, every 5 ms. That is half
+    /// a minute, and only a test that fails takes it: git needs more than five
+    /// seconds for a few commits while many other programs run.
+    pub const TRIES: usize = 6000;
+
     /// The app with these profiles in a folder of its own, and a window
     /// around the view that `build` makes.
     pub fn window_with<V: gpui::Render>(
@@ -329,7 +334,7 @@ pub mod testing {
     /// Wait until `what` shows.
     #[track_caller]
     pub fn wait_to_see(what: &'static str, cx: &mut VisualTestContext) {
-        for _ in 0..1000 {
+        for _ in 0..TRIES {
             cx.run_until_parked();
             if cx.debug_bounds(what).is_some() {
                 return;
@@ -345,7 +350,7 @@ pub mod testing {
     #[track_caller]
     pub fn wait_for_order(rows: &[&'static str], cx: &mut VisualTestContext) {
         let mut tops = Vec::new();
-        for _ in 0..1000 {
+        for _ in 0..TRIES {
             cx.run_until_parked();
             let places = rows.iter().map(|row| cx.debug_bounds(row));
             tops = places.map(|b| b.map(|b| b.top())).collect();
@@ -384,7 +389,7 @@ pub mod testing {
     /// Wait for work on other threads until `done`.
     #[track_caller]
     pub fn wait_for(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
-        for _ in 0..1000 {
+        for _ in 0..TRIES {
             cx.run_until_parked();
             if cx.read(&done) {
                 return;

@@ -1055,7 +1055,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::state::testing::{MODRINTH, wait_for, window_with_net};
+    use crate::state::testing::{MODRINTH, TRIES, wait_for, window_with_net};
     use crate::views::mod_change::tests::{game, profile, serve, version};
     use crate::views::shell::{Route, Shell};
 
@@ -1151,7 +1151,7 @@ mod tests {
     }
 
     fn wait_for_dialog(cx: &mut VisualTestContext) {
-        for _ in 0..1000 {
+        for _ in 0..TRIES {
             cx.run_until_parked();
             if cx.update(|w, cx| w.has_active_dialog(cx)) {
                 return;

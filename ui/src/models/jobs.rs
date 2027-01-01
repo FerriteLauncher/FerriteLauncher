@@ -368,7 +368,7 @@ mod tests {
 
     /// Run the executor until `job` has finished (its thread is real).
     fn wait_for(job: &Entity<Job>, cx: &mut TestAppContext) {
-        for _ in 0..500 {
+        for _ in 0..crate::state::testing::TRIES {
             cx.run_until_parked();
             if !job.read_with(cx, |j, _| j.is_running()) {
                 return;
