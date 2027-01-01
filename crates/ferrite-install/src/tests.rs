@@ -278,6 +278,75 @@ fn library_overrides_change_what_is_downloaded() {
         err.to_string().contains("has changed since it was added"),
         "{err}"
     );
+
+    // Without verifying it is used as it is, as long as it is there.
+    let installer = installer.verify_files(false);
+    let install = || {
+        installer.install(
+            "1.0",
+            &dir.path().join("game"),
+            &CancelToken::new(),
+            &|_| {},
+        )
+    };
+    install().unwrap();
+    std::fs::remove_file(layout.library(local_rel)).unwrap();
+    assert!(install().is_err());
+}
+
+#[test]
+fn files_are_taken_by_size_without_verifying() {
+    let w = world();
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path().join("root"));
+    let child = layout.version_json("loader-1.0");
+    std::fs::create_dir_all(child.parent().unwrap()).unwrap();
+    std::fs::write(
+        &child,
+        br#"{"id":"loader-1.0","inheritsFrom":"1.0","mainClass":"loader.Main"}"#,
+    )
+    .unwrap();
+    let install = |verify: bool| {
+        Installer::new(
+            Client::new(w.transport.clone()),
+            layout.clone(),
+            w.endpoints.clone(),
+            linux(),
+        )
+        .verify_files(verify)
+        .install(
+            "loader-1.0",
+            &dir.path().join("game"),
+            &CancelToken::new(),
+            &|_| {},
+        )
+        .unwrap()
+    };
+    install(true);
+
+    // The jar of the version, its copy for the loader, and a library.
+    let files = [
+        layout.version_jar("1.0"),
+        layout.version_jar("loader-1.0"),
+        layout.library("a/b/1/b-1.jar"),
+    ];
+    let good: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+    let damaged: Vec<_> = good.iter().map(|b| vec![b'#'; b.len()]).collect();
+    let on_disk = || -> Vec<_> { files.iter().map(|f| std::fs::read(f).unwrap()).collect() };
+    for (file, bytes) in files.iter().zip(&damaged) {
+        std::fs::write(file, bytes).unwrap();
+    }
+    install(false);
+    assert_eq!(on_disk(), damaged);
+    install(true);
+    assert_eq!(on_disk(), good);
+
+    // A file of another size, or none, is replaced either way.
+    std::fs::write(&files[0], b"#").unwrap();
+    std::fs::write(&files[1], b"#").unwrap();
+    std::fs::remove_file(&files[2]).unwrap();
+    install(false);
+    assert_eq!(on_disk(), good);
 }
 
 #[test]

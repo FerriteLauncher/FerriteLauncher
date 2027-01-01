@@ -12,6 +12,7 @@
 //!
 //! Files that are already present and valid are not downloaded again, so
 //! re-running an install is cheap and works offline once complete.
+//! [`Installer::verify_files`] says whether "valid" includes the checksum.
 
 pub mod assets;
 pub mod libraries;
@@ -159,6 +160,7 @@ pub struct Installer {
     env: Environment,
     concurrency: usize,
     library_overrides: LibraryOverrides,
+    verify_files: bool,
 }
 
 impl Installer {
@@ -170,6 +172,7 @@ impl Installer {
             env,
             concurrency: 16,
             library_overrides: LibraryOverrides::default(),
+            verify_files: true,
         }
     }
 
@@ -182,6 +185,16 @@ impl Installer {
 
     pub fn concurrency(mut self, n: usize) -> Self {
         self.concurrency = n.max(1);
+        self
+    }
+
+    /// Whether the checksums of the game files that are already there are
+    /// compared (the default). Without it, a file that is there and has
+    /// the right size is taken as it is. The version JSON and the asset
+    /// index are always compared, because that is also how a new one from
+    /// Mojang is noticed, and so is every file that is downloaded.
+    pub fn verify_files(mut self, verify: bool) -> Self {
+        self.verify_files = verify;
         self
     }
 
@@ -229,7 +242,9 @@ impl Installer {
     }
 
     fn downloader(&self) -> Downloader {
-        Downloader::new(self.client.clone()).concurrency(self.concurrency)
+        Downloader::new(self.client.clone())
+            .concurrency(self.concurrency)
+            .verify_existing(self.verify_files)
     }
 
     /// Install `id` (aliases `latest-release` / `latest-snapshot` work).
@@ -326,7 +341,7 @@ impl Installer {
             source_jar
         } else {
             let own = self.layout.version_jar(&version.id);
-            copy_if_changed(&source_jar, &own)?;
+            copy_if_changed(&source_jar, &own, self.verify_files)?;
             own
         };
         on_event(InstallEvent::StageFinished(Stage::Libraries));
@@ -406,6 +421,9 @@ impl Installer {
     ) -> Result<(), InstallError> {
         for (rel, sha1) in &patched.local_files {
             let path = self.layout.library(rel);
+            if !self.verify_files && path.is_file() {
+                continue;
+            }
             let problem = match ferrite_net::download::file_sha1(&path) {
                 Ok(actual) if actual.eq_ignore_ascii_case(sha1) => continue,
                 Ok(_) => {
@@ -478,8 +496,9 @@ fn parse_sha1(bytes: &[u8]) -> Option<String> {
         .then(|| hash.to_ascii_lowercase())
 }
 
-/// Copy `from` to `to` unless `to` already has the same content.
-fn copy_if_changed(from: &Path, to: &Path) -> Result<(), InstallError> {
+/// Copy `from` to `to` unless `to` already has the same content, or only
+/// the same size when `compare_content` is off.
+fn copy_if_changed(from: &Path, to: &Path, compare_content: bool) -> Result<(), InstallError> {
     let io_err = |path: &Path| {
         let path = path.to_path_buf();
         move |source| InstallError::Io { path, source }
@@ -487,7 +506,9 @@ fn copy_if_changed(from: &Path, to: &Path) -> Result<(), InstallError> {
     let same = || -> std::io::Result<bool> {
         Ok(
             std::fs::metadata(to)?.len() == std::fs::metadata(from)?.len()
-                && ferrite_net::download::file_sha1(to)? == ferrite_net::download::file_sha1(from)?,
+                && (!compare_content
+                    || ferrite_net::download::file_sha1(to)?
+                        == ferrite_net::download::file_sha1(from)?),
         )
     };
     if same().unwrap_or(false) {

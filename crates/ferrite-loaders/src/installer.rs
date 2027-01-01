@@ -99,11 +99,16 @@ impl OpenedInstaller {
 pub struct LoaderInstaller {
     layout: Layout,
     downloader: Downloader,
+    verify_files: bool,
 }
 
 impl LoaderInstaller {
     pub fn new(layout: Layout, downloader: Downloader) -> Self {
-        Self { layout, downloader }
+        Self {
+            layout,
+            downloader,
+            verify_files: true,
+        }
     }
 
     /// Read and check the installer's profile and version JSON.
@@ -186,6 +191,15 @@ impl LoaderInstaller {
         Ok(installer.id().to_owned())
     }
 
+    /// Whether the checksums of the files an earlier install made are
+    /// compared to find out if it is still in place (the default). Without
+    /// it, files that are there count. An install that runs again compares
+    /// them either way.
+    pub fn verify_files(mut self, verify: bool) -> Self {
+        self.verify_files = verify;
+        self
+    }
+
     /// Whether an earlier [`LoaderInstaller::finish`] of this installer
     /// completed and its results are still in place: the version JSON is
     /// the one in the installer (it is written last), and every game
@@ -203,7 +217,8 @@ impl LoaderInstaller {
             .iter()
             .all(|lib| match library_file(lib) {
                 Ok(Some(file)) if file.url.is_empty() => {
-                    is_valid(&self.layout.library(&file.path), file.sha1.as_deref())
+                    let sha1 = file.sha1.as_deref().filter(|_| self.verify_files);
+                    is_valid(&self.layout.library(&file.path), sha1)
                 }
                 Ok(_) => true,
                 Err(_) => false,

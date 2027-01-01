@@ -153,6 +153,7 @@ pub struct Loaders {
     layout: Layout,
     endpoints: LoaderEndpoints,
     concurrency: usize,
+    verify_files: bool,
 }
 
 impl Loaders {
@@ -162,11 +163,18 @@ impl Loaders {
             layout,
             endpoints,
             concurrency: 16,
+            verify_files: true,
         }
     }
 
     pub fn concurrency(mut self, n: usize) -> Self {
         self.concurrency = n.max(1);
+        self
+    }
+
+    /// See [`LoaderInstaller::verify_files`].
+    pub fn verify_files(mut self, verify: bool) -> Self {
+        self.verify_files = verify;
         self
     }
 
@@ -300,7 +308,8 @@ impl Loaders {
             minecraft: minecraft.clone(),
             source,
         })?;
-        let installer = LoaderInstaller::new(self.layout.clone(), self.downloader());
+        let installer = LoaderInstaller::new(self.layout.clone(), self.downloader())
+            .verify_files(self.verify_files);
         Ok(installer.finish(&opened, &client_jar, &java, cancel, &|e| {
             on_event(LoaderEvent::Installer(e))
         })?)

@@ -140,21 +140,20 @@ pub fn bytes_sha1(bytes: &[u8]) -> String {
 /// Whether `task.dest` exists and matches the expected checksum / size.
 /// Without a checksum or size, existence is enough.
 pub fn is_up_to_date(task: &DownloadTask) -> bool {
+    has_expected_size(task)
+        && task
+            .sha1
+            .as_ref()
+            .is_none_or(|expected| file_sha1(&task.dest).is_ok_and(|h| h == *expected))
+}
+
+/// Whether `task.dest` is a file of the expected size (of any size when
+/// none is known). Its content is not read.
+fn has_expected_size(task: &DownloadTask) -> bool {
     let Ok(meta) = fs::metadata(&task.dest) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
-    if let Some(size) = task.size {
-        if meta.len() != size {
-            return false;
-        }
-    }
-    match &task.sha1 {
-        Some(expected) => file_sha1(&task.dest).is_ok_and(|h| h == *expected),
-        None => true,
-    }
+    meta.is_file() && task.size.is_none_or(|size| meta.len() == size)
 }
 
 pub struct Downloader {
@@ -162,6 +161,7 @@ pub struct Downloader {
     concurrency: usize,
     retries: u32,
     retry_delay: Duration,
+    verify_existing: bool,
 }
 
 impl Downloader {
@@ -171,6 +171,7 @@ impl Downloader {
             concurrency: 8,
             retries: 3,
             retry_delay: Duration::from_millis(500),
+            verify_existing: true,
         }
     }
 
@@ -187,6 +188,22 @@ impl Downloader {
     pub fn retry_delay(mut self, d: Duration) -> Self {
         self.retry_delay = d;
         self
+    }
+
+    /// Whether the checksums of files that are already there are compared
+    /// (the default). Without it, a file of the expected size is taken as
+    /// it is. What is downloaded is verified either way.
+    pub fn verify_existing(mut self, verify: bool) -> Self {
+        self.verify_existing = verify;
+        self
+    }
+
+    fn can_skip(&self, task: &DownloadTask) -> bool {
+        if self.verify_existing {
+            is_up_to_date(task)
+        } else {
+            has_expected_size(task)
+        }
     }
 
     /// Download every task. Duplicate destinations are downloaded once.
@@ -238,7 +255,7 @@ impl Downloader {
                         let i = next.fetch_add(1, Ordering::SeqCst);
                         let Some(task) = tasks.get(i) else { return };
 
-                        if is_up_to_date(task) {
+                        if self.can_skip(task) {
                             if let Some(size) = task.size {
                                 total_bytes.fetch_sub(size, Ordering::SeqCst);
                             }
@@ -418,6 +435,49 @@ mod tests {
         let report = d.run(vec![task], &CancelToken::new(), &|_| {}).unwrap();
         assert_eq!(report.skipped, 1);
         assert_eq!(t.request_count("u/a"), 1);
+    }
+
+    #[test]
+    fn existing_files_are_taken_by_size_without_verifying() {
+        let (t, d, dir) = setup();
+        t.route("u/a", 200, b"hello".to_vec());
+        let task = DownloadTask::new("u/a", dir.path().join("a.txt"))
+            .sha1(Some(bytes_sha1(b"hello")))
+            .size(Some(5));
+        let run = |d: &Downloader| {
+            d.run(vec![task.clone()], &CancelToken::new(), &|_| {})
+                .unwrap()
+        };
+        let d = d.verify_existing(false);
+
+        // Same size, other content: taken as it is.
+        fs::write(&task.dest, b"jello").unwrap();
+        assert_eq!(run(&d).skipped, 1);
+        assert_eq!(fs::read(&task.dest).unwrap(), b"jello");
+        // Another size, or no file: downloaded.
+        fs::write(&task.dest, b"hell").unwrap();
+        assert_eq!(run(&d).downloaded, 1);
+        fs::remove_file(&task.dest).unwrap();
+        assert_eq!(run(&d).downloaded, 1);
+        assert_eq!(fs::read(&task.dest).unwrap(), b"hello");
+
+        fs::write(&task.dest, b"jello").unwrap();
+        assert_eq!(run(&d.verify_existing(true)).downloaded, 1);
+        assert_eq!(fs::read(&task.dest).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn downloads_are_verified_without_verifying_existing_files() {
+        let (t, d, dir) = setup();
+        t.route("u/a", 200, b"jello".to_vec());
+        let task = DownloadTask::new("u/a", dir.path().join("a.txt"))
+            .sha1(Some(bytes_sha1(b"hello")))
+            .size(Some(5));
+        let result = d
+            .verify_existing(false)
+            .run(vec![task.clone()], &CancelToken::new(), &|_| {});
+        assert!(matches!(result, Err(DownloadError::Failed(_))));
+        assert!(!task.dest.exists());
     }
 
     #[test]

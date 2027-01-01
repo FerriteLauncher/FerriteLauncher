@@ -79,7 +79,7 @@ fn fixture(version_id: &str) -> Fixture {
     let version = json!({
         "id": version_id, "inheritsFrom": "1.0", "mainClass": "test.Boot",
         "libraries": [
-            {"name": "test:loader:1.0:client", "downloads": {"artifact": {"path": "test/loader/1.0/loader-1.0-client.jar", "url": ""}}},
+            {"name": "test:loader:1.0:client", "downloads": {"artifact": {"path": "test/loader/1.0/loader-1.0-client.jar", "url": "", "sha1": bytes_sha1(b"patched")}}},
             {"name": "test:universal:1", "downloads": {"artifact": {"path": "test/universal/1/universal-1.jar", "url": "http://m/not-used.jar"}}}
         ]
     });
@@ -241,5 +241,33 @@ fn a_failed_reinstall_leaves_no_launchable_version() {
         )
         .unwrap_err();
     assert!(!f.layout.version_json("loader-1.0").exists());
+    assert!(!installer.is_installed(&opened));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_damaged_file_counts_as_installed_only_without_verifying() {
+    let f = fixture("loader-1.0");
+    let opened = LoaderInstaller::open(&f.installer).unwrap();
+    let installer = LoaderInstaller::new(
+        f.layout.clone(),
+        Downloader::new(Client::new(f.transport.clone())),
+    );
+    let java = fake_java(f.layout.root().parent().unwrap());
+    installer
+        .finish(
+            &opened,
+            &f.minecraft_jar,
+            &java,
+            &CancelToken::new(),
+            &|_| {},
+        )
+        .unwrap();
+    let patched = f.layout.library("test/loader/1.0/loader-1.0-client.jar");
+    fs::write(&patched, b"damaged").unwrap();
+    assert!(!installer.is_installed(&opened));
+    let installer = installer.verify_files(false);
+    assert!(installer.is_installed(&opened));
+    fs::remove_file(&patched).unwrap();
     assert!(!installer.is_installed(&opened));
 }
