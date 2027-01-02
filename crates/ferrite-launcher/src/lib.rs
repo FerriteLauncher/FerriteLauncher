@@ -73,7 +73,9 @@ pub use ferrite_confine::{
     Sandbox, SandboxError, Support as SandboxSupport, run_if_asked as run_sandbox_helper_if_asked,
     support as sandbox_support,
 };
-pub use ferrite_git::{CommitInfo, DEFAULT_GITIGNORE, Git, GitError, Repo, redact_url};
+pub use ferrite_git::{
+    CommitInfo, DEFAULT_GITIGNORE, Git, GitError, Repo, is_managed as is_under_git, redact_url,
+};
 pub use ferrite_install::Stage;
 pub use ferrite_launch_args::QuickPlay;
 pub use ferrite_loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
@@ -122,6 +124,7 @@ mod mod_check;
 mod mod_fix;
 mod mod_guard;
 mod mod_list;
+mod mod_projects;
 mod mod_undo;
 mod mod_update;
 mod modpack;
@@ -149,6 +152,10 @@ pub use ferrite_migrate::copy::{
 };
 pub use ferrite_migrate::launchers::{Install, Instance, Kind as LauncherKind, NotTaken};
 pub use ferrite_migrate::survey::{Amount, LeftOut as NotCopied, Part, Reason as NotCopiedReason};
+pub use ferrite_mod_project::{
+    JarPattern, ModProject, ModProjects, ProjectError as ModProjectError, ProjectSettings,
+    Source as ProjectSource, suggest as suggest_mod_project,
+};
 pub use ferrite_modpack::Runs as PackRuns;
 pub use ferrite_modpack::import::{
     Downloads, FillReport, Filling, ImportEvent, ImportPlan, PackRecord,
@@ -212,6 +219,7 @@ pub use mod_list::{
     ModListError, ModListExport, ModListFormat, ModListImport, ModListKept, ModListManual,
     ModListOtherVersion,
 };
+pub use mod_projects::{ProjectBuild, ProjectState};
 pub use mod_undo::ModUndo;
 pub use mod_update::{Along, ModUpdate};
 pub use modpack::{
@@ -582,6 +590,13 @@ pub enum LauncherError {
         "the sandbox of this profile blocks the network, so the game cannot join a server; change that in its sandbox settings"
     )]
     SandboxBlocksServer,
+    /// Mods that are built from a project of the user's.
+    #[error(transparent)]
+    ModProject(#[from] ferrite_mod_project::ProjectError),
+    #[error(
+        "the project in {folder} cannot be built: a game may write to {by}, and could change what the build runs outside of its sandbox; move the project elsewhere"
+    )]
+    ProjectInReach { folder: PathBuf, by: PathBuf },
     /// Noting the mods of a sandboxed game, or putting them back.
     #[error(transparent)]
     ModGuard(mod_guard::ModGuardError),
