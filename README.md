@@ -25,6 +25,9 @@ MOJANG OR MICROSOFT.**
 - **Problem mods:** when the game crashes or something is wrong, start it
   with parts of the mods until the ones behind it are found. This happens in
   a copy of the game folder.
+- **Your own mods:** put the project of a mod that you write into a profile.
+  Ferrite builds it, and builds it again before the game starts when git shows
+  a change.
 - **Modpacks:** search Modrinth and CurseForge, start a profile from a
   modpack or add one to a profile, switch it off as a whole, and update it
   without losing what you changed.

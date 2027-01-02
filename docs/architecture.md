@@ -11,7 +11,7 @@ facade       ferrite-launcher
 pipelines    ferrite-install  ferrite-loaders  ferrite-accounts
              ferrite-mods  ferrite-packs  ferrite-sources  ferrite-modpack
              ferrite-templates  ferrite-server  ferrite-confine
-             ferrite-migrate
+             ferrite-migrate  ferrite-mod-project
 features     ferrite-profile  ferrite-java  ferrite-process
              ferrite-launch-args  ferrite-multiplayer  ferrite-worlds
              ferrite-skin  ferrite-git  ferrite-jar  ferrite-tree  ferrite-notes
@@ -59,6 +59,7 @@ have nothing else in common need it:
 | `ferrite-launch-args` | Build JVM and game arguments from a version JSON | No |
 | `ferrite-process` | Spawn the game (or let a sandbox backend spawn it) and stream its output as plain lines | Process |
 | `ferrite_process::command` | Start other programs without a console window appearing on Windows; every program Ferrite starts goes through it (`clippy.toml` refuses `Command::new`) | Process |
+| `ferrite_process::shell` | Run a command line that the user typed, in the shell of the system, line by line and with all that it starts ended when it is cancelled | Process |
 | `ferrite_process::crash` | Read a crash report or the end of the log, tell whether two crashes have a cause in common, notice that a starting game has got to its title screen | No |
 | `ferrite_process::log4j` | Turn the XML events of the game's log4j console into plain log lines | No |
 | `ferrite-install` | Install pipeline: manifest, version, client and libraries, assets, natives | Network, disk |
@@ -113,6 +114,8 @@ have nothing else in common need it:
 | `ferrite_mods::check` | Check an indexed `mods` folder against the game (Minecraft, loader, FancyModLoader and Java versions): missing or out-of-range requirements, incompatible mods, wrong-loader and duplicate jars; dependency overrides are applied as the loader applies them | No |
 | `ferrite_mods::culprit` | Decide with which mods to start the game next to find the ones behind a problem: starts that hold what their mods require, mods that cause it together, starts that tell nothing | No |
 | `ferrite_mods::undo` | Keep the jars that the last update replaced, outside the game directory; plan going back (what was added, removed or changed by hand since), do it, and forward again | Disk |
+| `ferrite-mod-project` | Mods that are built from a project of the user's: the projects of a profile and what each was built from (`<root>/mod-projects/`), whether git says that one changed, running its build, finding the jar that came out, and what is usual for Gradle and Maven | Process, disk |
+| `ferrite_launcher::mod_projects` | Build a mod project and put its jar in the place of the one before, or in through a plan the first time; which projects are built before a start; no project where the game could write to it | Process, network, disk |
 | `ferrite_launcher::mod_update` | Updating some mods and not the others: which others have to be updated along unless the user keeps them as they are, and what the mods check would find then | Network, disk |
 | `ferrite_modpack::installed` | The packs of a directory: add one, switch it off and on, take it out, put another version of it in place (compare what the old version brought, what the new one brings and what is there), and undo that | Network, disk |
 | `ferrite_launcher::mod_fix` | What may settle a finding of the mods check (`fixes`), and the plan for it: the newest version of a mod whose jar takes the finding away and breaks nothing else, a missing mod, a file downloaded again | Network, disk |
@@ -154,6 +157,7 @@ have nothing else in common need it:
 | `ferrite_multiplayer::status` | Ask a multiplayer server what the game's list shows: message, icon, players, version, ping. Follows the DNS entry (SRV), falls back to the request of versions before 1.7, limits the size and time of an answer and cleans its text | Network |
 | `ferrite-notes` | The folder `.ferrite/` of a game or server directory, where everything is that Ferrite keeps there for itself: read a file, replace it in one step, never through a link | Disk |
 | `ferrite-git` | Git history of a game directory through the `git` command, with the git directory kept outside it: create, commit when something changed, remotes, push, list commits, put files back as they were in one | Disk, process, network |
+| `ferrite_git::contents` | The files of a repository of the user's as git would commit them now, as one id, without touching its index, its objects or its branches | Disk, process |
 | `ferrite-launcher` | Ties everything together for front ends and reports `LaunchEvent`s | All |
 | `ferrite-app` | What both front ends share: settings of the app, background jobs with cancellation and per-profile locks, progress folding, errors turned into a title, causes and a hint, and flows (sign-in, play, profile saving, mods, packs, modpack import, moving from other launchers, git history, skin and cape, the search for the mods behind a problem, undoing an update of mods) | All |
 | `ferrite-cli` | The `ferrite` command line tool | All |

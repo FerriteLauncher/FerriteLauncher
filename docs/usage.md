@@ -614,6 +614,7 @@ target/release/ferrite mod add sodium lithium               # newest release + r
 target/release/ferrite mod add curseforge:jei --channel beta
 target/release/ferrite mod add modrinth:sodium --version <version-id> --dry-run
 target/release/ferrite mod add ~/Downloads/sodium.jar       # a jar you have (see below)
+target/release/ferrite mod project add ~/dev/my-mod         # a mod that you write, built for you (see below)
 target/release/ferrite mod list                             # --json for scripts
 target/release/ferrite mod update --check                   # then without --check to apply
 target/release/ferrite mod update sodium                    # only this one, and what does not fit it then
@@ -671,6 +672,50 @@ copied, so yours stays where it is.
   then nothing is added at all. If the mod has a version that fits, it is
   named. `--incompatible` adds a mod for another game all the same.
 - Of several files with the same mod, the newest one that fits is added.
+
+**A mod that you write** can be in a profile as its project, and Ferrite
+builds it. You give the folder of the project, the command that builds it and
+where the jar is then:
+
+```sh
+target/release/ferrite mod project add ~/dev/my-mod                       # Gradle and Maven: both are filled in
+target/release/ferrite mod project add ~/dev/my-mod --command "./gradlew :fabric:build" --jar "fabric/build/libs/*.jar"
+target/release/ferrite mod project list                                   # whether each changed since its build
+target/release/ferrite mod project build                                  # now, changed or not; or only the ones you name
+target/release/ferrite mod project set my-mod --jar "build/libs/my-mod-*.jar"
+target/release/ferrite mod project set my-mod --auto-build false
+target/release/ferrite mod project remove my-mod                          # with its jar; the project stays as it is
+```
+
+- **When it is built by itself:** before the game and before the profile's
+  server starts, if the project is in git and its files are not the ones
+  that the jar was built from. Changes that are not committed count, and so do new
+  files, unless `.gitignore` names them; a commit that changes no file does
+  not. Nothing is built while you only edit. `mod project list` and the Mods
+  tab show what changed.
+- **Without git**, or with `--auto-build false`, only `mod project build` and
+  the hammer in the Mods tab build it.
+- **When the build fails**, the jar from before stays and the game does not
+  start, so that you never test old code without knowing. The end of the
+  build's output says why. `profile launch --no-build` and `server start
+  --no-build` start with the jars that are there.
+- **Which jar:** `*` stands for any text in a name, and a folder alone for any
+  jar in it. Jars with the source, the documentation or the unfinished mod
+  (`-sources`, `-javadoc`, `-dev`) are passed over. Of several, one that this
+  build wrote counts, or else the newest. When that leaves more than one,
+  nothing is put in and they are named, for you to say it more exactly.
+- **In the mods folder** the new jar takes the place of the old one, also when
+  its name has another version in it. The first build adds what the mod needs
+  from Modrinth or CurseForge, as for a jar that you have, and the copy of the
+  mod that was there makes way. A project that is switched off stays off, and is
+  not built by itself.
+- **The command** runs in the folder of the project, with `sh` or on Windows
+  with `cmd`. `./gradlew` works on both. It runs as you and outside of the
+  sandbox, so add only projects that you trust. It is kept with the profile in
+  Ferrite's own folder (`mod-projects/`), where neither the game nor a git
+  history nor a modpack can put one in or change it. Copies of the profile,
+  templates and exported lists do not have it. A project in a folder that a
+  sandboxed game may write to is refused.
 
 **A mod that is switched off** keeps its jar, with `.disabled` behind the
 file name, as other launchers do it; the loaders pass over such files. When

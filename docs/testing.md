@@ -25,6 +25,7 @@ bash tests/e2e/worlds.sh      # opening a singleplayer world at start, with the 
 bash tests/e2e/culprit.sh     # finding the mods behind a problem, with the fake game
 bash tests/e2e/crash.sh       # what Ferrite says about a crash, with the fake game
 bash tests/e2e/undo.sh        # undoing an update of mods, with the fake game and the fake Modrinth
+bash tests/e2e/mod_project.sh  # mods built from a project of the user's, with the fake game
 bash tests/e2e/play_time.sh   # how long profiles were played, with the fake game
 bash tests/e2e/all.sh         # all of the end-to-end tests, or the ones named after it
 ```
@@ -363,6 +364,15 @@ screenshots stay, that everything is as before after going forward again,
 that one world goes back by itself, that nothing does while a Java program
 holds that world's lock as the game does (`HoldLock.java`), and that the
 Minecraft version goes back with the mods.
+
+`tests/e2e/mod_project.sh` has a project whose "compiler" is a script that
+packs a jar and writes down that it ran. It checks when it runs before the
+fake game and when not (nothing changed, a commit alone, a change that is not
+committed, a new file, a mod that is off, no git), that the new jar
+takes the place of the old one, that a build that fails starts nothing and
+leaves the jar, and that the command is neither in the game's folder nor in a
+copy or a template of the profile. `tests/e2e/server.sh` does the same before
+a server starts.
 
 ## The desktop app
 

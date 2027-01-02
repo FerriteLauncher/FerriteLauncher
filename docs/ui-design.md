@@ -657,6 +657,15 @@ place that shows its progress in full.
   no version settles it, a line below the finding says so. The folder is
   checked again after any change, so a finding goes once it is settled.
   The first 40 findings show.
+- **Add mod project** (Mods tab, in the menu beside Add mods): the folder,
+  the build command, where the jar is, and whether it is built when something
+  changed. Picking a folder fills in what is usual for Gradle and Maven,
+  unless something else was typed. A line says that the command runs outside
+  of the sandbox. A running build is a line at the top of the tab, with the
+  last line of its output and Cancel; one that failed is a panel there, with
+  the end of the output and "Build again". The row has a hammer where
+  others have their version, and a badge when the source changed, the
+  last build failed or none was made yet.
 - **Find problem mod** (Mods tab, and the Log tab after a crash): what goes
   wrong (a crash at start, or something the player sees), the world to
   open, and under "More options" the mods that stay in and requirements

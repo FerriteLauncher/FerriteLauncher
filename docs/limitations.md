@@ -32,6 +32,7 @@ both front ends share one data directory and behave the same.
 | 1y | Long logs: every line of a game's or a server's log can be read, selected, copied and searched in the desktop app, and what does not fit in memory is on the disk while Ferrite runs; the logs of earlier games opened in the same place | Done (Linux) |
 | 1ab | Modpacks as one item of a profile, its server or a template: searched, added, switched off as a whole and removed; every mod can be switched off | Done; tried with one real Modrinth pack, CurseForge only against the fake API |
 | 1ac | A default for the memory of all profiles, and an amount that fits the computer | Done (Linux) |
+| 1ad | Mods from a project: a profile builds a mod from its source, by itself before a start when git shows a change | Done (Linux); tried with a real Fabric project and Gradle |
 | 2 | gpui desktop UI on top of `ferrite-launcher`: profiles, play and console, accounts, mods, resource packs and shaders, modpack import, sandbox, libraries and git history | Done on Linux (Wayland, tried under sway); on Windows and macOS the window opened |
 
 ## Stage 1: core crates and CLI
@@ -2024,6 +2025,48 @@ Functional limits:
   what is left after they took a little. Limits of a container are not seen.
 - **Only `-Xmx` and the like in the profile's own Java arguments are seen**,
   not those in a file named with `@`.
+
+## Stage 1ad: mods from a project
+
+What was verified:
+
+- Unit tests on Linux: which jar counts, what is usual for Gradle and Maven,
+  when the files of a repository count as changed and that the repository is
+  not touched, a build that fails, is cancelled or leaves no jar, the new jar
+  in the place of the old one, no project where the game could write to it.
+- `tests/e2e/mod_project.sh` and `server.sh` (see [Testing](testing.md)).
+- A real project (January 2027): a small Fabric mod for 1.21.1 with Fabric
+  Loom and Gradle 8.14. It was added, built again before a start after a change that
+  was not committed and not when nothing changed; a compile error kept the
+  jar; the real Fabric loader loaded the jar and ran the mod, up to the EULA
+  stop of the server.
+- By hand in the window: adding that project, a build with its output, one
+  that fails and "Start anyway" with the fake game, the badges and the menu
+  of the row.
+
+Not verified: a real project for NeoForge, one with Maven, a build on Windows and
+macOS by hand (the unit tests run there in the CI), the mod in a real game
+with a window.
+
+Functional limits:
+
+- **Changes are looked for before a start**, not while you edit, and a
+  running game does not get the new jar.
+- **Only git tells whether something changed**, and only inside the
+  project's own folder. A file that `.gitignore` names, another
+  project that this one is built from, and a new snapshot of a dependency are
+  not seen; the hammer builds all the same.
+- **Changes in a submodule** are seen only once another commit of it is
+  checked out.
+- **The build gets the environment of Ferrite.** A desktop app that was not
+  started from a terminal may have another `PATH` and no `JAVA_HOME`, above
+  all on macOS, so that `gradle` or the right Java is not found.
+  `./gradlew`, and `JAVA_HOME=/path ./gradlew build` as the command, help.
+- **Ferrite does not limit the build**: it may do all that you may, and take
+  as long as it likes. Cancel ends it with what it started. A Gradle daemon goes
+  on by itself, as after a build in a terminal.
+- **Each profile has projects of its own.** The same folder in two profiles
+  is built for each, one after the other.
 
 ## Stage 2: gpui UI
 

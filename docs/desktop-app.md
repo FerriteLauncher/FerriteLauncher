@@ -101,6 +101,14 @@ with `--manifest-path ui/Cargo.toml` (or from inside `ui/`); a plain
   mods" has a Modpacks tab, for a profile, its server and a template, which
   searches Modrinth and CurseForge and takes the address of a pack's page or
   a file. What is in the profile already stays as it is.
+- **Mods that you write** can be in a profile as their project: "Add mod
+  project" in the menu beside "Add mods" asks for the folder, the command that
+  builds it and where the jar is then, and fills in what is usual for Gradle
+  and Maven. It is built at once, and again before the game or the server
+  starts when git shows a change, committed or not. The hammer in the row
+  builds it now. When a build fails, the game does not start, the jar from
+  before stays, and the error is shown with "Build again" and "Start
+  anyway". See [Usage](usage.md) for the details.
 - **Read about a mod before adding it**: the searches for mods, modpacks,
   resource packs and shaders show the details of a result on the right: its
   description, pictures, license, versions and links to its page, source
