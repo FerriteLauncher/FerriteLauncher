@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ferrite_app::flows::history::HistoryKind;
+use ferrite_app::flows::mod_projects::Builds;
 use ferrite_app::flows::mods::{self, InstalledMods};
 use ferrite_app::flows::server::{
     self as flow, ServerControl, ServerExit, ServerProperties, ServerRunError, ServerRunEvent,
@@ -45,6 +46,7 @@ use super::installed_mods::{ModList, ModListEvent};
 use super::memory_field::{MemoryField, MemoryOf};
 use super::menu;
 use super::mod_fix::{Place, report_list};
+use super::mod_project::{build_problem, fold_build};
 use super::problem::problem_panel;
 use super::version_fields::{label_row, tall_label_row};
 use crate::background;
@@ -69,8 +71,20 @@ pub enum ServerMsg {
 }
 
 /// Install (if needed) and start the server of `profile`, as a job.
-/// `mod_check` replaces the profile's mode for this start.
-pub fn start_server(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App) -> Entity<Job> {
+/// `mod_check` replaces the profile's mode for this start. `builds` says
+/// whether mods from projects that changed are built first.
+pub fn start_server(
+    profile: &Profile,
+    mod_check: Option<ModCheck>,
+    builds: Builds,
+    cx: &mut App,
+) -> Entity<Job> {
+    // The jars of a game that runs stay as they are.
+    let in_use = AppState::get(cx)
+        .jobs
+        .read(cx)
+        .profile_busy(&profile.id, cx);
+    let builds = if in_use { Builds::None } else { builds };
     let services = AppState::services(cx);
     let profile = profile.clone();
     let (control, commands) = ServerControl::new();
@@ -100,6 +114,7 @@ pub fn start_server(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App
                     &launcher,
                     &profile,
                     mod_check.unwrap_or(profile.mod_check),
+                    builds,
                     &control,
                     commands,
                     on_line,
@@ -124,13 +139,25 @@ pub fn start_server(profile: &Profile, mod_check: Option<ModCheck>, cx: &mut App
                         JobState::Failed(problem)
                     }
                     Err(ServerRunError::Launcher(LauncherError::Cancelled)) => JobState::Cancelled,
+                    Err(ServerRunError::Build(e)) => {
+                        if let Some(project) = &mut job.project {
+                            project.failed = true;
+                        }
+                        let why = build_problem(&e.error);
+                        let mut problem = Problem::new(e.to_string());
+                        problem.causes = std::iter::once(why.title).chain(why.causes).collect();
+                        JobState::Failed(problem)
+                    }
                     Err(e) => JobState::Failed(Problem::from_error(&e)),
                 }
             },
             cx,
         )
     });
-    job.update(cx, |j, _| j.server = Some(for_job));
+    job.update(cx, |j, _| {
+        j.server = Some(for_job);
+        j.builds = builds;
+    });
     job
 }
 
@@ -202,6 +229,7 @@ fn fold_server(job: &mut Job, msg: ServerMsg) {
                     }
                 }
             }
+            ServerRunEvent::Build(e) => fold_build(job, e),
             ServerRunEvent::Ready(r) => job.progress.stage(s::server_running(&r.label())),
             ServerRunEvent::Synced(r) => {
                 if r.changed() {
@@ -291,7 +319,7 @@ impl EulaView {
                     Ok(Ok(())) => {
                         window.close_dialog(cx);
                         if let Some(mode) = this.then {
-                            start_server(&this.profile, Some(mode), cx);
+                            start_server(&this.profile, Some(mode), Builds::Changed, cx);
                         }
                         AppState::get(cx)
                             .profiles
@@ -440,6 +468,8 @@ impl ServerTab {
         cx.subscribe_in(&own, window, |this, _, event, window, cx| match event {
             ModListEvent::Changed => this.reload(cx),
             ModListEvent::Remove(row) => this.remove_own(&row.installed, window, cx),
+            // Projects are the profile's: this list has the server's own jars.
+            ModListEvent::Project(..) => {}
         })
         .detach();
         let mut this = Self {
@@ -633,7 +663,7 @@ impl ServerTab {
         };
         let agreed = self.loaded.as_ref().is_some_and(|l| l.state.eula);
         if agreed {
-            start_server(&profile, None, cx);
+            start_server(&profile, None, Builds::Changed, cx);
         } else {
             open_eula(&profile, Some(profile.mod_check), window, cx);
         }
@@ -1073,8 +1103,23 @@ impl ServerTab {
                     cx,
                 ));
             }
-            if let Some(report) = &j.mod_check {
+            if j.project.as_ref().is_some_and(|p| p.failed) {
                 let p = profile.clone();
+                body = body.child(
+                    h_flex().flex_none().child(
+                        Button::new("server-start-unbuilt")
+                            .small()
+                            .outline()
+                            .label(s::START_ANYWAY)
+                            .tooltip(s::START_WITHOUT_BUILD)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                start_server(&p, None, Builds::None, cx);
+                            })),
+                    ),
+                );
+            }
+            if let Some(report) = &j.mod_check {
+                let (p, builds) = (profile.clone(), j.builds);
                 let place = Place::new(profile, PackRuns::Server, Some(j.id));
                 let report = place.now(report, cx);
                 let settled = !report.has_errors();
@@ -1099,7 +1144,7 @@ impl ServerTab {
                                     })
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         let check = (!settled).then_some(ModCheck::Off);
-                                        start_server(&p, check, cx);
+                                        start_server(&p, check, builds, cx);
                                     })),
                             ),
                         )

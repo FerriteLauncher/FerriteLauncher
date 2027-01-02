@@ -686,6 +686,67 @@ pub fn note_library_overrides(n: usize) -> String {
 
 pub const NOTE_INSTALL_LATER: &str = "The new version is installed at the next launch, or now.";
 
+// Mods that are built from a project of the user's
+pub const ADD_MOD_PROJECT: &str = "Add mod project";
+pub const EDIT_MOD_PROJECT: &str = "How it is built";
+pub const ADD_AND_BUILD: &str = "Add and build";
+pub const PROJECT_FOLDER: &str = "Project folder";
+pub const PROJECT_FOLDER_PICK: &str = "Choose the project folder";
+pub const PROJECT_FOLDER_EXAMPLE: &str = "The folder with the source of your mod";
+pub const PROJECT_FOLDER_HELP: &str = "The command runs here. The folder stays where it is.";
+pub const BUILD_COMMAND: &str = "Build command";
+pub const BUILD_COMMAND_EXAMPLE: &str = "./gradlew build";
+pub const BUILD_COMMAND_HELP: &str =
+    "As you would type it in a terminal. ./gradlew works on Windows too.";
+pub const BUILT_JAR: &str = "Built jar";
+pub const BUILT_JAR_EXAMPLE: &str = "build/libs/*.jar";
+pub const BUILT_JAR_HELP: &str = "Where the jar is after the build. * stands for any text, such as the version. Jars with the source are passed over.";
+pub const AUTO_BUILD: &str = "Build when something changed";
+pub const AUTO_BUILD_HELP: &str =
+    "Before the game or the server starts, if git shows a change in the project, committed or not.";
+pub const AUTO_BUILD_NEEDS_GIT: &str = "This folder is not under version control with git, so changes are not noticed. Build it with the hammer in the list.";
+pub const BUILD_COMMAND_RUNS_AS_YOU: &str =
+    "The build runs as you, outside of the game's sandbox. Only add projects that you trust.";
+pub const BUILD_NOW: &str = "Build now";
+pub const BUILD_AGAIN: &str = "Build again";
+pub const SHOW_BUILD_LOG: &str = "Show build output";
+pub const OPEN_PROJECT_FOLDER: &str = "Open project folder";
+pub const PROJECT_SOURCE: &str = "Project";
+pub const NOT_BUILT: &str = "Not built yet";
+pub const BUILD_FAILED: &str = "Build failed";
+pub const PROJECT_CHANGED: &str = "Changed since the build";
+pub const CHANGES_UNKNOWN: &str = "Git gave an error";
+pub const START_WITHOUT_BUILD: &str = "Without a build, with the jar from before";
+pub const REMOVE_MOD_PROJECT: &str = "Remove mod project";
+
+pub fn remove_mod_project_question(title: &str) -> String {
+    format!("Take {title} out of this profile? Its jar goes from the mods folder.")
+}
+
+pub fn mod_project_stays(folder: &str) -> String {
+    format!("The project itself stays as it is, in {folder}.")
+}
+
+pub fn building(title: &str) -> String {
+    format!("Building {title}")
+}
+
+pub fn built(title: &str, version: &str, unchanged: bool) -> String {
+    let built = format!("Built {title} {version}");
+    match unchanged {
+        true => format!("{}. The jar is the same as before.", built.trim_end()),
+        false => built.trim_end().to_owned(),
+    }
+}
+
+pub fn cannot_tell_changes(title: &str, why: &str) -> String {
+    format!("Git cannot say whether {title} changed, so it is built: {why}")
+}
+
+pub fn made_way(title: &str, version: &str) -> String {
+    format!("Took out {title} {version}, another copy of the mod")
+}
+
 // Mods tab
 pub const ADD_MODS: &str = "Add mods";
 pub const CHECK_UPDATES: &str = "Check for updates";

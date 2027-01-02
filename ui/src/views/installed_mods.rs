@@ -10,7 +10,9 @@ use std::rc::Rc;
 
 use ferrite_app::Problem;
 use ferrite_app::flows::modpack::mods_of;
-use ferrite_app::flows::mods::{InstalledMods, InstalledRow, is_downloadable};
+use ferrite_app::flows::mods::{
+    InstalledMods, InstalledRow, ProjectChange, ProjectRow, is_downloadable,
+};
 use ferrite_launcher::modpacks::{
     self, LastUpdate, Member, Modpack, Outside, PackState, PackSwitch, RemovePlan,
 };
@@ -60,6 +62,16 @@ pub enum ModListEvent {
     Changed,
     /// The user wants to remove this mod.
     Remove(Box<InstalledRow>),
+    /// The user wants something with the mod project that has this id.
+    Project(ProjectAct, String),
+}
+
+/// What can be done with a mod project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectAct {
+    Build,
+    Edit,
+    Remove,
 }
 
 /// A row of the list.
@@ -69,12 +81,14 @@ enum Line {
     Pack(usize),
     /// The installed mod at this place.
     Mod { at: usize, inside: bool },
+    /// The mod project at this place.
+    Project(usize),
     /// The jar at this place among those the launcher did not install.
     Jar { at: usize, inside: bool },
 }
 
-/// The rows to show: modpacks first, then the mods that are in none. The
-/// mods of a modpack show under it when it is in `open`. With `words`, only
+/// The rows to show: modpacks first, then the mods that the user develops, then
+/// those that are in no modpack. The mods of a modpack show under it when it is in `open`. With `words`, only
 /// what has them shows, and mods of modpacks that are closed too.
 fn lines(list: &InstalledMods, open: &HashSet<String>, words: &[String]) -> Vec<Line> {
     let mut of_pack: HashMap<&str, usize> = HashMap::new();
@@ -108,6 +122,8 @@ fn lines(list: &InstalledMods, open: &HashSet<String>, words: &[String]) -> Vec<
         };
         match pack {
             Some(&i) => inside[i].push((line, shown)),
+            // It has a row as a project.
+            None if !installed && list.project_of(file).is_some() => {}
             None if shown => outside.push(line),
             None => {}
         }
@@ -127,6 +143,15 @@ fn lines(list: &InstalledMods, open: &HashSet<String>, words: &[String]) -> Vec<
         let mods = mods.filter(|(_, shown)| if filtered { *shown } else { is_open });
         out.extend(mods.map(|(line, _)| *line));
     }
+    let projects = list.projects.iter().enumerate();
+    out.extend(projects.filter_map(|(at, row)| {
+        let p = &row.project;
+        let folder = p.settings.folder.to_string_lossy();
+        let file = p.file.as_deref().unwrap_or_default();
+        let inside_one = row.file().is_some_and(|f| of_pack.contains_key(f));
+        let shown = has_words(words, &[&p.title(), file, &folder]);
+        (shown && !inside_one).then_some(Line::Project(at))
+    }));
     out.extend(outside);
     out
 }
@@ -242,8 +267,10 @@ impl ModList {
 
     /// Whether there is anything to list.
     pub fn is_empty(&self) -> bool {
-        let empty =
-            |l: &InstalledMods| l.rows.is_empty() && l.untracked.is_empty() && l.packs.is_empty();
+        let empty = |l: &InstalledMods| {
+            let jars = l.rows.is_empty() && l.untracked.is_empty();
+            jars && l.packs.is_empty() && l.projects.is_empty()
+        };
         self.list.as_ref().is_none_or(empty)
     }
 
@@ -523,8 +550,11 @@ impl ModList {
     fn title_of(&self, file: &str) -> String {
         let rows = self.list.iter().flat_map(|l| &l.rows);
         let mut rows = rows.map(|r| &r.installed);
+        let project = self.list.as_ref().and_then(|l| l.project_of(file));
         rows.find(|m| m.file_name == file)
-            .map_or_else(|| file.to_owned(), |m| m.title.clone())
+            .map(|m| m.title.clone())
+            .or_else(|| project.map(|p| p.project.title()))
+            .unwrap_or_else(|| file.to_owned())
     }
 
     fn render_line(&self, line: Line, columns: &Columns, cx: &mut Context<Self>) -> AnyElement {
@@ -534,6 +564,7 @@ impl ModList {
         match line {
             Line::Pack(i) => self.render_pack(&list.packs[i], columns, cx),
             Line::Mod { at, inside } => self.render_mod(&list.rows[at], inside, columns, cx),
+            Line::Project(at) => self.render_project(&list.projects[at], columns, cx),
             Line::Jar { at, inside } => {
                 let jar = &list.untracked[at];
                 let file = self.dir.as_ref().map(|d| d.join(jar.disk_name()));
@@ -548,6 +579,7 @@ impl ModList {
                     newer: None,
                     source: s::HAND_ADDED_SOURCE,
                     required_by: &[],
+                    project: None,
                 };
                 self.row(about, icon, inside, None, columns, cx)
             }
@@ -595,11 +627,55 @@ impl ModList {
             }),
             source: m.source.name(),
             required_by: &row.required_by,
+            project: None,
         };
         self.row(about, icon, inside, Some(row), columns, cx)
     }
 
-    /// The row of a mod. One without `installed` cannot be removed.
+    fn render_project(
+        &self,
+        row: &ProjectRow,
+        columns: &Columns,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = &row.project;
+        let title = p.title();
+        let file = row.file().map(|f| switch::disk_name(f, row.is_off()));
+        let file = self.dir.as_ref().zip(file).map(|(d, f)| d.join(f));
+        let icon = IconRequest::new(None, file);
+        let icon = project_icon(icon.as_ref(), &title, columns.icon(false), cx);
+        let theme = cx.theme();
+        let mut badges = Vec::new();
+        match (&p.built, row.has_failed(), &row.change) {
+            (_, true, _) => badges.push((s::BUILD_FAILED.to_owned(), theme.danger)),
+            (None, ..) => badges.push((s::NOT_BUILT.to_owned(), theme.warning)),
+            (_, _, ProjectChange::Changed) => {
+                badges.push((s::PROJECT_CHANGED.to_owned(), theme.link))
+            }
+            (_, _, ProjectChange::Unknown(_)) => {
+                badges.push((s::CHANGES_UNKNOWN.to_owned(), theme.warning))
+            }
+            _ => {}
+        }
+        if p.built.is_some() && row.file().is_none() {
+            badges.push((s::FILE_MISSING.to_owned(), theme.danger));
+        }
+        let about = RowText {
+            file: row.file().unwrap_or(&p.id),
+            title: &title,
+            off: row.is_off(),
+            badges,
+            version: p.version().unwrap_or_default().to_owned(),
+            newer: None,
+            source: s::PROJECT_SOURCE,
+            required_by: &[],
+            project: Some(row),
+        };
+        self.row(about, icon, false, None, columns, cx)
+    }
+
+    /// The row of a mod. One without `installed` or a project cannot be
+    /// removed.
     fn row(
         &self,
         about: RowText<'_>,
@@ -617,7 +693,9 @@ impl ModList {
             .get(about.file)
             .copied()
             .unwrap_or(!about.off);
-        let missing = installed.is_some_and(|r| r.file_missing);
+        let project = about.project;
+        let missing = installed.is_some_and(|r| r.file_missing)
+            || project.is_some_and(|p| p.file().is_none());
         let file = about.file.to_owned();
         let tip = if on {
             s::SWITCH_MOD_OFF
@@ -643,6 +721,43 @@ impl ModList {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(ModListEvent::Remove(Box::new(row.clone())))
                 }))
+        });
+        let act_on = |act: ProjectAct, id: &str| {
+            let id = id.to_owned();
+            cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(ModListEvent::Project(act, id.clone()))
+            })
+        };
+        let remove = remove.or_else(|| {
+            let of = &project?.project;
+            let button = Button::new(id("remove-project"))
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(IconName::Trash))
+                .tooltip(s::REMOVE_MOD_PROJECT)
+                .disabled(busy)
+                .on_click(act_on(ProjectAct::Remove, &of.id));
+            Some(button)
+        });
+        let build = project.map(|p| {
+            let key = p.project.id.clone();
+            let button = Button::new(id("build-project"))
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(IconName::Hammer))
+                .tooltip(s::BUILD_NOW)
+                .disabled(busy)
+                .on_click(act_on(ProjectAct::Build, &key));
+            h_flex()
+                .gap_1()
+                .px_1()
+                .child(div().min_w_0().truncate().child(about.version.clone()))
+                .child(
+                    div()
+                        .debug_selector(move || format!("build-{key}"))
+                        .child(button),
+                )
+                .into_any_element()
         });
         // Mods that the launcher did not install have no version.
         let version = installed.map(|row| {
@@ -670,6 +785,7 @@ impl ModList {
                 .follow(&item, entry, cx)
                 .render(cx)
         });
+        let version = version.or(build);
         let version = version.unwrap_or_else(|| div().into_any_element());
         let required_by = needed_by(about.required_by, &self.of, about.file);
         // What a server has of its own is not for the game of another
@@ -687,6 +803,7 @@ impl ModList {
             file: about.file.to_owned(),
             on,
             installed: installed.map(|r| Box::new(r.clone())),
+            project: project.map(|p| Box::new(p.clone())),
             path,
             copy: copy.clone(),
         };
@@ -862,6 +979,8 @@ struct RowEntries {
     on: bool,
     /// Its record, unless it was added by hand.
     installed: Option<Box<InstalledRow>>,
+    /// The project that it is built from.
+    project: Option<Box<ProjectRow>>,
     /// Its jar, if it is there.
     path: Option<PathBuf>,
     copy: Option<CopyOf>,
@@ -927,10 +1046,45 @@ impl RowEntries {
                     m.slug.as_deref(),
                 ));
         }
+        let act_on = |act: ProjectAct, id: &str| {
+            let (list, id) = (list.clone(), id.to_owned());
+            move |_: &mut Window, cx: &mut App| {
+                let event = ModListEvent::Project(act, id.clone());
+                list.update(cx, |_, cx| cx.emit(event)).ok();
+            }
+        };
+        if let Some(row) = &self.project {
+            let p = &row.project;
+            let build = act_on(ProjectAct::Build, &p.id);
+            let edit = act_on(ProjectAct::Edit, &p.id);
+            let folder = p.settings.folder.clone();
+            let log = AppState::services(cx)
+                .launcher()
+                .mod_projects(&id)
+                .log(&p.id);
+            let has_log = log.is_file();
+            let show_log = menu::entry(IconName::ScrollText, s::SHOW_BUILD_LOG, move |_, cx| {
+                cx.open_with_system(&log)
+            });
+            menu = menu
+                .item(menu::entry(IconName::Hammer, s::BUILD_NOW, build).disabled(busy))
+                .item(menu::entry(IconName::Pencil, s::EDIT_MENU, edit).disabled(busy))
+                .separator()
+                .item(menu::entry(
+                    IconName::FolderCode,
+                    s::OPEN_PROJECT_FOLDER,
+                    move |_, cx| cx.open_with_system(&folder),
+                ))
+                .item(show_log.disabled(!has_log));
+        }
         if let Some(path) = &self.path {
             menu = menu.item(menu::show_file(path.clone()));
         }
         menu = carry::copy_to_menu(menu, &id, self.copy.clone(), window, cx);
+        if let Some(row) = &self.project {
+            let remove = menu::remove(act_on(ProjectAct::Remove, &row.project.id));
+            return menu.separator().item(remove.disabled(busy));
+        }
         let Some(row) = self.installed.clone() else {
             return menu;
         };
@@ -1044,6 +1198,8 @@ struct RowText<'a> {
     newer: Option<Newer>,
     source: &'static str,
     required_by: &'a [String],
+    /// The project that it is built from.
+    project: Option<&'a ProjectRow>,
 }
 
 /// The columns after the name, by the width of the window.
@@ -1108,7 +1264,8 @@ impl Render for ModList {
         };
         let words = self.filter.words(cx);
         let shown = lines(list, &self.open, &words);
-        let all = list.rows.len() + list.untracked.len();
+        let not_there = list.projects.iter().filter(|p| p.file().is_none());
+        let all = list.rows.len() + list.untracked.len() + not_there.count();
         let off = list.rows.iter().filter(|r| r.installed.off).count()
             + list.untracked.iter().filter(|u| u.off).count();
         let found = match words.is_empty() {
@@ -1414,6 +1571,7 @@ mod tests {
                 })
                 .into(),
             packs: vec![pack("Fruit", &["apple", "pear", "plum"])],
+            projects: Vec::new(),
         };
         let shown = |open: &[&str], words: &[&str]| {
             let open = open.iter().map(|o| (*o).to_owned()).collect();

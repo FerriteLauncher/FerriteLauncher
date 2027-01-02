@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use ferrite_app::LogBuffer;
 use ferrite_app::flows::history::HistoryKind;
+use ferrite_app::flows::mod_projects::Builds;
 use ferrite_app::jobs::JobId;
 use ferrite_launcher::{
     CrashBasis, CulpritProblem, ModCheck, PackKind, PackRuns, Profile, ProfileTab,
@@ -342,7 +343,7 @@ impl ProfileView {
         };
         self.unseen_launch = None;
         window.remove_notification1::<UnseenFailure>(SharedString::from(self.id.clone()), cx);
-        let job = start_play(&p, None, destination, cx);
+        let job = start_play(&p, None, Builds::Changed, destination, cx);
         if p.log_on_play {
             self.tab = ProfileTab::Log;
         } else {
@@ -688,6 +689,34 @@ impl ProfileView {
                     cx,
                 ));
             }
+            if job.kind == JobKind::Play && job.project.as_ref().is_some_and(|p| p.failed) {
+                let (p, destination) = (profile.clone(), job.destination.clone());
+                body = body.child(
+                    h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .child(
+                            Button::new("open-mods-build")
+                                .small()
+                                .primary()
+                                .label(s::OPEN_MODS)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.tab = ProfileTab::Mods;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("start-unbuilt")
+                                .small()
+                                .outline()
+                                .label(s::START_ANYWAY)
+                                .tooltip(s::START_WITHOUT_BUILD)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    start_play(&p, None, Builds::None, destination.clone(), cx);
+                                })),
+                        ),
+                );
+            }
             // A search has its own way to go on, in the Mods tab. A game that
             // started has what the check found among the causes.
             if job.kind == JobKind::Play
@@ -695,6 +724,7 @@ impl ProfileView {
                 && let Some(report) = &job.mod_check
             {
                 let (p, destination) = (profile.clone(), job.destination.clone());
+                let builds = job.builds;
                 let place = Place::new(profile, PackRuns::Client, Some(job.id));
                 let report = place.now(report, cx);
                 let settled = !report.has_errors();
@@ -740,7 +770,7 @@ impl ProfileView {
                                         .label(if settled { s::PLAY } else { s::START_ANYWAY })
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             let check = (!settled).then_some(ModCheck::Off);
-                                            start_play(&p, check, destination.clone(), cx);
+                                            start_play(&p, check, builds, destination.clone(), cx);
                                         })),
                                 ),
                         )

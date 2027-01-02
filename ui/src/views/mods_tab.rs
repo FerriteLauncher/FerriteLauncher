@@ -15,8 +15,8 @@ use ferrite_launcher::{
 use ferrite_net::download::Progress;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, Entity,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_component::checkbox::Checkbox;
@@ -24,6 +24,7 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::notification::Notification;
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::spinner::Spinner;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
     v_flex,
@@ -32,9 +33,10 @@ use gpui_kit_assets::IconName;
 
 use super::add_files;
 use super::culprit::{Begin, CulpritPanel, open_setup};
-use super::installed_mods::{ModList, ModListEvent};
+use super::installed_mods::{ModList, ModListEvent, ProjectAct};
 use super::mod_change::{self, Subject, Then, made_for, shown_boxes};
 use super::mod_fix::{Place, report_list};
+use super::mod_project;
 use super::play::report_lines;
 use super::problem::problem_panel;
 use super::version_cell::slowing;
@@ -255,6 +257,7 @@ impl ModsTab {
         let rows = cx.new(|cx| ModList::new(profile.id.clone(), runs, window, cx));
         cx.subscribe_in(&rows, window, |this, _, event, window, cx| match event {
             ModListEvent::Changed => this.reload(cx),
+            ModListEvent::Project(act, id) => this.project_act(*act, id, window, cx),
             ModListEvent::Remove(row) => {
                 let tab = cx.entity().downgrade();
                 if let Some(p) = this.profile(cx) {
@@ -316,6 +319,125 @@ impl ModsTab {
         self.loading || self.busy(cx)
     }
 
+    /// Do `act` with the mod project `id`.
+    fn project_act(
+        &mut self,
+        act: ProjectAct,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let projects = self.list.iter().flat_map(|l| &l.projects);
+        let mut projects = projects.map(|p| &p.project);
+        let (Some(profile), Some(project)) = (self.profile(cx), projects.find(|p| p.id == id))
+        else {
+            return;
+        };
+        let (project, tab) = (project.clone(), cx.entity().downgrade());
+        match act {
+            ProjectAct::Build => {
+                mod_project::start_build(&profile, &project, cx);
+            }
+            // The dialogs read this tab, which they cannot before this is over.
+            ProjectAct::Edit => window.defer(cx, move |window, cx| {
+                mod_project::open_edit(&profile, project, tab, window, cx)
+            }),
+            ProjectAct::Remove => window.defer(cx, move |window, cx| {
+                mod_project::open_remove(&profile, project, tab, window, cx)
+            }),
+        }
+    }
+
+    /// The build of a mod project that runs, or the last one if it failed and
+    /// the project was not built since.
+    fn render_build(&self, profile: &Profile, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let jobs = AppState::get(cx).jobs.read(cx).jobs.iter().rev();
+        let mut jobs = jobs.filter(|j| {
+            let j = j.read(cx);
+            j.kind == JobKind::Mods && j.profile.as_deref() == Some(self.id.as_str())
+        });
+        let job = jobs.next().filter(|j| j.read(cx).project.is_some())?;
+        let job = job.read(cx);
+        let built = job.project.as_ref()?;
+        let theme = cx.theme().clone();
+        if job.is_running() {
+            let cancel = job.cancel.clone();
+            let last = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.muted_foreground)
+                .child(built.last_line.clone());
+            let line = h_flex()
+                .gap_2()
+                .p_2()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .child(Spinner::new().small())
+                .child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .font_medium()
+                        .child(job.progress.stage.clone()),
+                )
+                .child(last)
+                .child(
+                    Button::new("cancel-build")
+                        .small()
+                        .ghost()
+                        .label(s::CANCEL)
+                        .on_click(move |_, _, _| cancel.cancel()),
+                );
+            return Some(line.into_any_element());
+        }
+        let JobState::Failed(problem) = &job.state else {
+            return None;
+        };
+        let projects = self.list.iter().flat_map(|l| &l.projects);
+        let row = projects
+            .filter(|p| p.has_failed())
+            .find(|p| p.project.id == built.id)?;
+        let busy = self.busy(cx);
+        let id = row.project.id.clone();
+        let act = |name: &'static str, label: &'static str, act: ProjectAct| {
+            let id = id.clone();
+            Button::new(name)
+                .small()
+                .outline()
+                .label(label)
+                .disabled(busy)
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.project_act(act, &id, window, cx)),
+                )
+        };
+        let log = AppState::services(cx)
+            .launcher()
+            .mod_projects(&self.id)
+            .log(&id);
+        let panel = v_flex()
+            .debug_selector(|| "build-failed".into())
+            .gap_2()
+            .child(problem_panel("build-failed", problem, Some(profile), cx))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(act("build-again", s::BUILD_AGAIN, ProjectAct::Build))
+                    .child(act("edit-project", s::EDIT_MOD_PROJECT, ProjectAct::Edit))
+                    .child(
+                        Button::new("show-build-log")
+                            .small()
+                            .ghost()
+                            .label(s::SHOW_BUILD_LOG)
+                            .on_click(move |_, _, cx| cx.open_with_system(&log)),
+                    ),
+            );
+        Some(panel.into_any_element())
+    }
+
     /// Read the installed mods again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(profile) = self.profile(cx) else {
@@ -328,19 +450,24 @@ impl ModsTab {
             return;
         }
         let services = AppState::services(cx);
-        type Loaded = (InstalledMods, PathBuf, usize, Option<UndoPlan>);
+        type Loaded = (
+            InstalledMods,
+            PathBuf,
+            usize,
+            Option<UndoPlan>,
+            Option<Problem>,
+        );
         let work = background::run(move || -> Result<Loaded, LauncherError> {
             let launcher = services.launcher_for(&profile);
             let mods = launcher.mods(&profile)?;
             let missing = launcher.blocked_pack_files(&profile).len();
             // The list does not depend on it; the dialog tells its problems.
             let last_update = mods.plan_undo().ok().flatten();
-            Ok((
-                mods::installed(&mods)?,
-                mods.mods_dir(),
-                missing,
-                last_update,
-            ))
+            let mut list = mods::installed(&mods)?;
+            // Nor on whether they can be read.
+            let projects = list.read_projects(&launcher, &profile);
+            let problem = projects.err().map(|e| Problem::from_error(&e));
+            Ok((list, mods.mods_dir(), missing, last_update, problem))
         });
         self.loading = true;
         cx.notify();
@@ -349,14 +476,14 @@ impl ModsTab {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok(Ok((list, dir, missing, last_update))) => {
+                    Ok(Ok((list, dir, missing, last_update, problem))) => {
                         this.last_update = last_update;
                         this.rows
                             .update(cx, |r, cx| r.show(list.clone(), dir.clone(), cx));
                         this.list = Some(list);
                         this.mods_dir = Some(dir);
                         this.missing_pack_files = missing;
-                        this.problem = None;
+                        this.problem = problem;
                         AppState::checks(cx).update(cx, |m, cx| m.changed(&this.id, cx));
                     }
                     Ok(Err(e)) => this.problem = Some(Problem::from_error(&e)),
@@ -480,7 +607,9 @@ impl ModsTab {
                     .menu_accessibility_label(s::ADD_FROM_FILE)
                     .dropdown_menu({
                         let p = profile.clone();
+                        let tab = cx.entity().downgrade();
                         move |menu, _, _| {
+                            let (for_project, tab) = (p.clone(), tab.clone());
                             let p = p.clone();
                             let choose =
                                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -490,6 +619,14 @@ impl ModsTab {
                                 PopupMenuItem::new(s::ADD_FROM_FILE)
                                     .icon(IconName::FileArchive)
                                     .on_click(choose),
+                            )
+                            .item(
+                                PopupMenuItem::new(s::ADD_MOD_PROJECT)
+                                    .icon(IconName::Hammer)
+                                    .on_click(move |_, window, cx| {
+                                        let tab = tab.clone();
+                                        mod_project::open_add(&for_project, tab, window, cx)
+                                    }),
                             )
                         }
                     }),
@@ -959,7 +1096,9 @@ impl Render for ModsTab {
         }
         let shows = AppState::updates(cx).read(cx);
         let shows = shows.get(&self.id, PackRuns::Client);
-        if self.busy(cx) && !shows.is_some_and(Entry::is_working) {
+        let shows = shows.is_some_and(Entry::is_working);
+        let build = self.render_build(&profile, cx);
+        if self.busy(cx) && !shows && build.is_none() {
             body = body.child(
                 h_flex()
                     .gap_2()
@@ -971,6 +1110,7 @@ impl Render for ModsTab {
                     .child(s::MODS_LOCKED),
             );
         }
+        body = body.children(build);
         if self.missing_pack_files > 0 {
             let p = profile.clone();
             body = body.child(

@@ -49,7 +49,14 @@ impl ModIcons {
         });
         let jars = list.untracked.iter().map(|u| {
             let icon = IconRequest::new(None, Some(dir.join(u.disk_name())));
-            ([Some(u.file.as_str()), None, None], (&u.file, icon))
+            let project = list.project_of(&u.file).map(|p| p.project.title());
+            ((&u.file, project), icon)
+        });
+        let jars: Vec<_> = jars.collect();
+        let jars = jars.iter().map(|((file, project), icon)| {
+            let title = project.as_ref().unwrap_or(file);
+            let names = [Some(file.as_str()), project.as_deref(), None];
+            (names, (title, icon.clone()))
         });
         let packs = list.packs.iter().map(|p| {
             let icon = IconRequest::from_url(p.record.icon_url.as_deref());
@@ -393,6 +400,7 @@ mod tests {
                 off: true,
             }],
             packs: Vec::new(),
+            projects: Vec::new(),
         };
         let icons = ModIcons::new(&list, Path::new("mods"));
         let file = |name: &str| icons.get(name).unwrap().file.clone().unwrap();

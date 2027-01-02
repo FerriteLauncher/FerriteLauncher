@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use ferrite_app::flows::mod_projects::Builds;
 use ferrite_app::flows::play::{self, PlayControl, PlayError, PlayEvent, PlayTarget};
 use ferrite_app::flows::session::{self, SessionError};
 use ferrite_app::jobs::CancelToken;
@@ -14,6 +15,7 @@ use ferrite_launcher::{
 use gpui::{App, Entity};
 use gpui_kit_assets::IconName;
 
+use super::mod_project::{build_problem, fold_build};
 use super::multiplayer_tab::shown_name;
 use crate::models::jobs::{Destination, Job, JobKind, JobSpec, JobState, JobsModel, Reporter};
 use crate::state::AppState;
@@ -32,10 +34,12 @@ enum PlayFailure {
 
 /// Install (if needed) and start `profile`, as a job, and go straight to
 /// `destination` if there is one. `mod_check` replaces the profile's mode for
-/// this launch (`Off` starts anyway).
+/// this launch (`Off` starts anyway). `builds` says whether mods from projects
+/// that changed are built first.
 pub fn start_play(
     profile: &Profile,
     mod_check: Option<ModCheck>,
+    builds: Builds,
     destination: Option<Destination>,
     cx: &mut App,
 ) -> Entity<Job> {
@@ -82,6 +86,7 @@ pub fn start_play(
                     &PlayTarget::profile(&profile),
                     &session,
                     mode,
+                    builds,
                     &control,
                     on_line,
                     &|e| r.emit(PlayMsg::Event(e)),
@@ -132,6 +137,15 @@ pub fn start_play(
                         job.mod_check = Some(report);
                         JobState::Failed(problem)
                     }
+                    Err(PlayFailure::Play(PlayError::Build(e))) => {
+                        if let Some(project) = &mut job.project {
+                            project.failed = true;
+                        }
+                        let why = build_problem(&e.error);
+                        let mut problem = Problem::new(e.to_string());
+                        problem.causes = std::iter::once(why.title).chain(why.causes).collect();
+                        JobState::Failed(problem)
+                    }
                     Err(PlayFailure::Play(e)) => failed(&e),
                 }
             },
@@ -147,6 +161,7 @@ pub fn start_play(
             job.log.push(LogStream::Launcher, line);
         }
         job.destination = destination;
+        job.builds = builds;
     });
     job
 }
@@ -207,6 +222,7 @@ pub(super) fn fold_play(job: &mut Job, msg: PlayMsg) {
                     }
                 }
             }
+            PlayEvent::Build(e) => fold_build(job, e),
             PlayEvent::Prepared(p) => {
                 job.progress.stage(s::starting(&p.installed.version.id));
             }

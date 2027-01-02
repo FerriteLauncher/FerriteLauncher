@@ -25,6 +25,7 @@ pub mod migrate;
 pub mod mod_change;
 pub mod mod_fix;
 pub mod mod_list;
+pub mod mod_project;
 pub mod mod_undo;
 pub mod mods_tab;
 pub mod multiplayer_tab;
@@ -66,7 +67,7 @@ mod tests {
     #[gpui::test]
     fn enter_closes_no_dialog_that_is_not_done(cx: &mut TestAppContext) {
         type Open = fn(&Profile, &mut Window, &mut App);
-        let dialogs: [(&str, &'static str, Open); 5] = [
+        let dialogs: [(&str, &'static str, Open); 6] = [
             // The first field is the template there.
             ("new profile", "tab enter", |_, w, cx| {
                 add_profile::open(add_profile::Way::New, w, cx)
@@ -76,6 +77,9 @@ mod tests {
             }),
             ("add mods", "enter", |p, w, cx| {
                 add_dialog::open(p, add_dialog::Adding::Mods, w, cx)
+            }),
+            ("add mod project", "enter", |p, w, cx| {
+                mod_project::open_add(p, gpui::WeakEntity::new_invalid(), w, cx)
             }),
             ("export list", "enter", mod_list::open_export),
             ("import list", "enter", mod_list::open_import),

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use ferrite_app::flows::mod_projects::Builds;
 use ferrite_app::jobs::{self, CancelToken, JobId};
 use ferrite_app::{JobProgress, LogBuffer, Problem};
 use ferrite_launcher::{ListedServer, World};
@@ -61,6 +62,16 @@ pub enum Destination {
     World(World),
 }
 
+/// A mod that a job builds from its project, or built last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectJob {
+    /// The id of the project.
+    pub id: String,
+    /// What the build command wrote last.
+    pub last_line: String,
+    pub failed: bool,
+}
+
 pub struct Job {
     pub id: JobId,
     pub kind: JobKind,
@@ -98,6 +109,10 @@ pub struct Job {
     /// Play jobs: the mods check report (warnings, or the errors that
     /// stopped the launch).
     pub mod_check: Option<Box<ferrite_launcher::ModCheckReport>>,
+    /// The mod project that is built, or whose build failed.
+    pub project: Option<ProjectJob>,
+    /// Play and server jobs: whether mod projects that changed are built.
+    pub builds: Builds,
     /// Server jobs: commands for the running server and its stop.
     pub server: Option<ferrite_app::flows::server::ServerControl>,
     /// Culprit jobs: how far the search is, and the player's answers to it.
@@ -133,6 +148,8 @@ impl Job {
             undo_pack: None,
             mods_changed: None,
             mod_check: None,
+            project: None,
+            builds: Builds::Changed,
             server: None,
             culprit: None,
             played_version: None,

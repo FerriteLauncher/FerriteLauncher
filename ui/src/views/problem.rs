@@ -119,6 +119,10 @@ pub fn problem_panel(
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
+                // Lines of a program's output, which marks places by columns.
+                .when(c.contains('\n'), |d| {
+                    d.font_family(theme.mono_font_family.clone())
+                })
                 .child(c.clone())
         }))
         .when_some(advice, |d, a| d.child(div().text_xs().child(a)))
