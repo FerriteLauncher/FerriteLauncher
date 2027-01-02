@@ -1,7 +1,8 @@
 //! Starts the game JVM and forwards its output line by line. Log events
 //! that log4j writes as XML are forwarded as plain lines. What a start that
 //! went wrong leaves behind is read by [`crash`]. Starting any other
-//! program goes through [`command`]. How much memory the computer has for it
+//! program goes through [`command`], and a command line that the user typed
+//! through [`shell`]. How much memory the computer has for it
 //! is told by [`computer_memory_mb`]. Lines that are not UTF-8 are read as
 //! [`text`] says.
 
@@ -10,6 +11,7 @@ mod computer;
 pub mod crash;
 pub mod local_time;
 mod log4j;
+pub mod shell;
 #[cfg(unix)]
 pub mod testing;
 pub mod text;
