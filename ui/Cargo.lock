@@ -1991,6 +1991,7 @@ dependencies = [
  "ferrite-loaders",
  "ferrite-meta",
  "ferrite-migrate",
+ "ferrite-mod-project",
  "ferrite-modpack",
  "ferrite-mods",
  "ferrite-multiplayer",
@@ -2058,6 +2059,19 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ferrite-mod-project"
+version = "0.1.0"
+dependencies = [
+ "ferrite-git",
+ "ferrite-jar",
+ "ferrite-mods",
+ "ferrite-process",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

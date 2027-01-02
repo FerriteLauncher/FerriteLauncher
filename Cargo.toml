@@ -40,6 +40,7 @@ ferrite-confine = { path = "crates/ferrite-confine" }
 ferrite-packs = { path = "crates/ferrite-packs" }
 ferrite-sources = { path = "crates/ferrite-sources" }
 ferrite-mods = { path = "crates/ferrite-mods" }
+ferrite-mod-project = { path = "crates/ferrite-mod-project" }
 ferrite-git = { path = "crates/ferrite-git" }
 ferrite-modpack = { path = "crates/ferrite-modpack" }
 ferrite-app = { path = "crates/ferrite-app" }
