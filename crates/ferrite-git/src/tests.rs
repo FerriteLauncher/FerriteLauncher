@@ -2,7 +2,7 @@ use super::*;
 
 /// A git that reads no user or system configuration, or `None` when git
 /// is not installed (the tests are then skipped).
-fn git(home: &Path) -> Option<Git> {
+pub(crate) fn git(home: &Path) -> Option<Git> {
     let empty = home.join("empty-gitconfig");
     fs::write(&empty, "").unwrap();
     let git = Git::default()

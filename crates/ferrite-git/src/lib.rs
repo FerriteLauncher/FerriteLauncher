@@ -12,6 +12,9 @@
 //! applies, and nothing here links a git implementation. Every command
 //! names the git directory and work tree explicitly and drops the `GIT_*`
 //! variables that would point git elsewhere.
+//!
+//! [`Contents`] is about other repositories, those that the user has: it
+//! tells whether the files in one changed.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -19,8 +22,10 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod contents;
 mod past;
 
+pub use contents::{Contents, is_managed};
 pub use past::{Change, LogEntry, Object, RepoPath, Way};
 
 /// `.gitignore` written into a game directory that has none when its
