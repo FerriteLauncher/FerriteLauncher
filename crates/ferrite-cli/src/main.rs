@@ -9,6 +9,7 @@ mod groups;
 mod history;
 mod libraries;
 mod migrate;
+mod mod_projects;
 mod modpack_update;
 mod modpacks;
 mod mods;
@@ -737,7 +738,7 @@ fn start(
         PlayEvent::ModsNotNoted(problem) => {
             output::note!("warning: the mods of the sandboxed game are not watched: {problem}")
         }
-        PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) => {}
+        PlayEvent::Prepared(_) | PlayEvent::ModCheck(_) | PlayEvent::Build(_) => {}
     };
     let game = play::start(
         launcher,

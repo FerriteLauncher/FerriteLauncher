@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
+use ferrite_app::flows::mod_projects::Builds;
 use ferrite_app::flows::server::{self as flow, ServerProperties, ServerRunError, ServerRunEvent};
 use ferrite_launcher::{
     HistoryKind, InstallRequest, JavaSetting, Launcher, LauncherConfig, ModCheck, ModSource,
@@ -54,6 +55,10 @@ pub enum ServerAction {
         /// Start even when the server's mods check finds errors.
         #[arg(long)]
         force: bool,
+        /// Do not build the mods from projects that changed (see `ferrite mod
+        /// project`); start with the jars that are there.
+        #[arg(long)]
+        no_build: bool,
         /// Install and copy the mods as for a start, then print the
         /// command instead of running it.
         #[arg(long)]
@@ -255,11 +260,16 @@ pub fn run(cfg: LauncherConfig, action: ServerAction) -> Result<()> {
         ServerAction::Start {
             profile,
             force,
+            no_build,
             dry_run,
         } => {
             let (p, launcher) = with_server(profile.as_deref())?;
             if dry_run {
                 return dry_run_command(&launcher, &p);
+            }
+            // Without the agreement nothing starts, so nothing is built either.
+            if launcher.server_state(&p)?.eula {
+                crate::mod_projects::before_start(&launcher, &p, no_build)?;
             }
             start(&launcher, &p, force)
         }
@@ -457,51 +467,64 @@ fn start(launcher: &Launcher, p: &Profile, force: bool) -> Result<()> {
     let printer = progress::Printer::new();
     let on_line = Arc::new(|stream: Stream, line: &str| output::line(stream, line));
     let mode = if force { ModCheck::Off } else { p.mod_check };
-    let result = flow::run(launcher, p, mode, &control, rx, on_line, &|e| match e {
-        ServerRunEvent::Install(e) => print_install(&printer, &e),
-        ServerRunEvent::Ready(r) => {
-            printer.finish();
-            eprintln!("Server: Minecraft {}", r.label());
-        }
-        ServerRunEvent::Synced(r) => {
-            if r.changed() {
-                eprintln!(
-                    "Mods: {} copied from the profile, {} taken out",
-                    r.copied.len(),
-                    r.removed.len()
-                );
+    let result = flow::run(
+        launcher,
+        p,
+        mode,
+        Builds::None,
+        &control,
+        rx,
+        on_line,
+        &|e| match e {
+            ServerRunEvent::Install(e) => print_install(&printer, &e),
+            // That was done before, where Ctrl+C reaches it.
+            ServerRunEvent::Build(_) => {}
+            ServerRunEvent::Ready(r) => {
+                printer.finish();
+                eprintln!("Server: Minecraft {}", r.label());
             }
-            for f in &r.conflicts {
-                eprintln!(
-                    "warning: the server already has another file named {f}; the profile's copy was not put there"
-                );
+            ServerRunEvent::Synced(r) => {
+                if r.changed() {
+                    eprintln!(
+                        "Mods: {} copied from the profile, {} taken out",
+                        r.copied.len(),
+                        r.removed.len()
+                    );
+                }
+                for f in &r.conflicts {
+                    eprintln!(
+                        "warning: the server already has another file named {f}; the profile's copy was not put there"
+                    );
+                }
+                for f in &r.missing {
+                    eprintln!("warning: {f} is missing from the profile's mods folder");
+                }
             }
-            for f in &r.missing {
-                eprintln!("warning: {f} is missing from the profile's mods folder");
+            ServerRunEvent::LookUpFailed(why) => {
+                eprintln!("warning: could not ask Modrinth which mods work on servers: {why}")
             }
-        }
-        ServerRunEvent::LookUpFailed(why) => {
-            eprintln!("warning: could not ask Modrinth which mods work on servers: {why}")
-        }
-        ServerRunEvent::ModCheck(report) => {
-            eprintln!("The server's mods check found {}:", report.summary());
-            crate::check::print(&report, false);
-        }
-        ServerRunEvent::Started { pid, label } => {
-            output::note!(
-                "Started the server (Minecraft {label}, process {pid}); type `stop` to stop it."
-            )
-        }
-        ServerRunEvent::Command(_) => {}
-        ServerRunEvent::Stopping => output::note!("Stopping the server..."),
-        ServerRunEvent::Killed => output::note!("The server did not stop in time and was killed."),
-        ServerRunEvent::Exited(exit) => match exit.status.code() {
-            Some(0) => output::note!("The server stopped."),
-            Some(c) => output::note!("The server exited with code {c}."),
-            None => output::note!("The server was ended."),
+            ServerRunEvent::ModCheck(report) => {
+                eprintln!("The server's mods check found {}:", report.summary());
+                crate::check::print(&report, false);
+            }
+            ServerRunEvent::Started { pid, label } => {
+                output::note!(
+                    "Started the server (Minecraft {label}, process {pid}); type `stop` to stop it."
+                )
+            }
+            ServerRunEvent::Command(_) => {}
+            ServerRunEvent::Stopping => output::note!("Stopping the server..."),
+            ServerRunEvent::Killed => {
+                output::note!("The server did not stop in time and was killed.")
+            }
+            ServerRunEvent::Exited(exit) => match exit.status.code() {
+                Some(0) => output::note!("The server stopped."),
+                Some(c) => output::note!("The server exited with code {c}."),
+                None => output::note!("The server was ended."),
+            },
+            ServerRunEvent::History(e) => printer.launch(&e),
         },
-        ServerRunEvent::History(e) => printer.launch(&e),
-    });
+    );
     printer.finish();
     match result {
         Ok(_) => Ok(()),

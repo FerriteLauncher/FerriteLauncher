@@ -10,6 +10,7 @@ pub mod history;
 pub mod kept_look;
 pub mod login;
 pub mod migrate;
+pub mod mod_projects;
 pub mod modpack;
 pub mod mods;
 pub mod packs;

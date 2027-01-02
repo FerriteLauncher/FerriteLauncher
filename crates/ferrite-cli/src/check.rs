@@ -169,6 +169,6 @@ pub fn before_launch(
                 report.summary()
             )
         }
-        Err(PlayError::Launcher(e)) => Err(e.into()),
+        Err(e) => Err(e.into()),
     }
 }

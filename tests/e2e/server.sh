@@ -182,6 +182,37 @@ exists fab/mods/fastmod-2.0.jar
 absent fab/mods/zoomy-1.0.jar
 contains fab/.ferrite/server.json '"kind": "classpath"'
 
+echo "== a mod project that changed is built before the server starts"
+project="$work/tool"
+mkdir "$project"
+git -C "$project" init -q
+putjar() {
+    python3 -I - "$project/made.jar" "$1" <<'PY'
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": "tool", "version": sys.argv[2]}))
+PY
+}
+putjar 1.0
+run mod project add "$project" --command "mkdir -p out && cp made.jar out/tool.jar" --jar out
+echo 'out/' >"$project/.gitignore"
+putjar 1.1
+feed 'stop\n' server start
+check "Building tool"
+check "Built tool 1.1"
+check "own-tool.jar, server-tools-1.0.jar, tool.jar"
+cmp "$project/made.jar" "$servers/fab/mods/tool.jar"
+feed 'stop\n' server start
+lacks "Building tool"
+echo "error here" >"$project/made.jar"
+fails server start
+check "tool was not built, so nothing was started"
+feed 'stop\n' server start --no-build
+lacks "Building tool"
+run mod project remove tool
+feed 'stop\n' server start
+absent fab/mods/tool.jar
+
 echo "== leaving a mod out takes the copy out of the server again"
 run server mod leave-out "Fast Mod"
 check "Server mods folder: 0 copied, 1 taken out"

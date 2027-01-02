@@ -1,5 +1,5 @@
-//! A profile's dedicated server: install what it needs, share the
-//! profile's mods with it, check its mods, start it, pass console commands
+//! A profile's dedicated server: install what it needs, build the mods that
+//! come from projects of the user's and changed, share the profile's mods with it, check its mods, start it, pass console commands
 //! to it and stop it, in the one order that works. The server only starts
 //! once the user agreed to the Minecraft EULA; Ferrite never agrees for
 //! them ([`accept_eula`] is for the front end to call when they did).
@@ -21,6 +21,8 @@ use ferrite_server::properties::Properties;
 pub use ferrite_server::properties::{DEFAULT_PORT, MAX_PLAYERS, MOTD, ONLINE_MODE, PORT};
 use ferrite_server::{ServerRecord, eula};
 
+use crate::flows::mod_projects::{self, BeforeStartError, BuildEvent, BuildFailed, Builds};
+
 /// How often a running server is polled for its exit, commands and a stop.
 const POLL: Duration = Duration::from_millis(100);
 /// How long a server may take to stop after the `stop` command before it
@@ -34,6 +36,8 @@ pub const STOP_COMMAND: &str = "stop";
 pub enum ServerRunEvent {
     /// Install steps, downloads, Java choice and warnings.
     Install(ServerEvent),
+    /// A mod of the profile is built from its project.
+    Build(BuildEvent),
     /// The install is done (or was in place and fits).
     Ready(Box<ServerRecord>),
     /// The shared mods were copied in or taken out.
@@ -80,8 +84,20 @@ pub enum ServerRunError {
     /// The mods check found errors in `strict` mode; nothing was started.
     #[error("the mods check found {} on the server; it was not started", .0.summary())]
     ModCheckFailed(Box<ModCheckReport>),
+    /// A mod could not be built from its project; nothing was started.
+    #[error(transparent)]
+    Build(Box<BuildFailed>),
     #[error(transparent)]
     Launcher(#[from] LauncherError),
+}
+
+impl From<BeforeStartError> for ServerRunError {
+    fn from(e: BeforeStartError) -> Self {
+        match e {
+            BeforeStartError::Build(failed) => ServerRunError::Build(failed),
+            BeforeStartError::Launcher(e) => ServerRunError::Launcher(e),
+        }
+    }
 }
 
 /// Cancelling the preparation; commands for the running server and its
@@ -245,16 +261,18 @@ pub fn ensure_installed(
     Ok(record)
 }
 
-/// The whole start: the EULA, the install, the shared mods, the mods
-/// check, a commit of the server's history (when it is on), the start,
+/// The whole start: the EULA, the builds of mods that changed (unless
+/// `builds` says not to), the install, the shared mods, the mods check, a commit of the server's history (when it is on), the start,
 /// then the console until the server exits, and a commit and push of the
 /// history after it.
 /// `mod_check` replaces the profile's mode for this start (`Off` to start
 /// anyway).
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     launcher: &Launcher,
     profile: &Profile,
     mod_check: ModCheck,
+    builds: Builds,
     control: &ServerControl,
     commands: Receiver<String>,
     on_line: Arc<LineHandler>,
@@ -266,6 +284,8 @@ pub fn run(
     if !eula::accepted(&launcher.server_dir(profile)).map_err(LauncherError::from)? {
         return Err(ServerRunError::EulaNotAccepted);
     }
+    let build = |e| on_event(ServerRunEvent::Build(e));
+    mod_projects::before_start(launcher, profile, builds, Some(&control.cancel), &build)?;
     let record = ensure_installed(launcher, profile, &control.cancel, on_event)?;
     if control.cancel.is_cancelled() {
         return Err(LauncherError::Cancelled.into());

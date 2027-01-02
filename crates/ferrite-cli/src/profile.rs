@@ -318,6 +318,10 @@ pub struct ProfileLaunchArgs {
     /// Do not check the mods before this launch.
     #[arg(long)]
     skip_mod_check: bool,
+    /// Do not build the mods from projects that changed (see `ferrite mod
+    /// project`); start with the jars that are there.
+    #[arg(long)]
+    no_build: bool,
     /// Print the command instead of starting the game.
     #[arg(long)]
     dry_run: bool,
@@ -861,6 +865,9 @@ pub fn run(mut cfg: LauncherConfig, action: ProfileAction) -> Result<()> {
                 profile.version,
                 profile.loader_label()
             );
+            if !args.dry_run {
+                crate::mod_projects::before_start(&launcher, &profile, args.no_build)?;
+            }
             let prepared = prepare(&launcher, &PlayTarget::profile(&profile))?;
             crate::check::before_launch(
                 &launcher,

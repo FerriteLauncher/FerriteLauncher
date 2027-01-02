@@ -214,6 +214,7 @@ fn search(
         play::check(launcher, &prepared, mod_check, &play_event).map_err(|e| match e {
             PlayError::ModCheckFailed(report) => CulpritRunError::ModCheckFailed(report),
             PlayError::Launcher(e) => e.into(),
+            PlayError::Build(failed) => failed.error.into(),
         })?;
     }
     let suspects = launcher.culprit_suspects(profile, &search)?;

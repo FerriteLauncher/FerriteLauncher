@@ -1,6 +1,7 @@
 //! Installing and starting the game, waiting for it, and what happens
 //! after it exits, in the one order that works: the account is resolved
-//! before any download (a bad account fails fast), the mods are checked
+//! before any download (a bad account fails fast), mods from projects of the
+//! user's are built when their source changed, the mods are checked
 //! before the game starts, a kept skin and cape are put back just before
 //! it, the launch is recorded once the process exists and the play time
 //! while it runs,
@@ -25,6 +26,7 @@ use ferrite_process::{GameProcess, LineHandler};
 use crate::flows::access;
 use crate::flows::crash::CrashWatch;
 use crate::flows::kept_look::{self, PutBack};
+use crate::flows::mod_projects::{self, BeforeStartError, BuildEvent, BuildFailed, Builds};
 use crate::flows::refusals;
 use crate::flows::undo;
 
@@ -36,6 +38,8 @@ const POLL: Duration = Duration::from_millis(200);
 pub enum PlayEvent {
     /// Install, Java, sandbox, history and warning events of the launcher.
     Launch(LaunchEvent),
+    /// A mod is built from its project. Sent before everything else.
+    Build(BuildEvent),
     /// The version is installed and Java chosen.
     Prepared(Box<Prepared>),
     /// The mods check found warnings (or errors in `warn` mode); the game
@@ -119,8 +123,21 @@ pub enum PlayError {
     /// [`ModCheck::Off`].
     #[error("the mods check found {}; the game was not started", .0.summary())]
     ModCheckFailed(Box<ModCheckReport>),
+    /// A mod could not be built from its project; nothing was started. The
+    /// front end may start again with [`Builds::None`].
+    #[error(transparent)]
+    Build(Box<BuildFailed>),
     #[error(transparent)]
     Launcher(#[from] LauncherError),
+}
+
+impl From<BeforeStartError> for PlayError {
+    fn from(e: BeforeStartError) -> Self {
+        match e {
+            BeforeStartError::Build(failed) => PlayError::Build(failed),
+            BeforeStartError::Launcher(e) => PlayError::Launcher(e),
+        }
+    }
 }
 
 /// What to play.
@@ -148,6 +165,21 @@ impl PlayTarget {
 pub struct PlayControl {
     pub cancel: CancelToken,
     pub stop: CancelToken,
+}
+
+/// Build the mods of the profile `id` that come from projects of the user's
+/// and changed since their last build.
+pub fn build_changed(
+    launcher: &Launcher,
+    id: &str,
+    builds: Builds,
+    cancel: Option<&CancelToken>,
+    on_event: &(dyn Fn(PlayEvent) + Sync),
+) -> Result<(), PlayError> {
+    let profile = launcher.profiles().get(id).map_err(LauncherError::from)?;
+    let on_event = |e| on_event(PlayEvent::Build(e));
+    mod_projects::before_start(launcher, &profile, builds, cancel, &on_event)?;
+    Ok(())
 }
 
 /// Install what `target` needs and choose Java. Fails first when it is not
@@ -361,17 +393,22 @@ pub fn wait(
     Ok(exit)
 }
 
-/// The whole play: prepare, check, start and wait. `mod_check` replaces
-/// the configured mode for this launch (`Off` to start anyway).
+/// The whole play: build, prepare, check, start and wait. `mod_check`
+/// replaces the configured mode for this launch (`Off` to start anyway).
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     launcher: &Launcher,
     target: &PlayTarget,
     session: &Session,
     mod_check: ModCheck,
+    builds: Builds,
     control: &PlayControl,
     on_line: Arc<LineHandler>,
     on_event: &(dyn Fn(PlayEvent) + Sync),
 ) -> Result<Exit, PlayError> {
+    if let Some(id) = &target.profile_id {
+        build_changed(launcher, id, builds, Some(&control.cancel), on_event)?;
+    }
     let prepared = prepare(launcher, target, &control.cancel, on_event)?;
     if control.cancel.is_cancelled() {
         return Err(LauncherError::Cancelled.into());

@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use ferrite_launcher::modpacks::PackRecords;
 use ferrite_launcher::switch::{Place, disk_name, place};
 use ferrite_launcher::{
-    InstalledMod, Latest, Launcher, LauncherError, ModManager, ModManifest, ModSource, ModUpdate,
-    ModVersion, Modpack, ModpackError, ModpackUpdate, ModsError, PlannedMod, Profile, Target,
-    Update, is_update, modpacks,
+    InstalledMod, Latest, Launcher, LauncherError, ModManager, ModManifest, ModProject, ModSource,
+    ModUpdate, ModVersion, Modpack, ModpackError, ModpackUpdate, ModsError, PlannedMod, Profile,
+    ProjectSource, ProjectState, Target, Update, is_update, modpacks,
 };
 
 use crate::Problem;
@@ -67,6 +67,62 @@ impl UntrackedJar {
     }
 }
 
+/// Whether the source of a mod project changed since its last build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectChange {
+    Same,
+    Changed,
+    /// Not under version control, so nobody knows.
+    NotManaged,
+    /// Git could not say, for this reason.
+    Unknown(String),
+}
+
+/// A project of the user's that a mod is built from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRow {
+    pub project: ModProject,
+    /// Where its jar is. `None` until it was built.
+    pub place: Option<Place>,
+    pub change: ProjectChange,
+}
+
+impl ProjectRow {
+    /// The name of its jar while it is on, if it is in the folder.
+    pub fn file(&self) -> Option<&str> {
+        let there = matches!(self.place, Some(Place::On | Place::Off));
+        self.project.file.as_deref().filter(|_| there)
+    }
+
+    pub fn is_off(&self) -> bool {
+        self.place == Some(Place::Off)
+    }
+
+    /// The last build failed, and the jar is not what the source makes: who
+    /// took back what broke it has nothing left to do.
+    pub fn has_failed(&self) -> bool {
+        let up_to_date = self.project.built.is_some() && self.change == ProjectChange::Same;
+        self.project.failed_at.is_some() && !up_to_date
+    }
+}
+
+impl From<ProjectState> for ProjectRow {
+    fn from(state: ProjectState) -> Self {
+        Self {
+            change: match state.source {
+                ProjectSource::Same => ProjectChange::Same,
+                ProjectSource::Changed => ProjectChange::Changed,
+                ProjectSource::NotManaged => ProjectChange::NotManaged,
+                ProjectSource::Unknown(e) => {
+                    ProjectChange::Unknown(Problem::from_error(&e).full_text())
+                }
+            },
+            project: state.project,
+            place: state.place,
+        }
+    }
+}
+
 /// The mods folder of a profile as the front ends list it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledMods {
@@ -76,6 +132,10 @@ pub struct InstalledMods {
     pub untracked: Vec<UntrackedJar>,
     /// The modpacks in it. Their mods are in `rows` and `untracked` too.
     pub packs: Vec<Modpack>,
+    /// The projects that mods are built from, also those whose jar is not in
+    /// the folder. The jars of the others are in `untracked` too. Empty until
+    /// [`InstalledMods::read_projects`] looked.
+    pub projects: Vec<ProjectRow>,
 }
 
 impl InstalledMods {
@@ -83,6 +143,23 @@ impl InstalledMods {
     pub fn pack_of(&self, file: &str) -> Option<&Modpack> {
         let with = |p: &&Modpack| p.members.iter().any(|m| m.file == file);
         self.packs.iter().find(with)
+    }
+
+    /// Add the mod projects of `profile`, whose mods these are. That asks git
+    /// whether each of them changed.
+    pub fn read_projects(
+        &mut self,
+        launcher: &Launcher,
+        profile: &Profile,
+    ) -> Result<(), LauncherError> {
+        let states = launcher.look_at_mod_projects(profile)?;
+        self.projects = states.into_iter().map(ProjectRow::from).collect();
+        Ok(())
+    }
+
+    /// The project that the jar `file` was built from.
+    pub fn project_of(&self, file: &str) -> Option<&ProjectRow> {
+        self.projects.iter().find(|p| p.file() == Some(file))
     }
 }
 
@@ -109,6 +186,7 @@ pub fn installed(mods: &ModManager) -> Result<InstalledMods, ModpackError> {
         rows,
         untracked: untracked(mods)?,
         packs: modpacks::modpacks(mods)?,
+        projects: Vec::new(),
     })
 }
 

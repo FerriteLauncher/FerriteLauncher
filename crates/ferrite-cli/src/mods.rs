@@ -156,6 +156,12 @@ pub enum ModAction {
         #[command(subcommand)]
         action: crate::overrides::OverrideAction,
     },
+    /// Mods that are built from a project of yours: give its folder, the
+    /// command that builds it and where the jar is then.
+    Project {
+        #[command(subcommand)]
+        action: crate::mod_projects::ProjectAction,
+    },
     /// Find the mod behind a problem: the game is started again and again
     /// with parts of the mods, in a copy of the game directory, until it is
     /// clear which one causes it. The profile's own files stay as they are.
@@ -384,6 +390,7 @@ pub fn run(mut cfg: LauncherConfig, action: ModAction) -> Result<()> {
             json,
         } => check(&launcher, profile.as_deref(), verbose, json),
         ModAction::Override { action } => crate::overrides::run(&launcher, action),
+        ModAction::Project { action } => crate::mod_projects::run(&launcher, action),
         ModAction::Culprit { action } => crate::culprit::run(&launcher, action),
         ModAction::Export {
             profile,
@@ -406,6 +413,15 @@ pub fn run(mut cfg: LauncherConfig, action: ModAction) -> Result<()> {
             keep_deps: _,
         } => {
             let (profile, mods) = open(&launcher, profile.as_deref())?;
+            if let Ok(project) = launcher.mod_projects(&profile.id).find(&r#mod) {
+                if mods.manifest()?.find(&r#mod, source).is_empty() {
+                    bail!(
+                        "{} is built from a project; take it out with `ferrite mod project remove {}`",
+                        project.title(),
+                        project.id
+                    );
+                }
+            }
             let removed = mods.remove(&r#mod, source, force, with_unused)?;
             for (i, m) in removed.mods.iter().enumerate() {
                 let why = if i == 0 { "" } else { " (no longer needed)" };
@@ -810,14 +826,32 @@ fn list(launcher: &Launcher, profile: Option<&str>, json: bool) -> Result<()> {
             m.file_name
         );
     }
-    if !list.untracked.is_empty() {
+    let projects = launcher.mod_projects(&profile.id).list()?;
+    for p in &projects {
+        let jar = list.untracked.iter();
+        let mut jar = jar.filter(|u| p.file.as_deref() == Some(u.file.as_str()));
+        let (file, note) = match jar.next() {
+            Some(u) if u.off => (u.file.as_str(), "  (off)"),
+            Some(u) => (u.file.as_str(), ""),
+            None => (
+                "-",
+                "  (not in the mods folder; run `ferrite mod project build`)",
+            ),
+        };
+        println!(
+            "  {:<28} {:<20} {:<10} {file}{note}",
+            truncate(&p.title(), 28),
+            truncate(p.version().unwrap_or("-"), 20),
+            "project",
+        );
+    }
+    let is_project = |file: &str| projects.iter().any(|p| p.file.as_deref() == Some(file));
+    let by_hand = list.untracked.iter().filter(|u| !is_project(&u.file));
+    let by_hand: Vec<String> = by_hand.map(|u| u.disk_name()).collect();
+    if !by_hand.is_empty() {
         println!(
             "Other jar files in the mods folder (not managed): {}",
-            list.untracked
-                .iter()
-                .map(|u| u.disk_name())
-                .collect::<Vec<_>>()
-                .join(", ")
+            by_hand.join(", ")
         );
     }
     Ok(())
