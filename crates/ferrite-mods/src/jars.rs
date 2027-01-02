@@ -215,6 +215,17 @@ pub fn is_newer(a: &str, b: &str) -> bool {
 impl ModManager {
     /// Look at `paths`, which the user wants among the mods.
     pub fn read_jars(&self, paths: &[PathBuf]) -> Result<JarsRead> {
+        self.read(paths, true)
+    }
+
+    /// Look at the jar `path`, which the user built. No source is asked for
+    /// it: it is the user's own, also when one of them has the same file.
+    pub fn read_built(&self, path: &Path) -> Result<JarFile> {
+        let mut read = self.read(&[path.to_owned()], false)?;
+        Ok(read.files.remove(0))
+    }
+
+    fn read(&self, paths: &[PathBuf], ask: bool) -> Result<JarsRead> {
         let mut out = JarsRead::default();
         for path in paths {
             let (sha1, size, (kind, jar)) = match fs::read(path) {
@@ -235,7 +246,9 @@ impl ModManager {
             });
         }
         let manifest = self.manifest()?;
-        self.recognise(&mut out, &manifest);
+        if ask {
+            self.recognise(&mut out, &manifest);
+        }
         self.find_same_mods(&mut out.files, &manifest)?;
         Ok(out)
     }
@@ -347,6 +360,61 @@ impl ModManager {
         let mut m = InstalledMod::new(&project, &version, &self.target, true);
         (m.file_name, m.off) = (file.to_owned(), off);
         Ok(Some(m))
+    }
+
+    /// Put `file`, which [`ModManager::read_built`] looked at, in the place
+    /// of `old`, the jar of the build before it, without keeping that one for
+    /// [`ModManager::undo`]: each build would push out the update there that
+    /// can be undone. It is off when the old one is. Returns its name in the
+    /// mods folder. `None`, and nothing changes, when that takes a plan: the
+    /// old jar is not there, or another one has the same mod.
+    pub fn put_built(&self, file: &JarFile, old: &str) -> Result<Option<String>> {
+        let dir = self.mods_dir();
+        let off = match place(&dir, old) {
+            Place::On => false,
+            Place::Off => true,
+            Place::Missing => return Ok(None),
+        };
+        if file.there.iter().any(|s| s.file != old) {
+            return Ok(None);
+        }
+        let mut names = Names::new(self, &[JarPick::File(file)]);
+        names.0.remove(&old.to_ascii_lowercase());
+        let name = names.take(&file.file_name());
+        let jar = PlannedJar {
+            path: file.path.clone(),
+            file_name: name.clone(),
+            sha1: file.sha1.clone(),
+            title: file.title(),
+            version: file.version().map(str::to_owned),
+        };
+        Copies::make_as(&[jar], &dir, off)?.place()?;
+        let (new, old) = (dir.join(disk_name(&name, off)), disk_name(old, off));
+        if !old.eq_ignore_ascii_case(&disk_name(&name, off)) {
+            let old = dir.join(old);
+            if let Err(e) = fs::remove_file(&old) {
+                // Two jars with the same mod do not start.
+                let _ = fs::remove_file(new);
+                return Err(io_err(&old)(e));
+            }
+        }
+        Ok(Some(name))
+    }
+
+    /// Delete the jar `file`, which has no record, from the mods folder. One
+    /// that is not there, or that has a record, is left alone.
+    pub fn take_out(&self, file: &str) -> Result<bool> {
+        let recorded = self.manifest()?;
+        let mut recorded = recorded.mods.iter();
+        let off = match place(&self.mods_dir(), file) {
+            _ if recorded.any(|m| m.file_name.eq_ignore_ascii_case(file)) => return Ok(false),
+            Place::On => false,
+            Place::Off => true,
+            Place::Missing => return Ok(false),
+        };
+        let path = self.mods_dir().join(disk_name(file, off));
+        fs::remove_file(&path).map_err(io_err(&path))?;
+        Ok(true)
     }
 
     /// The version of the project of `file` to take in its place when it does
@@ -510,6 +578,11 @@ pub(crate) struct Copies(Vec<(PathBuf, PathBuf)>);
 
 impl Copies {
     pub(crate) fn make(jars: &[PlannedJar], dir: &Path) -> Result<Self> {
+        Self::make_as(jars, dir, false)
+    }
+
+    /// The same with the mods switched `off`.
+    fn make_as(jars: &[PlannedJar], dir: &Path, off: bool) -> Result<Self> {
         let mut copies = Copies(Vec::new());
         for jar in jars {
             if !is_safe_jar_name(&jar.file_name) {
@@ -519,7 +592,8 @@ impl Copies {
                 });
             }
             let part = dir.join(format!(".{}.ferrite-part", jar.file_name));
-            copies.0.push((part.clone(), dir.join(&jar.file_name)));
+            let place = dir.join(disk_name(&jar.file_name, off));
+            copies.0.push((part.clone(), place));
             fs::copy(&jar.path, &part).map_err(io_err(&jar.path))?;
             if file_sha1(&part).map_err(io_err(&part))? != jar.sha1 {
                 return Err(ModsError::FileChanged(jar.path.clone()));

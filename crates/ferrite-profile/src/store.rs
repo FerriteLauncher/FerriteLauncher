@@ -503,8 +503,9 @@ impl ProfileStore {
     /// (`servers/<id>`) and its history (`repos/servers/<id>.git`),
     /// whatever game directory the profile uses. A search for the mods
     /// behind a problem (`culprit/<id>`) holds only copies and always goes,
-    /// and so do the jars kept to undo an update (`mod-updates/<id>`), what
-    /// was noted of its mods (`mod-guard/profiles/<id>.json`, `mod-guard/taken-out/<id>`),
+    /// and so do the jars kept to undo an update (`mod-updates/<id>`), the list
+    /// of the projects that its mods are built from (`mod-projects/<id>`; the
+    /// projects themselves stay), what was noted of its mods (`mod-guard/profiles/<id>.json`, `mod-guard/taken-out/<id>`),
     /// the play time (`play-time/<id>`), what its games tried to reach
     /// (`sandbox-log/<id>.json`) and the picture of its icon when no
     /// other profile has it.
@@ -528,6 +529,7 @@ impl ProfileStore {
         // What cannot be deleted keeps its id from being used again.
         let _ = fs::remove_dir_all(self.layout.culprit_dir(&profile.id));
         let _ = fs::remove_dir_all(self.layout.mod_update_dir(&profile.id));
+        let _ = fs::remove_dir_all(self.layout.mod_projects_dir(&profile.id));
         let _ = fs::remove_file(self.layout.mod_guard_record(&profile.id));
         let _ = fs::remove_dir_all(self.layout.mod_guard_taken_out(&profile.id));
         let _ = fs::remove_dir_all(self.layout.play_time_dir(&profile.id));
@@ -685,6 +687,7 @@ impl ProfileStore {
                 || self.layout.server_repo(id).exists()
                 || self.layout.culprit_dir(id).exists()
                 || self.layout.mod_update_dir(id).exists()
+                || self.layout.mod_projects_dir(id).exists()
                 || self.layout.play_time_dir(id).exists()
         })
     }
@@ -1003,9 +1006,11 @@ mod tests {
         fs::create_dir_all(&a_search).unwrap();
         let a_update = s.layout().mod_update_dir(&a.id);
         fs::create_dir_all(&a_update).unwrap();
+        let a_projects = s.layout().mod_projects_dir(&a.id);
+        fs::create_dir_all(&a_projects).unwrap();
 
         let gone = s.delete("A", false).unwrap();
-        assert!(!a_search.exists() && !a_update.exists());
+        assert!(!a_search.exists() && !a_update.exists() && !a_projects.exists());
         assert_eq!(gone.game_dir, None);
         assert!(a_dir.exists());
         // The selection moves to a remaining profile.

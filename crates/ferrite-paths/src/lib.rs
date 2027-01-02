@@ -24,6 +24,7 @@
 //!   repos/<id>.git/            (git history of a profile, when enabled)
 //!   culprit/<id>/              (search for the mods behind a problem)
 //!   mod-updates/<id>/          (what the last update of mods replaced)
+//!   mod-projects/<id>/         (projects of the user's that mods are built from)
 //!   play-time/<id>/            (how long a profile was played)
 //!   tmp/                       (installer scratch space)
 //! ```
@@ -295,6 +296,15 @@ impl Layout {
     /// game may write to and the git history holds.
     pub fn mod_update_dir(&self, id: &str) -> PathBuf {
         self.root.join("mod-updates").join(id)
+    }
+
+    /// Directory of the projects that mods of profile `id` are built from:
+    /// which ones, with the command for each, and what the last builds wrote.
+    /// The commands run as the user. This is outside of its game directory,
+    /// which a sandboxed game may write to and a git history or a modpack
+    /// can change.
+    pub fn mod_projects_dir(&self, id: &str) -> PathBuf {
+        self.root.join("mod-projects").join(id)
     }
 
     /// Copies of the mods of sandboxed games, one for each content, and
